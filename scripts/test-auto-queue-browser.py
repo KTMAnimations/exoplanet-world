@@ -113,8 +113,6 @@ async def main():
                     return await reply(dict(busy=False, source_available=True, workspace=dict(version=1, revision=review['revision'], excluded_frames=review.get('excluded_frames', []), solutions=[solution],
                         frames=[{key: frame.get(key) for key in ['path', 'width', 'height', 'observed_at']} for frame in review['frames']])))
             if path == '/api/jobs': return await reply({'jobs': list(jobs.values())})
-            if path == '/api/admin-token':
-                return await reply({'unlocked': True}) if request.post_data_json.get('token') == 'admintoken' else await reply({'error': 'Admin token not accepted.'}, 403)
             if path == '/api/browser/session': return await reply({})
             if path == '/api/browser/jobs':
                 body = request.post_data_json
@@ -171,20 +169,13 @@ async def main():
         queued = lambda row: 'In the auto queue' in row
         running = lambda row: 'Auto mode:' in row
         try:
-            await page.goto(f'{origin}/settings')
-            await page.get_by_label('Admin token', exact=True).wait_for(timeout=120000)
-            assert not await page.get_by_role('checkbox', name='Run every observation', exact=False).count()
-            await page.get_by_label('Admin token', exact=True).fill('wrong')
-            await page.get_by_role('button', name='Unlock', exact=True).click()
-            await page.get_by_text('Admin token not accepted.', exact=True).wait_for()
-            await page.get_by_label('Admin token', exact=True).fill('admintoken')
-            await page.get_by_role('button', name='Unlock', exact=True).click()
-            toggle = page.get_by_role('checkbox', name='Run every observation', exact=False)
-            await toggle.wait_for()
+            await page.goto(f'{origin}/observations')
+            toggle = page.get_by_role('switch', name='Auto mode', exact=True)
+            await toggle.wait_for(timeout=120000)
             assert not await toggle.is_checked(), 'auto mode must start off'
-            await page.screenshot(path=str(args.output / 'settings-unlocked.png'))
+            await page.screenshot(path=str(args.output / 'auto-mode-switch.png'))
             await toggle.check()
-            print('Settings: wrong token refused, admintoken unlocks, auto mode starts off: PASS', flush=True)
+            print('Observations: the auto mode switch starts off: PASS', flush=True)
 
             if args.picks:
                 picked = [dict(key=f'microobservatory:run-{index}', provider='microobservatory', runId=f'run-{index}', name=f'Night run-{index}', addedAt=index, state='waiting', night='2026-12-01', frames=40) for index in range(args.picks)]
@@ -299,7 +290,7 @@ async def main():
                 print('Still downloading to the account, left alone:', first, flush=True)
             else:
                 await page.goto(f'{origin}/observations/new')
-                await page.get_by_text('Auto mode is on.', exact=False).wait_for(timeout=120000)
+                assert await page.get_by_role('switch', name='Auto mode', exact=True).is_checked(timeout=120000)
                 await page.get_by_role('button', name='I have a ZIP or report', exact=True).click()
                 picker = page.locator('input[type=file]').first
                 assert await picker.get_attribute('multiple') is not None

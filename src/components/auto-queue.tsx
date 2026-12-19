@@ -371,7 +371,8 @@ export function AutoQueueStatus({ userId, jobs, away = false }: { userId?: strin
   const summary = queueSummary(items, imports);
   // Bad data is not offered again: the same frames fail the same way.
   const failed = items.some(item => item.state === "failed" && !item.bad) || imports.some(item => item.state === "failed");
-  if (!summary) return away ? <p className="auto-queue-note" role="status">Auto mode is on.</p> : null;
+  // The switch in the page heading already shows that auto mode is on.
+  if (!summary) return null;
   const label = (job: JobRecord | undefined, fallback: string) => job?.target ?? job?.sourceName.replace(/\.(zip|tar|gz|fits?)$/i, "") ?? fallback;
   const working = new Set(items.filter(item => item.state === "working").map(item => item.id));
   const activity = autoActivity({ items, imports, updating, moving, elsewhere: Boolean(stage?.elsewhere),
@@ -463,33 +464,10 @@ export function AutoQueueRow({ userId, id, bad }: { userId: string; id: string; 
   return <small className="auto-queue-line auto-queue-line--stopped">{item.state === "review" ? "Needs review" : "Auto mode failed"}{item.note ? `: ${item.note}` : ""}</small>;
 }
 
-/** Settings: the admin token unlocks the switch in this browser; auto mode starts off. */
-export function AutoModeSettings({ userId }: { userId: string }) {
-  const { unlocked, enabled, setEnabled, setUnlocked } = useAutoMode();
+/** The switch at the top of Observations and New reduction. Turning it on also retries the observations that stopped. */
+export function AutoModeSwitch({ userId }: { userId: string }) {
+  const { enabled, setEnabled } = useAutoMode();
   const { change } = useAutoQueue(userId);
-  const { lanes } = useAutoCapacity();
-  const [token, setToken] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("");
-  const unlock = async () => {
-    setBusy(true); setMessage("");
-    try {
-      const response = await fetch("/api/admin-token", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token }) });
-      await readApiResponse(response, "Could not check the admin token");
-      setUnlocked(true); setToken("");
-    } catch (error) { setMessage(apiErrorMessage(error, "Could not check the admin token")); }
-    finally { setBusy(false); }
-  };
-  return <section className="settings-section" aria-labelledby="auto-mode-heading">
-    <header className="settings-section-heading"><h2 id="auto-mode-heading">Auto mode</h2></header>
-    {unlocked ? <>
-      <label className="settings-toggle"><input type="checkbox" checked={enabled} onChange={event => { if (event.target.checked) change(retryStoppedAuto); setEnabled(event.target.checked); }} /> Run every observation without review</label>
-      <p className="settings-note">Observations that have their data and have not been run are queued, and so is each dataset you add. {lanes > 1 ? `Up to ${lanes} at a time on this computer` : "One at a time"}, each has its flagged frames excluded, keeps the plate-solved target and the suggested comparison stars, has every confirmation ticked, and runs EXOTIC. Nothing is submitted. Keep this tab open. Switching this on again retries the ones that stopped.</p>
-      <div className="settings-account-actions"><button className="text-button" onClick={() => setUnlocked(false)}>Lock auto mode</button></div>
-    </> : <form className="settings-key-form" onSubmit={event => { event.preventDefault(); void unlock(); }}>
-      <label>Admin token<input type="password" autoComplete="off" value={token} onChange={event => setToken(event.target.value)} disabled={busy} /></label>
-      <div className="settings-account-actions"><button className="secondary-button" disabled={busy || !token}>{busy ? "Checking…" : "Unlock"}</button></div>
-    </form>}
-    {message && <p role="alert" className="field-note field-note--error">{message}</p>}
-  </section>;
+  return <label className="auto-switch"><input type="checkbox" role="switch" checked={enabled}
+    onChange={event => { if (event.target.checked) change(retryStoppedAuto); setEnabled(event.target.checked); }} />Auto mode</label>;
 }

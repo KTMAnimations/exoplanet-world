@@ -53,7 +53,7 @@ function observationsIndex(queueBad = new Map(), hooks = {}) {
     exports, require: () => ({ jsx, jsxs: jsx }),
     useState: hooks.useState ?? (initial => [typeof initial === 'function' ? initial() : initial, () => {}]), useEffect() {},
     Date, inputExpiryLabel, jobStatusLabel: job => job.state,
-    Link: 'Link', NavigationProgress: 'NavigationProgress', ArrowRight: 'ArrowRight', AutoQueueStatus: 'AutoQueueStatus', AutoQueueRow: 'AutoQueueRow', AutoPickRows: 'AutoPickRows', useAutoPickCount: () => 0, useAutoRetrying: () => new Set(), useAutoOpening: () => new Set(), useAutoBad: () => queueBad, Trash2: 'Trash2', badDataReason: () => null, observationPath: id => `/observations/${id}`,
+    Link: 'Link', NavigationProgress: 'NavigationProgress', ArrowRight: 'ArrowRight', AutoQueueStatus: 'AutoQueueStatus', AutoModeSwitch: 'AutoModeSwitch', AutoQueueRow: 'AutoQueueRow', AutoPickRows: 'AutoPickRows', useAutoPickCount: () => 0, useAutoRetrying: () => new Set(), useAutoOpening: () => new Set(), useAutoBad: () => queueBad, Trash2: 'Trash2', badDataReason: () => null, observationPath: id => `/observations/${id}`,
   });
   return exports.index;
 }

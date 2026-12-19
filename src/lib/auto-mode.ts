@@ -4,10 +4,7 @@ import { reportClientProblem } from "@/lib/client-log";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { AUTO_LANES_LIMIT, addAutoImport, appendAutoNote, autoCapacity, autoImportKey, autoReviewStop, autoStopPaused, parseAutoImports, parseAutoQueue, removeAutoImport, updateAutoItem, type AutoCapacity, type AutoImport, type AutoImportProvider, type AutoQueueItem } from "./auto-queue";
 
-// Kept in this browser: whether the admin token was entered here, whether auto mode is on, and each account's queue.
-// The token gates features still being tried out. It is not a security boundary: auto mode does nothing an
-// account cannot already do by hand.
-const UNLOCKED = "exoplanet-world:admin-unlocked";
+// Kept in this browser: whether auto mode is on, and each account's queue.
 const ENABLED = "exoplanet-world:auto-mode";
 const queueKey = (userId: string) => `exoplanet-world:auto-queue:2:${userId}`;
 
@@ -28,15 +25,11 @@ function write(key: string, value: string | null) {
   for (const listener of [...listeners]) listener();
 }
 
+/** Auto mode starts off in each browser. */
 export function useAutoMode() {
-  const unlocked = useSyncExternalStore(subscribe, () => read(UNLOCKED) === "1", () => false);
-  const on = useSyncExternalStore(subscribe, () => read(ENABLED) === "1", () => false);
+  const enabled = useSyncExternalStore(subscribe, () => read(ENABLED) === "1", () => false);
   const setEnabled = useCallback((value: boolean) => write(ENABLED, value ? "1" : null), []);
-  const setUnlocked = useCallback((value: boolean) => {
-    write(UNLOCKED, value ? "1" : null);
-    if (!value) write(ENABLED, null);
-  }, []);
-  return { unlocked, enabled: unlocked && on, setEnabled, setUnlocked };
+  return { enabled, setEnabled };
 }
 
 export function useAutoQueue(userId: string | undefined) {

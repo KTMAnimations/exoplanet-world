@@ -78,7 +78,7 @@ import { GalleryPlots } from "@/components/gallery-plots";
 import { TransitVisualizer } from "@/components/transit-visualizer";
 import { ResultCaution } from "@/components/result-caution";
 import type { ReductionSelection, RefitSelection } from "@/lib/reduction-selection";
-import { AutoHost, AutoModeSettings, AutoPickRows, AutoQueueRow, AutoQueueRunner, AutoQueueStatus, useAutoBad, useAutoDriving, useAutoOpening, useAutoPickCount, useAutoRetrying } from "@/components/auto-queue";
+import { AutoHost, AutoModeSwitch, AutoPickRows, AutoQueueRow, AutoQueueRunner, AutoQueueStatus, useAutoBad, useAutoDriving, useAutoOpening, useAutoPickCount, useAutoRetrying } from "@/components/auto-queue";
 import { AutoWatchdog } from "@/components/auto-watchdog";
 import { badDataReason, enqueueAuto } from "@/lib/auto-queue";
 import { releaseAutoItem, reportAutoReview, setSiteUpdating, useAutoLane, useAutoMode, useAutoPicks, useAutoQueue } from "@/lib/auto-mode";
@@ -1434,7 +1434,7 @@ function ObservationsIndex({ loading, user, jobs, accountJobIds, browserJobIds =
   const badData = (job: JobRecord) => badDataReason(job) ?? (["ready", "failed", "cancelled"].includes(job.state) ? queueBad.get(job.id) : undefined) ?? null;
   const badRows = visible.filter(job => badData(job));
   return <div className="product-page page-enter">
-    <header className="page-head"><h1>Observations</h1><div className="page-head-actions">{user && section === "activity" && onDeleteAll && <DeleteBadData jobs={badRows} onDelete={onDeleteAll} />}{user?.observerCode && section === "activity" && <SubmitAll jobs={accountJobIds ? jobs.filter(job => accountJobIds.includes(job.id)) : jobs} observerCode={user.observerCode} onUpdated={onJobUpdated} pipeline={submission} onDelete={onDelete} />}{user?.observerCode && <AavsoSubmissionsLink observerCode={user.observerCode} />}</div></header>
+    <header className="page-head"><h1>Observations</h1><div className="page-head-actions">{user && <AutoModeSwitch userId={user.id} />}{user && section === "activity" && onDeleteAll && <DeleteBadData jobs={badRows} onDelete={onDeleteAll} />}{user?.observerCode && section === "activity" && <SubmitAll jobs={accountJobIds ? jobs.filter(job => accountJobIds.includes(job.id)) : jobs} observerCode={user.observerCode} onUpdated={onJobUpdated} pipeline={submission} onDelete={onDelete} />}{user?.observerCode && <AavsoSubmissionsLink observerCode={user.observerCode} />}</div></header>
     {user && <div className="record-tabs" role="tablist" aria-label="Observation record type"><button className={section === "activity" ? "active" : ""} onClick={() => setSection("activity")}>Your reductions</button><button className={section === "archive" ? "active" : ""} onClick={() => setSection("archive")}>Submitted</button></div>}
     {user && section === "activity" && <AutoQueueStatus userId={user.id} jobs={jobs} />}
     {loading ? <section className="records-empty"><LoaderCircle className="spin" /><strong>Loading observations</strong></section>
@@ -1491,7 +1491,7 @@ function Workbench({ awaitingExecutionChoice = false, inputRecovery, displayedEx
       {job.error && <p className="star-error" role="alert">{apiErrorMessage(new Error(job.error), "This run did not finish")}</p>}</section></div>;
   return (
     <div className="product-page task-page page-enter">
-      <header className="task-head"><h1>{job?.state === "succeeded" ? "Submit to AAVSO" : archiveView && !job ? "Public archive" : "New reduction"}</h1>{reductionStep > 0 && <span>{job?.state === "cancelled" ? "Cancelled" : `Step ${reductionStep} of 4`}</span>}</header>
+      <header className="task-head"><h1>{job?.state === "succeeded" ? "Submit to AAVSO" : archiveView && !job ? "Public archive" : "New reduction"}</h1>{user && !job && <AutoModeSwitch userId={user.id} />}{reductionStep > 0 && <span>{job?.state === "cancelled" ? "Cancelled" : `Step ${reductionStep} of 4`}</span>}</header>
       {executionControl}
       {user && !job && queue}
       {step === 1 && <section className="single-task"><span className="single-task__icon"><UserRound /></span><h2>Sign in with your AAVSO account</h2><button className="primary-button single-task__action" onClick={onSignIn}><LogIn /> Sign in</button></section>}
@@ -1770,7 +1770,6 @@ function Settings({ user, onConnect, onSignIn, onSignOut, onNameSaved }: { user:
           </div>
         </section>
         {user && <AstrometryAccountSettings key={user.id} accountId={user.id} />}
-        {user && <AutoModeSettings userId={user.id} />}
       </div>
       <aside className="settings-support" aria-labelledby="support-heading">
         <h2 id="support-heading"><Mail size={16} /> Support</h2>

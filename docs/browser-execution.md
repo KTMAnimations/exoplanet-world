@@ -271,10 +271,9 @@ and checks that the queue leaves it alone until it is ready, then takes it.
 
 ## Auto mode
 
-Auto mode is a preview feature, off by default. Settings shows an "Admin token" field;
-the token (`admintoken`, or `EXOPLANET_WORLD_ADMIN_TOKEN` when set for the web service)
-unlocks the switch in that browser. It hides an unfinished feature and grants nothing
-an account cannot already do by hand.
+Auto mode is off by default in each browser. The "Auto mode" switch sits at the top of
+Observations and New reduction for any signed-in account, and turning it on also retries
+the observations that stopped.
 
 With the switch on, every observation that has its data and has not been run joins a
 queue (`src/lib/auto-queue.ts`), and so does each ZIP added, which stays on the import
