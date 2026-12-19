@@ -20,7 +20,7 @@ const require = createRequire(import.meta.url), views = {}, noop = () => null;
 const source = ts.transpileModule(readFileSync(new URL("../src/components/transit-dashboard.tsx", import.meta.url), "utf8"), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
 }).outputText;
-vm.runInNewContext(source + "\nexports.card = ContributionCard; exports.observations = ObservationsIndex; exports.failure = FailureStep; exports.workbench = Workbench;", {
+vm.runInNewContext(source + "\nexports.card = ContributionCard; exports.gallery = Gallery; exports.observations = ObservationsIndex; exports.failure = FailureStep; exports.workbench = Workbench;", {
   exports: views,
   require: name => {
     if (["react", "react/jsx-runtime", "lucide-react"].includes(name)) return require(name);
@@ -181,6 +181,23 @@ test('ready and failed server rows show expiry beneath the telescope while succe
   assert.match(html, /Source data expires in 18h/);
   assert.match(html, /job-state--failed[^>]*>failed<\/span>.*?Source data expired/);
   assert.match(html, /job-state--succeeded[^>]*>succeeded<\/span>/);
+});
+
+test("the gallery shows the newest 12 light curves and keeps the rest behind Show more", () => {
+  const card = index => gallery.galleryCard({ id: `job-${index}`, target: `WASP-${index} b`, observerCode: "DOEJ", graphs: [], outputs: [],
+    receiptUrl: `https://apps.aavso.org/exosite/g/${index}/`, fitSnr: 9, residualScatterPercent: 1, observedAt: "2026-10-11",
+    submittedAt: `2026-10-${String(index + 1).padStart(2, "0")}T00:00:00Z` });
+  const render = contributions => renderToStaticMarkup(React.createElement(views.gallery, { open() {}, contributions, loading: false, error: "", onRetry() {} }));
+  // The list arrives newest first, so the first 12 are the most recent.
+  const newestFirst = Array.from({ length: 30 }, (_, index) => card(29 - index));
+  const html = render(newestFirst);
+  assert.equal([...html.matchAll(/<article class="gallery-card"/g)].length, 12);
+  assert.deepEqual([...html.matchAll(/aavso\.org\/exosite\/g\/(\d+)\//g)].map(match => Number(match[1])), Array.from({ length: 12 }, (_, index) => 29 - index));
+  assert.match(html, />Show more<\/button>/);
+  // Twelve or fewer show at once, with no button.
+  const few = render(newestFirst.slice(0, 12));
+  assert.equal([...few.matchAll(/<article class="gallery-card"/g)].length, 12);
+  assert.doesNotMatch(few, /Show more/);
 });
 
 test("gallery cards offer one ZIP download without an expanding file list", () => {

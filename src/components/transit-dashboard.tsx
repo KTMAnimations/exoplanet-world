@@ -1665,6 +1665,9 @@ function ArtifactList({ job }: { job: JobRecord }) {
   return <div className="artifact-strip">{visible.map((artifact) => <a key={artifact.path} href={resolveArtifact?.(job.id, artifact.path) ?? artifactUrl(job, artifact)} target={artifact.kind === "package" ? undefined : "_blank"} rel="noreferrer"><FileArchive /><span><strong>{artifact.name}</strong><small>{formatBytes(artifact.size)}</small></span><Download /></a>)}</div>;
 }
 
+/** Light curves shown at first, newest first, and added by each press of Show more, as in the archive lists. */
+const GALLERY_PAGE = 12;
+
 function Gallery({ open, complete, contributions: loaded, initial, planets: planetIndex, planet, catalog, loading, error, onRetry, ownCode }: { open: (navigation: boolean, serverCards?: GalleryCard[]) => void; ownCode?: string | null; contributions: GalleryCard[]; initial?: GalleryCard[]; complete?: boolean; planets?: boolean; planet?: GalleryPlanetRef; catalog?: GalleryCatalog; loading: boolean; error: string; onRetry: () => void }) {
   useEffect(() => {
     // Only the index routes supply the complete set. A single planet has a subset.
@@ -1699,9 +1702,13 @@ function Gallery({ open, complete, contributions: loaded, initial, planets: plan
   // A search by observer lists the planets they observed, each with all of its light curves.
   const listed = useMemo(() => planetIndex ? search ? groups.filter(group => group.cards.some(matches)) : groups : [],
     [planetIndex, search, groups, matches]);
-  const cards = useMemo(() => planetIndex ? null : filtered.map((contribution) => <ContributionCard key={contribution.id} contribution={contribution} own={Boolean(ownCode) && contribution.observerCode === ownCode}
+  // A new search or another planet starts again from the newest 12.
+  const pageKey = `${planet?.slug ?? planet?.key ?? ""}\n${search}`;
+  const [paging, setPaging] = useState({ key: pageKey, count: GALLERY_PAGE });
+  const count = paging.key === pageKey ? paging.count : GALLERY_PAGE;
+  const cards = useMemo(() => planetIndex ? null : filtered.slice(0, count).map((contribution) => <ContributionCard key={contribution.id} contribution={contribution} own={Boolean(ownCode) && contribution.observerCode === ownCode}
         planetHref={planet || !slugs.has(planetKey(contribution.target)) ? undefined : `/gallery/planets/${slugs.get(planetKey(contribution.target))}`} />),
-    [planetIndex, filtered, ownCode, planet, slugs]);
+    [planetIndex, filtered, count, ownCode, planet, slugs]);
   const planetSection = Boolean(planetIndex || planet);
   // A planet's card carries the page heading, so the plain heading shows only without the card.
   return <div className="product-page page-enter">{!(planet && shown) && <header className="page-head"><h1>{planet ? `${planet.name ?? "Planet"} light curves` : planetIndex ? "Planets" : "Light curve gallery"}</h1></header>}
@@ -1723,7 +1730,8 @@ function Gallery({ open, complete, contributions: loaded, initial, planets: plan
       : !(planetIndex ? listed : filtered).length && !error ? <section className="records-empty records-empty--message"><strong>{planetIndex ? "No planets match your search" : "No observations match your search"}</strong></section>
       : planetIndex ? <PlanetGrid>{listed.map(group => <PlanetCardLink key={group.key} name={group.name} entry={catalog?.[group.key]}
         lightCurves={group.cards.length} href={`/gallery/planets/${group.slug}`} />)}</PlanetGrid>
-      : <section className="gallery-grid">{cards}</section>}
+      : <><section className="gallery-grid">{cards}</section>
+        {filtered.length > count && <button type="button" className="secondary-button archive-more" onClick={() => setPaging({ key: pageKey, count: count + GALLERY_PAGE })}>Show more</button>}</>}
   </div>;
 }
 
