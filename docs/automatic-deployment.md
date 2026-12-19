@@ -214,6 +214,10 @@ have time limits. Do not enable automatic push/PR jobs without an explicit reque
   being restarted. Web-only changes wait for uploads and AAVSO submissions, not
   worker reductions or plate solves. Worker changes wait for uploads, queued or
   running reductions and plate solves; submission changes wait for submissions.
+  A reduction running in a browser is not waited for while EXOTIC computes, since
+  it needs nothing from the server and reports its progress again after the
+  restart, nor once it has not checked in for two minutes. One saving its results
+  is waited for.
   This service-aware behavior requires explicit operator review and installation
   of the updated receiver; a normal application release does not install it.
 - While a deployment waits, and through the restart, the receiver asks for no new
@@ -225,7 +229,7 @@ have time limits. Do not enable automatic push/PR jobs without an explicit reque
   it is done or gives up; a receiver that dies stops being obeyed within two
   minutes. A job database the worker is writing counts as busy, not as a failure.
   A browser tab loaded before this behavior shipped keeps starting browser runs
-  until it is reloaded, and the deployment waits for those as before.
+  until it is reloaded.
 - Restarting the submission service ends active human verification screens. Verified
   cookie sessions can be restored; completed submission outcomes are kept privately
   under `runtime/submission-cache/submission-outcomes`. Reopening observations

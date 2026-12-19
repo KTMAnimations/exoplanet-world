@@ -84,13 +84,22 @@ def active_plate_solves(root: Path) -> int:
     return count
 
 
+# A reduction running in someone's browser needs nothing from the server while EXOTIC computes, and it reports its
+# progress again after a restart, so it is not waited for. One that has not checked in for two minutes has no
+# browser running it. A browser run that is saving its results is still waited for.
+BROWSER_RUN_UNAFFECTED = ("COALESCE(execution->>'kind' = 'local' AND (execution->>'phase' = 'computing' OR CASE "
+    "WHEN execution->>'lastSeenAt' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$' "
+    "THEN (execution->>'lastSeenAt')::timestamptz < now() - interval '2 minutes' ELSE false END), false)")
+
+
 def active_jobs(services=SERVICES) -> int:
     services = set(services)
     if not services.issubset(SERVICES):
         raise ValueError('Unknown service in deployment wait')
     clauses = []
     if 'worker' in services:
-        clauses.append("state IN ('uploading','queued','running')")
+        clauses.append("state = 'uploading'")
+        clauses.append("(state IN ('queued','running') AND NOT " + BROWSER_RUN_UNAFFECTED + ")")
     elif 'web' in services:
         clauses.append("state = 'uploading'")
     if services & {'web', 'submission'}:

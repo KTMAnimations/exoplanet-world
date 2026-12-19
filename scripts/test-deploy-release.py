@@ -110,6 +110,8 @@ class DeploymentTests(unittest.TestCase):
                 self.assertIn("submission->>'state' = 'submitting'", queries[-1])
                 self.assertEqual(deploy.active_jobs(['worker']), 2)
                 self.assertIn("'queued','running'", queries[-1])
+                self.assertIn(deploy.BROWSER_RUN_UNAFFECTED, queries[-1])
+                self.assertIn("state = 'uploading'", queries[-1])
                 self.assertEqual(deploy.active_jobs(['web','worker']), 2)
                 self.assertEqual(deploy.active_jobs(['submission']), 0)
                 self.assertNotIn('uploading', queries[-1])
