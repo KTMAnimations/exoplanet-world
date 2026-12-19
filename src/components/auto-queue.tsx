@@ -13,8 +13,8 @@ import { ARCHIVE_NAME as ARCHIVE_NAMES } from "@/lib/archive-providers";
 import type { ReductionSelection } from "@/lib/reduction-selection";
 import { reductionProgress } from "@/lib/reduction-progress";
 import { saveExecutionChoice } from "@/lib/reduction-execution";
-import { AUTO_IMPORT_AHEAD, AUTO_IMPORT_ENDPOINT, appendAutoNote, autoActivity, autoCandidate, autoImportOutcome, autoQueueCounts, autoReady, autoStep, autoWeight, currentAutoItems, enqueueAuto, retryFailedAuto, retryFailedImports, reconcileAuto, removeAutoImport, retryStoppedAuto,
-  settleAutoImport, updateAutoItem, type AutoFacts, type AutoImport, type AutoImportProvider, type AutoQueueItem } from "@/lib/auto-queue";
+import { AUTO_IMPORT_AHEAD, AUTO_IMPORT_ENDPOINT, appendAutoNote, autoActivity, autoCandidate, autoImportOutcome, autoQueueSummary, autoReady, autoStep, autoWeight, currentAutoItems, enqueueAuto, retryFailedAuto, retryFailedImports, reconcileAuto, removeAutoImport, retryStoppedAuto,
+  settleAutoImport, updateAutoItem, type AutoFacts, type AutoImportProvider, type AutoQueueItem } from "@/lib/auto-queue";
 import { backgroundTimeout } from "@/lib/background-timer";
 import { noteAutoImported, reportAutoReview, useBrowserDevice, setAutoHost, setAutoImportStage, setAutoLaneStage, setAutoQueueStage, useAutoCapacity, useAutoHost, useAutoImports, useAutoLane, useAutoMode, useAutoQueue, useAutoMoving, useAutoReviewMessage, useAutoStage, useSiteUpdating } from "@/lib/auto-mode";
 import { setConcurrentObservations } from "@/lib/local-compute-budget";
@@ -184,7 +184,7 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   // The pop-out progress window closes when it has nothing to show, and only a click can open it again. The
   // queue keeps one entry there from its first observation to its last, so the window lasts the whole queue.
   // Each run in progress has its own entry; this one names an observation only while a single one is being reviewed.
-  const summary = queueSummary(items, imports.items);
+  const summary = autoQueueSummary(items, imports.items);
   const only = lanes.length === 1 ? stage?.lanes.find(lane => lane.id === lanes[0].id) : undefined;
   const onlyJob = only ? browserJobs.find(job => job.id === only.id && job.controlledHere && !job.serverMode) : undefined;
   const reducing = Boolean(onlyJob && ["queued", "running"].includes(onlyJob.state));
@@ -353,14 +353,6 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
     : review}</div>;
 }
 
-function queueSummary(items: AutoQueueItem[], imports: AutoImport[]) {
-  const counts = autoQueueCounts(items);
-  // A dataset not imported yet is in the queue like any other: it waits its turn.
-  const toImport = imports.filter(item => item.state === "waiting").length, notImported = imports.length - toImport;
-  return ([[counts.working, "running"], [counts.waiting + toImport, "waiting"], [counts.review, counts.review === 1 ? "needs review" : "need review"], [counts.failed, "failed"],
-    [counts.bad, "bad data"], [notImported, "not imported"]] as const).filter(([count]) => count).map(([count, label]) => `${count} ${label}`).join(" · ");
-}
-
 /** Mounted beside an observation's review while it is on screen. */
 export function AutoHost({ id }: { id: string }) {
   useEffect(() => { setAutoHost(id); return () => setAutoHost(null); }, [id]);
@@ -387,7 +379,7 @@ export function AutoQueueStatus({ userId, jobs, away = false }: { userId?: strin
   const stage = useAutoStage();
   const updating = useSiteUpdating(), moving = useAutoMoving();
   if (!enabled || !userId) return null;
-  const summary = queueSummary(items, imports);
+  const summary = autoQueueSummary(items, imports);
   // Bad data is not offered again: the same frames fail the same way.
   const failed = items.some(item => item.state === "failed" && !item.bad) || imports.some(item => item.state === "failed");
   // The switch in the page heading already shows that auto mode is on.

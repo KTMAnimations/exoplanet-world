@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { autoReviewStop, autoStopPaused, retryFailedAuto, retryFailedImports, AUTO_HELD_NOTE, AUTO_INTERRUPTIONS, AUTO_RETRIES, autoFailure, badDataReason, AUTO_IMPORT_LIMIT, addAutoImport, autoImportKey, autoImportOutcome, parseAutoImports, removeAutoImport, settleAutoImport, AUTO_QUEUE_LIMIT, autoCandidate, autoQueueCounts, autoReady, autoStep, currentAutoItem, enqueueAuto, parseAutoQueue, reconcileAuto, retryStoppedAuto, updateAutoItem } from "../src/lib/auto-queue.ts";
+import { autoQueueSummary, autoReviewStop, autoStopPaused, retryFailedAuto, retryFailedImports, AUTO_HELD_NOTE, AUTO_INTERRUPTIONS, AUTO_RETRIES, autoFailure, badDataReason, AUTO_IMPORT_LIMIT, addAutoImport, autoImportKey, autoImportOutcome, parseAutoImports, removeAutoImport, settleAutoImport, AUTO_QUEUE_LIMIT, autoCandidate, autoQueueCounts, autoReady, autoStep, currentAutoItem, enqueueAuto, parseAutoQueue, reconcileAuto, retryStoppedAuto, updateAutoItem } from "../src/lib/auto-queue.ts";
 
 const item = (id, changes = {}) => ({ id, name: `${id}.zip`, addedAt: 1, state: "waiting", execution: "browser", ...changes });
 
@@ -523,4 +523,11 @@ test("the banner says what the queue is doing, so an import or a hold never look
   assert.equal(moving.percent, 50);
   assert.equal(moving.line, "c: EXOTIC");
   assert.deepEqual(autoActivity({ ...base, items: [item("a", { state: "done" })] }), { line: "Queue finished", percent: 100, active: false });
+});
+
+test("the queue's summary counts the runs that succeeded, which do not keep it up on their own", () => {
+  const items = [item("a", { state: "working" }), item("b"), item("c", { state: "done" }), item("d", { state: "done" }), item("e", { state: "failed" }), item("f", { state: "failed", bad: "No transit" })];
+  assert.equal(autoQueueSummary(items, [{ state: "waiting" }]), "1 running · 2 waiting · 2 succeeded · 1 failed · 1 bad data");
+  assert.equal(autoQueueSummary([item("c", { state: "done" })], []), "");
+  assert.equal(autoQueueSummary([], []), "");
 });
