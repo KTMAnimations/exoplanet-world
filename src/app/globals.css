@@ -331,7 +331,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .gallery-card__links a { display: inline-flex; align-items: center; gap: 5px; color: var(--green-dark); font-size: 10px; font-weight: 700; text-decoration: none; }
 .gallery-card__links svg { width: 11px; }
 
-.settings-layout { display: grid; grid-template-columns: minmax(0, 640px) minmax(240px, 340px); gap: 24px; align-items: start; }
+/* Two columns of the same width: name and AAVSO account on the left, the plate-solving key and support on the right. */
+.settings-layout { display: grid; grid-template-columns: repeat(2, minmax(0, 490px)); gap: 24px; align-items: start; }
 .settings-main { display: grid; gap: 24px; min-width: 0; }
 .settings-section { padding: 26px; border: 1px solid var(--line); border-radius: 14px; background: white; scroll-margin-top: 100px; }
 .settings-section-heading { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }

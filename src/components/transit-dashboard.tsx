@@ -1781,12 +1781,14 @@ function Settings({ user, onConnect, onSignIn, onSignOut, onNameSaved }: { user:
             <button className="secondary-button" onClick={user ? onSignOut : onSignIn}>{user ? <><LogOut /> Sign out</> : "Sign in"}</button>
           </div>
         </section>
-        {user && <AstrometryAccountSettings key={user.id} accountId={user.id} />}
       </div>
-      <aside className="settings-support" aria-labelledby="support-heading">
-        <h2 id="support-heading"><Mail size={16} /> Support</h2>
-        <a className="settings-email" href="mailto:royvaid@ucsb.edu">royvaid@ucsb.edu <ArrowUpRight size={18} /></a>
-      </aside>
+      <div className="settings-main">
+        {user && <AstrometryAccountSettings key={user.id} accountId={user.id} />}
+        <aside className="settings-support" aria-labelledby="support-heading">
+          <h2 id="support-heading"><Mail size={16} /> Support</h2>
+          <a className="settings-email" href="mailto:royvaid@ucsb.edu">royvaid@ucsb.edu <ArrowUpRight size={18} /></a>
+        </aside>
+      </div>
     </div>
   </div>;
 }
