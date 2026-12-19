@@ -248,6 +248,24 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
       })();
       return;
     }
+    if (step.kind === "fetch") {
+      // Its frames expired while it waited. The night is downloaded from its archive again into the same
+      // observation, which goes back to waiting while that runs. No room yet, or no answer, waits and asks again.
+      if (retrying.current) return;
+      retrying.current = true;
+      void (async () => {
+        try {
+          const response = await fetch(`/api/jobs/${id}/inputs`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "restore" }) });
+          const outcome = autoImportOutcome<JobRecord>(response.status, await response.json().catch(() => null));
+          if (outcome.kind === "imported") onChanged(outcome.job);
+          change(list => updateAutoItem(list, id, outcome.kind === "failed" ? { state: "failed", note: outcome.message } : { state: "waiting", retriedAt: Date.now(),
+            ...(outcome.kind === "imported" ? { attempts: (list.find(item => item.id === id)?.attempts ?? 0) + 1 } : {}) }));
+        } catch {
+          change(list => updateAutoItem(list, id, { state: "waiting", retriedAt: Date.now() }));
+        } finally { retrying.current = false; }
+      })();
+      return;
+    }
     if (itemState === "waiting") change(list => updateAutoItem(list, id, { state: "working" }));
     // A restored run has left its failed state: count the restore, so a run that keeps failing is given up on.
     const restored = restoring.current;
@@ -304,6 +322,7 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
   }, [id, report, change]);
 
   const message = step.kind === "wait" ? step.message : step.kind === "restore" ? step.count === "interruptions" ? "Restoring the interrupted run" : "Running it again after a failure" : step.kind === "again" ? "Trying again"
+    : step.kind === "fetch" ? "Getting the data again"
     : step.kind === "review" && reviewMessage ? reviewMessage : "Opening";
   const percent = step.kind === "wait" ? reductionProgress(step.message)?.percent ?? null : null;
   const headless = reviewing && !hosted;

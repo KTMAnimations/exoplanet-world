@@ -29,6 +29,8 @@ export type AutoQueueItem = {
   resynced?: boolean;
   /** Set once an entry that stopped at plate solving has been sent round again. */
   presolved?: boolean;
+  /** Set once an entry that stopped because its frames had expired has been sent round again. */
+  refetched?: boolean;
   /** How many times a stop that was neither the data's nor a person's to clear has sent this entry round again. */
   stops?: number;
 };
@@ -215,6 +217,7 @@ export function badDataReason(job: { state: string; error?: string | null; messa
 const OLDER_STOP = /^(Planet not identified\. Enter the full planet designation\.$|No predicted mid-transit of |These frames end about |NASA’s entry pairs .* use an observation that includes it\.$)/;
 const UNASSIGNED_STOP = /Local observation not found\./;
 const SOLVE_STOP = /^(Plate solving failed\.|Plate solving did not finish\.|The target star was not located on the solved image\.)/;
+const EXPIRED_STOP = /^Restore this observation's inputs/;
 /** Reads a saved queue, dropping anything that is not a queue entry. */
 export function parseAutoQueue(text: string | null): AutoQueueItem[] {
   if (!text) return [];
@@ -234,6 +237,10 @@ export function parseAutoQueue(text: string | null): AutoQueueItem[] {
         // before the solve, so each of these runs once more.
         : item.state === "review" && !item.presolved && SOLVE_STOP.test(item.note ?? "")
           ? { id: item.id, name: item.name, addedAt: item.addedAt, execution: item.execution, state: "waiting" as const, rechecked: item.rechecked, resynced: item.resynced, presolved: true }
+        // Its frames expired before its turn. The queue now fetches an archive night again, so each runs once more.
+        : item.state === "failed" && !item.refetched && EXPIRED_STOP.test(item.note ?? "")
+          ? { id: item.id, name: item.name, addedAt: item.addedAt, execution: item.execution, state: "waiting" as const, rechecked: item.rechecked, resynced: item.resynced,
+            presolved: item.presolved, refetched: true }
         // Nothing else waits for a person unless only a person can clear it: the rest is bad data or a failure.
         : item.state === "review" && !PERSON_STOPS.test(item.note ?? "")
           ? { ...item, state: "failed" as const, ...(dataStop(item.note ?? "") ? { bad: dataStop(item.note ?? "") } : {}) }
@@ -245,7 +252,9 @@ export function parseAutoQueue(text: string | null): AutoQueueItem[] {
 
 /** `execution` is set on an account record while a browser holds the observation. */
 export type JobFacts = { state: string; progress?: number; message?: string | null; error?: string | null; synced?: boolean; syncError?: string; sourceName?: string;
-  execution?: { runtime?: string; deviceId?: string; attempt?: string } | null };
+  execution?: { runtime?: string; deviceId?: string; attempt?: string } | null;
+  /** Whether the account still holds the frames, and how they come back once let go. */
+  inputs?: { expired?: boolean; restore?: string } | null };
 export const AUTO_HELD_NOTE = "Open on another browser or device. Finish it there, or open it here to move it.";
 /** The account says a browser holds this observation, and it is this one. With no copy saved here, the copy
  *  was lost when a tab closed or crashed mid-open, and nothing else is working on the observation. */
@@ -255,6 +264,9 @@ const lostHere = (account: JobFacts | undefined, device: string | null | undefin
  *  this browser stores its files at all. */
 export type AutoFacts = { local?: JobFacts; account?: JobFacts; stored: boolean };
 
+/** The account let this observation's frames go after hours unused, and no browser holds a copy. */
+const expired = (job: JobFacts | undefined) => Boolean(job?.inputs?.expired && ["ready", "failed"].includes(job.state) && !job.execution);
+
 const opening = (job: JobFacts) => ["queued", "running", "uploading"].includes(job.state) && (job.progress ?? 0) < 19;
 const reducing = (job: JobFacts) => ["queued", "running"].includes(job.state) && (job.progress ?? 0) >= 19;
 
@@ -262,6 +274,8 @@ const reducing = (job: JobFacts) => ["queued", "running"].includes(job.state) &&
 export function autoReady(item: AutoQueueItem, facts: AutoFacts | undefined, device?: string | null, now = Date.now()): boolean {
   if (!facts || autoStopPaused(item, now)) return false;
   if (item.execution === "browser" && (facts.local || facts.stored)) return true;
+  // Frames that expired are fetched again when the observation's turn comes, after a pause since the last try.
+  if (expired(facts.account)) return !item.retriedAt || now - item.retriedAt >= RETRY_PAUSE;
   // A failed import is the queue's to try again or give up on, after a pause since the last try.
   if (facts.account?.state === "failed" && !facts.account.execution) return !item.retriedAt || now - item.retriedAt >= RETRY_PAUSE;
   return facts.account?.state === "ready" && (item.execution === "server" || !facts.account.execution || !item.reclaimed && lostHere(facts.account, device));
@@ -310,8 +324,16 @@ export type AutoStep =
   | { kind: "review" }                    // run the review steps
   | { kind: "restore"; count: "attempts" | "interruptions" } // a failed run in this browser: restore it and run it again
   | { kind: "again" }                     // a failed import or server run: ask the account to try it again
+  | { kind: "fetch" }                     // its frames expired on the account: download the night from its archive again
   | { kind: "reclaim"; attempt: string }  // release the account's assignment to a copy this browser lost, then open again
   | { kind: "settle"; state: "done" | "review" | "failed"; note?: string; bad?: string };
+
+/** Frames the account let go: an archive night is downloaded again, a few times at most; an upload needs its file. */
+function expiredStep(item: AutoQueueItem, job: JobFacts): AutoStep {
+  if (job.inputs?.restore !== "archive") return { kind: "settle", state: "failed", note: "Source data expired. Upload the file again." };
+  if ((item.attempts ?? 0) >= AUTO_RETRIES) return { kind: "settle", state: "failed", note: `Source data expired and could not be fetched again. Tried ${AUTO_RETRIES + 1} times.` };
+  return { kind: "fetch" };
+}
 
 /** What to do with a failed run: try it again unless its data is the reason or a person is needed. */
 function failedStep(item: AutoQueueItem, job: JobFacts, where: "local" | "account"): AutoStep {
@@ -335,6 +357,7 @@ export function autoStep(item: AutoQueueItem, local: JobFacts | undefined, accou
     // Otherwise the files come from the account, which hands them over only once its own download and
     // inspection have finished. Until its record says so, wait: asking early is refused.
     if (!account) return { kind: "wait", message: "Opening" };
+    if (expired(account)) return expiredStep(item, account);
     if (!item.reclaimed && lostHere(account, device)) return { kind: "reclaim", attempt: account.execution!.attempt! };
     if (account.state === "cancelled") return { kind: "settle", state: "review", note: "Stopped." };
     if (account.execution) return { kind: "settle", state: "review", note: AUTO_HELD_NOTE };
@@ -343,6 +366,7 @@ export function autoStep(item: AutoQueueItem, local: JobFacts | undefined, accou
     return { kind: "open" };
   }
   if (!job) return { kind: "wait", message: "Opening" };
+  if (item.execution === "server" && expired(job)) return expiredStep(item, job);
   if (job.state === "ready") return { kind: "review" };
   if (job.state === "succeeded") {
     // The observation keeps its lane until its results are saved to the account, so its worker's memory is

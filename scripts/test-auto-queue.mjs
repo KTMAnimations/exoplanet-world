@@ -110,6 +110,31 @@ test("a saved queue is read back and anything else is dropped", () => {
   assert.deepEqual(parseAutoQueue(null), []);
 });
 
+test("frames that expired before an observation's turn are fetched again from the archive; an upload needs its file", () => {
+  const archive = { state: "ready", progress: 18, inputs: { expired: true, restore: "archive" } };
+  const upload = { state: "ready", progress: 18, inputs: { expired: true, restore: "upload" } };
+  for (const execution of ["browser", "server"]) {
+    const queued = item("a", { execution });
+    assert.deepEqual(autoStep(queued, undefined, archive), { kind: "fetch" }, execution);
+    assert.deepEqual(autoStep(queued, undefined, { ...archive, state: "failed", error: "Import failed." }), { kind: "fetch" }, execution);
+    assert.deepEqual(autoStep(queued, undefined, upload), { kind: "settle", state: "failed", note: "Source data expired. Upload the file again." }, execution);
+    assert.equal(autoStep({ ...queued, attempts: AUTO_RETRIES }, undefined, archive).state, "failed", execution);
+    // Frames still held, or a copy saved in this browser, open as before.
+    assert.notEqual(autoStep(queued, undefined, { ...archive, inputs: { expired: false, restore: "archive" } }).kind, "fetch", execution);
+  }
+  assert.deepEqual(autoStep(item("a"), undefined, archive, true), { kind: "open" });
+  // A fetch that has just been asked for waits a minute before the next.
+  assert.equal(autoReady(item("a"), { account: archive, stored: false }, null, 1_000_000), true);
+  assert.equal(autoReady(item("a", { retriedAt: 990_000 }), { account: archive, stored: false }, null, 1_000_000), false);
+  assert.equal(autoReady(item("a", { retriedAt: 900_000 }), { account: archive, stored: false }, null, 1_000_000), true);
+  // Rows that stopped on expired frames before this run once more.
+  const stopped = item("a", { state: "failed", note: "Restore this observation's inputs before opening browser execution." });
+  const [again] = parseAutoQueue(JSON.stringify([stopped]));
+  assert.equal(again.state, "waiting");
+  assert.equal(again.refetched, true);
+  assert.deepEqual(parseAutoQueue(JSON.stringify([{ ...stopped, refetched: true }]))[0].state, "failed");
+});
+
 test("an archive import waits for the account's download, then opens in this browser", () => {
   const queued = item("a");
   assert.deepEqual(autoStep(queued, undefined, { state: "queued", progress: 4, message: "Downloading FITS 3 of 90" }), { kind: "wait", message: "Downloading FITS 3 of 90" });
