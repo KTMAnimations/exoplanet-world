@@ -525,9 +525,11 @@ test("the banner says what the queue is doing, so an import or a hold never look
   assert.deepEqual(autoActivity({ ...base, items: [item("a", { state: "done" })] }), { line: "Queue finished", percent: 100, active: false });
 });
 
-test("the queue's summary counts the runs that succeeded, which do not keep it up on their own", () => {
+test("the queue's summary counts the runs that succeeded until they are submitted, and they do not keep it up on their own", () => {
   const items = [item("a", { state: "working" }), item("b"), item("c", { state: "done" }), item("d", { state: "done" }), item("e", { state: "failed" }), item("f", { state: "failed", bad: "No transit" })];
   assert.equal(autoQueueSummary(items, [{ state: "waiting" }]), "1 running · 2 waiting · 2 succeeded · 1 failed · 1 bad data");
+  assert.equal(autoQueueSummary(items, [], new Set(["c", "d"])), "1 running · 1 waiting · 1 failed · 1 bad data");
+  assert.equal(autoQueueSummary(items, [], new Set(["c"])), "1 running · 1 waiting · 1 succeeded · 1 failed · 1 bad data");
   assert.equal(autoQueueSummary([item("c", { state: "done" })], []), "");
   assert.equal(autoQueueSummary([], []), "");
 });

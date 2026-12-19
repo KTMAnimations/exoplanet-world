@@ -25,6 +25,8 @@ import type { AutoReviewStatus } from "./auto-review";
 const ObservationSelection = dynamic(() => import("./observation-selection").then(module => module.ObservationSelection), { loading: () => null });
 
 const nothing = () => {};
+/** Observations already submitted, which the Submitted tab lists instead of Your reductions. */
+const submittedIds = (jobs: JobRecord[]) => new Set(jobs.filter(job => job.submission?.state === "submitted").map(job => job.id));
 
 type Change = (update: (items: AutoQueueItem[]) => AutoQueueItem[]) => void;
 
@@ -184,7 +186,7 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   // The pop-out progress window closes when it has nothing to show, and only a click can open it again. The
   // queue keeps one entry there from its first observation to its last, so the window lasts the whole queue.
   // Each run in progress has its own entry; this one names an observation only while a single one is being reviewed.
-  const summary = autoQueueSummary(items, imports.items);
+  const summary = autoQueueSummary(items, imports.items, submittedIds(jobs));
   const only = lanes.length === 1 ? stage?.lanes.find(lane => lane.id === lanes[0].id) : undefined;
   const onlyJob = only ? browserJobs.find(job => job.id === only.id && job.controlledHere && !job.serverMode) : undefined;
   const reducing = Boolean(onlyJob && ["queued", "running"].includes(onlyJob.state));
@@ -379,14 +381,16 @@ export function AutoQueueStatus({ userId, jobs, away = false }: { userId?: strin
   const stage = useAutoStage();
   const updating = useSiteUpdating(), moving = useAutoMoving();
   if (!enabled || !userId) return null;
-  const summary = autoQueueSummary(items, imports);
+  const submitted = submittedIds(jobs);
+  const summary = autoQueueSummary(items, imports, submitted);
   // Bad data is not offered again: the same frames fail the same way.
   const failed = items.some(item => item.state === "failed" && !item.bad) || imports.some(item => item.state === "failed");
   // The switch in the page heading already shows that auto mode is on.
   if (!summary) return null;
   const label = (job: JobRecord | undefined, fallback: string) => job?.target ?? job?.sourceName.replace(/\.(zip|tar|gz|fits?)$/i, "") ?? fallback;
   const working = new Set(items.filter(item => item.state === "working").map(item => item.id));
-  const activity = autoActivity({ items, imports, updating, moving, elsewhere: Boolean(stage?.elsewhere),
+  // The bar covers the same runs as the line: one that was submitted has left Your reductions.
+  const activity = autoActivity({ items: items.filter(item => item.state !== "done" || !submitted.has(item.id)), imports, updating, moving, elsewhere: Boolean(stage?.elsewhere),
     lanes: (stage?.lanes ?? []).map(lane => ({ name: label(jobs.find(job => job.id === lane.id), items.find(item => item.id === lane.id)?.name ?? "Observation"), message: lane.message, percent: lane.percent })),
     serverImports: jobs.filter(job => (job.state === "queued" || job.state === "running") && job.execution?.kind !== "local" && !working.has(job.id))
       .map(job => ({ name: label(job, "Dataset"), message: job.message })),

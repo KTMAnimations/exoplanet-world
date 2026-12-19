@@ -175,14 +175,15 @@ export function autoQueueCounts(items: AutoQueueItem[]) {
   return { waiting: count("waiting"), working: count("working"), done: count("done"), review: count("review"), failed: count("failed") - bad, bad };
 }
 
-/** The queue in one line, such as "1 running · 11 waiting · 4 succeeded · 1 failed". */
-export function autoQueueSummary(items: AutoQueueItem[], imports: AutoImport[]) {
-  const counts = autoQueueCounts(items);
+/** The queue in one line, such as "1 running · 11 waiting · 4 succeeded · 1 failed". A run that succeeded counts
+ *  until it is submitted, which moves it out of Your reductions to Submitted. */
+export function autoQueueSummary(items: AutoQueueItem[], imports: AutoImport[], submitted: ReadonlySet<string> = new Set()) {
+  const counts = autoQueueCounts(items.filter(item => item.state !== "done" || !submitted.has(item.id)));
   // A dataset not imported yet is in the queue like any other: it waits its turn.
   const toImport = imports.filter(item => item.state === "waiting").length, notImported = imports.length - toImport;
   const parts = ([[counts.working, "running"], [counts.waiting + toImport, "waiting"], [counts.done, "succeeded"], [counts.review, counts.review === 1 ? "needs review" : "need review"],
     [counts.failed, "failed"], [counts.bad, "bad data"], [notImported, "not imported"]] as const).filter(([count]) => count);
-  // Runs that succeeded stay counted until their observation is deleted; on their own they do not keep the banner up.
+  // Runs that succeeded and wait to be submitted do not keep the banner up on their own.
   return parts.every(([, label]) => label === "succeeded") ? "" : parts.map(([count, label]) => `${count} ${label}`).join(" · ");
 }
 
