@@ -115,15 +115,24 @@ export function releaseAutoItem(userId: string, id: string) {
  *  steps, and `headless` that it takes them out of sight, on a hidden copy of the review; otherwise the
  *  observation's own page takes them, in view. `elsewhere` means another tab holds the queue. */
 export type AutoLaneStage = { id: string; message: string; percent: number | null; reviewing: boolean; headless: boolean };
-export type AutoStage = { userId: string; elsewhere: boolean; lanes: AutoLaneStage[] };
+/** The import step: the dataset the server is being asked for now, and why the last request was put off. */
+export type AutoImportStage = { importing: { name: string; night?: string } | null; note: string | null };
+export type AutoStage = { userId: string; elsewhere: boolean; lanes: AutoLaneStage[]; imports: AutoImportStage };
 let stage: AutoStage | null = null;
 let queueStage: Pick<AutoStage, "userId" | "elsewhere"> | null = null;
 const laneStages = new Map<string, AutoLaneStage>();
+let importStage: AutoImportStage = { importing: null, note: null };
 const reviewMessages = new Map<string, string>();
 const stageListeners = new Set<() => void>();
 function publishStage() {
-  stage = queueStage ? { ...queueStage, lanes: [...laneStages.values()] } : null;
+  stage = queueStage ? { ...queueStage, lanes: [...laneStages.values()], imports: importStage } : null;
   for (const listener of [...stageListeners]) listener();
+}
+export function setAutoImportStage(next: Partial<AutoImportStage>) {
+  const merged = { ...importStage, ...next };
+  if (merged.note === importStage.note && JSON.stringify(merged.importing) === JSON.stringify(importStage.importing)) return;
+  importStage = merged;
+  publishStage();
 }
 /** The queue itself: whose it is and whether this tab runs it. Null while auto mode is off. */
 export function setAutoQueueStage(next: Pick<AutoStage, "userId" | "elsewhere"> | null) {

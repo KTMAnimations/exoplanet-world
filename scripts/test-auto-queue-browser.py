@@ -69,6 +69,8 @@ async def main():
             async def reply(value, status=200): await route.fulfill(status=status, content_type='application/json', body=json.dumps(value))
             if '/api/browser/runtime/' in path or path == '/api/planet-identity': return await route.continue_()
             if path == '/api/auth/session': return await reply({'user': user})
+            # The watchdog checks that the site answers and which release it runs.
+            if path == '/api/health': return await reply({'service': 'exoplanet-world-web', 'status': 'ok', 'build': None})
             if path == '/api/gallery': return await reply({'contributions': []})
             if path in ('/api/activity', '/api/aavso/connection', '/api/eclipsing-binary'): return await reply({})
             if path == '/api/browser/problems':
@@ -188,7 +190,7 @@ async def main():
                 picked = [dict(key=f'microobservatory:run-{index}', provider='microobservatory', runId=f'run-{index}', name=f'Night run-{index}', addedAt=index, state='waiting', night='2026-12-01', frames=40) for index in range(args.picks)]
                 await page.evaluate("([key, value]) => localStorage.setItem(key, value)", [f"exoplanet-world:auto-imports:{user['id']}", json.dumps(picked)])
                 await page.goto(f'{origin}/observations')
-                line = page.locator('.auto-queue-note').filter(has_text='Auto queue:')
+                line = page.locator('.auto-banner')
                 await line.wait_for(timeout=120000)
                 print('Picked:', await line.inner_text(), flush=True)
                 # Every queued dataset is a row in Observations, imported or not.
@@ -207,7 +209,7 @@ async def main():
                 await page.wait_for_function("count => document.querySelectorAll('.observation-row--pick').length === count", arg=args.picks - 4, timeout=30000)
                 # Two imports fail because of their data: they leave the queue as bad data, and two more are imported in their place.
                 for jobid in list(jobs)[:2]: jobs[jobid].update(state='failed', error='At least five frames are needed for a reduction.', message='Import failed')
-                await page.wait_for_function("() => /2 bad data/.test(document.querySelector('.auto-queue-note')?.innerText ?? '')", timeout=120000)
+                await page.wait_for_function("() => /2 bad data/.test(document.querySelector('.auto-banner')?.innerText ?? '')", timeout=120000)
                 await page.wait_for_function("() => document.querySelectorAll('a.observation-row').length === 5", timeout=120000)
                 await asyncio.sleep(15)
                 text, listed = await line.inner_text(), await rows()
@@ -226,8 +228,8 @@ async def main():
                 await page.evaluate("""([key, ids, note]) => localStorage.setItem(key, JSON.stringify(JSON.parse(localStorage.getItem(key)).map(item => ids.includes(item.id) ? { ...item, state: 'failed', note, attempts: 2 } : item)))""",
                                     [f"exoplanet-world:auto-queue:2:{user['id']}", stuck, space + ' Tried 3 times.'])
                 await page.reload()
-                line = page.locator('.auto-queue-note').filter(has_text='Auto queue:')
-                await page.wait_for_function("() => /2 failed · 2 bad data/.test(document.querySelector('.auto-queue-note')?.innerText ?? '')", timeout=120000)
+                line = page.locator('.auto-banner')
+                await page.wait_for_function("() => /2 failed · 2 bad data/.test(document.querySelector('.auto-banner')?.innerText ?? '')", timeout=120000)
                 pills = "() => [...document.querySelectorAll('a.observation-row .job-state')].map(pill => pill.textContent).sort().join(',')"
                 await asyncio.sleep(5)
                 assert not retried, retried
@@ -235,13 +237,15 @@ async def main():
                 before = (await page.evaluate(pills)).split(',')
                 assert (before.count('failed'), before.count('ready'), before.count('bad data')) == (2, 0, 2), before
                 await page.screenshot(path=str(args.output / 'picks-failed.png'), full_page=True)
-                await page.locator('.auto-queue-note').first.screenshot(path=str(args.output / 'queue-line.png'))
+                await page.locator('.auto-banner').first.screenshot(path=str(args.output / 'queue-line.png'))
                 await page.get_by_role('button', name='Try failed again', exact=True).click()
                 # Every failed label turns to ready at once, before the queue has reached each observation.
-                await page.wait_for_function("() => !/ failed/.test(document.querySelector('.auto-queue-note')?.innerText ?? '')", timeout=30000)
+                await page.wait_for_function("() => !/ failed/.test(document.querySelector('.auto-banner')?.innerText ?? '')", timeout=30000)
                 after = await page.evaluate(pills)
                 print('Pressed:', await line.inner_text(), '| pills:', after, flush=True)
-                assert (after.split(',').count('failed'), after.split(',').count('ready'), after.split(',').count('bad data')) == (0, 2, 2), after
+                # With a lane free the queue may already have started one of them.
+                pressed = after.split(',')
+                assert (pressed.count('failed'), pressed.count('ready') + pressed.count('running'), pressed.count('bad data')) == (0, 2, 2), after
                 await page.screenshot(path=str(args.output / 'picks-retried.png'), full_page=True)
                 # Opened while it waits, it says the same as its row: waiting to run again, with the last error.
                 name = jobs[stuck[1]]['target']
@@ -252,7 +256,7 @@ async def main():
                 assert 'Last attempt:' in opened and 'stopped' not in opened.lower(), opened
                 await page.screenshot(path=str(args.output / 'retry-waiting.png'))
                 await page.goto(f'{origin}/observations')
-                line = page.locator('.auto-queue-note').filter(has_text='Auto queue:')
+                line = page.locator('.auto-banner')
                 await line.wait_for(timeout=120000)
                 for _ in range(90):
                     if set(retried) == set(stuck) and all(jobs[jobid]['state'] == 'queued' for jobid in stuck): break
@@ -276,7 +280,7 @@ async def main():
                     await asyncio.sleep(0.1)
                 print(f'Deleted: both rows gone after {gone:.1f}s; requests open at once: {deletions["most"]}', flush=True)
                 assert len(deletions['asked']) == 2 and deletions['most'] == 2 and deletions['open'] == 2, deletions
-                await page.wait_for_function("() => !/bad data/.test(document.querySelector('.auto-queue-note')?.innerText ?? '')", timeout=30000)
+                await page.wait_for_function("() => !/bad data/.test(document.querySelector('.auto-banner')?.innerText ?? '')", timeout=30000)
                 await asyncio.sleep(8)
                 assert await page.locator('.observation-row').count() == before - 2 and deletions['open'] == 0, deletions
                 assert not unexpected, unexpected
@@ -313,11 +317,11 @@ async def main():
                     archive = output.getvalue()
                 await picker.set_input_files([dict(name=f'night-{index}.zip', mimeType='application/zip', buffer=archive) for index in range(1, args.nights + 1)])
                 uploaded = time.monotonic()
-                status = page.locator('.auto-queue-note').filter(has_text='Auto queue:')
+                status = page.locator('.auto-banner')
                 await status.wait_for(timeout=120000)
                 # As many start as there are lanes, and the rest wait.
                 waiting = args.nights - together
-                await page.wait_for_function("text => (document.querySelector('.auto-queue-note')?.innerText ?? '').includes(text)", arg=f'{together} running' + (f' · {waiting} waiting' if waiting else ''), timeout=120000)
+                await page.wait_for_function("text => (document.querySelector('.auto-banner')?.innerText ?? '').includes(text)", arg=f'{together} running' + (f' · {waiting} waiting' if waiting else ''), timeout=120000)
                 assert page.url == f'{origin}/observations/new', page.url
                 print(f'{args.nights} ZIPs queued from the upload page without opening any:', await status.inner_text(), flush=True)
                 await page.screenshot(path=str(args.output / 'queued.png'), full_page=True)
@@ -360,7 +364,7 @@ async def main():
                     await page.reload()
                     await page.locator('.observation-row').nth(1).wait_for(timeout=120000)
                     await asyncio.sleep(8)
-                    print(f'Reloaded during {stage}. Before:', before, 'After:', await rows(), 'Summary:', await page.locator('.auto-queue-note').all_inner_texts(), flush=True)
+                    print(f'Reloaded during {stage}. Before:', before, 'After:', await rows(), 'Summary:', await page.locator('.auto-banner').all_inner_texts(), flush=True)
                     print('  rows:', await page.locator('.observation-row').evaluate_all("items => items.map(item => [item.getAttribute('href').slice(-6), item.innerText.replace(/\\s+/g, ' ').slice(0, 60)])"), flush=True)
                     print('  queue:', await page.evaluate("() => Object.entries(localStorage).filter(([key]) => key.includes('auto-queue')).map(([, value]) => JSON.parse(value).map(item => [item.id.slice(-6), item.name, item.state, item.note ?? '', item.retried ?? false]))"), flush=True)
                     print('  account:', {key[-6:]: (job.get('state'), job.get('progress'), job.get('target')) for key, job in jobs.items()}, 'problems:', problems, flush=True)
@@ -385,7 +389,7 @@ async def main():
             assert not any('failed' in row.lower() for row in final), final
             assert not download['refused'], 'the files were asked for before the account had them'
             print('Queue settled:', final, flush=True)
-            print('Summary:', await page.locator('.auto-queue-note').all_inner_texts(), flush=True)
+            print('Summary:', await page.locator('.auto-banner').all_inner_texts(), flush=True)
             states = {key: job.get('state') for key, job in jobs.items()}
             print('Observation states reported to the account:', states, 'solver calls:', len(solves), flush=True)
             # Every run the queue started is recorded as reviewed by auto mode.

@@ -436,3 +436,41 @@ export function settleAutoImport(items: AutoImport[], key: string, outcome: { ki
     return outcome.kind === "later" && refusals < IMPORT_REFUSALS ? { ...item, refusals } : { ...item, state: "failed" as const, note: outcome.message, refusals: undefined };
   });
 }
+
+/** What the queue as a whole is doing, for the banner above the observation list. Each observation's own
+ *  progress stays in its row; this says why the queue is or is not moving. */
+export type AutoActivity = { line: string; percent: number | null; active: boolean };
+export function autoActivity({ items, imports, lanes, serverImports, importing, importNote, updating, moving, elsewhere }: {
+  items: AutoQueueItem[]; imports: AutoImport[];
+  /** The observations this tab is working on, with their names. */
+  lanes: { name: string; message: string; percent: number | null }[];
+  /** Imports the server is downloading or checking. */
+  serverImports: { name: string; message: string }[];
+  /** The dataset the server is being asked to import now. */
+  importing: { name: string; night?: string } | null;
+  /** Why the last request to import was put off. */
+  importNote: string | null;
+  updating: boolean; moving: boolean; elsewhere: boolean;
+}): AutoActivity {
+  const open = items.filter(item => item.state === "waiting" || item.state === "working");
+  const waiting = items.filter(item => item.state === "waiting").length, working = open.length - waiting;
+  const toImport = imports.filter(pick => pick.state === "waiting").length;
+  const total = items.length + imports.length;
+  const settled = items.length - open.length + imports.length - toImport;
+  const partial = lanes.reduce((sum, lane) => sum + Math.min(Math.max(lane.percent ?? 0, 0), 100) / 100, 0);
+  const percent = total ? Math.min(100, 100 * (settled + Math.min(partial, working)) / total) : null;
+  if (elsewhere) return { line: "Running in another tab.", percent, active: false };
+  const active = open.length > 0 || toImport > 0 || Boolean(importing) || serverImports.length > 0;
+  const parts: string[] = [];
+  if (updating) parts.push(working ? "Finishing the runs in progress while the site updates" : "Paused while the site updates");
+  else if (moving) parts.push("Moving onto the new release");
+  if (lanes.length === 1) parts.push(`${lanes[0].name}: ${lanes[0].message || "running"}`);
+  else if (lanes.length > 1) parts.push(`${lanes.length} observations running`);
+  if (serverImports.length === 1) parts.push(`Importing ${serverImports[0].name}: ${serverImports[0].message}`);
+  else if (serverImports.length > 1) parts.push(`Importing ${serverImports.length} datasets on the server`);
+  if (importing) parts.push(`Starting the import of ${importing.name}${importing.night ? `, ${importing.night}` : ""}`);
+  else if (toImport && importNote && !updating) parts.push(`Next import waits: ${importNote}`);
+  else if (toImport && !updating && waiting >= AUTO_IMPORT_AHEAD) parts.push("Imports resume as runs finish");
+  if (!parts.length) parts.push(!active ? "Queue finished" : waiting ? "Starting the next observation" : toImport ? "Starting the next import" : "Working");
+  return { line: parts.join(" · "), percent, active };
+}

@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { RotateCcw, X } from "lucide-react";
+import { CheckCircle2, LoaderCircle, RotateCcw, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { BrowserJob, BrowserWorkspace } from "../../services/browser_runner/client";
 import { ExecutionContext, ObservationFetchContext, ObservationLoadingContext } from "@/lib/execution-context";
@@ -13,10 +13,10 @@ import { ARCHIVE_NAME as ARCHIVE_NAMES } from "@/lib/archive-providers";
 import type { ReductionSelection } from "@/lib/reduction-selection";
 import { reductionProgress } from "@/lib/reduction-progress";
 import { saveExecutionChoice } from "@/lib/reduction-execution";
-import { AUTO_IMPORT_AHEAD, AUTO_IMPORT_ENDPOINT, appendAutoNote, autoCandidate, autoImportOutcome, autoQueueCounts, autoReady, autoStep, autoWeight, currentAutoItems, enqueueAuto, retryFailedAuto, retryFailedImports, reconcileAuto, removeAutoImport, retryStoppedAuto,
+import { AUTO_IMPORT_AHEAD, AUTO_IMPORT_ENDPOINT, appendAutoNote, autoActivity, autoCandidate, autoImportOutcome, autoQueueCounts, autoReady, autoStep, autoWeight, currentAutoItems, enqueueAuto, retryFailedAuto, retryFailedImports, reconcileAuto, removeAutoImport, retryStoppedAuto,
   settleAutoImport, updateAutoItem, type AutoFacts, type AutoImport, type AutoImportProvider, type AutoQueueItem } from "@/lib/auto-queue";
 import { backgroundTimeout } from "@/lib/background-timer";
-import { noteAutoImported, reportAutoReview, useBrowserDevice, setAutoHost, setAutoLaneStage, setAutoQueueStage, useAutoCapacity, useAutoHost, useAutoImports, useAutoLane, useAutoMode, useAutoQueue, useAutoMoving, useAutoReviewMessage, useAutoStage, useSiteUpdating } from "@/lib/auto-mode";
+import { noteAutoImported, reportAutoReview, useBrowserDevice, setAutoHost, setAutoImportStage, setAutoLaneStage, setAutoQueueStage, useAutoCapacity, useAutoHost, useAutoImports, useAutoLane, useAutoMode, useAutoQueue, useAutoMoving, useAutoReviewMessage, useAutoStage, useSiteUpdating } from "@/lib/auto-mode";
 import { setConcurrentObservations } from "@/lib/local-compute-budget";
 import { ProgressWindowButton, useKeepRunningTasks } from "./keep-running";
 import { NavigationProgress } from "@/components/navigation-progress";
@@ -125,6 +125,7 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
     if (wait > 0) return backgroundTimeout(() => setImportTick(tick => tick + 1), wait);
     importing.current = true;
     const item = nextImport;
+    setAutoImportStage({ importing: { name: item.name, ...(item.night ? { night: item.night } : {}) } });
     void (async () => {
       try {
         const response = await fetch(AUTO_IMPORT_ENDPOINT[item.provider], { method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(120_000),
@@ -135,12 +136,14 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
         const outcome = autoImportOutcome<JobRecord>(response.status, body);
         if (outcome.kind === "imported") { if (userId) noteAutoImported(userId, item.key, outcome.job.id); onImported(outcome.job); }
         else if (outcome.kind === "later") importAfter.current = Date.now() + 30_000;
+        setAutoImportStage({ note: outcome.kind === "later" ? outcome.message : null });
         changeImports(list => settleAutoImport(list, item.key, outcome));
       } catch {
         // The connection dropped. The dataset keeps its place.
         importAfter.current = Date.now() + 30_000;
+        setAutoImportStage({ note: "Could not reach the server to start this import." });
         changeImports(list => settleAutoImport(list, item.key, { kind: "later", message: "Could not reach the server to start this import." }));
-      } finally { importing.current = false; setImportTick(tick => tick + 1); }
+      } finally { importing.current = false; setAutoImportStage({ importing: null }); setImportTick(tick => tick + 1); }
     })();
     // `nextImport` is followed through its key; `onImported` is the dashboard's current handler.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -176,7 +179,7 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   useEffect(() => {
     setAutoQueueStage(userId && enabled ? { userId, elsewhere } : null);
   }, [userId, enabled, elsewhere]);
-  useEffect(() => () => setAutoQueueStage(null), []);
+  useEffect(() => () => { setAutoQueueStage(null); setAutoImportStage({ importing: null, note: null }); }, []);
 
   // The pop-out progress window closes when it has nothing to show, and only a click can open it again. The
   // queue keeps one entry there from its first observation to its last, so the window lasts the whole queue.
@@ -355,26 +358,41 @@ export function useAutoDriving(id: string) {
 
 /** One line for the queue: how many observations are running, waiting or stopped. Each observation's own
  *  row in Observations carries its progress. Away from that list the line names the one running and links there. */
+/** The queue's banner above the observation list: overall progress, and what the queue is doing now or why
+ *  it is waiting, so a queue that is importing or held never looks stuck. Each observation's own progress is
+ *  in its row. */
 export function AutoQueueStatus({ userId, jobs, away = false }: { userId?: string; jobs: JobRecord[]; away?: boolean }) {
   const { enabled } = useAutoMode();
   const { items, change } = useAutoQueue(userId);
   const { items: imports, change: changeImports } = useAutoImports(userId);
   const stage = useAutoStage();
-  const updating = useSiteUpdating();
+  const updating = useSiteUpdating(), moving = useAutoMoving();
   if (!enabled || !userId) return null;
   const summary = queueSummary(items, imports);
   // Bad data is not offered again: the same frames fail the same way.
   const failed = items.some(item => item.state === "failed" && !item.bad) || imports.some(item => item.state === "failed");
   if (!summary) return away ? <p className="auto-queue-note" role="status">Auto mode is on.</p> : null;
-  // Several observations may be in hand; the line names one only when it is the only one.
-  const only = away && stage?.lanes.length === 1 ? stage.lanes[0] : undefined;
-  const running = only && items.find(item => item.state === "working" && item.id === only.id);
-  const name = running && (jobs.find(job => job.id === running.id)?.target ?? running.name);
-  return <p className="auto-queue-note" role="status">Auto queue: {summary}{running && only?.message ? ` · ${name}: ${only.message}` : ""}
-    {stage?.elsewhere ? " · Running in another tab." : ""}
-    {updating && !stage?.elsewhere && !items.some(item => item.state === "working") ? " · Paused while the site updates." : ""}{away && <> <Link href="/observations">Observations<NavigationProgress /></Link></>}
-    {(items.some(item => item.state === "waiting" || item.state === "working") || imports.some(item => item.state === "waiting")) && !stage?.elsewhere && <> <ProgressWindowButton /></>}
-    {failed && !away && <> <button type="button" className="secondary-button" onClick={() => { change(retryFailedAuto); changeImports(retryFailedImports); }}><RotateCcw aria-hidden="true" />Try failed again</button></>}</p>;
+  const label = (job: JobRecord | undefined, fallback: string) => job?.target ?? job?.sourceName.replace(/\.(zip|tar|gz|fits?)$/i, "") ?? fallback;
+  const working = new Set(items.filter(item => item.state === "working").map(item => item.id));
+  const activity = autoActivity({ items, imports, updating, moving, elsewhere: Boolean(stage?.elsewhere),
+    lanes: (stage?.lanes ?? []).map(lane => ({ name: label(jobs.find(job => job.id === lane.id), items.find(item => item.id === lane.id)?.name ?? "Observation"), message: lane.message, percent: lane.percent })),
+    serverImports: jobs.filter(job => (job.state === "queued" || job.state === "running") && job.execution?.kind !== "local" && !working.has(job.id))
+      .map(job => ({ name: label(job, "Dataset"), message: job.message })),
+    importing: stage?.imports.importing ?? null, importNote: stage?.imports.note ?? null });
+  const open = items.some(item => item.state === "waiting" || item.state === "working") || imports.some(item => item.state === "waiting");
+  return <section className={`auto-banner${activity.active ? " auto-banner--active" : ""}`} role="status" aria-live="polite">
+    <div className="auto-banner__head">
+      {activity.active ? <LoaderCircle className="spin" aria-hidden="true" /> : <CheckCircle2 aria-hidden="true" />}
+      <strong>Auto mode</strong><span>{summary}</span>
+      <span className="auto-banner__actions">
+        {away && <Link href="/observations">Observations<NavigationProgress /></Link>}
+        {open && !stage?.elsewhere && <ProgressWindowButton />}
+        {failed && !away && <button type="button" className="secondary-button" onClick={() => { change(retryFailedAuto); changeImports(retryFailedImports); }}><RotateCcw aria-hidden="true" />Try failed again</button>}
+      </span>
+    </div>
+    {activity.percent !== null && <span className="run-meter" role="progressbar" aria-label="Auto queue progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(activity.percent)}><i style={{ width: `${activity.percent}%` }} /></span>}
+    <small>{activity.line}</small>
+  </section>;
 }
 
 const ARCHIVE_NAME: Record<AutoImportProvider, string> = ARCHIVE_NAMES;

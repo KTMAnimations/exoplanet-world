@@ -396,6 +396,16 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .auto-queue-note a { color: var(--green-dark); font-weight: 600; }
 .auto-queue-note .keep-running-action { margin-left: 0; }
 .auto-queue-note .secondary-button { min-height: 32px; padding: 4px 12px; font-size: 12px; }
+.auto-banner { margin: 0 0 16px; padding: 12px 14px 12px; border: 1px solid #b8e4d4; border-radius: 10px; background: var(--green-pale); color: var(--ink); font-size: 12px; }
+.auto-banner__head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-height: 30px; }
+.auto-banner__head > svg { width: 16px; height: 16px; flex-shrink: 0; color: var(--green); }
+.auto-banner__head > strong { color: var(--green-dark); font-weight: 750; }
+.auto-banner__actions { margin-left: auto; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.auto-banner__actions a { color: var(--green-dark); font-weight: 600; }
+.auto-banner__actions .keep-running-action { margin-left: 0; }
+.auto-banner__actions .secondary-button { min-height: 30px; padding: 4px 12px; font-size: 12px; background: white; }
+.auto-banner .run-meter { margin-top: 9px; background: white; }
+.auto-banner > small { display: block; margin-top: 7px; color: #3f4a45; font-size: 11px; line-height: 1.45; overflow-wrap: anywhere; }
 .observation-row--pick { cursor: default; }
 .observation-row__remove { width: 18px; height: 18px; padding: 0; display: grid; place-items: center; border: 0; border-radius: 4px; background: none; color: var(--muted); cursor: pointer; }
 .observation-row__remove:hover { color: var(--red); }
