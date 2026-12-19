@@ -9,6 +9,7 @@ import { createRequire } from 'node:module';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { inputExpiryLabel, showsInputExpiry } from '../src/lib/observation-inputs.ts';
+import { reductionProgress } from '../src/lib/reduction-progress.ts';
 
 const nativeRequire = createRequire(import.meta.url);
 const id = '11111111-1111-4111-8111-111111111111';
@@ -52,7 +53,7 @@ function observationsIndex(queueBad = new Map(), hooks = {}) {
   }).outputText, {
     exports, require: () => ({ jsx, jsxs: jsx }),
     useState: hooks.useState ?? (initial => [typeof initial === 'function' ? initial() : initial, () => {}]), useEffect() {},
-    Date, inputExpiryLabel, jobStatusLabel: job => job.state,
+    Date, inputExpiryLabel, reductionProgress, jobStatusLabel: job => job.state,
     Link: 'Link', NavigationProgress: 'NavigationProgress', ArrowRight: 'ArrowRight', AutoQueueStatus: 'AutoQueueStatus', AutoModeSwitch: 'AutoModeSwitch', AutoQueueRow: 'AutoQueueRow', AutoPickRows: 'AutoPickRows', useAutoPickCount: () => 0, useAutoRetrying: () => new Set(), useAutoOpening: () => new Set(), useAutoBad: () => queueBad, Trash2: 'Trash2', badDataReason: () => null, observationPath: id => `/observations/${id}`,
   });
   return exports.index;
@@ -116,6 +117,24 @@ test('data the auto queue found unusable is labelled bad data and deleted from i
     assert.ok(rows[id].some(node => node.type === 'ArrowRight'));
   }
   assert.equal(rows.none.some(node => node.type === 'ArrowRight'), false);
+});
+
+test('a row downloading or running on the server shows its current step, with a bar when the step counts frames', () => {
+  const jobs = [{ id: 'download', state: 'running', progress: 6, message: 'Downloading LCO FITS 40 of 122', createdAt: '2026-12-19', inputs: null },
+    { id: 'waiting', state: 'queued', progress: 0, message: 'Waiting to download · position 2 in queue', createdAt: '2026-12-18', inputs: null },
+    { id: 'browser', state: 'running', progress: 40, message: 'Registered 30 of 90 frames', execution: { kind: 'local' }, createdAt: '2026-12-17', inputs: null },
+    { id: 'ready', state: 'ready', progress: 18, message: 'Ready', createdAt: '2026-12-16', inputs: null }];
+  const rows = Object.fromEntries(nodes(observationsIndex()({ loading: false, user: { id: 'owner' }, jobs })).filter(node => node.type === 'Link')
+    .map(row => [row.props.href.split('/').pop(), nodes(row)]));
+  const step = id => rows[id].find(node => node.props?.className === 'observation-progress')?.props.children;
+  const bar = id => rows[id].find(node => node.props?.role === 'progressbar');
+  assert.equal(step('download'), 'Downloading LCO FITS 40 of 122');
+  assert.equal(bar('download').props['aria-valuenow'], 32);
+  assert.equal(step('waiting'), 'Waiting to download · position 2 in queue');
+  assert.equal(bar('waiting'), undefined);
+  // A browser run shows its progress on its auto queue line; a ready row has nothing running.
+  assert.equal(step('browser'), undefined);
+  assert.equal(step('ready'), undefined);
 });
 
 test('the observation list suppresses expiry only for the browser-owned entries', () => {
