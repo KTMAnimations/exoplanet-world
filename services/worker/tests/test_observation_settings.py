@@ -168,6 +168,18 @@ class NoirlabSettingsTests(unittest.TestCase):
                 self.assertEqual(sources["filter_name"]["kind"], "header")
                 self.assertLess(settings["filter_min_nm"], settings["filter_max_nm"])
 
+    def test_a_label_that_names_no_planet_uses_the_host_the_telescope_pointed_at(self):
+        settings, sources, _ = settings_from_header(self.header("ct09m-roi1024", OBJECT="pointing", NLHOST="WASP-29"))
+        self.assertEqual((settings["planet_name"], sources["planet_name"]["kind"]), ("WASP-29", "missing"))
+        self.assertEqual(sources["planet_name"]["detail"], "FITS OBJECT: pointing; the telescope pointed at WASP-29; select the planet")
+        settings, sources, _ = settings_from_header(self.header("ct09m-roi1024", OBJECT="wasp19b", NLHOST="WASP-19"))
+        self.assertEqual((settings["planet_name"], sources["planet_name"]["kind"]), ("wasp19 b", "header"))
+        settings, _, _ = settings_from_header(self.header("ct09m-roi1024", OBJECT="pointing"))
+        self.assertEqual(settings["planet_name"], "pointing")  # Imported before hosts were recorded.
+        header = self.header("ct09m-roi1024", OBJECT="pointing", NLHOST="WASP-29")
+        header.pop("NLLAYOUT")
+        self.assertEqual(settings_from_header(header)[0]["planet_name"], "pointing")
+
     def test_frames_not_written_by_the_importer_are_not_treated_as_noirlab(self):
         header = self.header("ct09m-roi1024")
         header.pop("NLLAYOUT")

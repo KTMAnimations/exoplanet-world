@@ -59,6 +59,8 @@ AUX_FIELDS = {
 POSITION_FIELDS = ["md5sum", "telescope", "instrument", "caldat", "release_date", "ra_center", "dec_center", "exposure"]
 DOWNLOAD_ATTEMPTS, DOWNLOAD_WAITS = 4, (2, 5, 15)
 MISSING_CALIBRATION = "NOIRLab bias or flat frames are missing for this night."
+# Object frames labelled as calibrations (one 2009 SOI night files 90 "dflatI" frames as science).
+CALIBRATION_LABEL = re.compile(r"(?:^|[^a-z])(?:d|dome|sky|tw|twilight)?[_\s-]?(?:flat|bias|zero|dark)", re.I)
 NOT_PUBLIC = "This NOIRLab file is not public yet."
 
 
@@ -227,6 +229,26 @@ def separation(a, b):
     return math.degrees(math.acos(max(-1., min(1., value))))
 
 
+def pointing_of(files):
+    positions = [item["position"] for item in files if item["position"]]
+    return (median(p[0] for p in positions), median(p[1] for p in positions)) if positions else None
+
+
+def host_at(pointing):
+    """The catalogue host nearest a sequence's median pointing, within HOST_RADIUS, or None.
+
+    Observers labelled many sequences "pointing", "test" or "wasp"; the index finds
+    those by position, and an import must name the same host.
+    """
+    if pointing is None:
+        return None
+    from .archive_host_positions import positions
+    from .lco_host_catalog import catalog
+    hosts = catalog()[1]
+    nearest = min(((separation(pointing, place), key) for key, place in positions().items() if key in hosts), default=None)
+    return hosts[nearest[1]] if nearest is not None and nearest[0] <= HOST_RADIUS else None
+
+
 def candidate_nights(rows, minimum=5):
     """Nights a position search found near a host, with how many frames each."""
     counts = Counter((row["telescope"], row["instrument"], row["caldat"]) for row in rows
@@ -347,8 +369,7 @@ def group_runs(rows, host=None, *, today=None, header=None):
     runs = []
     for (telescope, instrument, night, label, exposure, code, archive_filter, layout, proposal), files in groups.items():
         files.sort(key=lambda item: (item["observed"], item["md5"]))
-        positions = [item["position"] for item in files if item["position"]]
-        pointing = (median(p[0] for p in positions), median(p[1] for p in positions)) if positions else None
+        pointing = pointing_of(files)
         if host is not None and (pointing is None or separation(pointing, (host["ra"], host["dec"])) > HOST_RADIUS):
             continue
         screened = True
@@ -369,10 +390,11 @@ def group_runs(rows, host=None, *, today=None, header=None):
             status = status or archive_target(host["name"]).get("status")
         else:
             key = archive_host(label)
-            entry_host = catalog()[1].get(key) if key else None
+            entry_host = catalog()[1].get(key) if key else host_at(pointing)
             identity = {"host": entry_host["name"], "host_status": entry_host["status"]} if entry_host else {}
-            status = archive_target(label).get("status")
+            status = archive_target(label).get("status") if key else archive_target(entry_host["name"]).get("status") if entry_host else None
         error = ("This NOIRLab sequence has no usable target name." if not 1 <= len(label) <= 120
+                 else "This NOIRLab sequence is labelled as a calibration, not a target." if CALIBRATION_LABEL.search(label)
                  else GEOMETRY_ERROR if layout is None else FILTER_ERROR if code is None
                  else "Fewer than 10 frames in this sequence." if len(files) < MINIMUM_FRAMES
                  else "Too many frames. Use the source archive for this night." if len(files) > MAX_FRAMES else None)
@@ -538,7 +560,7 @@ def transform_note(layout):
             "header merged from the primary and image extensions; non-standard WCS removed.")
 
 
-def _merged_header(headers, layout, frame_entry, role, code, source_sha):
+def _merged_header(headers, layout, frame_entry, role, code, source_sha, host=None):
     output = fits.Header()
     used = [headers[index] for index in sorted({piece[0] for piece in LAYOUTS[layout]["pieces"]})]
     for number, header in enumerate([headers[0], used[0]]):
@@ -594,6 +616,8 @@ def _merged_header(headers, layout, frame_entry, role, code, source_sha):
     output["SITEELEV"] = (site["elevation"], "Verified site elevation (m)")
     binning = int(LAYOUTS[layout]["ccdsum"].split()[0])
     output["PIXSCALE"] = (round(profile["pixel_scale"] * binning, 4), "Documented arcsec/pixel at this binning")
+    if role == "science" and isinstance(host, str) and re.fullmatch(r"[ -~]{1,60}", host.strip()):
+        output["NLHOST"] = (host.strip(), "Catalogue host at this pointing")
     output["NLLAYOUT"] = (layout, "Verified NOIRLab readout layout")
     output["NLROLE"] = (role, "Role in the imported sequence")
     output["NLMD5"] = (frame_entry["id"], "NOIRLab archive md5sum")
@@ -612,7 +636,7 @@ def _expected_code(frame_entry):
     return names.get(frame_entry.get("filter"))
 
 
-def transcode(data, frame_entry, *, target=None, layout=None):
+def transcode(data, frame_entry, *, target=None, layout=None, host=None):
     """One downloaded archive file -> (stored .fits.fz bytes, its single-image header).
 
     Checks the frame against the selection, trims to the verified light-sensitive
@@ -669,7 +693,7 @@ def transcode(data, frame_entry, *, target=None, layout=None):
                         raise ValueError("A NOIRLab bias frame records light. Choose another night.")
                     if role == "flat" and (level - bias < 1000 or level > 50000):
                         raise ValueError("A NOIRLab flat frame is saturated or underexposed. Choose another night.")
-            header = _merged_header(headers, key, frame_entry, role, code, source_sha)
+            header = _merged_header(headers, key, frame_entry, role, code, source_sha, host)
     stored = io.BytesIO()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")  # Long original comments are shortened to fit their cards.
@@ -747,7 +771,7 @@ def import_archive(root: Path, progress, cancelled):
         from .archive_downloads import ordered_downloads
         cache = DownloadCache(root, manifest, provider="noirlab")
         total, signature, progress_lock = 0, None, Lock()
-        target, layout = manifest.get("target"), manifest["layout"]
+        target, layout, host = manifest.get("target"), manifest["layout"], manifest.get("host")
 
         def report(action):
             with progress_lock:
@@ -794,12 +818,12 @@ def import_archive(root: Path, progress, cancelled):
                 return stored, header, text(header["NLSRCSHA"]), digest
             data = download(item, session, stopped)
             try:
-                stored, header = transcode(data, item, target=target, layout=layout)
+                stored, header = transcode(data, item, target=target, layout=layout, host=host)
             except DamagedImage:
                 again = download(item, session, stopped)
                 if hashlib.sha256(again).digest() != hashlib.sha256(data).digest():
                     # A transfer fault: the archive's copy may be intact.
-                    stored, header = transcode(again, item, target=target, layout=layout)
+                    stored, header = transcode(again, item, target=target, layout=layout, host=host)
                     return stored, header, header["NLSRCSHA"], None
                 if item["role"] != "science":
                     raise ValueError("NOIRLab's copy of a calibration frame for this night is damaged. Choose another night.") from None

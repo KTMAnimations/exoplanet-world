@@ -21,14 +21,16 @@ byte-identical to rebuilding them.
 
 ## Selection and early rejection
 
-A sequence is listed only when its archive label resolves to a catalogue host;
-white dwarfs, survey fields, supernovae, variable stars, spectra and infrared
-frames are never indexed. Each listing row is screened as early as the archive
+ESO lists a sequence only when its archive label resolves to a catalogue host;
+NOIRLab lists sequences pointed within 0.1° of one. White dwarfs, survey
+fields, supernovae, variable stars, spectra and infrared frames are never
+indexed. Each listing row is screened as early as the archive
 allows, so unusable data is refused before any download:
 
 | Check | Where | Result |
 |---|---|---|
 | Fewer than 10 frames | index | not importable |
+| Object frames labelled as a calibration (NOIRLab `dflatI`) | index, then again at import | not importable, reason shown |
 | Filter without a verified passband (ESO `I+z`) | index | not importable, reason shown |
 | Missing bias, dark (ESO) or bias and flat (NOIRLab) frames for the night | background screening, then again at import | not importable, reason shown |
 | Frame list changed since listing | import | refused; search again |
@@ -77,6 +79,14 @@ The index (`$WORK_ROOT/noirlab-index.json`) searches host positions from
 `archive_host_positions.py`, skips hosts north of +40°, spends at most 3,000
 archive requests a day and rechecks each host and night every 30 days. Bias and
 flat frames come from the same night; the camera's dark current is negligible.
+
+Many NOIRLab labels do not name the target: "pointing", "test", "wasp", "pluto",
+"HAST35". The index finds sequences by position, and the import, which re-lists
+the night without the index's host, takes the catalogue host nearest the
+sequence's median pointing (within 0.1°) when the label resolves to none. Science
+frames record that host as `NLHOST`, and the review looks up the planet from it
+whenever the label names no planet. Object frames labelled as calibrations
+(`dflatI`) are not importable.
 
 Older files carry no FITS checksums and their archive md5 no longer matches the
 served bytes, so a download must match the archive's file size. Some files are

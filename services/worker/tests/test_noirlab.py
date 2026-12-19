@@ -280,6 +280,24 @@ class SequenceTests(unittest.TestCase):
         elsewhere = {**wasp4, "ra": 10.0}
         self.assertEqual(self.runs("night-soi-2008-08-22.json", host=elsewhere), [])
 
+    def test_labels_that_name_no_host_take_the_host_at_the_pointing(self):
+        # Imports re-list the night without the index's host, so the pointing must name it again.
+        with patch("app.archive_host_positions.positions", return_value={"wasp4": (353.5629149, -42.0617794)}):
+            runs = [run for run in self.runs("night-soi-2008-08-22.json") if run["target"].startswith("science_wasp")]
+        self.assertTrue(runs)
+        self.assertTrue(all((run["host"], run["host_status"]) == ("WASP-4", "confirmed") for run in runs))
+        with patch("app.archive_host_positions.positions", return_value={"wasp4": (353.5629149, -41.8)}):
+            runs = [run for run in self.runs("night-soi-2008-08-22.json") if run["target"].startswith("science_wasp")]
+        self.assertTrue(runs and all("host" not in run for run in runs))  # 0.26 degrees away: another field.
+
+    def test_object_frames_labelled_as_calibrations_are_not_importable(self):
+        rows = [{**row, "OBJECT": "dflatI"} if row.get("OBJECT") == "wasp19b" else row for row in night("night-ct09m-2018-01-06.json")]
+        runs = [run for run in noirlab.group_runs(rows, today=TODAY) if run["target"] == "dflatI"]
+        self.assertTrue(runs)
+        self.assertTrue(all(run["import_error"] == "This NOIRLab sequence is labelled as a calibration, not a target." for run in runs))
+        for label in ("WASP-19", "pointing", "science_wasp", "AU Mic test frame", "HAST35"):  # Real target labels.
+            self.assertIsNone(noirlab.CALIBRATION_LABEL.search(label))
+
     def test_spectrograph_infrared_and_reduced_rows_are_never_sequences(self):
         rows = night("night-ct09m-2018-01-06.json")
         foreign = []
@@ -496,6 +514,17 @@ class TranscodeTests(unittest.TestCase):
         self.check("ct09m-roi1024", "bias")
         self.check("ct09m-roi1024", "flat")
 
+    def test_science_frames_record_the_catalogue_host(self):
+        data, _, merged = synthetic("ct09m-roi1024", "science")
+        _, header = noirlab.transcode(data, file_entry(merged, "science", band="Cousins R"), target="wasp19b",
+                                      layout="ct09m-roi1024", host="WASP-19")
+        self.assertEqual(header["NLHOST"], "WASP-19")
+        header, _ = self.check("ct09m-roi1024")
+        self.assertNotIn("NLHOST", header)
+        data, _, merged = synthetic("ct09m-roi1024", "bias")
+        _, header = noirlab.transcode(data, file_entry(merged, "bias"), layout="ct09m-roi1024", host="WASP-19")
+        self.assertNotIn("NLHOST", header)
+
     def test_y4kcam_assembles_four_amplifiers_for_both_binnings(self):
         header, merged = self.check("y4kcam-2x2", band="Cousins I")
         self.assertEqual(header["FILTER"], "Cousins I")
@@ -666,6 +695,14 @@ class ImportTests(unittest.TestCase):
         self.assertIn("Downloading NOIRLab FITS 14 of 14", self.progress)
         self.run_import()  # Published: nothing more to do.
         self.assertEqual(len(FakeSession.requested), len(files))
+
+    def test_the_manifest_host_reaches_every_science_frame(self):
+        manifest = {**self.manifest, "host": "WASP-19"}
+        (self.root / noirlab.MANIFEST).write_text(json.dumps(manifest))
+        cache = self.run_import()
+        for item in manifest["files"]:
+            with fits.open(io.BytesIO(cache.written[item["filename"]])) as hdus:
+                self.assertEqual(hdus[1].header.get("NLHOST"), "WASP-19" if item["role"] == "science" else None)
 
     def test_temporary_failures_are_retried(self):
         url = self.manifest["files"][3]["url"]

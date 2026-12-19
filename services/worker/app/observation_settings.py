@@ -42,8 +42,11 @@ def settings_from_header(header):
     profile = (31.68, -110.88, 1268) if whipple else (34.38, -117.68, 2292) if luke and ("table mountain" in observatory or not observatory) else None
 
     key, value = read(("OBJECT", "OBJNAME", "TARGET", "TARGNAME"))
-    if value is not None:
-        name = str(value).strip()
+    from . import noirlab_metadata
+    # NOIRLab imports record the catalogue host the telescope pointed at; many labels do not name it.
+    pointed = str(header.get("NLHOST", "")).strip() if noirlab_metadata.is_noirlab(header) else ""
+    if value is not None or pointed:
+        name = str(value if value is not None else "").strip()
         from . import eso_metadata
         if eso_metadata.is_speculoos(header):
             # SPECULOOS labels prefix the target, e.g. "Ch_Wasp-163" or "CH_HATS-24B".
@@ -53,10 +56,13 @@ def settings_from_header(header):
         # Archive labels such as "WASP-3_field_center" name an offset pointing at the same host.
         name = re.sub(r" (?:field cent(?:er|re)|fld\d+)$", "", name, flags=re.I)
         name = re.sub(r"(?<=\d)([b-z])$", r" \1", name)
+        label = f"FITS {key}: {value}" if key is not None else "No FITS OBJECT"
         if planet_host(name):
             assign("planet_name", name, "header", f"FITS {key}")
+        elif pointed:
+            assign("planet_name", pointed, "missing", f"{label}; the telescope pointed at {pointed}; select the planet")
         else:
-            assign("planet_name", name, "missing", f"FITS {key}: {value}; select the full planet designation; a host or stellar component does not identify a planet")
+            assign("planet_name", name, "missing", f"{label}; select the full planet designation; a host or stellar component does not identify a planet")
 
     for index, (name, keys, limits) in enumerate((
         ("latitude", ("LATITUDE", "SITELAT", "LAT"), (-90, 90)),
