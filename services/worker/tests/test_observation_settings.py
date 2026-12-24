@@ -138,8 +138,11 @@ class SpeculoosSettingsTests(unittest.TestCase):
         self.assertEqual((settings["latitude"], settings["longitude"], settings["elevation"]), (-24.6161111111, -70.3905555556, 2482))
         self.assertEqual((settings["filter_name"], settings["filter_min_nm"], settings["filter_max_nm"]), ("Sloan r", 553.1, 693.1))
         self.assertEqual(settings["pixel_binning"], "1x1")
-        unverified, sources, _ = settings_from_header(self.header(FILTER="I+z"))
+        unverified, sources, _ = settings_from_header(self.header(FILTER="Exo"))
         self.assertEqual(sources["filter_name"]["kind"], "missing")
+        iz, sources, _ = settings_from_header(self.header(FILTER="I+z"))
+        self.assertEqual((iz["filter_name"], iz["filter_min_nm"], iz["filter_max_nm"]), ("SPECULOOS I+z", 727.1, 968.4))
+        self.assertEqual(sources["filter_name"]["kind"], "header")
 
     def test_speculoos_labels_name_the_planet_without_the_programme_prefix(self):
         for label, name, kind in (("CH_WASP-144B", "WASP-144 b", "header"), ("Ch_Wasp-163", "Wasp-163", "missing"),

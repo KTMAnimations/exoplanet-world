@@ -104,12 +104,12 @@ class IndexTests(unittest.TestCase):
         self.assertEqual(set(self.index.state["screens"]), {runs["WASP-157"]["id"]})
 
     def test_unverified_filters_are_listed_but_never_screened(self):
-        self.client.saved = records([{**row, "filter_path": "I+z", "dp_id": row["dp_id"].replace("SPECU3", "SPECU2"),
+        self.client.saved = records([{**row, "filter_path": "Exo", "dp_id": row["dp_id"].replace("SPECU3", "SPECU2"),
                                       "instrument": "SPECULOOS2"} for row in rows()])
         self.index.step(self.now)
         while self.index.step(self.now + 10 + len(self.client.screened)):
             pass
-        unverified = [run for run in self.listing()["runs"] if run["filter"] == "I+z"]
+        unverified = [run for run in self.listing()["runs"] if run["filter"] == "Exo"]
         self.assertEqual(len(unverified), 1)
         self.assertEqual(unverified[0]["import_error"], "This SPECULOOS filter is not verified yet.")
         self.assertNotIn(unverified[0]["id"], self.client.screened)
@@ -137,7 +137,8 @@ class IndexTests(unittest.TestCase):
         self.assertEqual(public_run(record)["host_status"], "confirmed")
         self.assertIsNone(public_run({**record, "object": "CH_WD138-332"}))
         self.assertIsNone(public_run({**record, "frames": 9}))
-        self.assertEqual(public_run({**record, "filter": "I+z"})["import_error"], "This SPECULOOS filter is not verified yet.")
+        self.assertEqual(public_run({**record, "filter": "Exo"})["import_error"], "This SPECULOOS filter is not verified yet.")
+        self.assertIsNone(public_run({**record, "filter": "I+z"})["import_error"])
         self.assertEqual(public_run({**record, "object": "CH_WASP-163B"})["target"], "WASP-163 b")
         for change in ({"provider": "liverpool"}, {"id": "x"}, {"camera": "SPECULOOS9"}):
             with self.subTest(change=change), self.assertRaises(ValueError):

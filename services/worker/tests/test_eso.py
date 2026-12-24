@@ -163,7 +163,7 @@ class ListingTests(unittest.TestCase):
         cameras = {r["camera"]: r for r in eso.group_runs(moved, now=NOW)}
         self.assertEqual((cameras["SPECULOOS1"]["telescope"], cameras["SPECULOOS1"]["import_error"]),
                          ("SPECULOOS-South Io", eso.FEW))
-        unverified = eso.group_runs([{**row, "filter_path": "I+z"} for row in base], now=NOW)[0]
+        unverified = eso.group_runs([{**row, "filter_path": "Exo"} for row in base], now=NOW)[0]
         self.assertEqual(unverified["import_error"], FILTER_ERROR)
         self.assertEqual(eso.group_runs([{**row, "object": "CH_WASP-163B"} for row in base], now=NOW)[0]["target"], "WASP-163 b")
 
@@ -284,12 +284,12 @@ class CalibrationTests(unittest.TestCase):
         self.assertEqual(eso.download_plan(chosen), chosen["files"])
         for night_rows, message in ((rows()[1:], eso.CHANGED),
                                     ([{**r, "release_date": "2027-01-01T00:00:00Z"} if i == 0 else r for i, r in enumerate(rows())], eso.CHANGED),
-                                    ([{**r, "filter_path": "I+z"} for r in rows()], eso.CHANGED)):
+                                    ([{**r, "filter_path": "Exo"} for r in rows()], eso.CHANGED)):
             with self.subTest(message=message), patch.object(eso, "tap", side_effect=[night_rows, CALIBRATION_ROWS]), \
                     self.assertRaisesRegex(ValueError, message):
                 eso.archive.select(run["id"], SEARCH, now=NOW)
-        unverified = eso.group_runs([{**r, "filter_path": "I+z"} for r in rows()], now=NOW)[0]
-        with patch.object(eso, "tap", side_effect=[[{**r, "filter_path": "I+z"} for r in rows()]]), \
+        unverified = eso.group_runs([{**r, "filter_path": "Exo"} for r in rows()], now=NOW)[0]
+        with patch.object(eso, "tap", side_effect=[[{**r, "filter_path": "Exo"} for r in rows()]]), \
                 self.assertRaisesRegex(ValueError, FILTER_ERROR):
             eso.archive.select(unverified["id"], SEARCH, now=NOW)
         for run_id, search in (("x" * 64, SEARCH), (run["id"], {**SEARCH, "instrument": "SPECULOOS5"}),

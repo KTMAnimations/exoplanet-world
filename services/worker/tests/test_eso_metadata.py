@@ -51,12 +51,12 @@ class MetadataTests(unittest.TestCase):
         for change in ({"NAXIS2": 2048}, {"NAXIS2": 2000, "RAWSEC": RAW_SECTION}, {"RAWSEC": RAW_SECTION},
                        {"BITPIX": -32}, {"XBINNING": 2}, {"YORGSUBF": 20}, {"XPIXSZ": 27.0},
                        {"EXPTIME": 0.}, {"EXPTIME": True}, {"TIMESYS": "TT"}, {"DATE-OBS": "2021-07-06"},
-                       {"DATE-OBS": "2021-13-06T22:47:37.070"}, {"FILTER": "I+z"}, {"FILTER": "B"},
+                       {"DATE-OBS": "2021-13-06T22:47:37.070"}, {"FILTER": "Exo"}, {"FILTER": "B"},
                        {"ESO DPR CATG": "CALIB"}, {"TELESCOP": "SPECULOOS-IO"}):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 validate_header({**science, **change})
         with self.assertRaisesRegex(ValueError, "filter is not verified"):
-            validate_header({**science, "FILTER": "I+z"})
+            validate_header({**science, "FILTER": "Exo"})
         with self.assertRaises(ValueError):
             validate_header({**HEADERS["bias"], "EXPTIME": 5.}, "bias")
         with self.assertRaises(ValueError):
@@ -75,10 +75,25 @@ class MetadataTests(unittest.TestCase):
             if fwhm is not None:
                 self.assertEqual(fwhm[profile["name"]]["name"], code)
                 self.assertEqual([float(value) for value in fwhm[profile["name"]]["fwhm"]], profile["bounds_nm"])
-        self.assertIsNone(filter_profile({**HEADERS["science"], "FILTER": "I+z"}))
-        self.assertEqual(listing_filter_error("I+z"), FILTER_ERROR)
+        self.assertIsNone(filter_profile({**HEADERS["science"], "FILTER": "Exo"}))
+        self.assertEqual(listing_filter_error("Exo"), FILTER_ERROR)
         self.assertIsNone(filter_profile({**HEADERS["science"], "TELESCOP": "Liverpool Telescope"}))
-        self.assertEqual(set(FILTERS), {"g'", "r'", "i'", "z'"})
+        self.assertEqual(set(FILTERS), {"g'", "r'", "i'", "z'", "I+z"})
+
+    def test_i_plus_z_is_a_custom_band_from_the_published_system_efficiency(self):
+        validate_header({**HEADERS["science"], "FILTER": "I+z"})
+        profile = filter_profile({**HEADERS["science"], "FILTER": "I+z"})
+        self.assertEqual((profile["code"], profile["name"], profile["bounds_nm"]), ("N/A", "SPECULOOS I+z", [727.1, 968.4]))
+        self.assertTrue(profile["custom"])
+        self.assertIn("SPECULOOS_S.iz_old", profile["source"])
+        self.assertIsNone(listing_filter_error("I+z"))
+        # Not an EXOTIC standard name, so EXOTIC reports it in its custom form with these bounds.
+        try:
+            from exotic.api.filters import fwhm, fwhm_alias
+        except ImportError:
+            fwhm = fwhm_alias = {}
+        self.assertNotIn(profile["name"], {**fwhm, **fwhm_alias})
+        self.assertTrue(accepted("N/A", "Custom"))
 
     def test_metadata_keeps_reviewed_keys_only_and_ignores_other_observatories(self):
         setup = metadata(as_header(trimmed(HEADERS["science"])))
@@ -112,7 +127,10 @@ class MetadataTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 equipment_from_metadata({**setup, **change})
         with self.assertRaises(ValueError):
-            equipment_from_metadata({**setup, "eso": {**setup["eso"], "FILTER": "I+z"}})
+            equipment_from_metadata({**setup, "eso": {**setup["eso"], "FILTER": "Exo"}})
+        iz = equipment_from_metadata({**setup, "eso": {**setup["eso"], "FILTER": "I+z"}})
+        self.assertEqual((iz["equipment_name"], iz["filters"]), ("SPECULOOS-South Ganymede I+z", "Astrodon I+z"))
+        self.assertEqual(equipment["filters"], "Sloan r'")
         self.assertEqual(observing_site(), {"name": "SPECULOOS-South Observatory (Paranal)", **SITE})
         callisto = {**setup, "eso": {**setup["eso"], "INSTRUME": "SPECULOOS4", "TELESCOP": "SPECULOOS-CALLISTO",
                                      "ESO OBS PROG ID": "116.29GM.001", "FILTER": "z'"}}

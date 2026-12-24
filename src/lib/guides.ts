@@ -375,7 +375,7 @@ export const researchGuides: ResearchGuide[] = [
       ] },
       { id: "eso", title: "ESO SPECULOOS-South archive", paragraphs: [
         "SPECULOOS-South is four robotic 1-metre telescopes at ESO's Paranal Observatory in Chile. The ESO Science Archive publishes their images, including transits of known planets observed in ESO programmes.",
-        "The ESO SPECULOOS tab lists public sequences of known planet hosts and TESS candidates, best predicted transit coverage first. The archive serves raw images, so each import also brings bias, dark and flat frames from the same telescope and night, applied before EXOTIC. A night without them, or taken through the I+z filter, cannot be imported yet; its row says why.",
+        "The ESO SPECULOOS tab lists public sequences of known planet hosts and TESS candidates, best predicted transit coverage first. The archive serves raw images, so each import also brings bias, dark and flat frames from the same telescope and night, applied before EXOTIC. A night without them cannot be imported yet; its row says why.",
       ] },
       { id: "noirlab", title: "NOIRLab Astro Data Archive", paragraphs: [
         "NSF NOIRLab's archive holds public images from the CTIO 0.9-metre and 1.0-metre telescopes at Cerro Tololo and the 4.1-metre SOAR telescope at Cerro Pachón in Chile, including many transits of southern planets.",

@@ -35,7 +35,7 @@ class SpeculoosSubmissionTests(unittest.TestCase):
         self.assertLessEqual(len(description), COMMENTS_LIMIT)
         self.assertTrue(description.startswith("Public ESO archive data; calibrated with the archive's bias, dark and flat frames; "))
         self.assertNotIn("0107", description)
-        for change in ({"FILTER": "I+z"}, {"TELESCOP": "SPECULOOS-IO"}, {"XBINNING": 2}):
+        for change in ({"FILTER": "Exo"}, {"TELESCOP": "SPECULOOS-IO"}, {"XBINNING": 2}):
             with self.subTest(change=change), self.assertRaises(SubmissionError):
                 setup_from_metadata({**self.metadata, "eso": {**self.metadata["eso"], **change}})
         with self.assertRaises(SubmissionError):
@@ -53,9 +53,17 @@ class SpeculoosSubmissionTests(unittest.TestCase):
             path.write_text("#TYPE=EXOPLANET\n")
             with self.assertRaises(SubmissionError):
                 validate_report(self.metadata, path)
-            unverified = {**self.metadata, "eso": {**self.metadata["eso"], "FILTER": "I+z"}}
+            unverified = {**self.metadata, "eso": {**self.metadata["eso"], "FILTER": "Exo"}}
             with self.assertRaises(SubmissionError):
                 validate_report(unverified, report(directory, "SR", "Sloan r", [553.1, 693.1]))
+            # I+z goes in EXOTIC's custom form with the reviewed passband, and nothing else.
+            iz = {**self.metadata, "eso": {**self.metadata["eso"], "FILTER": "I+z"}}
+            validate_report(iz, report(directory, "N/A", "Custom", [727.1, 968.4]))
+            self.assertEqual(setup_from_metadata(iz)["equipment_name"], "SPECULOOS-South Ganymede I+z")
+            for code, desc, bounds in (("N/A", "Custom", [727.1, 940.3]), ("N/A", "SPECULOOS I+z", [727.1, 968.4]),
+                                       ("SI", "Sloan i", [727.1, 968.4]), ("SR", "Sloan r", [553.1, 693.1])):
+                with self.subTest(code=code, desc=desc, bounds=bounds), self.assertRaises(SubmissionError):
+                    validate_report(iz, report(directory, code, desc, bounds))
 
 
 if __name__ == "__main__":

@@ -24,13 +24,24 @@ SITE = {"name": "SPECULOOS-South Observatory (Paranal)", "latitude": -24.6161111
 # ESO `instrument` -> FITS TELESCOP and the telescope's name.
 TELESCOPES = {"SPECULOOS1": ("SPECULOOS-IO", "Io"), "SPECULOOS2": ("SPECULOOS-EUROPA", "Europa"),
               "SPECULOOS3": ("SPECULOOS-GANYMEDE", "Ganymede"), "SPECULOOS4": ("SPECULOOS-CALLISTO", "Callisto")}
+# Delrez et al. (2018), Fig. 6 right: system efficiency through the I+z filter
+# (filter x CCD QE x camera window x mirrors x extinction at airmass 1.5), as SVO
+# tabulates it. The file's SHA-256 is fcb4d45bf38ed9259803707325f4b7e9c73818d1b7bbb6e4ceac991ef5e48853.
+IZ_SOURCE = "http://svo2.cab.inta-csic.es/theory/fps/index.php?id=SPECULOOS/SPECULOOS_S.iz_old"
 # The Astrodon Sloan filters are reported with EXOTIC's standard Sloan bands and
-# AAVSO codes. "I+z" (a long-pass exoplanet filter) has no reviewed passband yet.
+# AAVSO codes. "I+z", a long-pass exoplanet filter, has no standard band in EXOTIC
+# or AAVSO: it is reported in EXOTIC's custom form (AAVSO N/A) with the half-maximum
+# points of the curve above, 727.1 and 968.4 nm. Above ~800 nm the CCD sets the
+# response, and the red edge falls where the curve is nearly flat, so it carries
+# about 10 nm of uncertainty. The blue-blocking "Exo" filter has no reviewed curve.
 FILTERS = {
     "g'": {"code": "SG", "name": "Sloan g", "bounds_nm": [402.5, 551.5]},
     "r'": {"code": "SR", "name": "Sloan r", "bounds_nm": [553.1, 693.1]},
     "i'": {"code": "SI", "name": "Sloan i", "bounds_nm": [697.5, 827.5]},
     "z'": {"code": "SZ", "name": "Sloan z", "bounds_nm": [841.2, 978.2]},
+    "I+z": {"code": "N/A", "name": "SPECULOOS I+z", "bounds_nm": [727.1, 968.4], "source": IZ_SOURCE,
+            "basis": "Half-maximum points of the SPECULOOS-South system efficiency through the I+z filter (Delrez et al. 2018)",
+            "equipment": "I+z", "filters": "Astrodon I+z"},
 }
 FILTER_ERROR = "This SPECULOOS filter is not verified yet."
 
@@ -78,9 +89,10 @@ def filter_profile(header):
     if band not in FILTERS:
         return None
     entry = FILTERS[band]
-    return {**entry, "bounds_nm": list(entry["bounds_nm"]), "archive_filter": band,
-            "aliases": [band, entry["name"], entry["code"]], "source": EXOTIC_FILTERS,
-            "basis": f"EXOTIC 4.3.1 standard passband for the SPECULOOS Astrodon Sloan {band} filter"}
+    custom = entry["code"] == "N/A"
+    return {"source": EXOTIC_FILTERS, "basis": f"EXOTIC 4.3.1 standard passband for the SPECULOOS Astrodon Sloan {band} filter",
+            "equipment": entry["code"], "filters": f"Sloan {band}", **entry, "bounds_nm": list(entry["bounds_nm"]),
+            "archive_filter": band, "custom": custom, "aliases": [band, entry["name"]] + ([] if custom else [entry["code"]])}
 
 
 def number(header, key, low, high):
@@ -179,17 +191,16 @@ def equipment_from_metadata(setup):
             raise ValueError("Use the verified SPECULOOS-South observing site.")
     instrument = _text(header, "INSTRUME").upper()
     name = TELESCOPES[instrument][1]
-    band = _text(header, "FILTER")
     profile = filter_profile(header)
     # One AAVSO equipment record per telescope and filter. The ESO programme is
     # credited in each observation's notes, not in the shared equipment record.
-    equipment = f"SPECULOOS-South {name} {profile['code']}"
+    equipment = f"SPECULOOS-South {name} {profile['equipment']}"
     return {"instrument": "eso", "site_name": SITE["name"], "equipment_name": equipment,
             "latitude": str(setup["latitude"]), "longitude": str(setup["longitude"]), "altitude": str(setup["elevation"]),
             "telescope": f"SPECULOOS-South {name}", "aperture": "1000", "focal_length": "8000",
             "camera": "Andor iKon-L 936", "gain": "1.04", "readout_noise": "6.2",
             "dark_current": "", "linearity": "", "width": str(TRIMMED_SHAPE[0]), "height": str(TRIMMED_SHAPE[1]),
-            "pixel_width": "13.5", "pixel_height": "13.5", "filters": f"Sloan {band}", "source": MURRAY_2020,
+            "pixel_width": "13.5", "pixel_height": "13.5", "filters": profile["filters"], "source": MURRAY_2020,
             "program": "Public ESO archive data; calibrated with the archive's bias, dark and flat frames",
             "extra_comments": (f"{instrument}; deep-depletion e2v CCD; gain 1.04 e-/ADU and read noise 6.2 e- are the "
                                f"published 1 MHz values (Delrez et al. 2018; Murray et al. 2020), not FITS values; "

@@ -21,7 +21,8 @@ def setup_from_metadata(metadata):
 
 
 def validate_report(metadata, report):
-    """The report names the AAVSO Sloan band and EXOTIC passband of the original filter."""
+    """The report names the AAVSO Sloan band and EXOTIC passband of the original filter, or for I+z EXOTIC's
+    custom form (N/A, "Custom") with the reviewed passband."""
     profile = _profiles.filter_profile(metadata.get("eso", {}))
     try:
         lines = report.read_text(encoding="utf-8-sig").splitlines()
@@ -29,7 +30,7 @@ def validate_report(metadata, report):
         band = json.loads(line.split("=", 1)[1])
         bounds = [float(item["value"]) for item in band["fwhm"] if item["units"] == "nm"]
         written = [line.split("=", 1)[1].strip() for line in lines if line.startswith("#FILTER=")]
-        correct = (profile is not None and band["name"] == profile["code"] and band["desc"] == profile["name"]
+        correct = (profile is not None and band["name"] == profile["code"] and band["desc"] == ("Custom" if profile["custom"] else profile["name"])
                    and all(code == profile["code"] for code in written) and len(bounds) == 2
                    and all(math.isfinite(value) and abs(value - expected) <= .001 for value, expected in zip(bounds, profile["bounds_nm"])))
     except (StopIteration, KeyError, TypeError, ValueError):
