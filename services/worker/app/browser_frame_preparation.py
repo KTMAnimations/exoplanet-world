@@ -138,7 +138,9 @@ class Preparation:
         self.payload = {"version": VERSION, "screening_version": SCREENING_VERSION, "revision": revision,
                         "identity": identity, "frames": frames, "completed": len(frames),
                         "total": len(self.review["frames"]), "state": "preparing",
-                        "message": f"Preparing frames {len(frames)} / {len(self.review['frames'])}…",
+                        # The first frame waits for the night's bias, dark and flat masters, which take minutes here.
+                        "message": ("Combining calibration frames…" if not frames and self.session.files
+                                    else f"Preparing frames {len(frames)} / {len(self.review['frames'])}…"),
                         "_measurements": {name: measurements[name] for name in frames if name in measurements}}
         if completed and len(frames) == len(self.review["frames"]):
             self.payload = saved

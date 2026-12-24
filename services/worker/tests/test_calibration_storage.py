@@ -45,6 +45,24 @@ def regression(root, bias):
 
 
 class CalibrationStorageTests(unittest.TestCase):
+    def test_flats_that_share_darks_build_their_dark_master_once(self):
+        averaged = []
+        original = CalibrationImages.average
+        def counting(images, frames):
+            frames = list(frames)
+            averaged.append(len(frames))
+            return original(images, frames)
+        with tempfile.TemporaryDirectory() as temporary:
+            dataset = calibration_fixture(Path(temporary))
+            try:
+                CalibrationImages.average = counting
+                CalibrationSession(dataset).calibrate({'reference_file': 'science/0.fits', 'revision': 'fixture'})
+            finally:
+                CalibrationImages.average = original
+        # Bias, the science dark rate, one dark master for all five 1 s flats (no 1 s darks: the
+        # 120 s darks are scaled), and the flat master. Before, each flat rebuilt its own dark master.
+        self.assertEqual(len(averaged), 4)
+
     def test_large_groups_do_not_retain_processed_image_arrays_and_match_ccdproc_exactly(self):
         import ccdproc
         from astropy.wcs import WCS

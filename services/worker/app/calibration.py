@@ -282,6 +282,8 @@ def _build_masters(session: CalibrationSession, frames, images):
         darks.append((images.save(dark), exposure, dark_header))
     dark_rate = images.average(dark for dark, _, _ in darks) if bias is not None and darks else None
     flats, flat_reports, flat_warnings, approximate = [], [], [], False
+    # Flats of one exposure select the same darks: their dark master is built once, not once per flat.
+    flat_dark_masters = {}
     for entry in frames["flat"]:
         flat_pixels, flat_header = load(entry)
         flat = _ccd(flat_pixels)
@@ -294,19 +296,22 @@ def _build_masters(session: CalibrationSession, frames, images):
             approximate |= flat_approximate
             flat_reports.append({"file": entry["file"], "darks": [dark["file"] for dark in flat_darks],
                                  "temperature_approximation": flat_approximate})
-            corrected = []
-            for dark_entry in flat_darks:
-                dark_pixels, dark_header = load(dark_entry)
-                dark = _ccd(dark_pixels)
-                if bias is not None:
-                    if not _flag(dark_header, "BIASSUB"):
-                        dark = ccdproc.subtract_bias(dark, bias)
-                    dark = dark.divide(dark_entry["exposure"])
-                elif _flag(dark_header, "BIASSUB"):
-                    continue
-                corrected.append(images.save(dark))
-            if corrected:
-                dark = images.average(corrected)
+            chosen = tuple(dark_entry["file"] for dark_entry in flat_darks)
+            if chosen not in flat_dark_masters:
+                corrected = []
+                for dark_entry in flat_darks:
+                    dark_pixels, dark_header = load(dark_entry)
+                    dark = _ccd(dark_pixels)
+                    if bias is not None:
+                        if not _flag(dark_header, "BIASSUB"):
+                            dark = ccdproc.subtract_bias(dark, bias)
+                        dark = dark.divide(dark_entry["exposure"])
+                    elif _flag(dark_header, "BIASSUB"):
+                        continue
+                    corrected.append(images.save(dark))
+                flat_dark_masters[chosen] = images.average(corrected) if corrected else None
+            dark = flat_dark_masters[chosen]
+            if dark is not None:
                 flat = ccdproc.subtract_dark(flat, dark, dark_exposure=(1 if bias is not None else entry["exposure"]) * u.s,
                                             data_exposure=entry["exposure"] * u.s, scale=bias is not None)
         flats.append(images.save(flat))

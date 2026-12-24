@@ -131,8 +131,12 @@ class BrowserParallelPreparationTests(unittest.TestCase):
         self.assertIsNotNone(cached_preview(self.owner, 1, self.revision))
 
     def test_partial_checkpoint_resumes_without_repeating_completed_frames(self):
+        # Until the first frame is done the night's calibration masters are being combined.
+        self.assertTrue(self.context.session.files)
+        self.assertEqual(self.context.plan()["status"]["message"], "Combining calibration frames…")
         self.context.commit(self.remote_frame(4))
         resumed = Preparation(self.owner, self.revision)
+        self.assertEqual(resumed.plan()["status"]["message"], "Preparing frames 1 / 6…")
         self.assertEqual(resumed.plan()["remaining"], [0, 1, 2, 3, 5])
         for index in resumed.plan()["remaining"]:
             actual = resumed.commit(resumed.measure(index))
