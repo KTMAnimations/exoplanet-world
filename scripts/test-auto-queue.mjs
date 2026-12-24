@@ -365,9 +365,12 @@ test("add all takes only shown datasets the queue can add and the list does not 
   const { readFileSync } = await import("node:fs");
   const ts = (await import("typescript")).default, vm = await import("node:vm");
   const exports = {};
+  // The switch as the page holds it: the add button reads it and turns it on.
+  const mode = { enabled: false, setEnabled(value) { mode.enabled = value; } };
+  const jsx = { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) };
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL("../src/components/auto-picks.tsx", import.meta.url), "utf8"),
     { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText,
-    { exports, require: name => name === "react/jsx-runtime" ? { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) } : {} });
+    { exports, require: name => name === "react/jsx-runtime" ? jsx : name === "@/lib/auto-mode" ? { useAutoMode: () => ({ enabled: mode.enabled, setEnabled: mode.setEnabled }) } : {} });
   const waiting = new Set(["queued"]), running = new Set(["job-running"]);
   const picks = { find: (_, id) => waiting.has(id) ? { state: "waiting" } : undefined, job: () => undefined, queued: ids => ids.some(id => running.has(id)), add() {}, remove() {} };
   const rows = [
@@ -381,9 +384,12 @@ test("add all takes only shown datasets the queue can add and the list does not 
   assert.equal(rows.some(run => exports.autoPickAddable(undefined, "liverpool", run)), false, "Auto mode off: nothing to add");
   let added = 0;
   const button = exports.AutoPickAll({ count: 1234, onAdd: () => { added += 1; } });
-  assert.deepEqual([button.type, button.props.children.join(""), button.props.disabled], ["button", "Add 1,234 to queue", false]);
+  assert.deepEqual([button.type, button.props.children.join(""), button.props.disabled], ["button", "Add 1,234 to queue", false], "Shown with auto mode off");
   button.props.onClick();
   assert.equal(added, 1);
+  assert.equal(mode.enabled, true, "Only auto mode runs the queue, so a press with it off switches it on");
+  exports.AutoPickAll({ count: 3, onAdd: () => { added += 1; } }).props.onClick();
+  assert.deepEqual([added, mode.enabled], [2, true], "With auto mode on, a press only adds");
   assert.equal(exports.AutoPickAll({ count: 0, onAdd() {} }), null);
   assert.equal(exports.ARCHIVE_PAGE, 12, "Lists open with a dozen rows and one press queues a dozen at most");
   assert.equal(exports.AutoPickAll({ count: 2, disabled: true, onAdd() {} }).props.disabled, true);

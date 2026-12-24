@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import type { AutoPicks } from "@/lib/auto-mode";
+import { useAutoMode, type AutoPicks } from "@/lib/auto-mode";
 import type { AutoImportProvider } from "@/lib/auto-queue";
 
 /** In an archive list row: what the queue holds for that dataset. `known` are the observations the row already links to. */
@@ -39,9 +39,11 @@ export const ARCHIVE_PAGE = 12;
 export function autoPickShown(shown: number, next: number) {
   return next >= shown ? (Math.floor(next / ARCHIVE_PAGE) + 1) * ARCHIVE_PAGE : shown;
 }
-/** In auto mode, above a list: queues the first `ARCHIVE_PAGE` datasets shown that `autoPickAddable` takes, in the order shown. */
+/** Above a list, with auto mode on or off: queues the next `ARCHIVE_PAGE` datasets that `autoPickAddable` takes, in
+ *  list order. Only auto mode runs the queue, so a press with it off switches it on. */
 export function AutoPickAll({ count, disabled = false, onAdd }: { count: number; disabled?: boolean; onAdd: () => void }) {
-  return count ? <button type="button" className="text-button archive-add-all" disabled={disabled} onClick={onAdd}>Add {count.toLocaleString()} to queue</button> : null;
+  const { enabled, setEnabled } = useAutoMode();
+  return count ? <button type="button" className="text-button archive-add-all" disabled={disabled} onClick={() => { onAdd(); if (!enabled) setEnabled(true); }}>Add {count.toLocaleString()} to queue</button> : null;
 }
 /** `again`: the workspace or AAVSO already has this dataset. `queueing`: auto mode is on. */
 export function autoPickLabel(action: AutoPickAction, picking: boolean, again: boolean, queueing: boolean) {
