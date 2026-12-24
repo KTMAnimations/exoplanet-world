@@ -3,8 +3,10 @@
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Play, X } from "lucide-react";
-import { film, filmPath } from "@/lib/transit-film";
+import { SITE_URL } from "@/lib/public-seo";
 import styles from "@/app/home.module.css";
+
+const film = { contentUrl: "https://royvaid.com/exoplanet-world/wasp-39b.mp4", thumbnailUrl: SITE_URL + "/home/transit.webp" };
 
 export function HomeFilm() {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -42,7 +44,6 @@ export function HomeFilm() {
         onClose={closeFilm}
         onClick={event => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
         <div className={styles.filmBar}>
-          <a href={filmPath}>Film and chapters</a>
           <a href="/home/film.txt" target="_blank" rel="noreferrer">Transcript and credits</a>
           <button type="button" aria-label="Close film" onClick={() => dialog.current?.close()}><X size={22} /></button>
         </div>

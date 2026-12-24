@@ -5,7 +5,6 @@ import { ArrowLeft, ArrowRight, ArrowUpRight } from "lucide-react";
 import { PublicSiteShell } from "@/components/public-site-shell";
 import { researchGuide, researchGuides } from "@/lib/guides";
 import { publicMetadata, SITE_URL, structuredJson } from "@/lib/public-seo";
-import { filmPath } from "@/lib/transit-film";
 import styles from "../guides.module.css";
 
 type Props = { params: Promise<{ slug: string }> };
@@ -32,7 +31,6 @@ function GuidePlot({ plot }: { plot: typeof guidePlots[keyof typeof guidePlots] 
     <Image src={`/contributions/${plot.file}`} width={plot.width} height={429} sizes="(max-width: 700px) 92vw, 619px" alt={plot.alt} />
     <figcaption>
       {plot.caption} <a href={`https://apps.aavso.org/exosite/g/${plot.record}/`}>View the observation at AAVSO</a>.
-      {plot === guidePlots.wasp39 && <> <Link href={filmPath}>Watch how the WASP-39 b light curve was measured</Link>.</>}
     </figcaption>
   </figure>;
 }

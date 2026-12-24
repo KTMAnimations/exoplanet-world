@@ -25,6 +25,8 @@ const nextConfig: NextConfig = {
         destination: "https://exoplanet.world/:path*",
         permanent: true,
       },
+      // The film's own page was removed; the home page plays it.
+      { source: "/watch/wasp-39b-transit", destination: "/", permanent: true },
     ];
   },
   headers() {
