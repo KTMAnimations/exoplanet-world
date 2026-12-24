@@ -3,7 +3,7 @@ import { SITE_UPDATING, siteUpdating } from "@/lib/site-update";
 import { ArchiveTiming } from "@/lib/archive-timing";
 import { archivePriority } from "@/lib/microobservatory";
 import { archiveTiming } from "@/lib/archive-candidates";
-import { archiveSubmissionMatches } from "@/lib/archive-submission-matches";
+import { archiveSubmissionMatches, knownSubmissionMatches } from "@/lib/archive-submission-matches";
 import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { query } from "@/lib/db";
@@ -35,7 +35,7 @@ export async function GET(request: Request) {
       }).sort((a,b) => archivePriority(a) - archivePriority(b)) }, { headers });
     }
     const [listing, history, bad, submissions] = await Promise.all([browseLco(search, cached, !cached), observationHistory(user.id), badArchiveDatasets(user.id),
-      aavsoObservations(user.observerCode, 60_000).then(records => ({ records, error: null })).catch(() => ({ records: [], error: "Could not check your AAVSO submissions. Import will check again." }))]);
+      aavsoObservations(user.observerCode, 60_000).then(records => ({ records, error: null })).catch(() => ({ records: [], error: "Could not check your AAVSO submissions." }))]);
     const imports = await archiveImportHistory(user.id, history);
     const checked = await Promise.all(listing.runs.map(async run => {
       const { science_files: _files, ...visible } = run;
@@ -79,11 +79,10 @@ export async function POST(request: Request) {
     if (isBadArchiveDataset(run, bad)) return NextResponse.json({ badData: true,
       error: "You marked this dataset as bad. Undo the flag before importing it." }, { status: 409, headers });
     if (body.confirmImport !== true) {
-      // A just-completed successful AAVSO search can serve this click.
-      // Check workspace ownership and active imports afresh on every attempt.
-      const [submissions, { observations, imports }] = await Promise.all([
-        timing.measure("aavso", aavsoObservations(user.observerCode, 15_000)).then(records => ({ records, error: null }))
-          .catch(() => ({ records: [], error: "Could not check your current AAVSO submissions." })),
+      // Check workspace ownership and active imports afresh on every attempt. Earlier submissions come from this
+      // account's receipts and the list's last AAVSO check, so an import never waits on AAVSO.
+      const [known, { observations, imports }] = await Promise.all([
+        timing.measure("submitted", knownSubmittedDatasets(user.id)),
         timing.measure("reviews", observationHistory(user.id, true, run.telescope)).then(async observations => ({
           observations, imports: await timing.measure("receipts", archiveImportHistory(user.id, observations)),
         })),
@@ -92,11 +91,9 @@ export async function POST(request: Request) {
       // An import still downloading has no frame list yet; its import receipt identifies the same dataset.
       const history = [...inspected, ...(imports.get(archiveDatasetKey(run)) ?? []).filter(item => !inspected.some(known => known.id === item.id))
         .map(item => ({ id: item.id, submitted: false, overlap: item.overlap, sameFrames: item.sameFrames }))];
-      const identity = await timing.measure("identity", archiveSubmissionMatches(run, submissions.records, imports));
-      const matches = identity.matches;
-      if ((matches.length || history.length || submissions.error || identity.error)) return NextResponse.json({ confirmationRequired: true, matches, history, submissionCheckError: submissions.error ?? identity.error,
-        error: matches.length ? "You already submitted a reduction of this dataset. Import again?"
-          : history.length ? "This data is already in your workspace. Import it again?" : submissions.error ?? identity.error }, { status: 409, headers });
+      const matches = knownSubmissionMatches(run, user.observerCode, imports, known);
+      if (matches.length || history.length) return NextResponse.json({ confirmationRequired: true, matches, history,
+        error: matches.length ? "You already submitted a reduction of this dataset. Import again?" : "This data is already in your workspace. Import it again?" }, { status: 409, headers });
     }
     const id = randomUUID();
     await query(`INSERT INTO jobs (id, user_id, source_name, state, progress, message, target, telescope, frame_count)

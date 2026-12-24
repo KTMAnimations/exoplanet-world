@@ -4,6 +4,18 @@ import { planetIdentities } from "@/lib/planet-identity";
 import { archiveDatasetKey } from "@/lib/archive-flags";
 import type { ArchiveImportMatch } from "@/lib/observation-history";
 
+/** What this account has submitted of an archive night, known without asking AAVSO: the AAVSO receipts of its own
+ *  imports of exactly this dataset, and what the last AAVSO check of an archive list found for it. An import decides
+ *  from these at once. AAVSO itself is asked when a list is checked, which keeps the second for the next import. */
+export function knownSubmissionMatches(run: ArchiveRun, observerCode: string | null, history: Map<string, ArchiveImportMatch[]>,
+  known: Map<string, AavsoObservation[]>): AavsoObservation[] {
+  const key = archiveDatasetKey(run);
+  const receipts = (history.get(key) ?? []).flatMap(item => item.datasetKey === key && item.receiptId ? [{ id: item.receiptId, target: run.target,
+    star: run.host ?? run.target, observedAt: run.night, observerCode: observerCode?.toUpperCase() ?? "", url: `https://apps.aavso.org/exosite/g/${item.receiptId}/` }] : []);
+  // A record the check read from AAVSO carries AAVSO's own names and date, so it replaces one made from a receipt.
+  return Array.from(new Map([...receipts, ...(known.get(key) ?? [])].map(record => [record.id, record])).values());
+}
+
 export async function archiveSubmissionMatches(run: ArchiveRun, records: AavsoObservation[], history?: Map<string, ArchiveImportMatch[]>) {
   const dates = runDates(run);
   if (run.provider === "lco") {

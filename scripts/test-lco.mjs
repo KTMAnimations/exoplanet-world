@@ -216,14 +216,21 @@ test("an unfinished LCO recheck requests a retry without claiming the sequence c
   }
 });
 
-test("LCO duplicate confirmation uses current AAVSO records and allows an explicit repeat", async () => {
-  // AAVSO matching uses the sequence timestamp interval, independent of DAY_OBS.
+test("an LCO import knows this account's own submission from its receipt, without asking AAVSO", async () => {
   const withTime = { ...run, start: "2020-11-14T05:00:00Z", end: "2020-11-14T08:00:00Z" };
   const s = routes({ runs: [withTime], history:[{id:"owned",dataset:withTime,submitted:true,receiptId:"1"}], submissions: [{ id: "1", target: "HAT-P-32 b", star: "HAT-P-32", observedAt: "2020-11-14", observerCode: "REAL" }] });
   const result = await s.post(); assert.equal(result.status, 409); assert.equal(result.body.confirmationRequired, true);
+  assert.deepEqual(Array.from(result.body.matches, match => [match.id, match.url]), [["1", "https://apps.aavso.org/exosite/g/1/"]]);
+  assert.equal(result.body.error, "You already submitted a reduction of this dataset. Import again?");
   assert.equal(s.calls.some(c => c.worker), false);
   assert.equal((await s.post({ runId: run.id, query: search, confirmImport: true })).status, 202);
-  assert.ok(s.calls.some(c => c.observer === "REAL"));
+  assert.equal(s.calls.some(c => c.observer), false, "Importing never waits on AAVSO");
+});
+
+test("an LCO import goes ahead at once while AAVSO does not answer", async () => {
+  const s = routes({ submissionError: true });
+  assert.equal((await s.post()).status, 202);
+  assert.equal(s.calls.some(c => c.observer), false);
 });
 
 test("LCO flags ignore a forged owner and preserve undo", async () => {
@@ -257,22 +264,19 @@ test('LCO submissions belong only to the exact imported dataset and current obse
   assert.equal((await otherCamera.post()).status,202,'Another camera that night is a different observation');
 });
 
-test('an AAVSO record from the same camera warns even after its observation left the workspace', async () => {
+test('an AAVSO record from the same camera that the list check found warns at import without asking AAVSO again', async () => {
   const base={...run,start:'2020-11-14T05:00:00Z',end:'2020-11-14T08:00:00Z'};
   const record={id:'18987',target:'HAT-P-32 b',star:'HAT-P-32',observedAt:'2020-11-14',observerCode:'REAL',url:'https://apps.aavso.org/exosite/g/18987/'};
   const r=routes({runs:[base],submissions:[record],profiles:{18987:'LCO ELP 0m4a kb92 V 1x1 central30x30'}});
+  assert.deepEqual((await r.get()).body.runs[0].submissions.map(item=>item.id),['18987'],'Search results show the earlier submission');
+  const asked=r.calls.length;
   const response=await r.post();
   assert.equal(response.status,409);
   assert.equal(response.body.confirmationRequired,true);
-  assert.deepEqual(response.body.matches.map(item=>item.id),['18987']);
+  assert.deepEqual(Array.from(response.body.matches,item=>item.id),['18987']);
   assert.equal(response.body.error,'You already submitted a reduction of this dataset. Import again?');
-  assert.equal(r.calls.some(call=>call.worker),false,'Nothing is imported before confirmation');
-  assert.deepEqual((await r.get()).body.runs[0].submissions.map(item=>item.id),['18987'],'Search results show the earlier submission');
+  assert.equal(r.calls.slice(asked).some(call=>call.worker||call.observer),false,'Nothing is imported before confirmation, and AAVSO is not asked again');
   assert.equal((await r.post({runId:base.id,query:search,confirmImport:true})).status,202,'The observer can still import again deliberately');
-  const unavailable=routes({runs:[base],submissions:[record],profiles:'unavailable'});
-  const incomplete=await unavailable.post();
-  assert.equal(incomplete.status,409,'An unreadable record asks before importing');
-  assert.match(incomplete.body.submissionCheckError,/equipment/);
 });
 
 test("a failed LCO import remains removable instead of disappearing", async () => {

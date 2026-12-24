@@ -42,7 +42,7 @@ export async function GET(request: Request) {
       const selected = (listing.runs ?? []).filter(run => requested.has(run.id));
       const [history, submissions] = await Promise.all([archiveImportHistory(user.id),
         aavsoObservations(user.observerCode, 60_000).then(records => ({ records, error: null as string | null }))
-          .catch(() => ({ records: [], error: "Could not check your AAVSO submissions. Import will check again." }))]);
+          .catch(() => ({ records: [], error: "Could not check your AAVSO submissions." }))]);
       let checkError = submissions.error;
       const runs = await Promise.all(selected.map(async run => {
         const identity = await archiveSubmissionMatches(run, submissions.records, history);

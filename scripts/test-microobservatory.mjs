@@ -93,8 +93,15 @@ function flagModule(dataRoot, workRoot) {
   return exports;
 }
 const { archiveDatasetKey } = flagModule();
+// The routes' own rule for what an import knows of earlier submissions, run as written.
+const { knownSubmissionMatches } = (() => {
+  const exports = {};
+  vm.runInNewContext(ts.transpileModule(readFileSync(new URL("../src/lib/archive-submission-matches.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
+    { exports, require: name => ({ "@/lib/aavso-observations": { matchingAavsoObservations }, "@/lib/planet-identity": { planetIdentities: async () => [] }, "@/lib/archive-flags": { archiveDatasetKey } })[name] });
+  return exports;
+})();
 function route({ signedIn = true, origin = true, active = false, updating = false, workerError = false, receiptError = null, runs = [run], history = [], submissions = [], aavsoError = false, bad = [], flagsError = null, unavailable = false } = {}) {
-  const calls = [];
+  const calls = [], known = new Map();
   const exports = {};
   const mocks = {
     "@/lib/archive-timing": { ArchiveTiming },
@@ -108,10 +115,10 @@ function route({ signedIn = true, origin = true, active = false, updating = fals
       assertSameOrigin: () => { if (!origin) throw new Response("Wrong origin", { status: 403 }); },
     },
     "@/lib/jobs": { serializeJob: row => row },
-    "@/lib/observation-history": { archiveImportHistory: async () => { const found = new Map(); for (const item of history.filter(item => item.dataset)) { const key = archiveDatasetKey(item.dataset); found.set(key, [...found.get(key) ?? [], { id: item.id, submitted: false, overlap: 0, sameFrames: false, datasetKey: key }]); } return found; }, observationHistory: async userId => { calls.push({ historyOwner: userId }); return history; } },
+    "@/lib/observation-history": { archiveImportHistory: async () => { const found = new Map(); for (const item of history.filter(item => item.dataset)) { const key = archiveDatasetKey(item.dataset); found.set(key, [...found.get(key) ?? [], { id: item.id, submitted: false, overlap: 0, sameFrames: false, datasetKey: key, receiptId: item.receiptId }]); } return found; }, observationHistory: async userId => { calls.push({ historyOwner: userId }); return history; } },
     "@/lib/microobservatory": { archiveHistory, archivePriority },
-    "@/lib/archive-submission-matches": { archiveSubmissionMatches: async (run, records) => ({ matches: matchingAavsoObservations(run, records), error: null }) },
-    "@/lib/archive-flags": { knownSubmittedDatasets: async () => new Map(), rememberSubmittedDatasets: async () => {}, 
+    "@/lib/archive-submission-matches": { archiveSubmissionMatches: async (run, records) => ({ matches: matchingAavsoObservations(run, records), error: null }), knownSubmissionMatches },
+    "@/lib/archive-flags": { knownSubmittedDatasets: async () => known, rememberSubmittedDatasets: async (owner, results) => { for (const [key, records] of results) { if (records.length) known.set(key, records); else known.delete(key); } }, 
       archiveDatasetKey,
       badArchiveDatasets: async userId => { calls.push({ flagsOwner: userId }); if (flagsError) throw flagsError; return new Set(bad); },
       rememberArchiveImport: async (userId, jobId, dataset) => { calls.push({ importOwner: userId, jobId, dataset }); if (receiptError) throw receiptError; },
@@ -405,22 +412,31 @@ test("a repeated archive import requires confirmation even after the owner sees 
   assert.equal((await r.post({ runId: run.id, confirmImport: true })).status, 202);
 });
 
-test('current AAVSO matches require confirmation before any job is created',async()=>{
+test('an AAVSO submission the list check found requires confirmation at import, without asking AAVSO again',async()=>{
   const submissions=[{id:'18915',target:'WASP-52 b',star:'WASP-52',observedAt:run.night,observerCode:'REAL',url:'https://apps.aavso.org/exosite/g/18915/'}];
   const r=route({submissions});
+  await r.get();
+  const asked=r.calls.length;
   let result=await r.post();assert.equal(result.status,409);assert.equal(result.body.confirmationRequired,true);
-  assert.equal(r.calls.some(call=>call.worker||call.sql?.startsWith('INSERT')),false);
-  assert.ok(r.calls.some(call=>call.aavsoCode==='REAL'));
+  assert.deepEqual(Array.from(result.body.matches,match=>match.id),['18915']);
+  assert.equal(r.calls.slice(asked).some(call=>call.worker||call.sql?.startsWith('INSERT')||call.aavsoCode),false);
   result=await r.post({runId:run.id,confirmImport:true});assert.equal(result.status,202);
-  const fresh=route({submissions});await fresh.get();submissions.length=0;
-  assert.equal((await fresh.post()).status,202,'Deleting the AAVSO record must clear the duplicate warning');
+  submissions.length=0;await r.get();
+  assert.equal((await r.post()).status,202,'The next list check clears a record deleted from AAVSO');
 });
 
-test('an unavailable AAVSO check is explicit and importing can continue with confirmation',async()=>{
+test('this account\'s own receipt marks a night as submitted at import before any list check',async()=>{
+  const r=route({history:[{id:'mine',dataset:run,receiptId:'18915'}]});
+  const result=await r.post();assert.equal(result.status,409);
+  assert.deepEqual(Array.from(result.body.matches,match=>match.url),['https://apps.aavso.org/exosite/g/18915/']);
+  assert.equal(result.body.error,'You already submitted an observation of this planet on this date. Import it again?');
+  assert.equal(r.calls.some(call=>call.aavsoCode),false);
+});
+
+test('an import goes ahead at once while AAVSO does not answer, and the list says it could not check',async()=>{
   const r=route({aavsoError:true});
-  const result=await r.post();assert.equal(result.status,409);assert.equal(result.body.confirmationRequired,true);
-  assert.equal(result.body.matches.length,0);assert.equal(r.calls.some(call=>call.worker),false);
-  assert.equal((await r.post({runId:run.id,confirmImport:true})).status,202);
+  assert.equal((await r.post()).status,202);
+  assert.equal(r.calls.some(call=>call.aavsoCode),false);
   assert.match((await r.get()).body.submissionCheckError,/Could not check/);
 });
 
