@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
 import { RAW_ARCHIVES, compareRawArchiveRuns, rawArchiveProvider, rawArchiveQuality, rawArchiveQuery, rawArchiveSourceName, rawArchiveSpanMinutes } from "../src/lib/raw-archives.ts";
-import { archiveDatasetKey, isBadArchiveDataset } from "../src/lib/archive-flags.ts";
+import { archiveDatasetKey, isArchiveDataset, isBadArchiveDataset } from "../src/lib/archive-flags.ts";
 
 const esoSearch = { target: "WASP-46", night: "2021-07-15", instrument: "SPECULOOS3" };
 const noirSearch = { target: "WASP-19", night: "2018-01-06", telescope: "ct09m", instrument: "ccd_imager" };
@@ -59,7 +59,7 @@ test("source names carry the archive prefix the workspace recognises", () => {
 // Responses are built inside the route's sandbox; compare them as plain data.
 const plain = response => JSON.parse(JSON.stringify(response));
 
-function routes(provider, { active = false, importError = null, history = [], workerFailure = false } = {}) {
+function routes(provider, { active = false, importError = null, history = [], workerFailure = false, nameless = false } = {}) {
   const calls = [];
   const bad = new Set();
   const search = provider === "eso" ? esoSearch : noirSearch;
@@ -78,10 +78,11 @@ function routes(provider, { active = false, importError = null, history = [], wo
     "@/lib/jobs": { serializeJob: job => job },
     "@/lib/worker": {
       browseRawArchive: async (name, query, selected) => { calls.push({ browse: { name, query, selected } }); return { runs: [{ ...run, import_error: importError }], truncated: false }; },
-      browseRecentRawArchive: async name => { calls.push({ recent: name }); return { runs: [run, { ...run, id: "0".repeat(64), timing: undefined, target: "Not-A-Planet-1", host: undefined }], truncated: false }; },
+      browseRecentRawArchive: async name => { calls.push({ recent: name }); return { runs: [run, { ...run, id: "0".repeat(64), timing: undefined, target: "Not-A-Planet-1", host: undefined },
+        ...(nameless ? [{ ...run, id: "1".repeat(64), target: "" }] : [])], truncated: false }; },
       createWorkerJob: async input => { calls.push({ worker: input }); if (workerFailure) throw new Response("Archive unavailable", { status: 502 }); },
     },
-    "@/lib/archive-flags": { knownSubmittedDatasets: async () => new Map(), rememberSubmittedDatasets: async () => {}, archiveDatasetKey,
+    "@/lib/archive-flags": { knownSubmittedDatasets: async () => new Map(), rememberSubmittedDatasets: async () => {}, archiveDatasetKey, isArchiveDataset,
       flagArchiveDataset: async (owner, dataset, value) => { calls.push({ flag: value }); if (value) bad.add(archiveDatasetKey(dataset)); },
       rememberArchiveImport: async (owner, id) => calls.push({ receipt: id }), forgetArchiveImport: async () => {},
       badArchiveDatasets: async () => bad, isBadArchiveDataset },
@@ -101,6 +102,13 @@ function routes(provider, { active = false, importError = null, history = [], wo
 }
 
 for (const provider of ["eso", "noirlab"]) {
+  test(`${provider} leaves out a night with no target name instead of failing the list`, async () => {
+    const route = routes(provider, { nameless: true });
+    const response = await route.get();
+    assert.equal(response.status, 200);
+    assert.deepEqual(response.body.runs.map(run => run.id).sort(), [route.run.id, "0".repeat(64)].sort());
+  });
+
   test(`${provider} lists the cached index ranked by predicted transit coverage, without frame URLs`, async () => {
     const route = routes(provider);
     const response = await route.get();

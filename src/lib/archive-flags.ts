@@ -19,6 +19,11 @@ function dataset(value: Dataset): Dataset {
       ...(value.provider === "lco" && value.request_ids ? { request_ids: value.request_ids.filter(id => typeof id === "string" && /^[1-9][0-9]{0,14}$/.test(id)).slice(0, 10000) } : {}) } : {}) };
 }
 
+/** Whether a listed night has the name, setup and exposure its flags and import history are keyed by. */
+export function isArchiveDataset(value: Dataset) {
+  try { dataset(value); return true; } catch { return false; }
+}
+
 // The listing ID changes as frames/darks arrive or expire. Keep the flag on
 // this observing night and instrument setup, rather than that mutable ID.
 export function archiveDatasetKey(value: Dataset) {

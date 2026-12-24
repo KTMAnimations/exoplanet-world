@@ -9,7 +9,7 @@ import { assertSameOrigin, requireUser } from "@/lib/session";
 import { query } from "@/lib/db";
 import { serializeJob, type JobRow } from "@/lib/jobs";
 import { browseRawArchive, browseRecentRawArchive, createWorkerJob } from "@/lib/worker";
-import { archiveDatasetKey, flagArchiveDataset, rememberArchiveImport, forgetArchiveImport, badArchiveDatasets, isBadArchiveDataset, knownSubmittedDatasets, rememberSubmittedDatasets } from "@/lib/archive-flags";
+import { archiveDatasetKey, isArchiveDataset, flagArchiveDataset, rememberArchiveImport, forgetArchiveImport, badArchiveDatasets, isBadArchiveDataset, knownSubmittedDatasets, rememberSubmittedDatasets } from "@/lib/archive-flags";
 import { aavsoObservations, recentAavsoObservations } from "@/lib/aavso-observations";
 import { archiveImportHistory } from "@/lib/observation-history";
 import { RAW_ARCHIVES, compareRawArchiveRuns, rawArchiveQuery, rawArchiveSourceName, type RawArchiveListing, type RawArchiveProvider } from "@/lib/raw-archives";
@@ -67,7 +67,10 @@ export function rawArchiveRoutes(provider: RawArchiveProvider) {
       const checks = params.get("checks") === "1" && params.size === 1;
       const recent = !params.size;
       const listingRequest = checks || recent ? recentIndex(provider) : browseRawArchive(provider, rawArchiveQuery(provider, Object.fromEntries(params)));
-      const [listing, history, bad, known] = await Promise.all([listingRequest, archiveImportHistory(user.id), badArchiveDatasets(user.id), knownSubmittedDatasets(user.id)]);
+      const [found, history, bad, known] = await Promise.all([listingRequest, archiveImportHistory(user.id), badArchiveDatasets(user.id), knownSubmittedDatasets(user.id)]);
+      // A night the archive gives no target name (or setup or exposure) cannot be imported, flagged or matched to a
+      // submission. It is left out instead of failing the whole list.
+      const listing = { ...found, runs: found.runs.filter(isArchiveDataset) };
       const hasReceipts = listing.runs.some(run => history.get(archiveDatasetKey(run))?.some(item => item.receiptId));
       const saved = recentAavsoObservations(user.observerCode, 60_000);
       const submissions = saved ?? (hasReceipts && !recent ? await aavsoObservations(user.observerCode, 60_000).catch(() => null) : []);
