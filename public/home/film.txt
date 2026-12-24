@@ -16,7 +16,7 @@ The example shows how an analyst might be credited in a paper. The student,
 author list and paper are fictional. The telescope data and final plot are
 real. Las Cumbres Observatory recorded these images on June 7, 2024 UTC.
 
-At the time of filming, 272 of the 2,170 light curves submitted to the AAVSO
+As of December 2026, over 20% of the light curves submitted to the AAVSO
 Exoplanet Database since the project began came through Exoplanet World.
 
 Start a project at https://exoplanet.world/observations/new
