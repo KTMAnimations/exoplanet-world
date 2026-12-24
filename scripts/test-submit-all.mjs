@@ -74,7 +74,7 @@ const run = (id, changes = {}) => ({ id, state: "succeeded", target: `WASP-${id}
     { kind: "other", path: `output/Triangle_${id}.png`, name: `Triangle_${id}.png` }], ...changes });
 
 /** The Observations page's Submit all control, with the single-submission pipeline replaced by a recorder. */
-function page(initial, globals = {}) {
+function page(initial, globals = {}, extra = {}) {
   let jobs = initial;
   const sent = [], requests = [], deleted = [];
   const pipeline = { busy: false, progress: null, error: "", connectOpen: false,
@@ -86,8 +86,9 @@ function page(initial, globals = {}) {
     } };
   const h = mount("../src/components/submit-all.tsx", "SubmitAll", { jobs, observerCode: "DOEJ", onUpdated() {}, pipeline,
     // The page removes a deleted run from its list at once.
-    onDelete: job => { deleted.push(job.id); jobs = jobs.filter(item => item.id !== job.id); h.view({ jobs }); } }, {
+    onDelete: job => { deleted.push(job.id); jobs = jobs.filter(item => item.id !== job.id); h.view({ jobs }); }, ...extra.props }, {
     "@/lib/submit-all": submitAll, "@/lib/fit-snr": fitSnr, "@/lib/support": support, "@/components/result-plot": { ResultPlot: "ResultPlot" },
+    "next/link": { default: "Link" }, "react-dom": { createPortal: (child, target) => ({ type: "Portal", props: { children: child, target } }) }, ...extra.mocks,
   }, { fetch: async (...request) => { requests.push(request); return Response.json({}); }, ...globals });
   const view = () => h.view();
   const button = label => view().find(node => node.type === "button" && text(node).startsWith(label));
@@ -102,7 +103,7 @@ function page(initial, globals = {}) {
   };
   /** The page's own copy of a run changes, as when this browser finishes saving it to the account. */
   const update = (id, changes) => { jobs = jobs.map(item => item.id === id ? { ...item, ...changes } : item); h.view({ jobs }); };
-  return { sent, requests, deleted, view, button, rows, plots, update, dialog: () => view().find(node => node.props?.role === "dialog"),
+  return { sent, requests, deleted, view, button, rows, plots, update, h, setPipeline: next => Object.assign(pipeline, next), dialog: () => view().find(node => node.props?.role === "dialog"),
     open: () => button("Submit all").props.onClick() };
 }
 
@@ -318,4 +319,26 @@ test("a thumbnail is EXOTIC's image, links to the full-size file and reports whe
   assert.equal(statuses.at(-1), "failed");
   assert.equal(tree.find(node => node.type === "a"), undefined);
   assert.ok(tree.some(node => node.type === "button" && text(node) === "Retry plot"));
+});
+
+test("Submit all keeps sending after leaving Observations, and its button goes back to the page head", async () => {
+  const head = { id: "page-head" };
+  let release;
+  const p = page([run("a"), run("b"), run("c")], {}, { props: { slot: head } });
+  // AAVSO holds the first upload until the person has moved to another page.
+  const accept = p.setPipeline({}).submit;
+  p.setPipeline({ submit: async job => { if (job.id === "a") await new Promise(resolve => { release = resolve; }); return accept(job); } });
+  const portal = () => p.view().find(node => node.type === "Portal");
+  assert.equal(portal().props.target, head);
+  assert.match(text(p.h.nodes(portal()).find(node => node.type === "button")), /^Submit all \(3\)/);
+  p.open(); p.plots({});
+  p.button("Submit 3 to AAVSO").props.onClick(); await settle();
+  // Gallery: the page head is gone. The list closes and nothing is drawn, but the queue is not stopped.
+  p.h.view({ slot: null });
+  assert.equal(portal(), undefined);
+  assert.equal(p.dialog(), undefined);
+  release(); await settle(); await settle();
+  assert.deepEqual(p.sent, ["a", "b", "c"]);
+  // Back on Observations the button is in the page head again, with nothing left to send.
+  assert.equal(p.h.view({ slot: head }).find(node => node.type === "Portal"), undefined);
 });

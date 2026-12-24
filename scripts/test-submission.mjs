@@ -1730,10 +1730,15 @@ test('a finished run offers Edit and run again unless it was submitted, is a rep
 
 test('Submit all offers only runs held by the account, not a copy left in this browser', () => {
   const run = id => ({ id, state: 'succeeded', progress: 100, sourceName: `${id}.zip`, artifacts: [{ kind: 'report' }], quality: {} });
-  const offered = (accountJobIds, d = dashboard({ loading: false }, async () => Response.json({}))) => d.nodes(d.exports.index({ loading: false, user: { id: 'owner', observerCode: 'ABC' }, jobs: [run('account'), run('browser-only')],
-    accountJobIds, onNew() {}, onSignIn() {}, onJobUpdated() {}, onReconnect() {} })).find(node => node.type === 'SubmitAll').props.jobs.map(job => job.id);
+  const d = dashboard({ loading: false }, async () => Response.json({}));
+  const offered = account => d.exports.submitAllJobs([run('account'), run('browser-only')], account.map(run)).map(job => job.id);
   assert.deepEqual(offered(['account']), ['account']);
   assert.deepEqual(offered([]), []);
+  // The Observations page only holds the place for the button. The queue is mounted with the dashboard,
+  // so moving to another page does not stop it.
+  const page = d.nodes(d.exports.index({ loading: false, user: { id: 'owner', observerCode: 'ABC' }, jobs: [run('account')], onNew() {}, onSignIn() {}, onReconnect() {} }));
+  assert.ok(page.some(node => node.props?.className === 'submit-all-slot'));
+  assert.ok(!page.some(node => node.type === 'SubmitAll'));
 });
 
 test('dashboard polls coalesce submitted cleanup and back off on both success and outages', async () => {

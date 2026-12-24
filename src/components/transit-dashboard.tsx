@@ -228,6 +228,8 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const [authOpen, setAuthOpen] = useState(false);
 
   const [connectOpen, setConnectOpen] = useState(false);
+  // The Observations page head, where Submit all shows its button; null on every other page.
+  const [submitSlot, setSubmitSlot] = useState<HTMLElement | null>(null);
   const [submissionOpen, setSubmissionOpen] = useState<string | null>(null);
   const pendingConnectedSubmission = useRef<{ job: JobRecord; retryOf?: string } | null>(null);
   const [submissionBusy, setSubmissionBusy] = useState(false);
@@ -1298,11 +1300,13 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const workbenchJob = displayedJob?.submission?.state === "submitting" && receiptAttempt && receiptAttempt === displayedJob.submission.attemptId
     ? { ...displayedJob, submission: { ...displayedJob.submission, message: "AAVSO accepted the upload. Confirming the receipt…" } }
     : displayedJob;
+  const deleteOne = (job: JobRecord) => void stopObservation(job, true, archiveImport(job));
+  const submissionPipeline: SubmissionPipeline = { submit: openSubmission, busy: submissionBusy || submissionPreparation === "connecting", progress: submissionProgress, error: submissionError, connectOpen };
+  const submitted = (job: JobRecord) => { setJobs(current => current.map(item => item.id === job.id ? job : item)); if (job.submission?.state === "submitted") void loadGallery(); };
   const pages: Record<View, React.ReactNode> = {
-    observations: <ObservationsIndex loading={loading} user={user} jobs={visibleJobs} accountJobIds={jobs.map(job => job.id)}
-      submission={{ submit: openSubmission, busy: submissionBusy || submissionPreparation === "connecting", progress: submissionProgress, error: submissionError, connectOpen }} browserJobIds={browser.jobs.filter(job => !job.serverMode).map(job => job.id)} onNew={beginNew} onSignIn={openSignIn}
-      onDelete={job => void stopObservation(job, true, archiveImport(job))} onDeleteAll={deleteObservations}
-      onJobUpdated={job => { setJobs(current => current.map(item => item.id === job.id ? job : item)); if (job.submission?.state === "submitted") void loadGallery(); }} onReconnect={() => setConnectOpen(true)} />,
+    observations: <ObservationsIndex loading={loading} user={user} jobs={visibleJobs} submitSlot={setSubmitSlot}
+      browserJobIds={browser.jobs.filter(job => !job.serverMode).map(job => job.id)} onNew={beginNew} onSignIn={openSignIn}
+      onDelete={deleteOne} onDeleteAll={deleteObservations} onReconnect={() => setConnectOpen(true)} />,
     workbench: routeJobId && (loading || (user && !activeJob))
       ? <div className="product-page page-enter"><header className="page-head"><h1>Observation</h1></header><section className="records-empty records-empty--message" aria-live="polite">
           {observationError?.id === routeJobId && !loading
@@ -1318,6 +1322,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     <div className="app-shell">
       <JobActivity jobs={visibleJobs} signedIn={Boolean(user)} choosing={Boolean(user && isNewObservationPath(pathname))} />
       <AutoWatchdog user={user} jobs={listedJobs} browserJobs={listedBrowserJobs} />
+      {user?.observerCode && <SubmitAll jobs={submitAllJobs(visibleJobs, jobs)} observerCode={user.observerCode} onUpdated={submitted} pipeline={submissionPipeline} onDelete={deleteOne} slot={submitSlot} />}
       <AutoQueueRunner user={user} jobs={listedJobs} browserJobs={listedBrowserJobs} visible={visibleJobs} loaded={!loading && browser.savedLoaded} executionFor={queueExecution} onImported={adoptQueuedImport} onChanged={job => setJobs(current => current.map(item => item.id === job.id ? job : item))}
         acquire={browser.acquire} release={browser.release} startServer={startReadyJob} />
       <header className="site-header">
@@ -1410,8 +1415,16 @@ function NavItem({ children, active, href, pinned = false, onNavigate, onIntent 
   return <Link className={`nav-item${active ? " nav-item--active" : ""}${pinned ? " nav-item--pinned" : ""}`} href={href} onFocus={onIntent} onPointerEnter={onIntent} aria-current={active ? "page" : undefined} onNavigate={onNavigate}>{children}<NavigationProgress /></Link>;
 }
 
-function ObservationsIndex({ loading, user, jobs, accountJobIds, browserJobIds = [], onDelete, onDeleteAll, onNew, onSignIn, onJobUpdated, submission = { submit: async () => {}, busy: false, progress: null, error: "", connectOpen: false } }: { submission?: SubmissionPipeline; loading: boolean; user: User | null; jobs: JobRecord[]; accountJobIds?: string[]; browserJobIds?: string[]; onNew: () => void; onSignIn: () => void;
-  onJobUpdated: (job: JobRecord) => void; onReconnect: () => void; onDelete?: (job: JobRecord) => void;
+/** Submit all offers only runs the account holds, not a copy left in this browser. */
+export function submitAllJobs(visible: readonly JobRecord[], account: readonly JobRecord[]) {
+  const held = new Set(account.map(job => job.id));
+  return visible.filter(job => held.has(job.id));
+}
+
+function ObservationsIndex({ loading, user, jobs, browserJobIds = [], onDelete, onDeleteAll, onNew, onSignIn, submitSlot }: { loading: boolean; user: User | null; jobs: JobRecord[]; browserJobIds?: string[]; onNew: () => void; onSignIn: () => void;
+  onReconnect: () => void; onDelete?: (job: JobRecord) => void;
+  /** Where Submit all puts its button. The queue itself lives with the dashboard, so it keeps sending on other pages. */
+  submitSlot?: (node: HTMLElement | null) => void;
   /** Deletes every observation given. An archive import's dataset is marked as bad as well. */
   onDeleteAll?: (jobs: JobRecord[]) => void }) {
   const [section, setSection] = useState<"archive" | "activity">("activity");
@@ -1434,7 +1447,7 @@ function ObservationsIndex({ loading, user, jobs, accountJobIds, browserJobIds =
   const badData = (job: JobRecord) => badDataReason(job) ?? (["ready", "failed", "cancelled"].includes(job.state) ? queueBad.get(job.id) : undefined) ?? null;
   const badRows = visible.filter(job => badData(job));
   return <div className="product-page page-enter">
-    <header className="page-head"><h1>Observations</h1><div className="page-head-actions">{user && <AutoModeSwitch userId={user.id} />}{user && section === "activity" && onDeleteAll && <DeleteBadData jobs={badRows} onDelete={onDeleteAll} />}{user?.observerCode && section === "activity" && <SubmitAll jobs={accountJobIds ? jobs.filter(job => accountJobIds.includes(job.id)) : jobs} observerCode={user.observerCode} onUpdated={onJobUpdated} pipeline={submission} onDelete={onDelete} />}{user?.observerCode && <AavsoSubmissionsLink observerCode={user.observerCode} />}</div></header>
+    <header className="page-head"><h1>Observations</h1><div className="page-head-actions">{user && <AutoModeSwitch userId={user.id} />}{user && section === "activity" && onDeleteAll && <DeleteBadData jobs={badRows} onDelete={onDeleteAll} />}{user?.observerCode && section === "activity" && <span className="submit-all-slot" ref={submitSlot} />}{user?.observerCode && <AavsoSubmissionsLink observerCode={user.observerCode} />}</div></header>
     {user && <div className="record-tabs" role="tablist" aria-label="Observation record type"><button className={section === "activity" ? "active" : ""} onClick={() => setSection("activity")}>Your reductions</button><button className={section === "archive" ? "active" : ""} onClick={() => setSection("archive")}>Submitted</button></div>}
     {user && section === "activity" && <AutoQueueStatus userId={user.id} jobs={jobs} />}
     {loading ? <section className="records-empty"><LoaderCircle className="spin" /><strong>Loading observations</strong></section>

@@ -1,6 +1,8 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { ArrowUpRight, Check, LoaderCircle, Trash2, X } from "lucide-react";
 import type { JobRecord } from "@/lib/jobs";
 import { isArchiveSource } from "@/lib/archive-providers";
@@ -41,10 +43,13 @@ export type SubmissionPipeline = {
   connectOpen: boolean;
 };
 
-export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete }: {
+export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete, slot }: {
   jobs: readonly JobRecord[]; observerCode: string; onUpdated: (job: JobRecord) => void; pipeline: SubmissionPipeline;
   /** Deletes a run left unticked in the review list. An archive import's dataset is marked as bad as well. */
   onDelete?: (job: JobRecord) => void;
+  /** Where the button goes when the queue is mounted with the dashboard: the Observations page head, or null
+   *  while another page is open. The queue keeps sending either way. Left out, the button is drawn in place. */
+  slot?: HTMLElement | null;
 }) {
   const candidates = submittable(jobs);
   const [open, setOpen] = useState(false);
@@ -59,6 +64,9 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete }:
   const [stopped, setStopped] = useState(false);
   /** The unticked run whose deletion is waiting for a second press. Its results cannot be brought back. */
   const [deleting, setDeleting] = useState<string | null>(null);
+  // Leaving Observations hides the list, as closing it does. Sending carries on.
+  const [shownIn, setShownIn] = useState(slot);
+  if (shownIn !== slot) { setShownIn(slot); if (slot === null) setOpen(false); }
   const stopping = useRef(false);
   // The queue outlives many renders. It reads the page's current jobs and pipeline, never a stale copy.
   const live = useRef({ jobs, pipeline });
@@ -234,9 +242,10 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete }:
   const sent = Object.values(outcomes).filter(outcome => outcome.state === "submitted").length;
   const started = Object.keys(outcomes).length > 0;
 
+  const button = running ? <button className="secondary-button" onClick={() => setOpen(true)}><LoaderCircle className="spin" aria-hidden="true" />Submitting {Math.min(Object.values(outcomes).filter(outcome => outcome.state !== "waiting").length, Object.keys(outcomes).length)} of {Object.keys(outcomes).length}</button>
+    : <button className="secondary-button" onClick={begin}>Submit all ({candidates.length})</button>;
   return <>
-    {running ? <button className="secondary-button" onClick={() => setOpen(true)}><LoaderCircle className="spin" aria-hidden="true" />Submitting {Math.min(Object.values(outcomes).filter(outcome => outcome.state !== "waiting").length, Object.keys(outcomes).length)} of {Object.keys(outcomes).length}</button>
-      : <button className="secondary-button" onClick={begin}>Submit all ({candidates.length})</button>}
+    {slot === undefined ? button : slot ? createPortal(button, slot) : null}
     {open && <div className="modal-layer" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) close(); }}>
       <section className="modal submit-all" role="dialog" aria-modal="true" aria-labelledby="submit-all-title" tabIndex={-1} ref={dialog} onKeyDown={keys}>
         <button className="modal-close" onClick={close} aria-label="Close"><X /></button>
@@ -259,7 +268,7 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete }:
                 {!outcome && resultsUnsaved(job) && <small><LoaderCircle className="spin" aria-hidden="true" /> Saving results to your account{(job as JobRecord & { syncError?: string }).syncError ? `. Last try: ${(job as JobRecord & { syncError?: string }).syncError}` : ""}</small>}
                 {(step?.completed ?? outcome?.steps)?.map(done => <small key={done}><Check aria-hidden="true" /> {done}</small>)}
                 {outcome?.message && <small className={problem ? "star-error" : undefined}>{outcome.message}</small>}
-                {problem && <small className="submit-all-links"><a href={observationPath(job.id)}>Open observation</a>
+                {problem && <small className="submit-all-links"><Link href={observationPath(job.id)}>Open observation</Link>
                   {/site|equipment|observing setup|account settings/i.test(outcome?.message ?? "") && <a href="https://apps.aavso.org/v2/accounts/settings/sites/" target="_blank" rel="noreferrer">Review AAVSO setup</a>}
                   <a href={supportUrl(job.id, "submission")}>Contact support</a></small>}</span></label>
             {outcome && <span className="submit-all-state" role="status">{outcome.state === "submitting" ? <><LoaderCircle className="spin" aria-hidden="true" />{step?.message ?? "Submitting"}</>

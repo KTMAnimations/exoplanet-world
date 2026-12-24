@@ -364,6 +364,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .modal-close { position: absolute; right: 17px; top: 17px; width: 32px; height: 32px; display: grid; place-items: center; border: 0; border-radius: 7px; background: var(--soft); cursor: pointer; }
 .modal-close svg { width: 15px; }
 .page-head-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: flex-end; }
+.submit-all-slot { display: contents; }
 .page-head-confirm { display: inline-flex; align-items: center; gap: 12px; }
 .page-head-confirm__delete, .page-head-confirm__delete:hover { border-color: var(--red); color: var(--red); }
 .modal.submit-all { width: min(720px, 100%); max-height: calc(100dvh - 40px); display: flex; flex-direction: column; }
