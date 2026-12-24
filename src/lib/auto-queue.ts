@@ -461,7 +461,7 @@ export function parseAutoImports(text: string | null): AutoImport[] {
 }
 
 /** What the server's answer to an import request means for the queue. */
-export type AutoImportOutcome<Job> = { kind: "imported"; job: Job } | { kind: "present" } | { kind: "later"; message: string; hold?: boolean } | { kind: "failed"; message: string };
+export type AutoImportOutcome<Job> = { kind: "imported"; job: Job } | { kind: "present" } | { kind: "confirm" } | { kind: "later"; message: string; hold?: boolean } | { kind: "failed"; message: string };
 export function autoImportOutcome<Job extends { id: string }>(status: number, body: unknown): AutoImportOutcome<Job> {
   const fields = body && typeof body === "object" ? body as { job?: Job; error?: unknown; confirmationRequired?: unknown; storageLimit?: unknown; updating?: unknown;
     history?: unknown; matches?: unknown; submissionCheckError?: unknown } : null;
@@ -470,8 +470,10 @@ export function autoImportOutcome<Job extends { id: string }>(status: number, bo
   // The queue does not import a dataset a second time; that stays a person's choice, from the archive list.
   if (status === 409 && fields?.confirmationRequired) {
     const listed = (value: unknown) => Array.isArray(value) && value.length > 0;
-    // The check for an earlier copy did not finish, so nothing is known yet.
-    if (fields.submissionCheckError && !listed(fields.history) && !listed(fields.matches)) return { kind: "later", message: "Checking for an earlier copy." };
+    // The workspace holds no copy and only AAVSO (or NASA, for the planet's other names) did not answer. The list
+    // the pick came from showed no AAVSO submission of this night, so the queue imports it, as a person would by
+    // pressing Import anyway. Waiting on AAVSO would stop every import until it answers.
+    if (fields.submissionCheckError && !listed(fields.history) && !listed(fields.matches)) return { kind: "confirm" };
     // Already in the workspace or at AAVSO: the pick has nothing left to do and leaves the list.
     return { kind: "present" };
   }

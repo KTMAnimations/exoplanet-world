@@ -3,6 +3,10 @@ import type { ArchiveRun } from "./microobservatory";
 export type AavsoObservation = { id: string; target: string; star: string; observedAt: string; observerCode: string; url: string };
 const ROOT = "https://apps.aavso.org/exosite/";
 const pending = new Map<string, Promise<AavsoObservation[]>>();
+// A read that failed is not repeated for a minute: while Exosite is down, each check would otherwise wait out
+// its timeouts again, about 40 seconds, before failing the same way.
+const failures = new Map<string, { at: number; error: unknown }>();
+const FAILURE_PAUSE = 60_000;
 
 export function aavsoSearchUrl(observerCode: string) {
   return ROOT+"?"+new URLSearchParams({obscode:observerCode,in_notes:"",star_name:"",exoplanet_name:"",start_date:"",end_date:"",results_per_page:"100",search:"true"});
@@ -60,6 +64,8 @@ export async function aavsoObservations(observerCode: string | null, maxAge = 0)
   if (recent) return recent;
   const inFlight = pending.get(key);
   if (inFlight) return inFlight;
+  const failed = failures.get(key);
+  if (failed && Date.now() - failed.at < FAILURE_PAUSE) throw failed.error;
   const read = async () => {
     const visited = new Set<string>(), records = new Map<string,AavsoObservation>();
     let url = aavsoSearchUrl(key);
@@ -95,7 +101,12 @@ export async function aavsoObservations(observerCode: string | null, maxAge = 0)
       try { return await read(); }
       catch (error) {
         const transient = error instanceof TypeError || error instanceof Error && (["TimeoutError","AbortError"].includes(error.name) || /^AAVSO (is unavailable|returned an empty response)/.test(error.message));
-        if (!transient || attempt>=2) { console.warn("Could not read AAVSO submissions:", error instanceof Error ? `${error.name}: ${error.message}` : error); throw error; }
+        if (!transient || attempt>=2) {
+          console.warn("Could not read AAVSO submissions:", error instanceof Error ? `${error.name}: ${error.message}` : error);
+          if (failures.size >= 128) failures.delete(failures.keys().next().value!);
+          failures.set(key, { at: Date.now(), error });
+          throw error;
+        }
         await new Promise(resolve=>setTimeout(resolve,1000));
       }
     }
@@ -103,6 +114,7 @@ export async function aavsoObservations(observerCode: string | null, maxAge = 0)
   pending.set(key,request);
   try {
     const records = await request;
+    failures.delete(key);
     if (recentRecords.size >= 128) recentRecords.delete(recentRecords.keys().next().value!);
     recentRecords.set(key, { at: Date.now(), records });
     return records;

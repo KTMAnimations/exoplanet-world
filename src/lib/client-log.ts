@@ -56,6 +56,11 @@ export function watchUncaughtProblems(): void {
 
 const RELOADED = "exoplanet-world-reloaded-for-update";
 /** The page is older than the site's files. Reload it, but only once in ten minutes so a real outage cannot loop. */
+/** Whether `reloadForUpdateOnce` would reload now: it has not in the last ten minutes. */
+export function canReloadForUpdate(): boolean {
+  try { return Date.now() - Number(sessionStorage.getItem(RELOADED) ?? 0) >= 10 * 60_000; } catch { return false; }
+}
+
 export function reloadForUpdateOnce(): boolean {
   try {
     const last = Number(sessionStorage.getItem(RELOADED) ?? 0);

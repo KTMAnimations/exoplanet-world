@@ -5,7 +5,7 @@ import { PAGE_BUILD, currentSiteBuild, reportAutoReview, setAutoMoving, setSiteB
 import { AUTO_MOVE_IDLE_MS, AUTO_STALL_MS, AUTO_STATUS_MS, AUTO_UPDATE_ALLOWANCE_MS, WHOLE_QUEUE, autoFitting, autoMoveStep, autoStatusLine, autoWatchTick, parseAutoWatch,
   watchedJob, type WatchedJob } from "@/lib/auto-watchdog";
 import { backgroundTimeout } from "@/lib/background-timer";
-import { reloadForUpdateOnce, reportClientProblem } from "@/lib/client-log";
+import { canReloadForUpdate, reloadForUpdateOnce, reportClientProblem } from "@/lib/client-log";
 
 type Listed = WatchedJob & { id: string; logTail?: string | null; controlledHere?: boolean; serverMode?: boolean };
 /** Whether the site answers, and which release it runs. A reload with the site out of reach would leave an error
@@ -63,7 +63,8 @@ export function AutoWatchdog({ user, jobs, browserJobs }: { user: { id: string }
       }
       // A newer release is live. Once nobody is using the page and the queue has nothing in hand, reload onto it:
       // a reload cuts off a fit, and loses a copy still being opened into this browser.
-      const move = current.elsewhere ? "stay" : autoMoveStep({ outdated: siteOutdated(), fitting: autoFitting(current.browserJobs) || current.lanes !== "",
+      // At most once in ten minutes: a page reloaded since carries on as it is, without holding the queue.
+      const move = current.elsewhere || !canReloadForUpdate() ? "stay" : autoMoveStep({ outdated: siteOutdated(), fitting: autoFitting(current.browserJobs) || current.lanes !== "",
         idle: document.visibilityState === "hidden" || now - lastInput >= AUTO_MOVE_IDLE_MS });
       setAutoMoving(move !== "stay");
       if (move === "reload") {
@@ -73,7 +74,6 @@ export function AutoWatchdog({ user, jobs, browserJobs }: { user: { id: string }
           reportClientProblem({ kind: "auto-update", message: "Reloading onto the new release", detail: `${PAGE_BUILD} → ${currentSiteBuild()}`,
             context: { open: open.length, imports: waitingImports.length } });
           await new Promise(resolve => setTimeout(resolve, 1500));
-          // At most once in ten minutes: should the page still be old after that, it carries on as it is.
           if (!ended && !reloadForUpdateOnce()) setAutoMoving(false);
         } finally { acting = false; }
         return;

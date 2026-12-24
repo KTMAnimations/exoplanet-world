@@ -130,12 +130,18 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
     setAutoImportStage({ importing: { name: item.name, ...(item.night ? { night: item.night } : {}) } });
     void (async () => {
       try {
-        const response = await fetch(AUTO_IMPORT_ENDPOINT[item.provider], { method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(120_000),
-          body: JSON.stringify({ runId: item.runId, confirmImport: false, ...(item.query === undefined ? {} : { query: item.query }) }) });
-        const text = await response.text();
-        let body: unknown = text;
-        try { body = JSON.parse(text); } catch { /* A plain-text refusal. */ }
-        const outcome = autoImportOutcome<JobRecord>(response.status, body);
+        const ask = async (confirmImport: boolean) => {
+          const response = await fetch(AUTO_IMPORT_ENDPOINT[item.provider], { method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(120_000),
+            body: JSON.stringify({ runId: item.runId, confirmImport, ...(item.query === undefined ? {} : { query: item.query }) }) });
+          const text = await response.text();
+          let body: unknown = text;
+          try { body = JSON.parse(text); } catch { /* A plain-text refusal. */ }
+          return autoImportOutcome<JobRecord>(response.status, body);
+        };
+        let outcome = await ask(false);
+        // Nothing in the workspace and AAVSO did not answer: import it anyway. A second confirm cannot follow.
+        if (outcome.kind === "confirm") outcome = await ask(true);
+        if (outcome.kind === "confirm") outcome = { kind: "later", message: "The server asked twice to confirm this import." };
         if (outcome.kind === "imported") { if (userId) noteAutoImported(userId, item.key, outcome.job.id); onImported(outcome.job); }
         else if (outcome.kind === "later") importAfter.current = Date.now() + 30_000;
         setAutoImportStage({ note: outcome.kind === "later" ? outcome.message : null });

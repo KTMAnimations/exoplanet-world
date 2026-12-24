@@ -304,8 +304,11 @@ test("a refused import keeps its place, and only a real refusal fails it", () =>
   assert.deepEqual(autoImportOutcome(409, { confirmationRequired: true, history: [{ id: "there" }], matches: [] }), { kind: "present" });
   assert.deepEqual(autoImportOutcome(409, { confirmationRequired: true }), { kind: "present" });
   assert.deepEqual(settleAutoImport(addAutoImport([], { provider: "lco", runId: "a", name: "A" }, 1), "lco:a", { kind: "present" }), []);
-  // When the check for an earlier copy did not finish, nothing is known yet and the pick is asked for again.
-  assert.equal(autoImportOutcome(409, { confirmationRequired: true, history: [], matches: [], submissionCheckError: "AAVSO did not answer." }).kind, "later");
+  // The workspace has no copy and only AAVSO did not answer: the queue confirms the import rather than wait on AAVSO.
+  assert.deepEqual(autoImportOutcome(409, { confirmationRequired: true, history: [], matches: [], submissionCheckError: "AAVSO did not answer." }), { kind: "confirm" });
+  // A copy the server did find still keeps it out, whether or not AAVSO answered.
+  assert.deepEqual(autoImportOutcome(409, { confirmationRequired: true, history: [{ id: "there" }], matches: [], submissionCheckError: "AAVSO did not answer." }), { kind: "present" });
+  assert.deepEqual(autoImportOutcome(409, { confirmationRequired: true, history: [], matches: [{ id: "18957" }], submissionCheckError: "NASA did not answer." }), { kind: "present" });
   // A pick an older version kept as a failure for the same reason is dropped when the list is read.
   const saved = [{ provider: "lco", runId: "a", key: "lco:a", name: "A", addedAt: 1, state: "failed", note: "Already in your workspace." },
     { provider: "lco", runId: "b", key: "lco:b", name: "B", addedAt: 2, state: "failed", note: "This dataset cannot be imported." }];

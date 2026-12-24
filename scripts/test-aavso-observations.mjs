@@ -90,6 +90,9 @@ test('an unreadable AAVSO record leaves the duplicate check incomplete',async t=
 
 test('a slow or briefly unavailable AAVSO list is retried once',async t=>{
   t.mock.method(console,'warn',()=>{});
+  // Past the minute an earlier test's failure is remembered for.
+  let clock=Date.now()+120_000;
+  t.mock.method(Date,'now',()=>clock);
   let calls=0;
   t.mock.method(globalThis,'fetch',async()=>{calls++;if(calls===1)throw Object.assign(new Error('The operation was aborted due to timeout'),{name:'TimeoutError'});return new Response(table(),{headers:{'Content-Type':'text/html'}});});
   assert.equal((await aavsoObservations('RVBA')).length,1);
@@ -98,9 +101,17 @@ test('a slow or briefly unavailable AAVSO list is retried once',async t=>{
   t.mock.method(globalThis,'fetch',async()=>{calls++;return new Response('busy',{status:503,headers:{'Content-Type':'text/html'}});});
   await assert.rejects(aavsoObservations('RVBA'),/AAVSO is unavailable/);
   assert.equal(calls,2,'Only one retry');
+  // For a minute after, the same check fails at once instead of waiting out AAVSO's timeouts again.
+  calls=0;
+  await assert.rejects(aavsoObservations('RVBA'),/AAVSO is unavailable/);
+  assert.equal(calls,0,'A failure is remembered for a minute');
+  clock+=61_000;
+  t.mock.method(globalThis,'fetch',async()=>{calls++;return new Response(table(),{headers:{'Content-Type':'text/html'}});});
+  assert.equal((await aavsoObservations('RVBA')).length,1,'After the pause AAVSO is asked again');
+  assert.equal(calls,1);
   calls=0;
   t.mock.method(globalThis,'fetch',async()=>{calls++;return new Response('<h1>Verify you are human</h1>',{headers:{'Content-Type':'text/html'}});});
-  await assert.rejects(aavsoObservations('RVBA'));
+  await assert.rejects(aavsoObservations('DOEJ'));
   assert.equal(calls,1,'A changed page is not retried');
 });
 
