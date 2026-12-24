@@ -13,7 +13,7 @@ import { ARCHIVE_NAME as ARCHIVE_NAMES } from "@/lib/archive-providers";
 import type { ReductionSelection } from "@/lib/reduction-selection";
 import { reductionProgress } from "@/lib/reduction-progress";
 import { saveExecutionChoice } from "@/lib/reduction-execution";
-import { AUTO_IMPORT_AHEAD, AUTO_IMPORT_ENDPOINT, appendAutoNote, autoActivity, autoCandidate, autoImportOutcome, autoQueueSummary, autoReady, autoStep, autoWeight, currentAutoItems, enqueueAuto, retryFailedAuto, retryFailedImports, reconcileAuto, removeAutoImport, retryStoppedAuto,
+import { AUTO_IMPORT_AHEAD, AUTO_IMPORT_ENDPOINT, appendAutoNote, autoActivity, autoCandidate, autoReclaims, autoImportOutcome, autoQueueSummary, autoReady, autoStep, autoWeight, currentAutoItems, enqueueAuto, retryFailedAuto, retryFailedImports, reconcileAuto, removeAutoImport, retryStoppedAuto,
   settleAutoImport, updateAutoItem, type AutoFacts, type AutoImportProvider, type AutoQueueItem } from "@/lib/auto-queue";
 import { backgroundTimeout } from "@/lib/background-timer";
 import { noteAutoImported, reportAutoReview, useBrowserDevice, setAutoHost, setAutoImportStage, setAutoLaneStage, setAutoQueueStage, useAutoCapacity, useAutoHost, useAutoImports, useAutoLane, useAutoMode, useAutoQueue, useAutoMoving, useAutoReviewMessage, useAutoStage, useSiteUpdating } from "@/lib/auto-mode";
@@ -277,22 +277,26 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
     }
     if (execution !== "browser") return;
     if (step.kind === "reclaim") {
-      // A tab that closed or crashed while opening this observation left the account pointing at a copy this
-      // browser no longer has. Nothing else holds it, so release that assignment and open it again.
+      // A tab that closed, crashed or reloaded while opening this observation, or a browser that went silent, left
+      // the account pointing at a copy nothing is working on. Release that assignment and open it here again.
       if (reclaiming.current) return;
       reclaiming.current = true;
+      const counted = (list: AutoQueueItem[]) => autoReclaims(list.find(item => item.id === id) ?? {}) + 1;
       void (async () => {
         try {
           const response = await fetch(`/api/jobs/${id}/execution`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ execution: "server", attempt: step.attempt }) });
           if (response.status === 409 && (await response.clone().json().catch(() => null))?.sourceRequired) {
-            change(list => updateAutoItem(list, id, { state: "review", reclaimed: true, note: "The copy in this browser was lost and the account has no other. Add the data again." }));
+            change(list => updateAutoItem(list, id, { state: "failed", reclaims: counted(list), note: "The copy in this browser was lost and the account has no other. Add the data again." }));
             return;
           }
           const { job } = await readApiResponse<{ job: JobRecord }>(response, "Could not open this observation again");
           onChanged(job);
-          change(list => updateAutoItem(list, id, { reclaimed: true }));
+          change(list => updateAutoItem(list, id, { reclaims: counted(list) }));
         } catch (reason) {
-          change(list => updateAutoItem(list, id, { state: "review", reclaimed: true, note: apiErrorMessage(reason, "Could not open this observation again") }));
+          // No answer says nothing about the observation: it is asked for again after the pause. A refusal counts
+          // as a try, and the queue gives up once the tries run out.
+          change(list => updateAutoItem(list, id, reason instanceof ApiResponseError
+            ? { state: "waiting", reclaims: counted(list), retriedAt: Date.now() } : { state: "waiting", retriedAt: Date.now() }));
         } finally { reclaiming.current = false; }
       })();
       return;

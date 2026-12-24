@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { autoQueueSummary, autoReviewStop, autoStopPaused, retryFailedAuto, retryFailedImports, AUTO_HELD_NOTE, AUTO_INTERRUPTIONS, AUTO_RETRIES, autoFailure, badDataReason, AUTO_IMPORT_LIMIT, addAutoImport, autoImportKey, autoImportOutcome, parseAutoImports, removeAutoImport, settleAutoImport, AUTO_QUEUE_LIMIT, autoCandidate, autoQueueCounts, autoReady, autoStep, currentAutoItem, enqueueAuto, parseAutoQueue, reconcileAuto, retryStoppedAuto, updateAutoItem } from "../src/lib/auto-queue.ts";
+import { autoQueueSummary, autoReviewStop, autoStopPaused, retryFailedAuto, retryFailedImports, AUTO_ELSEWHERE_NOTE, AUTO_HELD_NOTE, AUTO_INTERRUPTIONS, AUTO_RECLAIMS, AUTO_RETRIES, autoFailure, badDataReason, AUTO_IMPORT_LIMIT, addAutoImport, autoImportKey, autoImportOutcome, parseAutoImports, removeAutoImport, settleAutoImport, AUTO_QUEUE_LIMIT, autoCandidate, autoQueueCounts, autoReady, autoStep, currentAutoItem, enqueueAuto, parseAutoQueue, reconcileAuto, retryStoppedAuto, updateAutoItem } from "../src/lib/auto-queue.ts";
 
 const item = (id, changes = {}) => ({ id, name: `${id}.zip`, addedAt: 1, state: "waiting", execution: "browser", ...changes });
 
@@ -152,8 +152,8 @@ test("an archive import waits for the account's download, then opens in this bro
   // A ZIP saved in this browser opens from here, with or without an account record.
   assert.deepEqual(autoStep(queued, undefined, undefined, true), { kind: "open" });
   assert.deepEqual(autoStep(queued, undefined, { state: "running", progress: 8, execution: { runtime: "browser" } }, true), { kind: "open" });
-  // Another device holds it.
-  assert.equal(autoStep(queued, undefined, { state: "ready", progress: 18, execution: { runtime: "browser" } }).state, "review");
+  // Another device holds it: the lane goes to the next observation and this one waits.
+  assert.deepEqual(autoStep(queued, undefined, { state: "ready", progress: 18, execution: { runtime: "browser" } }), { kind: "settle", state: "waiting", note: AUTO_ELSEWHERE_NOTE });
 });
 
 test("a browser observation is reviewed when ready and finished only once its results are saved", () => {
@@ -328,37 +328,54 @@ test("a refused import keeps its place, and only a real refusal fails it", () =>
   assert.deepEqual([stuck[0].state, stuck[0].note], ["failed", "The worker queue is full."]);
 });
 
-test("an observation this browser lost mid-open is taken back, and one on another device is left alone", () => {
-  const held = (deviceId, changes = {}) => ({ state: "ready", sourceName: "Liverpool-night.zip", execution: { runtime: "browser", deviceId, attempt: "attempt-1" }, ...changes });
+test("auto mode never stops on an observation another browser holds: it takes back an idle one and waits for a busy one", () => {
+  const now = Date.parse("2026-12-24T22:00:00Z"), ago = minutes => new Date(now - minutes * 60_000).toISOString();
+  const held = (deviceId, changes = {}, seen = ago(1)) => ({ state: "ready", sourceName: "Liverpool-night.zip", execution: { runtime: "browser", deviceId, attempt: "attempt-1", lastSeenAt: seen }, ...changes });
   const working = item("a", { state: "working" });
-  // A tab crashed while opening: the account points at this browser, which has no copy.
-  assert.deepEqual(autoStep(working, undefined, held("here"), false, "here"), { kind: "reclaim", attempt: "attempt-1" });
-  assert.equal(autoReady(item("a"), { account: held("here"), stored: false }, "here"), true);
-  assert.equal(autoCandidate(held("here"), false, "here"), true);
-  // Another device, an unknown device, or a helper on this computer still holds it: a person decides.
-  for (const [account, device] of [[held("there"), "here"], [held("here"), null], [held("here", { execution: { kind: "local", deviceId: "here", attempt: "attempt-1" } }), "here"]]) {
-    assert.deepEqual(autoStep(working, undefined, account, false, device), { kind: "settle", state: "review", note: AUTO_HELD_NOTE });
-    assert.equal(autoReady(item("a"), { account, stored: false }, device), false);
-    assert.equal(autoCandidate(account, false, device), false);
+  // A tab crashed or reloaded while opening: the account points at this browser, which has no copy.
+  assert.deepEqual(autoStep(working, undefined, held("here"), false, "here", now), { kind: "reclaim", attempt: "attempt-1" });
+  assert.equal(autoReady(item("a"), { account: held("here"), stored: false }, "here", now), true);
+  assert.equal(autoCandidate(held("here"), false, "here", now), true);
+  // Another browser that has not checked in for ten minutes has closed or slept: the observation moves here.
+  assert.deepEqual(autoStep(working, undefined, held("there", {}, ago(11)), false, "here", now), { kind: "reclaim", attempt: "attempt-1" });
+  assert.equal(autoReady(item("a"), { account: held("there", {}, ago(11)), stored: false }, "here", now), true);
+  assert.equal(autoCandidate(held("there", {}, ago(11)), false, "here", now), true);
+  // Another browser still checking in, an unknown one, or a helper on this computer is working on it: the queue
+  // waits for it and runs the others meanwhile.
+  for (const [account, device] of [[held("there"), "here"], [held("here", {}, undefined), null], [held("here", { execution: { kind: "local", deviceId: "here", attempt: "attempt-1" } }), "here"]]) {
+    assert.deepEqual(autoStep(working, undefined, account, false, device, now), { kind: "settle", state: "waiting", note: AUTO_ELSEWHERE_NOTE });
+    assert.equal(autoReady(item("a"), { account, stored: false }, device, now), false);
+    assert.equal(autoCandidate(account, false, device, now), false);
   }
   // A copy still running in another tab of this browser is not idle, so it is not taken.
-  assert.equal(autoStep(working, undefined, held("here", { state: "running", progress: 40 }), false, "here").kind, "settle");
-  // Taken back once: if the account still says it is held, the queue stops there.
-  assert.deepEqual(autoStep({ ...working, reclaimed: true }, undefined, held("here"), false, "here"), { kind: "settle", state: "review", note: AUTO_HELD_NOTE });
-  assert.equal(autoReady(item("a", { reclaimed: true }), { account: held("here"), stored: false }, "here"), false);
+  assert.deepEqual(autoStep(working, undefined, held("here", { state: "running", progress: 40 }), false, "here", now), { kind: "settle", state: "waiting", note: AUTO_ELSEWHERE_NOTE });
+  // Each reload can lose the copy again, so it is taken back each time, up to a limit. An entry saved by the
+  // older rules, which took it back once, counts that once.
+  assert.deepEqual(autoStep({ ...working, reclaimed: true }, undefined, held("here"), false, "here", now), { kind: "reclaim", attempt: "attempt-1" });
+  assert.deepEqual(autoStep({ ...working, reclaims: AUTO_RECLAIMS - 1 }, undefined, held("here"), false, "here", now), { kind: "reclaim", attempt: "attempt-1" });
+  assert.deepEqual(autoStep({ ...working, reclaims: AUTO_RECLAIMS }, undefined, held("here"), false, "here", now),
+    { kind: "settle", state: "failed", note: `Could not open this observation in this browser. Tried ${AUTO_RECLAIMS} times.` });
+  // A refused or unanswered try waits a minute before the next.
+  assert.equal(autoReady(item("a", { retriedAt: now - 10_000 }), { account: held("here"), stored: false }, "here", now), false);
+  assert.equal(autoReady(item("a", { retriedAt: now - 61_000 }), { account: held("here"), stored: false }, "here", now), true);
   // Released: it opens like any observation the account has ready.
-  assert.deepEqual(autoStep({ ...working, reclaimed: true }, undefined, { state: "ready", execution: null }, false, "here"), { kind: "open" });
+  assert.deepEqual(autoStep({ ...working, reclaims: 1 }, undefined, { state: "ready", execution: null }, false, "here", now), { kind: "open" });
 
-  // An entry an earlier version stopped on this way goes back to waiting; one held elsewhere stays.
+  // Entries the older rules stopped on this way wait now: one this browser held runs at once, one another browser
+  // is working on runs once it is free.
   const stopped = [item("a", { state: "review", note: AUTO_HELD_NOTE }), item("b", { state: "review", note: AUTO_HELD_NOTE }), item("c", { state: "review", note: "Choose an EXOTIC filter." })];
   const facts = id => ({ account: id === "b" ? held("there") : held("here"), stored: false });
-  assert.deepEqual(reconcileAuto(stopped, facts, 1, "here").map(entry => [entry.id, entry.state, entry.note]),
-    [["a", "waiting", undefined], ["b", "review", AUTO_HELD_NOTE], ["c", "review", "Choose an EXOTIC filter."]]);
-  assert.equal(reconcileAuto(stopped, facts, 1, null), stopped);
+  assert.deepEqual(reconcileAuto(stopped, facts, now, "here").map(entry => [entry.id, entry.state, entry.note]),
+    [["a", "waiting", undefined], ["b", "waiting", AUTO_ELSEWHERE_NOTE], ["c", "review", "Choose an EXOTIC filter."]]);
   // The copy turned out to be saved in this browser all along (its list had not loaded): queue it again, whoever the account names.
   const saved = id => ({ account: held("there"), stored: id === "a", local: id === "b" ? { state: "ready" } : undefined });
-  assert.deepEqual(reconcileAuto(stopped, saved, 1, null).map(entry => [entry.id, entry.state]), [["a", "waiting"], ["b", "waiting"], ["c", "review"]]);
-  assert.deepEqual(autoStep(item("a", { state: "working" }), undefined, held("there"), true, null), { kind: "open" });
+  assert.deepEqual(reconcileAuto(stopped, saved, now, null).map(entry => [entry.id, entry.state, entry.note]), [["a", "waiting", undefined], ["b", "waiting", undefined], ["c", "review", "Choose an EXOTIC filter."]]);
+  assert.deepEqual(autoStep(item("a", { state: "working" }), undefined, held("there"), true, null, now), { kind: "open" });
+  // The other browser finished with it, or went silent: the note goes, and it runs.
+  const elsewhere = [item("b", { note: AUTO_ELSEWHERE_NOTE })];
+  assert.equal(reconcileAuto(elsewhere, () => ({ account: held("there"), stored: false }), now, "here"), elsewhere);
+  for (const account of [{ state: "ready", execution: null }, held("there", {}, ago(11))])
+    assert.deepEqual(reconcileAuto(elsewhere, () => ({ account, stored: false }), now, "here").map(entry => [entry.state, entry.note]), [["waiting", undefined]]);
 });
 
 test("add all takes only shown datasets the queue can add and the list does not call unusable", async () => {

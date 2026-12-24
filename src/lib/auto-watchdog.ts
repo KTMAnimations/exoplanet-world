@@ -23,7 +23,8 @@ export const autoFitting = (jobs: { state?: string | null; progress?: number | n
 
 /** What to do about a newer release on the server. An open page keeps the code it loaded, so without this a
  *  queue left running overnight carries on under rules a release has since replaced.
- *  stay: nothing to do, or someone is using the page. hold: start nothing new until the fits here finish.
+ *  stay: nothing to do, or someone is using the page. hold: start nothing new until the fits here, and the
+ *  observations the queue has in hand, finish.
  *  reload: move onto the new release now. */
 export function autoMoveStep({ outdated, idle, fitting }: { outdated: boolean; idle: boolean; fitting: boolean }): "stay" | "hold" | "reload" {
   if (!outdated || !idle) return "stay";

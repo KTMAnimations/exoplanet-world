@@ -21,7 +21,10 @@ export type AutoQueueItem = {
   interruptions?: number;
   /** Failed because of the data itself: the short reason. Such a run is not tried again. */
   bad?: string;
-  /** The account's assignment to a copy this browser lost was released once, to open the observation again. */
+  /** How many times the account's assignment to a copy no browser is working on was released, to open the
+   *  observation here again. */
+  reclaims?: number;
+  /** Saved by older rules, which released that assignment once at most: counts as one release. */
   reclaimed?: boolean;
   /** Stopped under the current rules. A stop saved without this came from older rules and is run once more. */
   rechecked?: boolean;
@@ -191,6 +194,12 @@ export function autoQueueSummary(items: AutoQueueItem[], imports: AutoImport[], 
 export const AUTO_RETRIES = 2;
 /** A run cut off by a reload is restored; this many times at most, in case the run itself is what ends the tab. */
 export const AUTO_INTERRUPTIONS = 8;
+/** How many times the queue releases an observation's assignment to a copy no browser is working on. */
+export const AUTO_RECLAIMS = 8;
+/** A browser holding an observation checks in every two minutes while its tab is open. Silent this long, it has
+ *  closed or slept, and the queue moves the observation here. */
+export const AUTO_HOLDER_SILENT_MS = 10 * 60_000;
+export const autoReclaims = (item: Pick<AutoQueueItem, "reclaims" | "reclaimed">) => item.reclaims ?? (item.reclaimed ? 1 : 0);
 const RETRY_PAUSE = 60_000;
 
 /** Why a run failed, as far as auto mode is concerned.
@@ -264,14 +273,23 @@ export function parseAutoQueue(text: string | null): AutoQueueItem[] {
 
 /** `execution` is set on an account record while a browser holds the observation. */
 export type JobFacts = { state: string; progress?: number; message?: string | null; error?: string | null; synced?: boolean; syncError?: string; sourceName?: string;
-  execution?: { runtime?: string; deviceId?: string; attempt?: string } | null;
+  execution?: { runtime?: string; deviceId?: string; attempt?: string; lastSeenAt?: string } | null;
   /** Whether the account still holds the frames, and how they come back once let go. */
   inputs?: { expired?: boolean; restore?: string } | null };
+/** Saved by older rules, which stopped on an observation another browser held. */
 export const AUTO_HELD_NOTE = "Open on another browser or device. Finish it there, or open it here to move it.";
-/** The account says a browser holds this observation, and it is this one. With no copy saved here, the copy
- *  was lost when a tab closed or crashed mid-open, and nothing else is working on the observation. */
-const lostHere = (account: JobFacts | undefined, device: string | null | undefined) => Boolean(device && account && ["ready", "failed", "cancelled"].includes(account.state)
-  && account.execution?.runtime === "browser" && account.execution.deviceId === device && account.execution.attempt);
+/** Another browser is working on the observation: the queue leaves it until that browser finishes or goes silent. */
+export const AUTO_ELSEWHERE_NOTE = "Running on another device.";
+/** The account says a browser holds this observation and nothing is working on it, so the queue can release that
+ *  assignment and open the observation here: the holder is this browser, whose copy was lost when a tab closed,
+ *  crashed or reloaded mid-open, or another browser that has not checked in for `AUTO_HOLDER_SILENT_MS`. */
+const takeBack = (account: JobFacts | undefined, device: string | null | undefined, now: number) => {
+  const held = account?.execution;
+  if (!account || !held || !["ready", "failed", "cancelled"].includes(account.state) || held.runtime !== "browser" || !held.attempt) return false;
+  if (device && held.deviceId === device) return true;
+  const seen = Date.parse(held.lastSeenAt ?? "");
+  return Number.isFinite(seen) && now - seen >= AUTO_HOLDER_SILENT_MS;
+};
 /** What is known about a queued observation: the copy this tab controls, the account's record, and whether
  *  this browser stores its files at all. */
 export type AutoFacts = { local?: JobFacts; account?: JobFacts; stored: boolean };
@@ -290,16 +308,17 @@ export function autoReady(item: AutoQueueItem, facts: AutoFacts | undefined, dev
   if (expired(facts.account)) return !item.retriedAt || now - item.retriedAt >= RETRY_PAUSE;
   // A failed import is the queue's to try again or give up on, after a pause since the last try.
   if (facts.account?.state === "failed" && !facts.account.execution) return !item.retriedAt || now - item.retriedAt >= RETRY_PAUSE;
-  return facts.account?.state === "ready" && (item.execution === "server" || !facts.account.execution || !item.reclaimed && lostHere(facts.account, device));
+  return facts.account?.state === "ready" && (item.execution === "server" || !facts.account.execution
+    || takeBack(facts.account, device, now) && (!item.retriedAt || now - item.retriedAt >= RETRY_PAUSE));
 }
 
 /** An observation not yet run that auto mode can take: waiting for review, not a report, and not held by another device. */
-export function autoCandidate(job: JobFacts, stored: boolean, device?: string | null): boolean {
+export function autoCandidate(job: JobFacts, stored: boolean, device?: string | null, now = Date.now()): boolean {
   if (job.sourceName?.toLowerCase().endsWith(".txt")) return false;
   // A run that failed for a reason other than its data is worth another try.
   if (job.state === "failed" && (stored || !job.execution)) return ["retry", "interrupted"].includes(autoFailure(job).kind);
   if (stored) return job.state === "ready" || opening(job);
-  return job.state === "ready" && (!job.execution || lostHere(job, device));
+  return job.state === "ready" && (!job.execution || takeBack(job, device, now));
 }
 
 /** Brings the queue in line with the observations themselves: drops entries whose observation is gone or was
@@ -319,9 +338,11 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
     // A person started it: it is no longer the queue's to run. For one the queue has stopped on, only a run this
     // tab can see counts: after a reload the account still calls an interrupted run "running".
     if (reducing(job) && (item.state === "waiting" || known.local || !known.stored)) { changed = true; return []; }
-    // Stopped as held elsewhere, when the holder is this browser: its copy is saved here after all (the list of
-    // saved copies had not loaded), or was lost mid-open and can be taken back.
-    if (item.state === "review" && item.note === AUTO_HELD_NOTE && !item.reclaimed && (known.local || known.stored || lostHere(known.account, device))) return settle("waiting");
+    // Older rules stopped on an observation another browser held. It waits now: it runs once that browser
+    // finishes or goes silent, or at once when the holder was this browser.
+    if (item.state === "review" && item.note === AUTO_HELD_NOTE) return settle("waiting", known.local || known.stored || takeBack(known.account, device, now) ? undefined : AUTO_ELSEWHERE_NOTE);
+    // The browser that held it has finished with it or gone silent.
+    if (item.state === "waiting" && item.note === AUTO_ELSEWHERE_NOTE && (!known.account?.execution || takeBack(known.account, device, now))) return settle("waiting");
     if (item.state === "waiting" && !known.local && !known.stored && job.state === "cancelled") return settle("review", "Stopped.");
     return [item];
   });
@@ -337,8 +358,8 @@ export type AutoStep =
   | { kind: "restore"; count: "attempts" | "interruptions" } // a failed run in this browser: restore it and run it again
   | { kind: "again" }                     // a failed import or server run: ask the account to try it again
   | { kind: "fetch" }                     // its frames expired on the account: download the night from its archive again
-  | { kind: "reclaim"; attempt: string }  // release the account's assignment to a copy this browser lost, then open again
-  | { kind: "settle"; state: "done" | "review" | "failed"; note?: string; bad?: string };
+  | { kind: "reclaim"; attempt: string }  // release the account's assignment to a copy nothing is working on, then open again
+  | { kind: "settle"; state: "done" | "review" | "failed" | "waiting"; note?: string; bad?: string };
 
 /** Frames the account let go: an archive night is downloaded again, a few times at most; an upload needs its file. */
 function expiredStep(item: AutoQueueItem, job: JobFacts): AutoStep {
@@ -360,7 +381,7 @@ function failedStep(item: AutoQueueItem, job: JobFacts, where: "local" | "accoun
   return where === "local" ? { kind: "restore", count: "attempts" } : { kind: "again" };
 }
 
-export function autoStep(item: AutoQueueItem, local: JobFacts | undefined, account: JobFacts | undefined, stored = false, device?: string | null): AutoStep {
+export function autoStep(item: AutoQueueItem, local: JobFacts | undefined, account: JobFacts | undefined, stored = false, device?: string | null, now = Date.now()): AutoStep {
   const job = item.execution === "browser" ? local : account;
   if (item.execution === "browser" && !local) {
     if (account?.state === "succeeded") return { kind: "settle", state: "done" };
@@ -370,9 +391,11 @@ export function autoStep(item: AutoQueueItem, local: JobFacts | undefined, accou
     // inspection have finished. Until its record says so, wait: asking early is refused.
     if (!account) return { kind: "wait", message: "Opening" };
     if (expired(account)) return expiredStep(item, account);
-    if (!item.reclaimed && lostHere(account, device)) return { kind: "reclaim", attempt: account.execution!.attempt! };
+    if (takeBack(account, device, now)) return autoReclaims(item) < AUTO_RECLAIMS ? { kind: "reclaim", attempt: account.execution!.attempt! }
+      : { kind: "settle", state: "failed", note: `Could not open this observation in this browser. Tried ${AUTO_RECLAIMS} times.` };
     if (account.state === "cancelled") return { kind: "settle", state: "review", note: "Stopped." };
-    if (account.execution) return { kind: "settle", state: "review", note: AUTO_HELD_NOTE };
+    // Another browser is working on it: give the lane to the next observation and come back once it is free.
+    if (account.execution) return { kind: "settle", state: "waiting", note: AUTO_ELSEWHERE_NOTE };
     if (account.state === "failed") return failedStep(item, account, "account");
     if (account.state !== "ready") return { kind: "wait", message: account.message || (opening(account) ? "Importing" : "Running EXOTIC") };
     return { kind: "open" };

@@ -61,8 +61,9 @@ export function AutoWatchdog({ user, jobs, browserJobs }: { user: { id: string }
           detail: `${current.elsewhere ? "run by another tab" : current.laneMessages || "nothing in hand"} | ${open.filter(item => item.state === "working").map(item => `${name(item.id)}: ${facts(item.id)}`).join(" ; ")}`.slice(0, 1500),
           context: { updating: current.updating, outdated: siteOutdated(), site: currentSiteBuild(), hidden: document.visibilityState === "hidden" } });
       }
-      // A newer release is live. Once nobody is using the page and no fit runs in it, reload onto it.
-      const move = current.elsewhere ? "stay" : autoMoveStep({ outdated: siteOutdated(), fitting: autoFitting(current.browserJobs),
+      // A newer release is live. Once nobody is using the page and the queue has nothing in hand, reload onto it:
+      // a reload cuts off a fit, and loses a copy still being opened into this browser.
+      const move = current.elsewhere ? "stay" : autoMoveStep({ outdated: siteOutdated(), fitting: autoFitting(current.browserJobs) || current.lanes !== "",
         idle: document.visibilityState === "hidden" || now - lastInput >= AUTO_MOVE_IDLE_MS });
       setAutoMoving(move !== "stay");
       if (move === "reload") {
