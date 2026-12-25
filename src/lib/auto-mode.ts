@@ -2,7 +2,7 @@
 
 import { reportClientProblem } from "@/lib/client-log";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
-import { AUTO_LANES_LIMIT, addAutoImport, appendAutoNote, autoCapacity, autoImportKey, autoReviewStop, autoStopPaused, parseAutoImports, parseAutoQueue, removeAutoImport, updateAutoItem, type AutoCapacity, type AutoImport, type AutoImportProvider, type AutoQueueItem } from "./auto-queue";
+import { AUTO_LANES_LIMIT, addAutoImport, autoCapacity, autoImportKey, autoReviewStop, autoStopPaused, parseAutoImports, parseAutoQueue, removeAutoImport, updateAutoItem, type AutoCapacity, type AutoImport, type AutoImportProvider, type AutoQueueItem } from "./auto-queue";
 
 // Kept in this browser: whether auto mode is on, and each account's queue.
 const ENABLED = "exoplanet-world:auto-mode";
@@ -224,6 +224,8 @@ export function useAutoReviewMessage(id: string | undefined) {
   return useSyncExternalStore(subscribeStage, () => id ? reviewMessages.get(id) ?? null : null, () => null);
 }
 /** Records what a driven review reports: its current step, a choice it made, or that it needs a person. */
+const loggedChoices = new Set<string>();
+
 export function reportAutoReview(userId: string, id: string, status: { state: "working" | "blocked"; message: string; note?: string; bad?: string }) {
   const current = parseAutoQueue(read(queueKey(userId)));
   const item = current.find(entry => entry.id === id);
@@ -243,7 +245,13 @@ export function reportAutoReview(userId: string, id: string, status: { state: "w
       reviewMessages.set(id, status.message);
       for (const listener of [...stageListeners]) listener();
     }
-    if (status.note) next = updateAutoItem(current, id, { note: appendAutoNote(item.note, status.note) });
+    // A choice auto mode made, such as accepting a target warning, goes to the service log once. The row shows
+    // only the step it is on.
+    if (status.note && !loggedChoices.has(`${id}:${status.note}`)) {
+      if (loggedChoices.size >= 2000) loggedChoices.clear();
+      loggedChoices.add(`${id}:${status.note}`);
+      reportClientProblem({ kind: "auto-choice", jobId: id, message: status.note.slice(0, 300) });
+    }
   }
   if (next !== current) write(queueKey(userId), JSON.stringify(next));
 }

@@ -485,7 +485,7 @@ export function AutoQueueRow({ userId, id, bad }: { userId: string; id: string; 
   // One this tab's queue has started but is not on now waits for the runs beside it to finish.
   const held = !live && stage && !stage.elsewhere && stage.lanes.length > 0;
   if (item.state === "working") return <>
-    <small className="auto-queue-line" role="status">Auto mode: {live?.message || (held ? "waiting for the runs ahead of it" : "running")}{withoutStallNote(item.note) ? ` · ${withoutStallNote(item.note)}` : ""}</small>
+    <small className="auto-queue-line" role="status">Auto mode: {live?.message || (held ? "waiting for the runs ahead of it" : "running")}</small>
     {live && live.percent !== null && <span className="run-meter auto-queue-meter" role="progressbar" aria-label={live.message} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(live.percent)}><i style={{ width: `${live.percent}%` }} /></span>}
   </>;
   // The row's own label already says "bad data"; this line gives the reason and EXOTIC's words.
