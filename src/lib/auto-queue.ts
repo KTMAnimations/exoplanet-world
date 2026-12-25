@@ -127,6 +127,14 @@ export function updateAutoItem(items: AutoQueueItem[], id: string, changes: Part
   return items.map((item, i) => i === index ? { ...item, ...changes } : item);
 }
 
+/** Why the watchdog set an observation aside. It describes that pass only: once the observation is taken up
+ *  again, or finishes, the note goes. */
+export const AUTO_STALL_NOTE = "Auto mode made no progress on this observation for 15 minutes, even after reloading the page.";
+export const withoutStallNote = (note: string | undefined) => {
+  const kept = note?.split(" · ").filter(part => part !== AUTO_STALL_NOTE).join(" · ");
+  return kept || undefined;
+};
+
 /** Adds a choice auto mode made to an observation's note, once. */
 export const appendAutoNote = (existing: string | undefined, note: string | undefined) => !note || existing?.includes(note) ? existing : existing ? `${existing} · ${note}` : note;
 

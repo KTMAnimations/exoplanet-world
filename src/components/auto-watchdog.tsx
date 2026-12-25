@@ -2,8 +2,9 @@
 
 import { useEffect, useRef } from "react";
 import { PAGE_BUILD, currentSiteBuild, reportAutoReview, setAutoMoving, setSiteBuild, siteOutdated, useAutoImports, useAutoMode, useAutoQueue, useAutoStage, useSiteUpdating } from "@/lib/auto-mode";
-import { AUTO_MOVE_IDLE_MS, AUTO_STALL_MS, AUTO_STATUS_MS, AUTO_UPDATE_ALLOWANCE_MS, WHOLE_QUEUE, autoFitting, autoMoveStep, autoStatusLine, autoWatchTick, parseAutoWatch,
+import { AUTO_MOVE_IDLE_MS, AUTO_STATUS_MS, AUTO_UPDATE_ALLOWANCE_MS, WHOLE_QUEUE, autoFitting, autoMoveStep, autoStatusLine, autoWatchTick, parseAutoWatch,
   watchedJob, type WatchedJob } from "@/lib/auto-watchdog";
+import { AUTO_STALL_NOTE } from "@/lib/auto-queue";
 import { backgroundTimeout } from "@/lib/background-timer";
 import { canReloadForUpdate, reloadForUpdateOnce, reportClientProblem } from "@/lib/client-log";
 
@@ -33,8 +34,9 @@ export function AutoWatchdog({ user, jobs, browserJobs }: { user: { id: string }
   // The observations this tab's queue is on now. One it has started and set aside until the others finish is not stalled.
   const lanes = stage?.lanes.map(lane => lane.id).join() ?? "";
   const laneMessages = stage?.lanes.map(lane => `${lane.id.slice(0, 8)} ${lane.message}`).join(" ; ") ?? "";
-  const latest = useRef({ items, imports, jobs, browserJobs, updating, elsewhere: Boolean(stage?.elsewhere), lanes, laneMessages });
-  useEffect(() => { latest.current = { items, imports, jobs, browserJobs, updating, elsewhere: Boolean(stage?.elsewhere), lanes, laneMessages }; });
+  const laneProgress = new Map(stage?.lanes.map(lane => [lane.id, `${lane.message}|${lane.percent ?? ""}`]) ?? []);
+  const latest = useRef({ items, imports, jobs, browserJobs, updating, elsewhere: Boolean(stage?.elsewhere), lanes, laneMessages, laneProgress });
+  useEffect(() => { latest.current = { items, imports, jobs, browserJobs, updating, elsewhere: Boolean(stage?.elsewhere), lanes, laneMessages, laneProgress }; });
   useEffect(() => {
     if (!on || !userId) return;
     let stop = () => {}, ended = false, updatingSince = 0, acting = false, reported = 0, lastInput = Date.now();
@@ -80,9 +82,10 @@ export function AutoWatchdog({ user, jobs, browserJobs }: { user: { id: string }
       }
       const subjects = [
         // Only runs in this browser are this tab's to unstick. A server run reports through the account's record.
-        ...open.filter(item => item.state === "working" && item.execution === "browser" && inHand.has(item.id)).map(item => ({ id: item.id, mark: `${item.state}|${item.note ?? ""}|${facts(item.id)}` })),
+        // What the row shows counts too: frames arriving in this browser change neither record until all are in.
+        ...open.filter(item => item.state === "working" && item.execution === "browser" && inHand.has(item.id)).map(item => ({ id: item.id, mark: `${item.state}|${item.note ?? ""}|${facts(item.id)}|${current.laneProgress.get(item.id) ?? ""}` })),
         ...(open.length || waitingImports.length ? [{ id: WHOLE_QUEUE,
-          mark: JSON.stringify([current.items.map(item => [item.id, item.state, item.note, item.attempts, item.interruptions]), current.imports.map(pick => [pick.key, pick.state, pick.note]), open.map(item => facts(item.id))]) }] : []),
+          mark: JSON.stringify([current.items.map(item => [item.id, item.state, item.note, item.attempts, item.interruptions]), current.imports.map(pick => [pick.key, pick.state, pick.note]), open.map(item => facts(item.id)), current.laneMessages]) }] : []),
       ];
       // Expected waits: another tab runs the queue, or a release is letting work finish.
       const paused = current.elsewhere || updatingSince > 0 && now - updatingSince < AUTO_UPDATE_ALLOWANCE_MS;
@@ -102,7 +105,7 @@ export function AutoWatchdog({ user, jobs, browserJobs }: { user: { id: string }
             : `${open.length} open, ${waitingImports.length} to import | ${open.slice(0, 6).map(entry => `${entry.state}:${facts(entry.id)}`).join(" ; ")}`.slice(0, 1500),
           context: { stalls: action.stalls, open: open.length, imports: waitingImports.length, updating: current.updating, hidden: document.visibilityState === "hidden" } });
         if (action.kind === "set-aside") {
-          reportAutoReview(userId, action.id, { state: "blocked", message: `Auto mode made no progress on this observation for ${minutes(AUTO_STALL_MS)} minutes, even after reloading the page.` });
+          reportAutoReview(userId, action.id, { state: "blocked", message: AUTO_STALL_NOTE });
         }
         // The report above is sent before the page goes.
         await new Promise(resolve => setTimeout(resolve, 1500));

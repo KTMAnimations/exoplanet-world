@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { autoOpeningMessage, autoQueueSummary, autoReviewStop, autoStopPaused, retryFailedAuto, retryFailedImports, AUTO_ELSEWHERE_NOTE, AUTO_HELD_NOTE, AUTO_INTERRUPTIONS, AUTO_RECLAIMS, AUTO_RETRIES, autoFailure, badDataReason, AUTO_IMPORT_LIMIT, addAutoImport, autoImportKey, autoImportOutcome, parseAutoImports, removeAutoImport, settleAutoImport, AUTO_QUEUE_LIMIT, autoCandidate, autoQueueCounts, autoReady, autoStep, currentAutoItem, enqueueAuto, parseAutoQueue, reconcileAuto, retryStoppedAuto, updateAutoItem } from "../src/lib/auto-queue.ts";
+import { AUTO_STALL_NOTE, withoutStallNote, autoOpeningMessage, autoQueueSummary, autoReviewStop, autoStopPaused, retryFailedAuto, retryFailedImports, AUTO_ELSEWHERE_NOTE, AUTO_HELD_NOTE, AUTO_INTERRUPTIONS, AUTO_RECLAIMS, AUTO_RETRIES, autoFailure, badDataReason, AUTO_IMPORT_LIMIT, addAutoImport, autoImportKey, autoImportOutcome, parseAutoImports, removeAutoImport, settleAutoImport, AUTO_QUEUE_LIMIT, autoCandidate, autoQueueCounts, autoReady, autoStep, currentAutoItem, enqueueAuto, parseAutoQueue, reconcileAuto, retryStoppedAuto, updateAutoItem } from "../src/lib/auto-queue.ts";
 
 const item = (id, changes = {}) => ({ id, name: `${id}.zip`, addedAt: 1, state: "waiting", execution: "browser", ...changes });
 
@@ -566,4 +566,11 @@ test("a row being copied into the browser shows the measured transfer, not a bar
   assert.equal(autoOpeningMessage("Control moved to another tab."), "Opening");
   const transfer = "Downloaded 7600 of 8820 MB · 210 of 246 original frames";
   assert.equal(autoOpeningMessage(transfer), transfer);
+});
+
+test("the watchdog's set-aside note describes that pass only and goes once the observation moves again", () => {
+  assert.equal(withoutStallNote(AUTO_STALL_NOTE), undefined);
+  assert.equal(withoutStallNote(`Accepted the saturation warning · ${AUTO_STALL_NOTE}`), "Accepted the saturation warning");
+  assert.equal(withoutStallNote("Too large for this browser. Run on the server."), "Too large for this browser. Run on the server.");
+  assert.equal(withoutStallNote(undefined), undefined);
 });

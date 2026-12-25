@@ -13,7 +13,7 @@ import { ARCHIVE_NAME as ARCHIVE_NAMES } from "@/lib/archive-providers";
 import type { ReductionSelection } from "@/lib/reduction-selection";
 import { reductionProgress } from "@/lib/reduction-progress";
 import { saveExecutionChoice } from "@/lib/reduction-execution";
-import { AUTO_IMPORT_AHEAD, AUTO_IMPORT_ENDPOINT, appendAutoNote, autoOpeningMessage, autoActivity, autoCandidate, autoReclaims, autoImportOutcome, autoQueueSummary, autoReady, autoStep, autoWeight, currentAutoItems, enqueueAuto, retryFailedAuto, retryFailedImports, reconcileAuto, removeAutoImport, retryStoppedAuto,
+import { AUTO_IMPORT_AHEAD, AUTO_IMPORT_ENDPOINT, appendAutoNote, autoOpeningMessage, withoutStallNote, autoActivity, autoCandidate, autoReclaims, autoImportOutcome, autoQueueSummary, autoReady, autoStep, autoWeight, currentAutoItems, enqueueAuto, retryFailedAuto, retryFailedImports, reconcileAuto, removeAutoImport, retryStoppedAuto,
   settleAutoImport, updateAutoItem, type AutoFacts, type AutoImportProvider, type AutoQueueItem } from "@/lib/auto-queue";
 import { backgroundTimeout } from "@/lib/background-timer";
 import { noteAutoImported, reportAutoReview, useBrowserDevice, setAutoHost, setAutoImportStage, setAutoLaneStage, setAutoQueueStage, useAutoCapacity, useAutoHost, useAutoImports, useAutoLane, useAutoMode, useAutoQueue, useAutoMoving, useAutoReviewMessage, useAutoStage, useSiteUpdating } from "@/lib/auto-mode";
@@ -239,7 +239,7 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
   const controlledState = controlled?.state;
   useEffect(() => {
     if (step.kind === "settle") {
-      change(list => updateAutoItem(list, id, { state: step.state, note: step.state === "done" ? appendAutoNote(itemNote, step.note) : step.note ?? itemNote, bad: step.bad }));
+      change(list => updateAutoItem(list, id, { state: step.state, note: step.state === "done" ? appendAutoNote(withoutStallNote(itemNote), step.note) : step.note ?? itemNote, bad: step.bad }));
       return;
     }
     if (step.kind === "again") {
@@ -278,7 +278,7 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
       })();
       return;
     }
-    if (itemState === "waiting") change(list => updateAutoItem(list, id, { state: "working" }));
+    if (itemState === "waiting") change(list => updateAutoItem(list, id, { state: "working", note: withoutStallNote(itemNote) }));
     // A restored run has left its failed state: count the restore, so a run that keeps failing is given up on.
     const restored = restoring.current;
     if (restored && controlledState && controlledState !== "failed") {
@@ -485,7 +485,7 @@ export function AutoQueueRow({ userId, id, bad }: { userId: string; id: string; 
   // One this tab's queue has started but is not on now waits for the runs beside it to finish.
   const held = !live && stage && !stage.elsewhere && stage.lanes.length > 0;
   if (item.state === "working") return <>
-    <small className="auto-queue-line" role="status">Auto mode: {live?.message || (held ? "waiting for the runs ahead of it" : "running")}{item.note ? ` · ${item.note}` : ""}</small>
+    <small className="auto-queue-line" role="status">Auto mode: {live?.message || (held ? "waiting for the runs ahead of it" : "running")}{withoutStallNote(item.note) ? ` · ${withoutStallNote(item.note)}` : ""}</small>
     {live && live.percent !== null && <span className="run-meter auto-queue-meter" role="progressbar" aria-label={live.message} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(live.percent)}><i style={{ width: `${live.percent}%` }} /></span>}
   </>;
   // The row's own label already says "bad data"; this line gives the reason and EXOTIC's words.
