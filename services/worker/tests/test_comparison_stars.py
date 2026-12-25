@@ -286,6 +286,29 @@ if __name__ == "__main__":
 
 
 class GaiaMirrorTests(unittest.TestCase):
+    def setUp(self):
+        from app import comparison_stars
+        comparison_stars._gaia_failures.clear()
+
+    def test_a_gaia_archive_that_did_not_answer_is_asked_last_for_ten_minutes(self):
+        from astropy.coordinates import SkyCoord
+        import astropy.units as u
+        import requests
+        from app import comparison_stars
+        first, second = comparison_stars.GAIA
+        asked = []
+        def download(endpoint, **_):
+            asked.append(endpoint)
+            if endpoint == first:
+                raise requests.Timeout("no answer")
+            return "source_id,ra,dec\n1,10.5,20.5\n"
+        with patch.object(comparison_stars, "download", side_effect=download):
+            comparison_stars.query_gaia(SkyCoord(10.5, 20.5, unit=u.deg), .1, Event())
+            comparison_stars.query_gaia(SkyCoord(10.5, 20.5, unit=u.deg), .1, Event())
+        self.assertEqual(asked, [first, second, second])
+        later = comparison_stars.time.monotonic() + comparison_stars.GAIA_FAILURE_PAUSE + 1
+        self.assertEqual(comparison_stars.gaia_endpoints(later), [first, second])
+
     def test_a_mirror_reply_that_is_not_csv_falls_through_to_the_next_mirror(self):
         from astropy.coordinates import SkyCoord
         import astropy.units as u

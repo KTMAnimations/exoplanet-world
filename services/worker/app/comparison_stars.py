@@ -28,7 +28,16 @@ from .astrometry import PlateSolver, plate_solver
 from .calibration import calibrate_reference, read_image
 from .color_camera import read_identification_image
 
-GAIA = ("https://gaia.ari.uni-heidelberg.de/tap/sync", "https://gea.esac.esa.int/tap-server/tap/sync")
+GAIA = ("https://gea.esac.esa.int/tap-server/tap/sync", "https://gaia.ari.uni-heidelberg.de/tap/sync")
+# A Gaia archive that did not answer is asked last for ten minutes. One that is down otherwise costs every
+# comparison-star check its full timeout, about a minute in the browser, before the other archive is asked.
+GAIA_FAILURE_PAUSE = 600
+_gaia_failures: dict[str, float] = {}
+
+
+def gaia_endpoints(now: float | None = None) -> list[str]:
+    now = time.monotonic() if now is None else now
+    return sorted(GAIA, key=lambda endpoint: now - _gaia_failures.get(endpoint, -math.inf) < GAIA_FAILURE_PAUSE)
 BANDS = {"v": "V", "johnsonv": "V", "b": "B", "johnsonb": "B", "r": "Rc",
          "rc": "Rc", "cousinsr": "Rc", "cousinsrc": "Rc", "i": "Ic", "ic": "Ic",
          "cousinsi": "Ic", "cousinsic": "Ic"}
@@ -77,16 +86,18 @@ def query_gaia(center: SkyCoord, radius: float, event: Event) -> list[dict]:
         FROM gaiadr3.gaia_source WHERE CONTAINS(POINT('ICRS',ra,dec),
         CIRCLE('ICRS',{center.ra.deg:.8f},{center.dec.deg:.8f},{radius:.8f}))=1
         AND phot_g_mean_mag<17 ORDER BY phot_g_mean_mag ASC"""
-    for endpoint in GAIA:
+    for endpoint in gaia_endpoints():
         try:
             result = download(endpoint, data={"REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": "csv",
                                              "MAXREC": "2000", "QUERY": query}, event=event)
             rows = list(csv.DictReader(io.StringIO(result)))
             if rows and not {"ra", "dec", "source_id"}.issubset(rows[0]):
                 raise ValueError("Invalid catalog response")
+            _gaia_failures.pop(endpoint, None)
             return rows
         # A mirror that answers with an error page instead of CSV raises csv.Error; try the next one.
         except (requests.RequestException, ValueError, csv.Error):
+            _gaia_failures[endpoint] = time.monotonic()
             continue
     raise ValueError("Gaia catalog lookup is unavailable.")
 
