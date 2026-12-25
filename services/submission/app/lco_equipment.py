@@ -1,4 +1,4 @@
-"""lco profiles verified against documents"""
+"""lco equipment profiles from instrument docs"""
 import math
 import re
 import json
@@ -14,7 +14,7 @@ MUSCAT = PROFILES["muscat_cameras"]
 
 
 def equipment_label(identity):
-    """fit the 45 character name field"""
+    """fit aavso 45 character name limit"""
     if len(identity) <= 45:
         return identity
     digest = hashlib.sha256(identity.encode()).hexdigest()[:10]
@@ -45,13 +45,13 @@ def setup_from_metadata(metadata):
     qhy = is_qhy_camera(header)
     if channel and telescope == "2m0a":
         family, aperture, width, height, pitch = "MuSCAT3" if site == "ogg" else "MuSCAT4", 2000, 2048, 2048, 13.5
-        #replacement cameras have no published model
+        #replacement cameras described by instrument and channel
         detector = ("Sophia 2048BR" if channel == "zs" else "Pixis 2048B" if channel == "r" else "Pixis 2048_eX") if listed else None
         source = MUSCAT_SOURCE
-        #reducer changes effective focal length
+        #derive focal length from pixel pitch
         expected_scale = .27
     elif qhy:
-        #0m4 ids kept after upgrade
+        #nominal 0m4 ids kept after upgrade
         family, aperture, width, height, pitch, detector = "QHY600", 350, 9576, 6388, 3.76, "Sony IMX455"
         source, expected_scale = PROFILES["qhy_source"], .734
     elif re.fullmatch(PROFILES["sinistro_camera_pattern"], camera) and re.fullmatch(r"1m0[a-z]", telescope):
@@ -66,7 +66,7 @@ def setup_from_metadata(metadata):
             raise ValueError()
     except ValueError:
         raise ValueError("The original LCO pixel binning could not be verified.") from None
-    #square bins only
+    #square bins only for full detectors
     if bins[0] != bins[1]:
         raise ValueError("This LCO binning needs equipment review before submission.")
     bx, by = bins
@@ -92,7 +92,7 @@ def setup_from_metadata(metadata):
         "latitude": str(metadata["latitude"]), "longitude": str(metadata["longitude"]), "altitude": str(metadata["elevation"]),
         "telescope": f"PlaneWave DeltaRho 350 (LCO {telescope})" if qhy else f"LCO {telescope} ({aperture / 1000:g} m)",
         "aperture": str(aperture), "focal_length": str(focal),
-        #aavso limits camera model to 45
+        #aavso caps camera model at 45
         "camera": f"QHY600 CMOS ({detector})" if qhy else (f"Princeton Instruments {detector}" if detector else f"{family} {channel}-channel camera ({camera})") if channel else f"Sinistro {detector} ({camera})",
         "gain": str(number(header.get("GAIN"), "processed-image gain", .001, 1000)),
         "readout_noise": str(number(header.get("RDNOISE"), "read noise", 0, 1000)),
@@ -105,7 +105,7 @@ def setup_from_metadata(metadata):
                           f"effective focal length derived from {pitch:g} micron pixels and FITS PIXSCALE {scale:g} arcsec/pixel; "
                           + (replacement_note if not qhy and channel and not detector else "") +
                           f"gain/read noise describe the BANZAI image, not raw detector counts. Specifications: {source}",
-        #used when description is too long
+        #used when description exceeds comment limit
         "full_name": identity,
         "compact_comments": f"FITS {site}/{telescope}/{camera}; {bx}x{by} binning; image {actual_width:g} x {actual_height:g}; "
                             f"readout {mode or 'not recorded'}; focal length from {pitch:g} micron pixels and PIXSCALE {scale:g} arcsec/pixel; "
@@ -114,7 +114,7 @@ def setup_from_metadata(metadata):
 
 
 def equipment_readiness(metadata):
-    """hardware limits checked before reduction"""
+    """flag hardware limits before reduction"""
     if metadata.get("instrument") != "lco":
         return None
     try:

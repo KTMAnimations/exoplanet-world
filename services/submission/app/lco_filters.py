@@ -8,7 +8,7 @@ INSTRUMENTS = json.loads(Path(__file__).with_name("lco-instruments.json").read_t
 
 
 def is_qhy_camera(header):
-    """sqxx is qhy600 on deltarho"""
+    """sqxx means qhy600 on deltarho 350"""
     site, camera, telescope = (str(header.get(key, "")).strip().lower() for key in ("SITEID", "INSTRUME", "TELID"))
     return (str(header.get("ORIGIN", "")).strip().upper() == "LCOGT"
             and re.fullmatch(r"[a-z]{3}", site) is not None
@@ -17,7 +17,7 @@ def is_qhy_camera(header):
 
 
 def muscat_channel(header):
-    """muscat colour channel and listing"""
+    """muscat channel and whether table lists camera"""
     site, camera, telescope = (str(header.get(key, "")).strip().lower() for key in ("SITEID", "INSTRUME", "TELID"))
     #only 2 m telescopes carry muscat
     if telescope != "2m0a" or site not in INSTRUMENTS["muscat_cameras"]:
@@ -37,9 +37,9 @@ def filter_profile(header):
         return None
     code = str(header.get("FILTER", "")).strip()
     site, camera, telescope = (str(header.get(key, "")).strip().lower() for key in ("SITEID", "INSTRUME", "TELID"))
-    #listed camera stays strict
+    #listed cameras stay strict on filters
     channel, _ = muscat_channel(header)
-    #old ogg z short camera passband
+    #old ogg z short passband only
     legacy_z = site == "ogg" and telescope == "2m0a" and camera == "ep01"
     narrow = INSTRUMENTS["muscat_narrowband"].get(code)
     if narrow:
