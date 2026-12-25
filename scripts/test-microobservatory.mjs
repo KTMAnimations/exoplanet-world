@@ -11,7 +11,7 @@ import * as path from "node:path";
 import { tmpdir } from "node:os";
 import vm from "node:vm";
 import * as archiveProviders from "../src/lib/archive-providers.ts";
-// Compiled routes and components import the shared archive registry unmocked.
+//compiled routes import real archive registry
 const archiveRegistry = name => /^(?:@\/lib\/|\.\/)archive-providers(?:\.ts)?$/.test(name) ? archiveProviders : undefined;
 import ts from "typescript";
 import * as crypto from "node:crypto";
@@ -76,7 +76,7 @@ test("archive retry authorizes the owner and resumes inspection under the existi
     if(expected===202){
       assert.equal((await response.json()).job.id,job.id);
       const worker=calls.find(call=>call.worker).worker;
-      // An import the worker never received is asked for again by its night; any other retry resumes what the worker has.
+      //unreceived import asks again by night
       assert.deepEqual(JSON.parse(JSON.stringify(worker)),{jobId:job.id,archivePath:`${job.id}/input.zip`,observerCode:'TEST',account:'owner',inspectOnly:true,...(options.run?{microObservatoryRun:options.run}:{})});
       assert.deepEqual(calls.find(call=>call.receipt).receipt,['owner',job.id]);assert.equal(calls.some(call=>call.listing),Boolean(options.run));
       assert.ok(calls.filter(call=>call.sql?.startsWith('SELECT')).every(call=>call.values[0]===job.id&&call.values[1]==='owner'));
@@ -93,7 +93,7 @@ function flagModule(dataRoot, workRoot) {
   return exports;
 }
 const { archiveDatasetKey } = flagModule();
-// The routes' own rule for what an import knows of earlier submissions, run as written.
+//routes own rule run as written
 const { knownSubmissionMatches } = (() => {
   const exports = {};
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL("../src/lib/archive-submission-matches.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText,
@@ -361,7 +361,7 @@ test("an unavailable worker leaves a visible failed job and browsing is private"
   assert.match(result.body.error, /worker queue is full/);
   assert.equal(result.body.busy, true);
   assert.equal(full.calls.find(call => call.worker).worker.account, "owner");
-  // Nothing started: no failed observation or import record stays to make the next attempt "already in your workspace".
+  //nothing started so no stale records remain
   assert.deepEqual([...full.calls.find(call => call.sql?.startsWith("DELETE FROM jobs")).values], ["new-job-id", "owner"]);
   assert.deepEqual(full.calls.find(call => call.forgotOwner), { forgotOwner: "owner", jobId: "new-job-id" });
   assert.equal(full.calls.some(call => call.sql?.startsWith("UPDATE jobs SET state = 'failed'")), false);
@@ -396,7 +396,7 @@ test("archive history recognizes NASA gzip prefixes and partial overlaps across 
 
 test("an import that failed before its frames were listed still marks its dataset as in the workspace after the history check", async () => {
   const night = { ...run, science_files: ["a.FITS"] };
-  // No frame list was ever written for it: only its import record names the dataset.
+  //only import record names the dataset
   const r = route({ runs: [night], history: [{ id: "failed-import", submitted: false, telescope: "Cecilia", dataset: night }, { id: "inspected", submitted: false, telescope: "Cecilia", files: ["a.FITS"], dataset: night }] });
   for (const checks of [false, true]) {
     const listed = Array.from((await r.get(checks)).body.runs[0].history, item => item.id).sort();
@@ -761,7 +761,7 @@ test('auto mode adds a dataset to the queue at once, with no import request, and
     const buttons = () => ['2026-10-21', '2026-10-18', '2026-10-19'].map(night => all().find(node => node.props['aria-label'].includes(`night ${night}`)));
     const label = button => [button.props.children].flat(Infinity).filter(child => typeof child === 'string').join('');
     assert.deepEqual(buttons().map(label), ['Add to queue', 'Add to queue', 'Import again']);
-    // Two picks in a row: neither waits on the server, and neither locks the other rows.
+    //two picks in a row never wait
     buttons()[0].props.onClick(); buttons()[1].props.onClick();
     assert.equal(calls.length, 0);
     assert.deepEqual([...held.keys()], [`${provider}:first`, `${provider}:second`]);
@@ -770,18 +770,17 @@ test('auto mode adds a dataset to the queue at once, with no import request, and
     assert.equal(render().filter(node => node.type === 'small' && node.props.children === 'Queued to import').length, 2);
     buttons()[0].props.onClick();
     assert.deepEqual([...held.keys()], [`${provider}:second`]);
-    // A dataset already in the workspace is not queued silently: it asks first, as an ordinary import does.
+    //existing dataset asks before queueing
     buttons()[2].props.onClick(); await new Promise(resolve => setImmediate(resolve));
     assert.equal(calls.length, 1);
     assert.equal(held.has(`${provider}:seen`), false);
     assert.equal(render().some(node => node.type === 'ImportConfirmation'), true);
-    // A dataset the queue could not import says why in its row and can be added again.
+    //failed import says why and can retry
     held.set(`${provider}:first`, { state: 'failed', note: 'At least five frames are needed for a reduction.' });
     assert.ok(render().some(node => node.type === 'small' && [node.props.children].flat().join('') === 'Not imported: At least five frames are needed for a reduction.'));
     assert.equal(label(buttons()[0]), 'Add to queue');
     assert.equal(imported.length, 0);
-    // Once the queue has imported a dataset, its observation is the queue entry: the row offers nothing to add
-    // while that observation waits or runs, and "Import again" afterwards.
+    //imported dataset becomes the queue entry
     held.delete(`${provider}:first`); held.delete(`${provider}:second`);
     made.set(`${provider}:second`, 'job-second'); queue.add('job-second'); queue.add('existing');
     assert.deepEqual(buttons().map(button => [label(button), Boolean(button.props.disabled)]), [['Add to queue', false], ['In the queue', true], ['In the queue', true]]);

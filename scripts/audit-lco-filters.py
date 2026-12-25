@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only comparison of the public LCO imaging inventory and our profiles."""
+"""compares lco inventory with profiles"""
 import argparse
 import json
 from pathlib import Path

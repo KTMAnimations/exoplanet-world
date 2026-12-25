@@ -1,8 +1,4 @@
-"""Run against a production Next.js build, e.g. python scripts/test-aavso-reconnect.py http://127.0.0.1:3000.
-
-The first reconnect once failed only in bundled JS. Load the real page and
-static assets, but intercept every API request, including the upload.
-"""
+"""reconnect test against a production build"""
 import base64
 import sys
 from urllib.parse import urlsplit

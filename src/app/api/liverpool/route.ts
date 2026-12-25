@@ -18,7 +18,7 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 const headers = { "Cache-Control": "private, no-store" };
 
-// Cache only the worker's public index. Each request still reads the signed-in observer's history and flags.
+//cache only the worker public index
 let snapshot: { listing: LiverpoolListing; savedAt: number } | undefined;
 let refreshing: Promise<LiverpoolListing> | undefined;
 let nextRefresh = 0;
@@ -37,7 +37,7 @@ async function recentIndex() {
     if (usable) void refreshing.catch(error => console.warn("Liverpool index refresh failed", error instanceof Response ? error.status : error));
   }
   if (usable) return usable;
-  // Multiple cold requests can share a rejection. Give each caller its own response body.
+  //give each caller its own response body
   try { return await refreshing; }
   catch (error) {
     if (error instanceof Error && error.name === "TimeoutError") {
@@ -73,7 +73,7 @@ export async function GET(request: Request) {
       const receipts = new Set(owned.map(item => item.receiptId).filter(Boolean));
       return { ...visible, timing: liverpoolTiming(run), badData: isBadArchiveDataset(run, bad),
         history: owned.map(item => ({ ...item, submitted: Boolean(item.receiptId) })),
-        // A live AAVSO list decides. Without one (not asked for yet, or AAVSO did not answer), show the last completed check.
+        //live aavso list decides otherwise last check
         submissions: live ? live.filter(item => receipts.has(item.id)) : known.get(archiveDatasetKey(run)) ?? [] };
     });
     if (checks && submissions !== null) await rememberSubmittedDatasets(user.id, listing.runs.map((run, index) => [archiveDatasetKey(run), runs[index].submissions] as const)).catch(() => {});
@@ -92,7 +92,7 @@ export async function POST(request: Request) {
     const search = liverpoolQuery(body?.query);
     if (typeof body?.runId !== "string" || !/^[a-f0-9]{64}$/.test(body.runId))
       throw new Response("Choose a Liverpool sequence from the results.", { status: 422 });
-    // Imports wait their turn on the worker. Ten unopened ones per account keeps one person from filling the queue.
+    //ten unopened imports per account
     const active = await query("SELECT id FROM jobs WHERE user_id = $1 AND state IN ('queued', 'running', 'uploading') AND progress < 19 LIMIT 10", [user.id]);
     if (active.rows.length >= 10) throw new Response("Ten of your observations are still opening. Wait for one to finish, or remove one from Observations.", { status: 409 });
     if (await siteUpdating()) return NextResponse.json({ error: SITE_UPDATING, updating: true }, { status: 503, headers });
@@ -119,10 +119,10 @@ export async function POST(request: Request) {
     } catch (error) {
       const message = error instanceof Response ? await error.text() : "Could not start the Liverpool import. Try again.";
       if (error instanceof Response && error.status === 409) {
-        // The worker had no room. Nothing started, so no observation is left behind and the same night can be asked for again.
+        //worker full so nothing started
         await query("DELETE FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
         await forgetArchiveImport(user.id, id).catch(() => {});
-        // The worker's queue, or this account's other download, is busy: the queue waits its turn.
+        //queue waits its turn when busy
         return NextResponse.json({ error: message, busy: true }, { status: 409, headers });
       }
       await query("UPDATE jobs SET state = 'failed', error = $2, message = 'Import could not start' WHERE id = $1", [id, message]);

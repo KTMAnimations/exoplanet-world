@@ -4,7 +4,7 @@ export const BROWSER_EXPANDED_LIMIT = 768 * 1024 ** 2;
 
 export type BrowserArchiveCheck = "fits" | "too-large" | "server-only";
 
-/** Read ZIP metadata without inflating frames or loading the whole upload. */
+//read zip size without inflating frames
 export async function browserArchiveSize(file: Blob & { name: string }): Promise<number | "server-only"> {
   if (!file.name.toLowerCase().endsWith(".zip")) return file.size;
   if (file.size < 22) return "server-only";

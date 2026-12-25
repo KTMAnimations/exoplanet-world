@@ -1,4 +1,4 @@
-"""Keep exact grid values, boundary behavior and a fixed memory bound."""
+"""exact grid values and memory bound"""
 import unittest
 import warnings
 import gc
@@ -55,8 +55,7 @@ class BackgroundGeometryTests(unittest.TestCase):
                     r, dr = float(r), float(outer-r)
                     _, _, rv = self.geometry.get(shape, xc, yc, r, dr)
                     self.assert_count(shape, xc, yc, r, dr, rv)
-        # Points exactly on either boundary must be excluded, including when
-        # the same expanded grid has previously served a larger annulus.
+        #boundary points excluded from grids
         self.geometry.get((300, 300), 150., 150., 63., 65.)
         for r in [0., 1., np.sqrt(2.), 5., np.nextafter(5., 0.), np.nextafter(5., 6.)]:
             for dr in [1e-12, 1., 5.]:
@@ -103,8 +102,7 @@ class BackgroundGeometryTests(unittest.TestCase):
         self.geometry.annulus_count(*args)
         key = next(iter(self.geometry.cache))
         entry = self.geometry.cache[key]
-        # Exercise the conservative decision independently of mesh_box: an
-        # excluded point below the outer radius prevents using the index.
+        #excluded point blocks the index
         self.geometry.cache[key] = (*entry[:-1], np.zeros_like(entry[-1]))
         self.assertIsNone(self.geometry.annulus_count(*args))
 

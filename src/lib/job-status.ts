@@ -2,7 +2,7 @@ import { query } from "@/lib/db";
 import type { JobRow } from "@/lib/jobs";
 import { getWorkerJob } from "@/lib/worker";
 
-// The worker owns run status; database rows are only the last saved snapshot.
+//worker owns run status
 export async function refreshWorkerJob(job: JobRow) {
   if (job.execution?.kind === "local" || ["cancelled", "deleting", "uploading"].includes(job.state)) return { job, logTail: "" };
   let logTail = "";
@@ -10,15 +10,14 @@ export async function refreshWorkerJob(job: JobRow) {
     const status = await getWorkerJob(job.id);
     if (status) {
       logTail = status.log_tail ?? "";
-      // Most checks on a waiting import have no new status. Do not churn
-      // updated_at or invalidate the list and its cached assets for a log tick.
+      //skip updates when status is unchanged
       if (["queued", "running"].includes(job.state) && status.state === job.state &&
           status.progress === job.progress && status.message === job.message &&
           (status.target ?? null) === job.target && (status.telescope ?? null) === job.telescope &&
           (status.observed_at ?? null) === job.observed_at && (status.frame_count ?? null) === job.frame_count &&
           (status.error ?? null) === job.error && !job.quality && !status.quality &&
           !job.artifacts?.length && !status.artifacts?.length) return { job, logTail };
-      // pg returns timestamps as JavaScript Dates, which retain milliseconds only.
+      //pg dates keep only milliseconds
       const updated = await query<JobRow>(
         `UPDATE jobs SET
            state = $2, progress = $3, message = $4, target = $5, telescope = $6,
@@ -36,12 +35,12 @@ export async function refreshWorkerJob(job: JobRow) {
           job.updated_at, status.state === "succeeded" && status.message === "Filter refit complete" && job.message !== "Filter refit complete"],
       );
       if (updated.rows[0]) return { job: updated.rows[0], logTail, refreshed: true };
-      // A concurrent action won. Return its current state instead of this snapshot.
+      //concurrent action won, return its state
       const current = await query<JobRow>("SELECT * FROM jobs WHERE id = $1", [job.id]);
       return { job: current.rows[0] ?? job, logTail };
     }
   } catch {
-    // Preserve the durable status when the worker is unavailable or restarting.
+    //keep saved status when worker is down
   }
   return { job, logTail };
 }

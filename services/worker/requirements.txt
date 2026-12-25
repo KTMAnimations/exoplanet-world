@@ -2,14 +2,14 @@ fastapi==0.119.0
 uvicorn[standard]==0.37.0
 pydantic==2.12.0
 exotic==4.3.1
-# Shared preview and scientific calibration of private FITS copies.
+#shared preview and fits calibration
 ccdproc==2.5.1
 
-# Published TESS photometry and automated flux-vetting implementations.
+#tess photometry and flux vetting
 lightkurve==2.5.1
 leo-vetter==1.2.0
 celerite2==0.3.2
-# Published TESS source-location checks. Pin the scientific implementation.
+#pinned tess source location checks
 transit-diffimage @ https://github.com/stevepur/transit-diffImage/archive/2b13199132ce67f437b8cd9bb4eb128bd78e0d81.tar.gz
 tess-point==0.9.3
 scanf==1.5.2

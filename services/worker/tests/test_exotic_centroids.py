@@ -23,8 +23,7 @@ from app.exotic_process import EXOTIC_ERROR_PREFIX, captured_logging, main, noni
 
 
 def image_helpers():
-    # Exercise the installed, pinned EXOTIC functions without CLI imports that
-    # update external databases. These are its original fitting/photometry bodies.
+    #runs pinned exotic without cli imports
     source = Path(importlib.util.find_spec("exotic.exotic").origin)
     names = {"mesh_box", "gaussian_psf", "fit_centroid", "aperPhot", "skybg_phot"}
     tree = ast.parse(source.read_text())
@@ -59,7 +58,7 @@ class MaskedCentroidTests(unittest.TestCase):
 
     def test_masked_window_reproduces_upstream_crash_then_continues_to_next_frame(self):
         broken = self.image.copy()
-        # A masked core cannot provide an unbiased target measurement.
+        #masked core gives biased target measurement
         broken[35, 40] = np.nan
         with self.assertRaisesRegex(ValueError, "tolerances"):
             self.original(broken, [40, 35], 0)
@@ -71,7 +70,7 @@ class MaskedCentroidTests(unittest.TestCase):
             centers.append(center)
             fluxes.append(self.helpers["aperPhot"](pixels, 0, *center[:2], 5, 8)[0])
         centers = np.asarray(centers)
-        # EXOTIC's native target badmask excludes the missing measurement.
+        #native badmask drops the missing measurement
         badmask = np.isnan(centers[:, 0]) | (centers[:, 0] == 0) | (np.asarray(fluxes) == 0) | np.isnan(fluxes)
         np.testing.assert_array_equal(badmask, [False, True, False])
         self.assertTrue(self.status.statusByFilename["000001.fits"]["masked_target"])
@@ -84,7 +83,7 @@ class MaskedCentroidTests(unittest.TestCase):
         self.assertTrue(np.isnan(first).all() and np.isnan(again).all())
         self.assertEqual(len(self.warnings), 1)
         self.assertIn("masked_comp2", self.status.statusByFilename["000001.fits"])
-        # An invalid pixel outside this window does not change the fitter.
+        #invalid pixel outside window changes nothing
         np.testing.assert_array_equal(self.fit(self.image, [65, 55], 1), self.original(self.image, [65, 55], 1))
 
     def test_first_image_fails_clearly_instead_of_poisoning_aperture_initialization(self):
@@ -110,8 +109,7 @@ class MaskedCentroidTests(unittest.TestCase):
         comps = [[20, 20], [65, 55]]
         psfs = {name: np.zeros((1, 7)) for name in ("target", "comp1", "comp2")}
         distances = {name: np.zeros(2) for name in ("comp1", "comp2")}
-        # Project both stars onto the masked pixel. Native image alignment
-        # recovers the first at its selected location.
+        #native alignment recovers first star
         wcs = SimpleNamespace(is_celestial=True, world_to_pixel_values=lambda *_: np.array([65, 55]))
         context = dict(np=np, i=0, fileName=self.status.filename, search_wcs=lambda _: wcs,
                        imageData=self.image, fit_centroid=self.fit, exotic_UIprevTPX=40, exotic_UIprevTPY=35,
@@ -127,7 +125,7 @@ class MaskedCentroidTests(unittest.TestCase):
 
     def test_guard_honors_upstream_custom_box_argument(self):
         self.image[25, 28] = np.nan
-        # A smaller explicit window excludes the invalid wing pixel.
+        #smaller window excludes invalid wing pixel
         psf = self.helpers["gaussian_psf"]
         np.testing.assert_array_equal(self.fit(self.image, [40, 35], 0, psf, 5), self.original(self.image, [40, 35], 0, psf, 5))
 
@@ -203,8 +201,8 @@ class LauncherTests(unittest.TestCase):
         yy, xx = np.mgrid[:80, :90]
         pixels = (100. + 800. * np.exp(-((xx-40.2)**2+(yy-35.4)**2)/6.)
                   + 600. * np.exp(-((xx-20.1)**2+(yy-20.3)**2)/6.))
-        pixels[25,28] = np.nan  # Wing pixel; both real sources retain intact cores.
-        pixels[55,65] = np.nan  # The other comparison's core is unusable.
+        pixels[25,28] = np.nan  #wing pixel with intact source cores
+        pixels[55,65] = np.nan  #other comparison core is unusable
         before = pixels.copy()
         info = {"comp_stars": [[20,20],[65,55]], "notes": "Original observing notes."}
         namespace.update(files=np.asarray(status.filenameList), fits=SimpleNamespace(getdata=Mock(return_value=pixels)),
@@ -229,14 +227,14 @@ class LauncherTests(unittest.TestCase):
         statements = next(value for node in ast.walk(main) for _, value in ast.iter_fields(node)
                           if isinstance(value, list) and loop in value)
         index = statements.index(loop)
-        # Use EXOTIC's actual inc/try/except/slicing/first-frame access sequence.
+        #follows exotic first frame access sequence
         entry = ast.parse("def main():\n    inputfiles = files.copy()\n    times = np.arange(len(files))\n    jd_times = times.copy()\n").body[0]
         entry.body.extend(statements[index - 1:index + 3])
         namespace, status, _ = image_helpers()
         status.initializeFilenames(["000000.fits", "000001.fits", "000002.fits"])
         yy, xx = np.mgrid[:80, :90]
         pixels = 100. + 800. * np.exp(-((xx - 40.2)**2 + (yy - 35.4)**2) / 6.)
-        pixels[35, 40] = np.nan  # No retained image has a usable target core.
+        pixels[35, 40] = np.nan  #no image has usable target core
         before = pixels.tobytes()
         reader = Mock(return_value=pixels)
         namespace.update(files=np.asarray(status.filenameList), fits=SimpleNamespace(getdata=reader),
@@ -257,8 +255,7 @@ class LauncherTests(unittest.TestCase):
         self.assertIs(namespace["fit_centroid"], original)
         self.assertEqual((log.level, log.propagate, list(log.handlers)), previous)
 
-        # The same native loop must continue past a bad leading core when a
-        # later image is valid, retaining EXOTIC's normal chronological search.
+        #loop continues past bad leading core
         clear = pixels.copy()
         clear[35, 40] = 100. + 800. * np.exp(-((40 - 40.2)**2 + (35 - 35.4)**2) / 6.)
         reader.reset_mock(side_effect=True)
@@ -324,19 +321,19 @@ class LostTargetTests(unittest.TestCase):
         self.assertIn("in 60 of 60 frames", lost_target([False] * 60, 1596))
         self.assertIsNone(lost_target([True] * 16 + [False] * 44, 1596))
         self.assertIn("45 of 60", lost_target([True] * 15 + [False] * 45, 1596))
-        # A shorter night is judged at its last frame.
+        #shorter night judged at last frame
         self.assertIsNone(lost_target([False] * 18, 20))
         self.assertIn("19 of 19", lost_target([False] * 19, 20))
 
     def photometry_main(self, peaks):
-        """EXOTIC's two loops in miniature: the starting-frame search, then one target fit per frame of photometry."""
+        """exotic start search then per frame fits"""
         namespace, status, _ = image_helpers()
         names = [f"{index:06d}.fits" for index in range(len(peaks))]
         status.initializeFilenames(names)
         yy, xx = np.mgrid[:80, :90]
         images = [100. + peak * np.exp(-((xx - 40.2)**2 + (yy - 35.4)**2) / 6.) for peak in peaks]
         measured = []
-        # Defined inside the namespace, as EXOTIC's main is, so the wrapper swaps fit_centroid there.
+        #defined in namespace so fit_centroid swaps
         exec("def main():\n"
              "    inputfiles = np.array(names)\n"
              "    for ifile in inputfiles[:1]:\n"

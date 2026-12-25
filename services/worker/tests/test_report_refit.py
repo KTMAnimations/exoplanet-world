@@ -59,15 +59,15 @@ class ReportRefitTests(unittest.TestCase):
         self.assertEqual((parameters["Orbital Period (days)"], parameters["Orbital Inclination (deg)"]), (2, 89))
         self.assertIn("Mid-transit prior set by the observer to 2459000.060000 +/- 0.000400 BJD_TDB (Published forecast (doi:10.1/example))", inits["user_info"]["Observing Notes"])
         self.assertIn("observer-supplied mid-transit prior", (self.root / "refit-manifest.json").read_text())
-        # A time outside the measurements cannot be the transit they contain.
+        #time outside measurements cannot be transit
         outside = chosen.model_copy(update={"mid_transit": 2459001.0})
         with self.assertRaisesRegex(ValueError, "within this light curve"):
             prepare_refit(self.file, self.root, "TEST", outside)
-        # The time, its uncertainty and its source travel together.
+        #time uncertainty and source travel together
         base = self.settings().model_dump()
         with self.assertRaises(ValueError):
             RefitSettings(**{**base, "mid_transit": 2459000.06})
-        # Without a chosen time the report's fitted value starts the fit, as before.
+        #report value starts fit without chosen time
         unchanged = json.loads(Path(prepare_refit(self.file, self.root, "TEST", self.settings()).initialization_path).read_text())
         self.assertEqual(unchanged["planetary_parameters"]["Published Mid-Transit Time (BJD-UTC)"], 2459000.1)
         self.assertNotIn("Mid-transit prior", unchanged["user_info"]["Observing Notes"])
@@ -90,7 +90,7 @@ class ReportRefitTests(unittest.TestCase):
 
     def test_non_exoplanet_wrong_time_scale_nonfinite_or_duplicate_times_are_rejected(self):
         texts = [report_text(TYPE="STANDARD"), report_text(DATE_TYPE="JD_UTC"), report_text(PRIORS_XC="{}"), report_text().replace("1.0001", "nan"), report_text().replace("2459000.00500000", "2459000.00000000")]
-        # A bad header name cannot substitute for the actual required metadata.
+        #bad header name cannot replace metadata
         texts[2] = report_text(**{"PRIORS-XC": "{}"})
         for text in texts:
             self.file.write_text(text)
@@ -113,8 +113,7 @@ class ReportRefitTests(unittest.TestCase):
             from exotic.api.ld import LimbDarkening, ld_re_punct_p
         except ImportError:
             self.skipTest("EXOTIC is installed in CI")
-        # Importing the EXOTIC CLI updates remote astronomy databases. Execute
-        # its actual filter helpers without unrelated module startup/network IO.
+        #run filter helpers without startup network io
         source = Path(importlib.util.find_spec("exotic.exotic").origin)
         tree = ast.parse(source.read_text())
         names = {"nonlinear_ld", "check_all_standard_filters", "custom_range"}

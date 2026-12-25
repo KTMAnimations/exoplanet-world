@@ -1,5 +1,4 @@
-// Snapshot of planet hosts whose two stars eclipse each other, for ranking archive listings.
-// NASA lists the transiting planets that orbit both stars; AAVSO's variable star index gives the eclipse period and time.
+//snapshot of eclipsing binary hosts for ranking
 import { writeFileSync, renameSync } from "node:fs";
 import { hostEclipsingBinary } from "../src/lib/eclipsing-binary.ts";
 

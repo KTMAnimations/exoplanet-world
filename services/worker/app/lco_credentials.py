@@ -1,9 +1,9 @@
-"""Private archive credentials; never exposed in chooser responses or URLs."""
+"""private archive credentials never exposed"""
 import os
 from pathlib import Path
 
 ANONYMOUS_DAILY_REQUESTS = 600
-AUTHENTICATED_DAILY_REQUESTS = 30_000  # Leave 20,000 calls for interactive use.
+AUTHENTICATED_DAILY_REQUESTS = 30_000  #leaves 20000 calls for interactive use
 
 
 def configured():

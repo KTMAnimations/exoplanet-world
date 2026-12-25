@@ -1,5 +1,4 @@
-// Fast storage/integrity tests. Real pinned-WASM imports and complete reduction
-// comparisons separately cover the compiler and scientific behavior.
+//fast storage and integrity tests only
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -56,7 +55,7 @@ test("cold imports save exact code; warm reuse verifies source and body and keep
   const cache = await prepareBytecodeCache(cold, f.runtime, f.cache, f.manifest);
   assert.equal(cache.statistics.enabled, true); assert.equal(cache.statistics.restored, 0);
   for (const record of f.files) {
-    const auto = Buffer.from(f.compiledFiles.get(record.source)); auto.fill(0, 4, 16); // Normal timestamp header.
+    const auto = Buffer.from(f.compiledFiles.get(record.source)); auto.fill(0, 4, 16); //normal timestamp header
     cold.memory.set(target(record.source), auto);
   }
   await cache.save(); await cache.save();

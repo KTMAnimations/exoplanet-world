@@ -1,8 +1,4 @@
-"""Case-sensitive LCO passbands shared with submission validation.
-
-Standard bands use EXOTIC 4.3.1's registered LCO definitions. Camera-specific
-bands use LCO's nominal specifications, never a similarly named standard band.
-"""
+"""case sensitive lco passbands"""
 import json
 from pathlib import Path
 import re
@@ -12,12 +8,7 @@ INSTRUMENTS = json.loads(Path(__file__).with_name("lco-instruments.json").read_t
 
 
 def is_qhy_camera(header):
-    """LCO documents sqXX as QHY600 on DeltaRho 350, not a fixed site list.
-
-    Cameras move between sites and new IDs are commissioned. Original FITS
-    identity follows the archived observation, including historical deployments.
-    Equipment setup still checks the documented sensor geometry and pixel scale.
-    """
+    """sqxx means qhy600 on deltarho 350"""
     site, camera, telescope = (str(header.get(key, "")).strip().lower() for key in ("SITEID", "INSTRUME", "TELID"))
     return (str(header.get("ORIGIN", "")).strip().upper() == "LCOGT"
             and re.fullmatch(r"[a-z]{3}", site) is not None
@@ -26,13 +17,9 @@ def is_qhy_camera(header):
 
 
 def muscat_channel(header):
-    """A MuSCAT camera's colour channel and whether this table lists the camera.
-
-    LCO replaces MuSCAT cameras and gives the replacement a new epNN ID. Each MuSCAT filter sits in one
-    channel, so on a camera the table has not caught up with, the filter names the channel.
-    """
+    """muscat channel and whether table lists camera"""
     site, camera, telescope = (str(header.get(key, "")).strip().lower() for key in ("SITEID", "INSTRUME", "TELID"))
-    # Only the 2 m telescopes that carry a MuSCAT: an epNN ID anywhere else is not one of its cameras.
+    #only 2 m telescopes carry muscat
     if telescope != "2m0a" or site not in INSTRUMENTS["muscat_cameras"]:
         return None, False
     listed = INSTRUMENTS["muscat_cameras"][site].get(camera)
@@ -50,10 +37,9 @@ def filter_profile(header):
         return None
     code = str(header.get("FILTER", "")).strip()
     site, camera, telescope = (str(header.get(key, "")).strip().lower() for key in ("SITEID", "INSTRUME", "TELID"))
-    # A listed camera stays strict: there, a filter from another channel is a contradiction.
+    #listed cameras stay strict on filters
     channel, _ = muscat_channel(header)
-    # The pre-March-2021 OGG z-short camera is documented in the MuSCAT3
-    # release notes. This identifies its passband, not an equipment profile.
+    #old ogg z short passband only
     legacy_z = site == "ogg" and telescope == "2m0a" and camera == "ep01"
     narrow = INSTRUMENTS["muscat_narrowband"].get(code)
     if narrow:

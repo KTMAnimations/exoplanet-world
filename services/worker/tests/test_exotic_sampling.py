@@ -38,7 +38,7 @@ class SamplingTests(unittest.TestCase):
     def test_fit_continues_exotics_own_random_stream_exactly_as_upstream(self):
         arguments = fixture()
         numpy_state, python_state = np.random.get_state(), random.getstate()
-        # Compare against EXOTIC's own method even if another test left a wrapper installed.
+        #compare against exotic even with wrappers
         original = inspect.unwrap(elca.lc_fitter.fit_nested)
         try:
             self._compare_with_upstream(arguments, original)
@@ -48,7 +48,7 @@ class SamplingTests(unittest.TestCase):
 
     def _compare_with_upstream(self, arguments, original):
         with patch.object(elca.lc_fitter, 'fit_nested', original):
-            # EXOTIC seeds NumPy itself before reducing; stand in for that seed.
+            #stand in for exotic numpy seed
             np.random.seed(831)
             random.seed(37)
             expected = elca.lc_fitter(*copy.deepcopy(arguments), mode='ns', verbose=False)
@@ -76,7 +76,7 @@ class SamplingTests(unittest.TestCase):
             self.assertEqual(provenance['fits'][0]['random_state_sha256'], start)
             self.assertEqual(provenance['fits'][0]['state'], 'succeeded')
             self.assertEqual(provenance['fits'][0]['parameters'], ['rprs', 'tmid'])
-            # Later EXOTIC steps continue from the same state as upstream.
+            #later steps continue from upstream state
             np.testing.assert_array_equal(np.random.get_state()[1], after_numpy[1])
             self.assertEqual(np.random.get_state()[2:], after_numpy[2:])
             self.assertEqual(random.getstate(), after_python)

@@ -2,7 +2,7 @@ import { connection } from "next/server";
 import styles from "@/app/home.module.css";
 import { aavsoShare } from "@/lib/aavso-share";
 
-/** The live share, counted on the server for each visit, so the page arrives with the current figure. */
+//live share counted per visit
 export async function AavsoShare() {
   await connection();
   const share = await aavsoShare();

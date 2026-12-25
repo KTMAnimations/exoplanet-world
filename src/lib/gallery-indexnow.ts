@@ -16,8 +16,7 @@ async function notifyGalleryChanges(stateFile: string) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
 
-  // Use the same verified public records and canonical slugs as the gallery.
-  // A failed verification aborts the run before any deletions are reported.
+  //verified records, abort before reporting deletions
   const planets = galleryPlanets((await verifiedGallery()).map(galleryCard));
   const current: Record<string, string> = {};
   for (const planet of planets) {
@@ -45,7 +44,7 @@ async function notifyGalleryChanges(stateFile: string) {
 export function startGalleryIndexNow() {
   const root = process.env.EXOPLANET_WORLD_DATA_ROOT ?? process.env.EXORELAY_DATA_ROOT;
   if (!root || process.env.NODE_ENV !== "production" || process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, "") !== SITE_URL) return;
-  const stateFile = join(/* turbopackIgnore: true */ root, "indexnow-gallery.json");
+  const stateFile = join(/*keep turbopack from tracing this path*/ root, "indexnow-gallery.json");
   async function run() {
     try { await notifyGalleryChanges(stateFile); }
     catch (error) { console.error("Gallery IndexNow will retry", error); }

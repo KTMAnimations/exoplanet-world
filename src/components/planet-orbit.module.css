@@ -1,4 +1,4 @@
-/* The orbit section on a planet's page: a light card like the planet card. Only the picture is a dark sky. */
+/*orbit section light card with dark sky*/
 .section { margin-bottom: 34px; }
 .heading { margin: 0 0 14px; font-size: 20px; letter-spacing: -.03em; }
 .card { overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: var(--white); color: var(--ink); }
@@ -20,7 +20,7 @@
 .facts dd { margin: 2px 0 0; font-size: 14.5px; overflow-wrap: anywhere; }
 .facts sub { font-size: .72em; line-height: 0; }
 
-/* The controls wrap on narrower pages. The space is held before they load so the light curves below do not move. */
+/*space held so light curves stay put*/
 @media (max-width: 1000px) {
   .controls { min-height: 98px; }
 }

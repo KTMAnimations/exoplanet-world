@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
-// Progress observes the existing task; opening or closing it never owns compute.
+//progress watches tasks, never owns them
 export type KeepRunningActivity = { id?: string; title: string; message: string; percent: number | null; showPercent?: boolean; runtime?: "browser" | "helper" };
 type PictureInPicture = { requestWindow(options?: { width?: number; height?: number; preferInitialWindowPlacement?: boolean }): Promise<Window> };
 type ProgressRow = { row: HTMLElement; title: HTMLElement; message: HTMLElement; track: HTMLElement; bar: HTMLElement };
@@ -18,15 +18,14 @@ let progressWindow: Window | null = null;
 let progressView: ProgressView | null = null;
 let opening: Promise<void> | null = null;
 let leaving = false;
-// An idle window closes itself after this delay; that is not the user opting out.
+//idle close is not opting out
 const IDLE_CLOSE_MS = 3000;
 const HIDDEN_IDLE_CLOSE_MS = 90_000;
 let idleClose: ReturnType<typeof setTimeout> | null = null;
 let autoClosed: Window | null = null;
 const attempted = new Set<symbol>();
 const dismissed = new Set<symbol>();
-// Browsers show one PiP window at a time and close it when another tab opens
-// one. Tabs therefore share their tasks so a single window shows them all.
+//tabs share tasks for one pip window
 const tab = Math.random().toString(36).slice(2);
 const others = new Map<string, Map<string, KeepRunningActivity>>();
 let host: string | null = null;
@@ -40,10 +39,7 @@ function pictureInPicture() {
     : (window as Window & { documentPictureInPicture?: PictureInPicture }).documentPictureInPicture;
 }
 
-// Document PiP floats a real window on desktop Chrome/Edge. Where it is absent,
-// window.open still makes a separate window on a desktop browser (Safari,
-// Firefox) but a disruptive new tab on phones, which cannot float anything. Only
-// offer "Pop out" where it actually floats; on phones the on-page progress stays.
+//offer pop out only where it floats
 function canPopOut() {
   if (typeof window === "undefined") return false;
   if (pictureInPicture()) return true;
@@ -55,8 +51,7 @@ function subscribe(listener: () => void) {
   return () => { listeners.delete(listener); };
 }
 
-// Whether the browser could change between a touch phone and a desktop pointer
-// is effectively static, but subscribing keeps canPopOut correct if it does.
+//subscribe in case pointer type changes
 function subscribeFloatable(listener: () => void) {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") return () => {};
   const media = window.matchMedia("(pointer: coarse) and (hover: none)");
@@ -93,7 +88,7 @@ function connect() {
     if (event.persisted) { post({ type: "hello", tab }); updated(); }
   });
   post({ type: "hello", tab });
-  // Let a tab already showing the window answer before opening one here.
+  //let a tab already showing window answer
   ready = new Promise(resolve => setTimeout(resolve, 100));
   return channel;
 }
@@ -119,7 +114,7 @@ function receive(message: ProgressMessage) {
   else {
     if (message.type === "gone") others.delete(message.tab);
     if (host === message.tab) host = null;
-    // Closing the shared window opts out every tab's running tasks.
+    //closing shared window opts out all tasks
     if (message.type === "closed" && message.dismissed) for (const key of activities.keys()) dismissed.add(key);
   }
   changed();
@@ -146,7 +141,7 @@ function localActivities() {
 }
 
 function currentActivities() {
-  // A task may also be displayed in its own page or another tab. Show it once.
+  //show a task once across tabs
   const current = localActivities(), tabs = new Set<string>();
   if ([...current.values()].some(activity => activity.runtime !== "helper")) tabs.add(tab);
   for (const [other, tasks] of others) for (const [key, activity] of tasks) {
@@ -176,7 +171,7 @@ function draw() {
       nodes = { row, title, message, track, bar }; view.rows.set(key, nodes);
     }
     const { row, title, message, track, bar } = nodes;
-    // Keep live rows in place as different workers send progress.
+    //keep live rows in place
     const before = view.tasks.children[index];
     if (before !== row) view.tasks.insertBefore(row, before ?? null);
     title.id = index ? `title-${index}` : "title";
@@ -202,8 +197,7 @@ function draw() {
   closeWhenIdle(!current.size);
 }
 
-// A short grace period keeps the window through the gap between consecutive
-// tasks, such as saving an observation and then starting its reduction.
+//short grace between consecutive tasks
 function closeWhenIdle(idle: boolean) {
   if (!idle) {
     if (idleClose) { clearTimeout(idleClose); idleClose = null; }
@@ -215,13 +209,11 @@ function closeWhenIdle(idle: boolean) {
     if (!hosting() || currentActivities().current.size) return;
     autoClosed = progressWindow;
     progressWindow!.close();
-  // A tab in the background gets its timers slowed, so the gap between two automatic steps can outlast
-  // the short grace. Closing then would let the browser slow the tab further and stall the next step.
+  //hidden tabs get a longer idle grace
   }, typeof document !== "undefined" && document.hidden ? HIDDEN_IDLE_CLOSE_MS : IDLE_CLOSE_MS);
 }
 
-// Resizing needs user activation in this tab or the window, so a task from
-// another tab scrolls until the next click here. Never shrink a user's resize.
+//resize needs a click so never shrink
 function fit() {
   const opened = progressWindow, tasks = progressView?.tasks;
   if (!opened || opened.closed || !tasks || !(navigator.userActivation?.isActive || opened.navigator?.userActivation?.isActive)) return;
@@ -236,8 +228,7 @@ function requestProgressWindow(automatic: boolean): Promise<void> {
     if (!automatic) progressWindow!.focus();
     return Promise.resolve();
   }
-  // Opening here would close the window another tab shows. A tab that closed
-  // without notice cannot answer, so the button then opens it here instead.
+  //opening here would close other window
   if (host) {
     if (automatic) return Promise.resolve();
     return new Promise<boolean>(resolve => {
@@ -251,7 +242,7 @@ function requestProgressWindow(automatic: boolean): Promise<void> {
   }
   if (opening) return opening;
   const request = (async () => {
-    // Start at the current tasks' height; fit() grows it when a click allows.
+    //start at current tasks height
     const height = Math.min(MAX_HEIGHT, 56 + currentActivities().current.size * 74);
     const opened = picture ? await picture.requestWindow({ width: 300, height, preferInitialWindowPlacement: true })
       : window.open("", "", `popup,width=300,height=${height}`);
@@ -259,7 +250,7 @@ function requestProgressWindow(automatic: boolean): Promise<void> {
     if (automatic && !activities.size) { opened.close(); return; }
     const page = opened.document;
     page.title = "Exoplanet World progress";
-    // The window's own color-scheme query can disagree with the system; the opener's follows it.
+    //opener color scheme follows the system
     const scheme = window.matchMedia?.("(prefers-color-scheme: dark)");
     const theme = () => page.documentElement.setAttribute("data-theme", scheme?.matches ? "dark" : "light");
     theme(); scheme?.addEventListener("change", theme);
@@ -270,7 +261,7 @@ function requestProgressWindow(automatic: boolean): Promise<void> {
     const hint = page.createElement("p"); hint.id = "hint"; hint.className = "hint";
     page.body.replaceChildren(tasks, hint);
     page.addEventListener("pointerdown", fit);
-    // Regular popups do not automatically close with their opener like PiP.
+    //popups do not close with opener
     const close = () => opened.close();
     window.addEventListener("pagehide", close, { once: true });
     opened.addEventListener("pagehide", () => {
@@ -282,9 +273,7 @@ function requestProgressWindow(automatic: boolean): Promise<void> {
       if (idleClose) { clearTimeout(idleClose); idleClose = null; }
       const automatic = autoClosed === opened;
       if (automatic) autoClosed = null;
-      // Closing PiP opts out for the activities already running. A new Local
-      // operation can open it again; progress ticks cannot reopen this one.
-      // An idle window that closed itself opts nothing out.
+      //pip close opts out running activities only
       const optOut = !leaving && !automatic;
       if (optOut) for (const key of activities.keys()) dismissed.add(key);
       post({ type: "closed", tab, dismissed: optOut });
@@ -314,13 +303,12 @@ function autoOpenProgressWindow() {
     const eligible = [...activities.keys()].some(key => !attempted.has(key) && !dismissed.has(key));
     if (!eligible) return;
     for (const key of activities.keys()) attempted.add(key);
-    // Browsers can still deny the request. Local computation continues normally
-    // and the explicit button remains available for a later user gesture.
+    //browser may deny request so button stays
     return requestProgressWindow(true);
   }).catch(() => {});
 }
 
-/** Shows a browser computation in the progress window while it is open. */
+//shows browser computation in progress window
 export function useKeepRunning(activity: KeepRunningActivity | null) {
   const key = useRef(Symbol("activity"));
   const supported = useSyncExternalStore(subscribe, () => typeof window !== "undefined", () => false);
@@ -340,7 +328,7 @@ export function useKeepRunning(activity: KeepRunningActivity | null) {
   return { supported, open };
 }
 
-/** Register a controller's tasks for its entire lifetime, including navigation. */
+//register controller tasks for whole lifetime
 export function useKeepRunningTasks(tasks: (KeepRunningActivity & { id: string })[]) {
   const keys = useRef(new Map<string, symbol>());
   const snapshot = JSON.stringify(tasks);
@@ -360,9 +348,9 @@ export function useKeepRunningTasks(tasks: (KeepRunningActivity & { id: string }
   }, []);
 }
 
-/** Opens the progress window, or brings it to the front when this tab or another already shows it. */
+//opens or focuses the progress window
 export function ProgressWindowButton() {
-  // Server and first client render agree on false, then the real capability.
+  //server and first render agree on false
   const available = useSyncExternalStore(subscribeFloatable, canPopOut, () => false);
   const [error, setError] = useState("");
   if (!available) return null;
@@ -376,7 +364,7 @@ export function KeepRunningTasks({ activities: tasks }: { activities: (KeepRunni
   return tasks.length ? <ProgressWindowButton /> : null;
 }
 
-/** Compact control for progress bars that already describe the activity. */
+//compact control for progress bars
 export function KeepRunningAction({ activity }: { activity: KeepRunningActivity | null }) {
   useKeepRunning(activity);
   return activity ? <ProgressWindowButton /> : null;

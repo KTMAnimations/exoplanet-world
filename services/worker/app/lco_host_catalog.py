@@ -1,4 +1,4 @@
-"""Transiting planet hosts and TESS candidates for public LCO metadata indexing."""
+"""planet hosts and tess candidates for indexing"""
 from collections import defaultdict
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -12,7 +12,7 @@ import urllib.request
 from .catalog_targets import planet_catalog_key, planet_host
 from .lco import query, target_key
 
-CATALOG_VERSION = 3  # Preserve individual planet dispositions in mixed systems.
+CATALOG_VERSION = 3  #keeps planet dispositions in mixed systems
 QUERIES = {"confirmed": "select pl_name,hostname,tic_id,tran_flag from pscomppars",
            "toi": "select toi,toipfx,tid,tfopwg_disp from toi"}
 
@@ -46,7 +46,7 @@ def build_catalog(confirmed, tois):
         if re.fullmatch(r"TIC \d+", tic):
             tics[tic].add(key)
             entry["aliases"].add(tic)
-    # A TIC association must identify one host; never merge an ambiguous system.
+    #ambiguous tic never merges systems
     for row in tois:
         disposition = str(row.get("tfopwg_disp") or "").upper()
         if disposition not in {"PC", "APC", "CP", "KP"}:
@@ -91,12 +91,7 @@ def catalog():
 
 
 def archive_host(name):
-    """Resolve a source OBJECT label, including LCO's combined TIC/TOI labels.
-
-    Both identifiers in a combined label must independently identify the same
-    NASA host. Never extract an arbitrary substring or ignore a disagreement.
-    The original label is still used to select and validate the source files.
-    """
+    """resolve combined tic and toi labels"""
     if not isinstance(name, str):
         return None
     _, _, aliases = catalog()
@@ -111,13 +106,13 @@ def archive_host(name):
         tid, number = combined.groups() if combined else tuple(reversed(reverse.groups()))
         keys = [aliases.get(host_key(value)) for value in (f"TIC {tid}", f"TOI-{number}")]
         return keys[0] if keys[0] is not None and keys[0] == keys[1] else None
-    # Some OBJECT labels give the TIC's candidate suffix without a TOI label.
+    #object labels with candidate suffix only
     single = re.fullmatch(tic, name.strip(), re.I)
     return aliases.get(host_key(f"TIC {single[1]}")) if single else None
 
 
 def archive_target(name):
-    """Local catalog labels only; a confirmed host does not confirm every signal."""
+    """local catalog labels only"""
     _, hosts, _ = catalog()
     host = hosts.get(archive_host(name))
     if host is None:
@@ -125,14 +120,13 @@ def archive_target(name):
     identity = {"host": host["name"]}
     statuses = host["planet_statuses"]
     key = planet_catalog_key(name)
-    # Combined labels were already checked for agreement by archive_host.
+    #archive_host already checked combined labels
     toi = re.search(r"\bTOI[ _-]*(\d+\.\d{2})(?=\s|\)|$)", name, re.I)
     if toi:
         key = planet_catalog_key(f"TOI-{toi[1]}")
     status = statuses.get(key)
     if status is None and not planet_host(name) and not re.search(r"\.\d{2}(?=\s|\)|$)", name):
-        # An unsuffixed host label identifies no particular planet. Label only
-        # systems whose known objects all have the same disposition.
+        #label only systems with same disposition
         kinds = set(statuses.values())
         status = next(iter(kinds)) if len(kinds) == 1 else None
     if status:
@@ -141,7 +135,7 @@ def archive_target(name):
 
 
 def refresh_catalog():
-    """Update public identity/disposition metadata daily; preserve a good snapshot on failure."""
+    """daily update keeps good snapshot on failure"""
     today = datetime.now(timezone.utc).date().isoformat()
     if catalog()[0]["retrieved"] >= today:
         return
@@ -163,7 +157,7 @@ def refresh_catalog():
 
 
 def source_names(entry):
-    """Exact names plus safe formatting variants; preserve signed coordinates."""
+    """exact names plus safe variants"""
     names = [entry["name"], *entry["aliases"]]
     result = []
     for name in names:
@@ -171,7 +165,7 @@ def source_names(entry):
             if host_key(variant) != host_key(name):
                 continue
             try:
-                # The source lookup uses the exact original OBJECT value.
+                #lookup uses exact original object value
                 query(variant)
             except ValueError:
                 continue

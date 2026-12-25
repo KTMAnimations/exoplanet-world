@@ -14,7 +14,7 @@ export function LcoFilterRefit({ jobId, previousError }: { jobId: string; previo
     const abort = new AbortController();
     fetch(`/api/jobs/${jobId}/refit-filter`, { cache: "no-store", signal: abort.signal })
       .then(response => readApiResponse<Review>(response, "Could not check the filter"))
-      .then(setReview).catch(() => { /* Other LCO cameras have no documented correction. */ });
+      .then(setReview).catch(() => { /*other lco cameras have no correction*/ });
     return () => abort.abort();
   }, [jobId]);
   if (!review?.required) return null;

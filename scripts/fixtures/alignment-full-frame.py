@@ -1,8 +1,4 @@
-"""Run EXOTIC's alignment fallback on a 4096x4096 frame in the 32-bit runtime.
-
-The 5x5 window view of a frame this size is 3.3 GB, more than a 32-bit
-runtime can describe, so the fallback has to work without ever creating it.
-"""
+"""tests alignment on a full 4096 frame"""
 def verify_full_frame_alignment():
     import ast
     import gc
@@ -19,7 +15,7 @@ def verify_full_frame_alignment():
     source = Path(importlib.util.find_spec('exotic.exotic').origin)
     body = [node for node in ast.parse(source.read_text()).body
             if isinstance(node, ast.FunctionDef) and node.name == 'transformation']
-    # In a monotonic field, the exact median of each 5x5 window is its central pixel.
+    #monotonic field median is the center
     images = np.empty((2, 4096, 4096), dtype=np.float64)
     images[0] = np.arange(4096 * 4096, dtype=np.float64).reshape(4096, 4096)
     np.negative(images[0], out=images[1])

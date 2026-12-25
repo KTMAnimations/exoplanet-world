@@ -8,7 +8,7 @@ export const metadata: Metadata = {
   alternates: { canonical: "/gallery" },
 };
 
-// The cards come from the database, so the page is rendered for each request.
+//render gallery page per request
 export const dynamic = "force-dynamic";
 
 export default async function GalleryPage() {

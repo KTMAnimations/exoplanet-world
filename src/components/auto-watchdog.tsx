@@ -9,8 +9,7 @@ import { backgroundTimeout } from "@/lib/background-timer";
 import { canReloadForUpdate, reloadForUpdateOnce, reportClientProblem } from "@/lib/client-log";
 
 type Listed = WatchedJob & { id: string; logTail?: string | null; controlledHere?: boolean; serverMode?: boolean };
-/** Whether the site answers, and which release it runs. A reload with the site out of reach would leave an error
- *  page that nobody is there to dismiss. */
+//whether site answers and which release
 async function probe(): Promise<{ up: boolean; build: string | null }> {
   if (navigator.onLine === false) return { up: false, build: null };
   try {
@@ -21,17 +20,13 @@ async function probe(): Promise<{ up: boolean; build: string | null }> {
 const watchKey = (userId: string) => `exoplanet-world:auto-watch:${userId}`;
 const minutes = (time: number) => Math.round(time / 60_000);
 
-/** Keeps auto mode moving while nobody is watching. Once a minute it compares the queue, and what each
- *  observation being worked on last reported, with the minute before. When work is queued and nothing has
- *  changed for a quarter of an hour it reloads the page, which restores the queue and the run in progress. An
- *  observation that stalls again after that is stopped so the ones behind it run. Each stall is written to
- *  the service log with what the queue was waiting on. */
+//keeps auto mode moving unattended
 export function AutoWatchdog({ user, jobs, browserJobs }: { user: { id: string } | null; jobs: Listed[]; browserJobs: Listed[] }) {
   const auto = useAutoMode(), stage = useAutoStage(), updating = useSiteUpdating();
   const userId = user?.id, on = auto.enabled && Boolean(userId);
   const { items } = useAutoQueue(userId);
   const { items: imports } = useAutoImports(userId);
-  // The observations this tab's queue is on now. One it has started and set aside until the others finish is not stalled.
+  //observations this tab's queue is on
   const lanes = stage?.lanes.map(lane => lane.id).join() ?? "";
   const laneMessages = stage?.lanes.map(lane => `${lane.id.slice(0, 8)} ${lane.message}`).join(" ; ") ?? "";
   const laneProgress = new Map(stage?.lanes.map(lane => [lane.id, `${lane.message}|${lane.percent ?? ""}`]) ?? []);
@@ -40,7 +35,7 @@ export function AutoWatchdog({ user, jobs, browserJobs }: { user: { id: string }
   useEffect(() => {
     if (!on || !userId) return;
     let stop = () => {}, ended = false, updatingSince = 0, acting = false, reported = 0, lastInput = Date.now();
-    // Someone using the page is not moved onto a new release under their hands.
+    //never reload under active user
     const touched = () => { lastInput = Date.now(); };
     const inputs = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
     for (const name of inputs) window.addEventListener(name, touched, { passive: true, capture: true });
@@ -63,9 +58,7 @@ export function AutoWatchdog({ user, jobs, browserJobs }: { user: { id: string }
           detail: `${current.elsewhere ? "run by another tab" : current.laneMessages || "nothing in hand"} | ${open.filter(item => item.state === "working").map(item => `${name(item.id)}: ${facts(item.id)}`).join(" ; ")}`.slice(0, 1500),
           context: { updating: current.updating, outdated: siteOutdated(), site: currentSiteBuild(), hidden: document.visibilityState === "hidden" } });
       }
-      // A newer release is live. Once nobody is using the page and the queue has nothing in hand, reload onto it:
-      // a reload cuts off a fit, and loses a copy still being opened into this browser.
-      // At most once in ten minutes: a page reloaded since carries on as it is, without holding the queue.
+      //reload onto newer release when idle
       const move = current.elsewhere || !canReloadForUpdate() ? "stay" : autoMoveStep({ outdated: siteOutdated(), fitting: autoFitting(current.browserJobs) || current.lanes !== "",
         idle: document.visibilityState === "hidden" || now - lastInput >= AUTO_MOVE_IDLE_MS });
       setAutoMoving(move !== "stay");
@@ -81,22 +74,21 @@ export function AutoWatchdog({ user, jobs, browserJobs }: { user: { id: string }
         return;
       }
       const subjects = [
-        // Only runs in this browser are this tab's to unstick. A server run reports through the account's record.
-        // What the row shows counts too: frames arriving in this browser change neither record until all are in.
+        //only browser runs need unsticking here
         ...open.filter(item => item.state === "working" && item.execution === "browser" && inHand.has(item.id)).map(item => ({ id: item.id, mark: `${item.state}|${item.note ?? ""}|${facts(item.id)}|${current.laneProgress.get(item.id) ?? ""}` })),
         ...(open.length || waitingImports.length ? [{ id: WHOLE_QUEUE,
           mark: JSON.stringify([current.items.map(item => [item.id, item.state, item.note, item.attempts, item.interruptions]), current.imports.map(pick => [pick.key, pick.state, pick.note]), open.map(item => facts(item.id)), current.laneMessages]) }] : []),
       ];
-      // Expected waits: another tab runs the queue, or a release is letting work finish.
+      //expected waits are not stalls
       const paused = current.elsewhere || updatingSince > 0 && now - updatingSince < AUTO_UPDATE_ALLOWANCE_MS;
       let saved = null;
-      try { saved = parseAutoWatch(window.localStorage.getItem(watchKey(userId))); } catch { /* Without storage each page load starts the watch afresh. */ }
+      try { saved = parseAutoWatch(window.localStorage.getItem(watchKey(userId))); } catch { /*without storage watch restarts each load*/ }
       const { watch, action } = autoWatchTick(saved, subjects, current.items.map(item => item.id), now, paused);
-      const save = (value: typeof watch) => { try { window.localStorage.setItem(watchKey(userId), JSON.stringify(value)); } catch { /* As above. */ } };
+      const save = (value: typeof watch) => { try { window.localStorage.setItem(watchKey(userId), JSON.stringify(value)); } catch { /*same as above*/ } };
       if (!action) { save(watch); return; }
       acting = true;
       try {
-        if (!site.up) return;  // The watch is left as it was, so the next look tries again.
+        if (!site.up) return;  //watch stays so next look retries
         save(watch);
         const item = current.items.find(entry => entry.id === action.id);
         reportClientProblem({ kind: "auto-stall", ...(action.id ? { jobId: action.id } : {}),
@@ -107,7 +99,7 @@ export function AutoWatchdog({ user, jobs, browserJobs }: { user: { id: string }
         if (action.kind === "set-aside") {
           reportAutoReview(userId, action.id, { state: "blocked", message: AUTO_STALL_NOTE });
         }
-        // The report above is sent before the page goes.
+        //report is sent before page goes
         await new Promise(resolve => setTimeout(resolve, 1500));
         if (!ended) window.location.reload();
       } finally { acting = false; }

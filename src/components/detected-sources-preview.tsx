@@ -10,7 +10,7 @@ export function DetectedSourcesPreview({ image, jobId, failed }: { image: string
     <summary>Detected sources{jobId ? ` · Job ${jobId}` : ""}</summary>
     <p>Red circles mark detections, not identified stars. Orientation matches the FITS viewer; contrast may differ.</p>
     {unavailable === image ? <p>Source preview unavailable.</p> :
-      // Diagnostic PNG returned by the authenticated worker; no image optimization needed.
+      //worker png needs no image optimization
       // eslint-disable-next-line @next/next/no-img-element
       <img src={image} alt="Astrometry.net reference image with detected sources circled in red" onError={() => setUnavailable(image)} />}
   </details>;

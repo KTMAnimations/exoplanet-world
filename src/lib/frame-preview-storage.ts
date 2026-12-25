@@ -17,7 +17,7 @@ function database() {
     request.onsuccess = () => {
       const db = request.result;
       db.onversionchange = () => { db.close(); connection = undefined; };
-      // Review close removes its own cache. Clean abandoned/crashed tabs too.
+      //clean caches from abandoned tabs
       const transaction = db.transaction("frames", "readwrite");
       removeMatching(transaction, "expires", IDBKeyRange.upperBound(Date.now()));
       resolve(db);
@@ -25,17 +25,17 @@ function database() {
   });
 }
 
-/** Delete every match in one step. A cursor needs this tab to answer once per row, and holds the store until it has. */
+//delete all matches in one step
 function removeMatching(transaction: IDBTransaction, index: string, range: IDBKeyRange) {
   const store = transaction.objectStore("frames");
   const keys = store.index(index).getAllKeys(range);
   keys.onsuccess = () => {
     for (const key of keys.result) store.delete(key);
-    try { transaction.commit?.(); } catch { /* Already finished. */ }
+    try { transaction.commit?.(); } catch { /*transaction already finished*/ }
   };
 }
 
-/** Session-scoped, lossless previews; originals and saved observations are separate. */
+//session scoped lossless previews
 export class FramePreviewDiskStorage implements FramePreviewStorage {
   private session = crypto.randomUUID();
   private savedKeys = new Set<string>();
@@ -64,7 +64,7 @@ export class FramePreviewDiskStorage implements FramePreviewStorage {
     await new Promise<void>((resolve, reject) => {
       const transaction = db.transaction("frames", "readwrite");
       transaction.objectStore("frames").put({id:`${session}:${key}`, session, data, compressed, expires:Date.now() + 24 * 60 * 60 * 1000} satisfies StoredPreview);
-      try { transaction.commit?.(); } catch { /* Already finished. */ }
+      try { transaction.commit?.(); } catch { /*transaction already finished*/ }
       transaction.oncomplete = () => {
         if (session === this.session) this.savedKeys.add(key);
         resolve();

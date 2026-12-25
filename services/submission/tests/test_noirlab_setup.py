@@ -6,7 +6,7 @@ import unittest
 from app.automation import SubmissionError
 from app.noirlab_setup import _profiles, setup_from_metadata, validate_report
 
-# Headers written by the worker's NOIRLab importer for real archive frames.
+#headers from noirlab importer frames
 HEADERS = json.loads((Path(__file__).resolve().parents[2] / "worker/tests/fixtures/noirlab/transcoded-headers.json").read_text())
 
 

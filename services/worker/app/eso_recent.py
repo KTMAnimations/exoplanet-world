@@ -1,9 +1,4 @@
-"""Saved index of public SPECULOOS-South host sequences; cache metadata, never FITS.
-
-One archive query lists every public SPECULOOS science frame, at most once a day.
-Afterwards, one calibration query per sequence screens whether its night has
-bias, dark and flat frames. Unscreened sequences are listed without a verdict.
-"""
+"""saved index of public host sequences"""
 from datetime import date, datetime, timezone
 import json
 import logging
@@ -19,11 +14,10 @@ from .eso_metadata import TELESCOPES, listing_filter_error
 from .lco_host_catalog import archive_host, catalog
 
 VERSION = 1
-# Our own ceiling, not one ESO publishes: one TAP request at a time, ten
-# seconds apart, so screening stays a light load on the archive.
+#one tap request per ten seconds
 DAILY_REQUESTS = 500
 REBUILD = 86400
-RECHECK = 30 * 86400          # Look again for calibration that was missing.
+RECHECK = 30 * 86400          #look again for missing calibration
 RETRY = 3600
 MAX_INDEX = 8 * 1024**2
 FIELDS = ("id", "provider", "night", "telescope", "site", "camera", "filter", "exposure", "dataset_scope",
@@ -32,7 +26,7 @@ FIELDS = ("id", "provider", "night", "telescope", "site", "camera", "filter", "e
 
 
 def public_run(record, screen=None):
-    """A saved sequence as listed, re-resolved through the current host catalogue."""
+    """saved sequence re-resolved through host catalogue"""
     identity = label_host(record["object"])
     if not identity or record["frames"] < 10:
         return None
@@ -41,7 +35,7 @@ def public_run(record, screen=None):
     try:
         search = query(identity["target"], record["night"], record["camera"])
     except ValueError:
-        return None  # A catalogue name the search form cannot carry; never break the whole list.
+        return None  #skip names the search form cannot carry
     verdict = {"calibration_error": screen["error"]} if screen is not None else {}
     error = (listing_filter_error(record["filter"]) or (TOO_MANY if record["frames"] > MAX_FRAMES else None)
              or verdict.get("calibration_error"))
@@ -105,7 +99,7 @@ class RecentSequences:
         return sum(stamp > now - 86400 for stamp in self.state["requests"]) < DAILY_REQUESTS
 
     def _pending_screen(self, now):
-        # Newest nights first: those are the ones people look for.
+        #newest nights first
         for record in sorted(self.state["runs"], key=lambda r: (r["night"], r["start"]), reverse=True):
             run = public_run(record)
             if run is None or run["import_error"]:
@@ -134,7 +128,7 @@ class RecentSequences:
             if work != "rebuild":
                 work["screen_tried"] = now
             self.state["requests"].append(now)
-            self._save()  # A restart cannot reset the archive request budget.
+            self._save()  #restart cannot reset request budget
         try:
             if work == "rebuild":
                 records, scanned = self.client.index_runs(now=datetime.fromtimestamp(now, timezone.utc))
@@ -205,7 +199,7 @@ class RecentSequences:
                     "screened_sequences": sum("calibration_error" in run for run in runs),
                     "fetched_at": datetime.fromtimestamp(fetched, timezone.utc).isoformat() if fetched else None,
                     "next_search_at": resume if resume > now else None,
-                    # An archive failure is reported only while its pause lasts.
+                    #report archive failure only while paused
                     "unavailable_reason": self.state["error"] if self.state.get("retry_after", 0) > now else None}
 
     def close(self):
@@ -220,7 +214,7 @@ def listing(*, background=True):
 
 
 def search(text=None, night=None, *, background=True):
-    """The saved listing narrowed to one planet/host and/or one observing night."""
+    """listing narrowed by host or night"""
     if night is not None and night != "":
         if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(night)):
             raise ValueError("Choose a valid observing night.")

@@ -6,7 +6,7 @@ import binarySnapshot from "../data/eclipsing-binary-hosts.json" with { type: "j
 import published from "../data/published-transit-events.json" with { type: "json" };
 import { eclipseTime, nearestEclipse, type EclipsingBinary } from "./eclipsing-binary.ts";
 
-// `published` is present only where EXOTIC pairs a period and a transit time from different publications.
+//published only for paired period and time
 type Published = [period: number, epoch: number, periodError: number | null, epochError: number | null,
   reference: string | null, periodReference: string | null, epochReference: string | null];
 type Planet = [name: string, host: string, period: number | null, epoch: number | null, duration: number | null,
@@ -20,7 +20,7 @@ for (const row of snapshot.planets as Planet[]) {
   }
 }
 
-// Hosts whose two stars eclipse each other; refreshed by scripts/refresh-eclipsing-binaries.mjs.
+//eclipsing binary hosts from refresh script
 const binaries = new Map<string, EclipsingBinary>();
 for (const [host, type, periodDays, epoch, periodError, url] of binarySnapshot.hosts as [string, string | null, number | null, number | null, number | null, string | null][]) {
   binaries.set(planetCatalogKey(host), { host, type, periodDays, epoch, periodError, url });
@@ -43,19 +43,16 @@ const VERDICT: Record<ArchiveTransitCoverage["kind"], string> = {
   egress: "transit end only", ingress: "transit start only", none: "no predicted transit",
   "duration-unknown": "no predicted midpoint in window, duration unknown",
 };
-/** Below "no predicted transit" (4), above a night already submitted (7). */
+//rank below no transit, above submitted
 export const TOO_SHORT_RANK = 5;
-/** An eclipsing binary host on a night with no predicted planet transit: a dip there is the stars' own
- * eclipse, which EXOTIC cannot fit. Below every night that could still give a planet's light curve. */
+//stellar eclipse night ranks below planet nights
 export const STELLAR_ECLIPSE_RANK = 6;
 const span = (days: number) => days * 24 >= 1 ? `${(days * 24).toFixed(1)} h` : `${Math.round(days * 1440)} min`;
 
-// Published forecasts of individual transits (BJD_TDB less `offset`), in time order.
+//published transit forecasts in time order
 const forecasts = published.planets as Record<string, number[][]>;
 
-/** The verdict from a published forecast of individual transits, inside the dates it covers. The forecast
- * follows the planet's timing variations, which a period and epoch cannot: NASA's linear prediction for
- * TRAPPIST-1 is hours from the transits observed. The review offers the same published time to EXOTIC. */
+//verdict from published forecast within its dates
 function forecastTiming(row: Planet, run: Window, start: number, end: number): ArchiveTiming | null {
   const [name, , period, , hours] = row, events = forecasts[name];
   if (!events?.length || !period || start < events[0][0] + published.offset || end > events.at(-1)![0] + published.offset) return null;
@@ -68,10 +65,7 @@ function forecastTiming(row: Planet, run: Window, start: number, end: number): A
   return { rank: VERDICT_RANK[coverage.kind], label: `${name} · published midpoint ≈ ${utc.slice(0, 10)} ${utc.slice(11, 16)} UTC · ${VERDICT[coverage.kind]}` };
 }
 
-/** EXOTIC takes each value from the newest NASA row that has one, so a newest row holding only a rounded
- * period is paired with an older paper's transit time and EXOTIC searches at a time no publication predicts.
- * Where the transit predicted by one paper's own period and time lies outside that search, that paper decides
- * the verdict: EXOTIC cannot fit the transit unless the review's published time is chosen. */
+//paired values decide verdict outside search
 function pairedTiming(row: Planet, run: Window, start: number, end: number): ArchiveTiming | null {
   const [name, , period, epoch, hours, , , variable, , , periodUncertainty, tranmidUncertainty, own] = row;
   if (!period || !epoch || !own) return null;
@@ -81,31 +75,25 @@ function pairedTiming(row: Planet, run: Window, start: number, end: number): Arc
   const coverage = archiveTransitCoverage(run.start, run.end, { period: own[0], tranmid: own[1], duration: hours });
   if (!coverage) return null;
   const utc = new Date((transit.mid - 2440587.5) * day).toISOString(), away = span(Math.abs(transit.searched - transit.mid));
-  // The review offers the published time only inside the frames and with published uncertainties.
+  //offer published time only inside frames
   const offered = VERDICT_RANK[coverage.kind] < 2 && transit.mid >= start - .01 && transit.mid <= end + .01
     && !!transit.uncertainty && transit.uncertainty <= 1 && !!own[2];
   const caveats = [variable ? "transit times vary" : "",
     transit.uncertainty === null ? "timing uncertainty unpublished" : 3 * transit.uncertainty > CLOCK_ALLOWANCE_DAYS ? `prediction uncertain by ±${span(3 * transit.uncertainty)}` : "",
     offered ? `EXOTIC searches ${away} ${transit.searched < transit.mid ? "earlier" : "later"} unless the published time is chosen at review`
       : `EXOTIC pairs this time with ${own[5] ?? "another publication"}’s period and searches ${away} ${transit.searched < transit.mid ? "earlier" : "later"}`];
-  // With the published time chosen the night gives its verdict; otherwise EXOTIC cannot fit this transit.
+  //chosen published time decides the verdict
   return { rank: offered ? VERDICT_RANK[coverage.kind] + .5 : Math.max(4, VERDICT_RANK[coverage.kind]),
     label: [`${name} · published midpoint ≈ ${utc.slice(0, 10)} ${utc.slice(11, 16)} UTC${own[4] ? ` (${own[4]})` : ""}`, VERDICT[coverage.kind], ...caveats.filter(Boolean)].join(" · ") };
 }
 
-/** One planet's verdict for a listed window. The verdict is EXOTIC's own rule
- * (`archiveTransitCoverage`: is a predicted midpoint of its ephemeris in the
- * frames?), the same one the review applies after import. Published timing
- * uncertainty, timing variations and an unclear time standard are caveats on
- * that verdict; they order nights within it but never replace it. */
+//one planet verdict for a listed window
 function timing(row: Planet, run: Window, start: number, end: number): ArchiveTiming {
   const [name, , period, epoch, hours, periodError, epochError, variable, hasTimeSystem] = row;
   if (!period || !epoch) return unknown;
   const coverage = archiveTransitCoverage(run.start, run.end, { period, tranmid: epoch, duration: hours });
   if (!coverage) return unknown;
-  // A sequence much shorter than the transit cannot show the dip against the star's normal brightness,
-  // wherever it falls. Archives hold many of these (acquisition and test sequences); they rank below
-  // every night that could give a light curve.
+  //too short sequences rank lowest
   if (hours && end - start < hours / 48) {
     return { rank: TOO_SHORT_RANK, label: `${name} · only ${span(end - start)} of data; the transit lasts ${hours.toFixed(1)} h` };
   }
@@ -126,8 +114,7 @@ function timing(row: Planet, run: Window, start: number, end: number): ArchiveTi
     reachable = !inside && Math.max(start - mid, mid - end) - (hours ?? 0) / 48 <= margin;
   }
   const base = VERDICT_RANK[coverage.kind];
-  // A caveat sorts a night below the same verdict without one. A transit the
-  // published uncertainty could still move into the frames sorts above a clear miss.
+  //caveat sorts a night lower
   const rank = base < 3 ? base + (caveats.length ? .5 : 0) : reachable ? 3.5 : base;
   return { rank, label: [`${name} · predicted midpoint ≈ ${utc.slice(0, 10)} ${utc.slice(11, 16)} UTC`, VERDICT[coverage.kind], ...caveats].join(" · ") };
 }
@@ -143,13 +130,12 @@ export function archiveTiming(run: Window): ArchiveTiming {
   if (!binary || best.rank >= TOO_SHORT_RANK) return best;
   const eclipse = nearestEclipse(binary, start, end);
   const stars = `eclipsing binary host${eclipse ? ` · stellar eclipse predicted ≈ ${eclipseTime(eclipse.mid)} UTC` : ""}`;
-  // A predicted planet transit keeps its verdict; the stars' eclipses are a caveat on it.
+  //planet transit keeps verdict, eclipses are caveat
   if (best.rank < 3) return { rank: Math.floor(best.rank) + .5, label: `${best.label} · ${stars}` };
   return { rank: STELLAR_ECLIPSE_RANK, label: `${matches![0][1]} · ${stars} · no predicted planet transit` };
 }
 
-// LT OBJECT labels can name an offset field. Keep a named planet specific,
-// including candidate suffixes in TIC/TOI labels, when resolving its ephemeris.
+//keep named planet specific for lookup
 export function liverpoolTiming(run: Window & {host?: string}) {
   const name = run.target.replace(/(?:[_ ]field[_ ]cent(?:er|re)|[_ ]fld\d+)$/i, "").trim();
   const specific = /(?:[\d\s][b-z]|\.\d{2}(?:\)|$))$/i.test(name);

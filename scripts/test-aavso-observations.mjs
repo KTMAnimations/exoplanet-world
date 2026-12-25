@@ -90,7 +90,7 @@ test('an unreadable AAVSO record leaves the duplicate check incomplete',async t=
 
 test('a slow or briefly unavailable AAVSO list is retried once',async t=>{
   t.mock.method(console,'warn',()=>{});
-  // Past the minute an earlier test's failure is remembered for.
+  //move past the one minute failure memory
   let clock=Date.now()+120_000;
   t.mock.method(Date,'now',()=>clock);
   let calls=0;
@@ -101,7 +101,7 @@ test('a slow or briefly unavailable AAVSO list is retried once',async t=>{
   t.mock.method(globalThis,'fetch',async()=>{calls++;return new Response('busy',{status:503,headers:{'Content-Type':'text/html'}});});
   await assert.rejects(aavsoObservations('RVBA'),/AAVSO is unavailable/);
   assert.equal(calls,2,'Only one retry');
-  // For a minute after, the same check fails at once instead of waiting out AAVSO's timeouts again.
+  //repeat check fails fast for a minute
   calls=0;
   await assert.rejects(aavsoObservations('RVBA'),/AAVSO is unavailable/);
   assert.equal(calls,0,'A failure is remembered for a minute');

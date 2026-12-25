@@ -1,4 +1,4 @@
-"""Drawn finder charts use synthetic survey images, never public downloads."""
+"""finder charts use synthetic survey images"""
 import io
 import math
 import os
@@ -80,7 +80,7 @@ class FinderChartImageTests(unittest.TestCase):
     def assert_orientation(self, image):
         self.assertEqual(Image.open(io.BytesIO(image)).size, (900, 900))
         blue, red = (31, 95, 191), (214, 39, 40)
-        # 5' is 79.7 px. North is drawn down and east to the left (AAVSO "D" orientation).
+        #north down east left aavso orientation
         self.assertGreater(self.color(image, red, (400, 400, 500, 500)), 50)
         self.assertGreater(self.color(image, blue, (430, 510, 470, 550)), 20)
         self.assertEqual(self.color(image, blue, (430, 350, 470, 390)), 0)
@@ -142,7 +142,7 @@ class FinderChartImageTests(unittest.TestCase):
         self.assertEqual(len(self.requested), 1, "Camera orientation changes reuse the public survey field")
 
     def test_lt_fields_preserve_off_axis_positions_and_detector_edges(self):
-        # Public RISE q_e_20130830_1_1_1_1 and IO:O h_e_20190125_44_1_1_1.
+        #public rise and io:o frames
         for width, height, center, crpix, cd in (
             (513, 513, (278.546951837, 35.694450005), (261, 262),
              [[3.9380138e-5, -2.91800467e-4], [-2.91800467e-4, -3.9380138e-5]]),
@@ -216,7 +216,7 @@ class FinderChartImageTests(unittest.TestCase):
 
     def test_crowded_labels_avoid_each_other_the_crosshair_and_other_stars(self):
         radius, width, height = 10.4, 900, 900
-        # A tight group like HAT-P-23's sequence around the target crosshair.
+        #tight group around target crosshair
         markers = [(450 + dx, 450 + dy, label) for dx, dy, label in (
             (-40, 50, "127"), (-32, 52, "121"), (10, 55, "125"), (-60, 20, "126"), (-80, 10, "125"), (25, 25, "128"),
             (60, 2, "132"), (-35, -30, "131"), (-33, -50, "121"), (20, -40, "130"), (35, -45, "128"), (445, 0, "142"))]
@@ -237,7 +237,7 @@ class FinderChartImageTests(unittest.TestCase):
             self.assertTrue(all(gap(box, x, y) >= radius for x, y, _ in markers), label)
             self.assertTrue(0 <= box[0] and box[2] <= width and 0 <= box[1] and box[3] <= height)
             self.assertLessEqual(min(gap(box, x, y) for x, y, name in markers if name == label), radius + 12)
-        # Labels sit beside their own star: right of it when nothing is in the way.
+        #labels sit right of their star
         lone = finder_chart_image._label_positions([(200, 200, "95")], [], radius, width, height, measure)
         self.assertEqual(lone, [(200 + radius + 2, 200 - 5.5, "95")])
 
@@ -303,7 +303,7 @@ class FinderChartEndpointTests(unittest.TestCase):
 
 class UndrawableFieldTests(unittest.TestCase):
     def test_a_header_field_wider_than_the_chart_service_draws_keeps_only_its_orientation(self):
-        # A Liverpool RISE frame of GJ 436 (2010-06-19) carried a pipeline WCS of 19.6 arcsec/pixel.
+        #liverpool rise frame with odd pipeline wcs
         wide = WCS(naxis=2)
         wide.wcs.ctype = ["RA---TAN", "DEC--TAN"]
         wide.wcs.crval, wide.wcs.crpix = (158.76, -18.48), [257., 257.]

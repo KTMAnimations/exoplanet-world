@@ -1,4 +1,4 @@
-"""Use the same NOIRLab profiles as inspection, without importing a worker."""
+"""same noirlab profiles as inspection"""
 import importlib.util
 import json
 from pathlib import Path
@@ -20,7 +20,7 @@ def setup_from_metadata(metadata):
 
 
 def validate_report(metadata, report):
-    """The report must name the verified standard passband: AAVSO code and EXOTIC description."""
+    """report names verified standard passband"""
     header = metadata.get("noirlab", {})
     code = _profiles.band(header, "science")
     try:

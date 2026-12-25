@@ -1,10 +1,4 @@
-"""Count the records in AAVSO's public exoplanet database since Exoplanet World's first submission.
-
-AAVSO numbers its exoplanet records in sequence and each has a public page.
-A page that loads is a record; one that answers with AAVSO's server error is
-not counted. The count resumes from the last number checked, so a refresh only
-requests the records added since the previous one.
-"""
+"""counts aavso records since first submission"""
 import json
 import logging
 import os
@@ -15,9 +9,8 @@ import time
 import requests
 
 RECORD = "https://apps.aavso.org/exosite/g/{}/"
-FIRST = 18673  # Exoplanet World's first submission, 2026-10-09.
-# Every number from FIRST to 20123 was requested on 2026-11-25. These answered
-# with AAVSO's server error twice; all the others loaded.
+FIRST = 18673  #first submission date
+#numbers checked and server errors
 SEED_NEXT = 20124
 SEED_ERRORS = (18676, 18697, 18708, 18727, 18782, 18810, 18814, 18866, 18879, 18903, 18904, 18929, 18930, 18931,
                18933, 18934, 18938, 18963, 19005, 19038, 19077, 19087, 19097, 19144, 19145, 19154, 19155, 19161,
@@ -26,8 +19,8 @@ SEED_ERRORS = (18676, 18697, 18708, 18727, 18782, 18810, 18814, 18866, 18879, 18
 VERSION = 1
 REFRESH = 3 * 3600
 RECHECK = 7 * 86400
-LOOKAHEAD = 8       # Numbers checked past a missing one before treating it as the end.
-ROUND_LIMIT = 300   # Requests in one refresh.
+LOOKAHEAD = 8       #numbers checked past a gap
+ROUND_LIMIT = 300   #requests per refresh
 
 
 def page_status(number):
@@ -71,7 +64,7 @@ class RecordCount:
         temporary.replace(path)
 
     def refresh(self, now=None):
-        """Check the numbers issued since the last refresh. Returns False when AAVSO could not be read."""
+        """check numbers issued since refresh"""
         now = time.time() if now is None else now
         with self.lock:
             self._load()
@@ -88,7 +81,7 @@ class RecordCount:
             return self.status(number)
 
         def record_error(number):
-            # During an outage every page answers 500. Believe one only while a known record loads.
+            #trust 500s only while a record loads
             if not site_ok:
                 site_ok.append(status(FIRST) == 200)
             return site_ok[0]
@@ -118,7 +111,7 @@ class RecordCount:
                     complete = False
                 found = next((later for later, code in ahead if code in (200, 500)), None)
                 if found is None or not complete:
-                    break  # The newest record has been counted.
+                    break  #newest record counted
                 state["missing"].extend(range(number, found))
                 state["next"] = found
             else:
@@ -138,7 +131,7 @@ class RecordCount:
                 with self.lock:
                     self._load()
                     now = time.time()
-                    # A submission of ours newer than the count asks for an early refresh.
+                    #newer own submission asks early refresh
                     early = asked and now - self.forced >= 300
                     due = early or now - self.state["checked"] >= REFRESH
                 if early:

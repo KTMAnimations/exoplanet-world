@@ -1,4 +1,4 @@
-/** Counts describe the current phase; the job percentage is an overall estimate. */
+//counts are phase, percent is overall
 export function reductionProgress(message: string): { label: string; percent: number } | null {
   const phases: [RegExp, string][] = [
     [/^Preparing Local · (\d+) of (\d+) steps · .+$/, "Local startup steps"],
@@ -22,11 +22,11 @@ export function reductionProgress(message: string): { label: string; percent: nu
     const match = pattern.exec(message);
     if (!match) continue;
     const count = Number(match[1]), total = Number(match[2]);
-    // Older workers announce a frame when they start it.
+    //older workers announce frame at start
     const completed = message.startsWith("Registering frame ") ? count - 1 : count;
     if (!Number.isSafeInteger(completed) || !Number.isSafeInteger(total)
       || total <= 0 || completed < 0 || count > total) return null;
-    // Very long downloads and grids can otherwise round up to 100% early.
+    //stop long runs rounding up to 100
     return { label, percent: completed === total ? 100 : Math.min(99.9, Math.round(completed / total * 1000) / 10) };
   }
   const copy = /^Copying original input · (\d+)%$/.exec(message);

@@ -24,7 +24,7 @@ The existing production PostgreSQL database/user and historical migration
 resources retain their physical names. `DATABASE_URL` selects the database;
 changing the project namespace does not require a database rename. Renaming
 those resources or installing privileged host/receiver changes is a separate
-operator-reviewed operation under [AGENTS.md](../AGENTS.md). This migration does
+operator-reviewed operation. This migration does
 not perform those operations or edit private server configuration.
 
 Legacy spellings remain intentionally in compatibility readers, regression

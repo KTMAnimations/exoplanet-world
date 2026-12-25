@@ -1,4 +1,4 @@
-"""Build committed main natively and use the existing receiver without Actions."""
+"""builds main natively without actions"""
 import argparse
 from contextlib import contextmanager
 import fcntl
@@ -22,7 +22,7 @@ class MainAdvanced(ValueError):
 
 ROOT = Path(__file__).resolve().parent.parent
 HEX = re.compile(r"[a-f0-9]{40}")
-# The bootstrap is fixed code. SHA and archive bytes are separate inputs.
+#bootstrap is fixed code
 BOOTSTRAP = '''import pathlib,subprocess,sys,tarfile,tempfile
 with tempfile.TemporaryDirectory(prefix="exoplanet-source-") as folder:
  root=pathlib.Path(folder)
@@ -131,8 +131,7 @@ def send(args):
     if sha != latest_main():
         raise MainAdvanced("Main advanced since this build. Build the latest committed main before deploying")
     checksum = digest(archive)
-    # The unprivileged builder retained these exact bytes. The installed receiver
-    # still independently checks the checksum and archive, using its normal stdin.
+    #receiver rechecks checksum and archive
     remote = '''import hashlib,pathlib,subprocess,sys
 sha,checksum,operation=sys.argv[1:]
 archive=pathlib.Path.home()/'.cache/exoplanet-world-native-build/artifacts'/(sha+'.tar.gz')
@@ -241,8 +240,7 @@ def coordinated_release(args):
 
 
 def deployed_and_healthy(args, sha):
-    # The worker takes a while to answer after a restart, and until it does the health check says 503 "degraded".
-    # That is waited out for up to two minutes; a check still failing then is reported as unhealthy.
+    #wait out the degraded 503 after restart
     script = '''import json,pathlib,time,urllib.error,urllib.request
 manifest=json.loads(pathlib.Path('/opt/exoplanet-world-releases/current/.native/web/release.json').read_text())
 healthy=False
@@ -266,11 +264,7 @@ def require_build_space(cache):
 
 
 def omit_duplicate_public_assets(release, frontend):
-    """Web assets are served from the native frontend's public directory.
-
-    Verify every source asset made it into that directory before omitting the
-    redundant source copy. This only touches the temporary release package.
-    """
+    """checks assets exist before omitting copies"""
     original = release/'public'
     if not original.exists():
         return
@@ -283,7 +277,7 @@ def omit_duplicate_public_assets(release, frontend):
 
 
 def omit_browser_build_intermediates(frontend):
-    """The workspace HTML loads the hashed copies, not these build outputs."""
+    """workspace loads hashed copies instead"""
     browser = frontend/'public/browser'
     index = browser/'index.html'
     if not index.is_file():
@@ -307,9 +301,7 @@ def omit_browser_build_intermediates(frontend):
 
 
 def record_shared_service_inputs(release):
-    # The receiver compares each service directory before deciding to restart.
-    # Liverpool, ESO and NOIRLab submission profiles are intentionally shared
-    # with the worker; record that dependency without duplicating the definitions.
+    #receiver compares service folders before restart
     paths = ['services/worker/app/liverpool_metadata.py', 'services/worker/app/eso_metadata.py',
              'services/worker/app/noirlab_metadata.py']
     destination = release/'services/submission/shared-inputs.json'
@@ -318,8 +310,7 @@ def record_shared_service_inputs(release):
 
 def native_build(sha, source_archive):
     archive = native_build_archive(sha, source_archive)
-    # Release the build lock before transferring bytes, so slow clients cannot
-    # block a newer build or another reader of this completed revision.
+    #release build lock before transfer
     with archive.open('rb') as stream:
         shutil.copyfileobj(stream, sys.stdout.buffer)
 
@@ -389,10 +380,7 @@ def native_build_archive(sha, source_archive):
             if any(not (member.isdir() or member.isfile()) for member in bundle):
                 raise ValueError('The native frontend contains an archive link')
             bundle.extractall(frontend, filter='data')
-        # Compiled wheels are build inputs already included in the verified
-        # public/browser/python.zip. Next can trace another copy into its
-        # standalone tree. Omit both redundant copies from the release while
-        # preserving the original build workspace, manifests and runtime ZIP.
+        #wheels already in the python zip
         for directory in (release, frontend):
             for wheel in (directory/'services/browser_runner/wheels').glob('*.whl'):
                 wheel.unlink()
@@ -408,13 +396,13 @@ def native_build_archive(sha, source_archive):
             raise ValueError('Native build revision mismatch')
         archive.replace(completed)
         checksum_file.write_text(digest(completed))
-        # Only old dependency caches owned by this builder; never runtime data.
+        #prune only this builder caches
         others = sorted((path for path in (cache/'dependencies').iterdir() if path != dependencies
                          and re.fullmatch('[a-f0-9]{64}', path.name) and not path.is_symlink()),
                         key=lambda path:path.stat().st_mtime, reverse=True)
         for old in others[1:]:
             shutil.rmtree(old)
-        # Only disposable build caches, never the application or runtime data.
+        #prune only disposable build caches
         for category, keep in [('artifacts', 4), ('helper', 2), ('science', 2), ('next', 2)]:
             directory = cache/category
             entries = sorted((p for p in directory.glob('*') if re.fullmatch(r'[a-f0-9]{64}' if category != 'artifacts'

@@ -37,8 +37,7 @@ def native_fit():
 def selection_loop(guarded, fit, *, empty_comparison=False):
     main = next(node for node in ast.parse(SOURCE.read_text()).body
                 if isinstance(node, ast.FunctionDef) and node.name == "main")
-    # Replay the pinned PSF, no-comparison, aperture/comparison loops and final
-    # selection, without importing the CLI or querying its remote databases.
+    #replay pinned psf and aperture loops
     statements = next(value for node in ast.walk(main) for _, value in ast.iter_fields(node)
         if isinstance(value, list) and any(isinstance(s, ast.Assign) and any(
             isinstance(t, ast.Name) and t.id == "photometry_info" for t in s.targets) for s in value))
@@ -204,8 +203,7 @@ class CandidateFittingTests(unittest.TestCase):
         guarded=selection_loop(True,fit)()
         with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {"EXORELAY_JOB_ROOT": root}):
             reported = selection_loop(True, reporting_candidates(fit))()
-            # Replay the pinned CLI: two PSF fits plus four aperture/annulus
-            # pairs, each tested with no comparison and both comparisons.
+            #replay cli psf and aperture pairs
             self.assertEqual(read_progress(Path(root)), (14, 14))
             with patch.object(Path, "write_text", side_effect=OSError("status storage unavailable")):
                 unwritable = selection_loop(True, reporting_candidates(fit))()

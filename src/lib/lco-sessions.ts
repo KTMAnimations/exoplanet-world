@@ -7,7 +7,7 @@ const opticalBands = new Set(["Johnson B", "Johnson V", "Sloan g", "PanSTARRS z-
 const redBands = new Set(["Cousins R", "Cousins I", "Sloan r", "Sloan i", "Astrodon ExoPlanet-BB"]);
 
 function bandPreference(filter: string) {
-  // Archive codes are case-sensitive (Johnson V and SkyMapper v differ).
+  //archive codes are case sensitive
   const band = standardBands.get(filter);
   if (!band) return 3;
   if (redBands.has(band)) return 0;

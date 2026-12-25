@@ -1,4 +1,4 @@
-"""Reuse exact aperture geometry; execute the pinned flux arithmetic unchanged."""
+"""reuse aperture geometry, same flux arithmetic"""
 from functools import update_wrapper
 from types import FunctionType
 from collections import OrderedDict
@@ -18,13 +18,7 @@ class _Aperture:
 
 
 class ExactApertureMasks:
-    """Bounded geometry reuse across the target and comparison stars.
-
-    The pinned loop visits 19 annuli at each radius, interleaving its stars.
-    Sixteen geometries cover those stars without depending on frame identity.
-    Photutils still makes a fresh cutout from the current image on every call,
-    including its original handling of image boundaries.
-    """
+    """bounded geometry reuse across stars"""
     def __init__(self, original):
         self.original = original
         self.cache = OrderedDict()
@@ -33,8 +27,7 @@ class ExactApertureMasks:
         try:
             if len(positions) != 1 or len(positions[0]) != 2:
                 return self.original(positions=positions, r=r)
-            # Preserve subpixel coordinates and signed zero exactly. These are
-            # float64 scalars in the pinned reduction's private worker kernel.
+            #keep subpixel coords and signed zero
             key = tuple(float(value).hex() for value in (*positions[0], r))
         except (TypeError, ValueError, OverflowError):
             return self.original(positions=positions, r=r)
@@ -47,14 +40,14 @@ class ExactApertureMasks:
 
 
 def cached_aperture_kernel(original, *, caller_code=None, batch_grid=False):
-    """Scope geometry reuse to the original aperPhot body in a private worker."""
+    """scope geometry reuse to aperphot body"""
     factory = ExactApertureMasks(original.__globals__["CircularAperture"])
     namespace = {**original.__globals__, "CircularAperture": factory}
     if caller_code is not None:
         from .exotic_background_cache import FrameBackground
         from .exotic_unused_scatter import discards_scatter
         background = namespace['skybg_phot']
-        # The same source pin also guarantees skybg_phot's rectangular mesh.
+        #same pin guarantees rectangular mesh
         verified_pair = discards_scatter(original, background)
         namespace['skybg_phot'] = FrameBackground(background, caller_code,
                                                  discard_scatter=verified_pair,

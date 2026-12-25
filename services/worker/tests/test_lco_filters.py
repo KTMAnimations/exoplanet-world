@@ -81,7 +81,7 @@ class LcoFilterAuditTests(unittest.TestCase):
         self.assertIsNotNone(filter_profile({"ORIGIN": "LCOGT", "SITEID": "ogg", "TELID": "2m0a", "INSTRUME": "ep01", "FILTER": "zs*diffuser"}))
 
     def test_a_muscat_camera_the_table_does_not_list_takes_its_passband_from_its_filter(self):
-        # coj ep10 stood in for ep09 in 2024-25; a future replacement gets another new ID.
+        #coj ep10 replaced ep09 in 2024-25
         for site, camera in (("coj", "ep10"), ("ogg", "ep11"), ("coj", "ep42")):
             base = {"ORIGIN": "LCOGT", "SITEID": site, "TELID": "2m0a", "INSTRUME": camera}
             for code, bounds in (EXPECTED | NARROW).items():
@@ -90,10 +90,10 @@ class LcoFilterAuditTests(unittest.TestCase):
                 with self.subTest(camera=camera, filter=code):
                     self.assertEqual(tuple(filter_profile({**base, "FILTER": code})["bounds_nm"]), bounds)
             self.assertEqual(filter_profile({**base, "FILTER": "zs*diffuser"})["bounds_nm"], filter_profile({**base, "FILTER": "zs"})["bounds_nm"])
-            # A filter name nobody documents stays unassigned.
+            #undocumented filter name stays unassigned
             self.assertIsNone(filter_profile({**base, "FILTER": "made-up"}))
             self.assertNotIn(camera, INSTRUMENTS["muscat_cameras"][site])
-        # A listed camera stays strict, and the rule does not reach other telescopes or camera families.
+        #listed camera stays strict
         self.assertIsNone(filter_profile({"ORIGIN": "LCOGT", "SITEID": "coj", "TELID": "2m0a", "INSTRUME": "ep09", "FILTER": "g_narrow"}))
         self.assertIsNone(filter_profile({"ORIGIN": "LCOGT", "SITEID": "coj", "TELID": "1m0a", "INSTRUME": "ep10", "FILTER": "z_narrow"}))
         self.assertIsNone(filter_profile({"ORIGIN": "LCOGT", "SITEID": "coj", "TELID": "2m0a", "INSTRUME": "fa12", "FILTER": "z_narrow"}))
@@ -109,15 +109,15 @@ class LcoFilterAuditTests(unittest.TestCase):
         self.assertLessEqual(len(setup["camera"]), 45)
         self.assertEqual((setup["aperture"], setup["width"], setup["height"], setup["pixel_width"]), ("2000", "2048", "2048", "13.5"))
         self.assertIn("publishes no detector model for ep10", setup["extra_comments"])
-        # The listed z camera keeps its documented model and gets no such note.
+        #listed z camera keeps documented model
         listed = setup_from_metadata({**metadata, "lco": {**header, "INSTRUME": "ep09"}})
         self.assertEqual(listed["camera"], "Princeton Instruments Sophia 2048BR")
         self.assertNotIn("publishes no detector model", listed["extra_comments"])
         self.assertEqual(listed["focal_length"], setup["focal_length"])
-        # The inference rests on the unchanged image scale: a different scale is refused.
+        #inference needs unchanged image scale
         with self.assertRaises(ValueError):
             setup_from_metadata({**metadata, "lco": {**header, "PIXSCALE": 0.4}})
-        # No MuSCAT filter, no channel, no profile.
+        #no muscat filter means no profile
         with self.assertRaises(ValueError):
             setup_from_metadata({**metadata, "filter": "V", "lco": {**header, "FILTER": "V"}})
 

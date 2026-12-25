@@ -30,8 +30,7 @@ function ChartContent({ jobId, host, planetName, orientation, field, nominal, ac
   const [failedImage, setFailedImage] = useState({src: "", failures: 0, version: ""});
   const base = chart?.image_url ?? finderChartImageUrl(planetName);
   const chartURL = orientation ? `${base}${base.includes("?") ? "&" : "?"}${new URLSearchParams({orientation, ...(field ? {field} : {})})}` : base;
-  // A user blinking through LT exposures can pass several different pointings
-  // in a second. Fetch the cutout for the frame they settle on.
+  //fetch cutout for the settled frame
   const [settledURL, setSettledURL] = useState("");
   useEffect(() => {
     if (!field || !active) return;
@@ -85,8 +84,7 @@ function ChartContent({ jobId, host, planetName, orientation, field, nominal, ac
 
   useEffect(() => {
     if (!active || !imageFailures || imageFailures > 2) return;
-    // A survey or catalog outage can fail the drawn image even after its
-    // metadata succeeds. Avoid reusing that failed response from the cache.
+    //bust cache after failed chart image
     const timer = setTimeout(() => setFailedImage(current => current.src === chartURL
       ? {...current, version: `${Date.now()}-${imageFailures}`} : current), imageFailures * 1000);
     return () => clearTimeout(timer);

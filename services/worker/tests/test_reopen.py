@@ -1,4 +1,4 @@
-"""A finished observation returns to its review without losing its files."""
+"""finished observation returns to review"""
 import json
 import os
 import tempfile
@@ -40,7 +40,7 @@ class ReopenTests(unittest.TestCase):
                 response = client.post(f'/jobs/{finished}/reopen', headers=headers)
                 self.assertEqual(response.status_code, 200, response.text)
                 self.assertEqual((response.json()['state'], response.json()['progress'], response.json()['artifacts']), ('ready', 19, []))
-                # Nothing is removed by reopening; the next run archives the earlier output itself.
+                #reopening removes nothing
                 self.assertTrue((store.path.parent / finished / 'output' / 'AAVSO_report.txt').is_file())
                 self.assertEqual(client.post(f'/jobs/{finished}/reopen', headers=headers).status_code, 409)
 

@@ -1,9 +1,4 @@
-"""Private, disposable Astrometry.net CLI solves using operator-installed indexes.
-
-The CLI and indexes are system dependencies, outside application releases. No
-network service, uploaded header, confidence threshold or source-count limit is
-used here. See https://astrometry.net/doc/readme.html for the CLI contract.
-"""
+"""disposable local astrometry solves with installed indexes"""
 from __future__ import annotations
 
 import codecs
@@ -27,7 +22,7 @@ from astropy.wcs import NoConvergence, WCS
 
 
 class LocalAstrometryError(ValueError):
-    """Only credential-free, operator-written messages leave this adapter."""
+    """only operator written messages leave adapter"""
 
 
 def configuration() -> tuple[Path, Path] | None:
@@ -80,7 +75,7 @@ def _attempts(hints: dict) -> list[list[str]]:
 
 
 def _candidate_wcs(hints: dict, width: int, height: int) -> fits.Header | None:
-    """A frame's own header position as a WCS for solve-field to verify against the stars, or None."""
+    """header position as wcs to verify"""
     from .astrometry import HEADER_WCS_KEYS
     values = [_finite(hints.get(key)) for key in HEADER_WCS_KEYS]
     if any(value is None for value in values):
@@ -108,8 +103,7 @@ def _validated_wcs(path: Path, width: int, height: int) -> bytes:
                           header.get("IMAGEH", header.get("NAXIS2")))
             if dimensions != (width, height):
                 raise LocalAstrometryError("Local Astrometry.net returned a solution for different image dimensions.")
-            # Do not let WCSLIB repair a singular solver matrix into a plausible
-            # transform; malformed output must never count as a match.
+            #do not let wcslib repair singular matrix
             wcs = WCS(header, fix=False).celestial
         matrix = wcs.pixel_scale_matrix
         if not wcs.has_celestial or not np.isfinite(matrix).all() or abs(np.linalg.det(matrix)) < 1e-20:
@@ -124,8 +118,7 @@ def _validated_wcs(path: Path, width: int, height: int) -> bytes:
         recovered = wcs.all_world2pix(sky, 0, tolerance=1e-6, maxiter=50, quiet=False)
         if not np.isfinite(sky).all() or not np.isfinite(recovered).all() or not np.allclose(points, recovered, atol=.05, rtol=0):
             raise ValueError("Invalid sky geometry")
-        # Astropy's relaxed header retains SIP distortion coefficients; discard
-        # other solver metadata and never store another copy of image pixels.
+        #keep sip coefficients and drop other metadata
         solution = wcs.to_header(relax=True)
         solution["IMAGEW"], solution["IMAGEH"] = width, height
         buffer = io.BytesIO()
@@ -141,8 +134,7 @@ def _terminate_group(process):
     if os.name == "nt":
         stop_process(process, grace_seconds=.25)
         return
-    # solve-field invokes astrometry-engine and image converters. Terminating
-    # only the parent can leave those processes running with the pipe open.
+    #kill whole process group not parent
     try:
         os.killpg(process.pid, signal.SIGTERM)
     except ProcessLookupError:
@@ -151,7 +143,7 @@ def _terminate_group(process):
         process.wait(timeout=.25)
     except subprocess.TimeoutExpired:
         pass
-    # Kill the group even when its leader exited: a child may ignore SIGTERM.
+    #sigkill group since child may ignore sigterm
     try:
         os.killpg(process.pid, signal.SIGKILL)
     except ProcessLookupError:
@@ -179,17 +171,14 @@ def solve(content: bytes, work_root: Path, width: int, height: int,
                 data = hdul[0].data
                 if data is None or data.ndim != 2 or data.shape != (height, width):
                     raise ValueError("Invalid image dimensions")
-                # Defense in depth: callers also strip headers, but this adapter
-                # never writes names, credentials, location or existing WCS.
+                #never write names or credentials to image
                 fits.PrimaryHDU(data=np.asarray(data, dtype=np.float32)).writeto(image)
         except (OSError, ValueError, TypeError):
             raise LocalAstrometryError("Local Astrometry.net could not read this reference image.") from None
         config_file = directory / "astrometry.cfg"
         if any(character in str(indexes) for character in "\r\n"):
             raise LocalAstrometryError("Local Astrometry.net has an invalid index directory configuration.")
-        # An explicit backend config prevents unrelated system indexes/policies
-        # from silently changing which data are searched. Load indexes serially
-        # instead of requiring all of them to fit in server memory.
+        #explicit config pins which indexes get searched
         config_file.write_text(f"add_path {indexes}\nautoindex\ncpulimit {math.ceil(budget)}\n")
         environment = {key: os.environ[key] for key in ("PATH", "LANG", "LC_ALL") if key in os.environ}
         environment.update(HOME=temporary, XDG_CONFIG_HOME=temporary, TMPDIR=temporary)
@@ -218,7 +207,7 @@ def solve(content: bytes, work_root: Path, width: int, height: int,
                     pending = parts.pop()
                     for line in parts:
                         append(line)
-                    # Bound a malicious or broken engine's unterminated line.
+                    #cap unterminated lines from broken engine
                     if len(pending) > 2000:
                         append(pending[:1000])
                         pending = pending[-1000:]
@@ -230,8 +219,7 @@ def solve(content: bytes, work_root: Path, width: int, height: int,
         attempts = _attempts(hints)
         candidate = _candidate_wcs(hints, width, height)
         if candidate is not None:
-            # Test the position the frame's header gives before searching for one. solve-field
-            # accepts it on the same star-match odds as a pattern match; a wrong one scores zero.
+            #test header position before searching
             fits.PrimaryHDU(header=candidate).writeto(directory / "header-position.wcs")
             attempts[0] = ["--verify", str(directory / "header-position.wcs"), *attempts[0]]
         timed_out = False
@@ -242,9 +230,7 @@ def solve(content: bytes, work_root: Path, width: int, height: int,
             if remaining <= 0:
                 timed_out = True
                 break
-            # A sky position without image scale still has to test many index
-            # sizes. Give it time to finish, while retaining most of the budget
-            # for an unconstrained search if the pointing hint is wrong.
+            #give position only searches more time
             if number == 0 and len(attempts) == 2 and constraints and "--scale-low" not in constraints:
                 duration = min(120., remaining * .4)
             else:

@@ -1,19 +1,14 @@
 import { planetCatalogKey } from "./finder-chart.ts";
 
-// Scheduling aid only: these bounds must never replace EXOTIC's scientific
-// timestamps or priors. UTC frame dates are compared with barycentric or
-// heliocentric predictions using a deliberately wide 20-minute allowance for
-// light travel and time scale.
+//scheduling aid with wide 20 minute allowance
 export const CLOCK_ALLOWANCE_DAYS = 20 / 1440;
-// BJD or HJD on any of these scales is within two minutes of BJD_TDB. Plain JD
-// does not say whether it is geocentric, so it stays a manual decision.
+//plain jd stays a manual decision
 const TIME_SYSTEM = /^(?:(?:BJD|HJD)(?:[ _/-]?(?:TDB|TBD|TT|TCB|UTC))?|UTC-BJD)$/i;
 export function isTransitTimeSystem(value: unknown) { return typeof value === "string" && TIME_SYSTEM.test(value.trim()); }
 export type TransitRow = Record<string, unknown>;
 export type TransitCandidate = {
   name: string; status: "overlap" | "outside" | "uncertain"; reason: string;
-  // Intervals (days, in the predictions' time system) where any part of a
-  // transit could fall while touching the frames; null when they cannot be bounded.
+  //intervals where transit could touch frames
   windows: [number, number][] | null;
 };
 export type TransitWindowMatch = { planet: string | null; reason: string; candidates: TransitCandidate[]; ephemerides?: Record<string, ExoticEphemeris | null> };
@@ -35,7 +30,7 @@ const below = (points: number[], value: number) => {
 };
 
 function coverage(times: string[]): { points: number[]; windows: [number, number][] } | null {
-  // Do not guess the time zone or turn an observation date into a full night.
+  //never guess time zone
   const dates = times.map(value => {
     if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(value)) return NaN;
     const [year, month, day] = value.slice(0, 10).split("-").map(Number);
@@ -65,7 +60,7 @@ export function observationWindows(times: string[]): [number, number][] {
 export function matchTransitWindow(names: string[], rows: TransitRow[], times: string[]): TransitWindowMatch {
   const observed = coverage(times);
   const result: TransitWindowMatch = { planet: null, reason: "Choose the observed planet; the timing data are incomplete.", candidates: [] };
-  // EXOTIC can only fit a planet with a published transit.
+  //exotic fits only published transits
   const transiting = names.filter(name => !rows.some(row => row.pl_name === name) || rows.some(row => row.pl_name === name && row.tran_flag !== 0));
   const onlyTransiting = names.length > 1 && transiting.length === 1 ? transiting[0] : null;
   const selectOnlyTransiting = (detail = "") => {
@@ -95,20 +90,16 @@ export function matchTransitWindow(names: string[], rows: TransitRow[], times: s
       const periodError = error(row, "pl_orbper"), epochError = error(row, "pl_tranmid"), durationError = error(row, "pl_trandur");
       if (row.tran_flag !== 1 || !positive(period) || !positive(epoch) || epoch < 2400000 || epoch > 2500000
         || row.pl_orbperlim !== 0 || row.pl_tranmidlim !== 0) continue;
-      // Each PS row is one publication. Never combine an epoch from one paper
-      // with a period from another or interpret limits as measurements. An
-      // incomplete row cannot place a transit, but it can contradict one.
+      //never mix epoch and period across papers
       const complete = row.ttv_flag === 0 && isTransitTimeSystem(row.pl_tsystemref) && positive(duration) && periodError !== null && epochError !== null
         && durationError !== null && 3 * durationError < duration && row.pl_trandurlim === 0 && duration / 24 < period / 2 && periodError < period / 100;
       const farCycle = Math.max(Math.abs((start - epoch) / period), Math.abs((end - epoch) / period)) + 2 + Math.ceil(CLOCK_ALLOWANCE_DAYS / period);
-      // Linear uncertainty sum is conservative even when epoch/period covariance
-      // is unknown. Three sigma is an inference policy, not an identity proof.
+      //linear uncertainty sum stays conservative
       const timing = 3 * ((epochError ?? 0) + farCycle * (periodError ?? 0));
-      // Any part of the transit may fall within `possible` of a predicted
-      // midpoint; the planet is in transit throughout `certain` of it.
+      //possible window versus certain window
       const possible = (complete ? duration + 3 * durationError! : longest) / 48 + timing + CLOCK_ALLOWANCE_DAYS;
       const certain = complete ? (duration - 3 * durationError!) / 48 - timing - CLOCK_ALLOWANCE_DAYS : 0;
-      // A prediction allowing every orbital phase carries no timing information.
+      //all phases allowed means no information
       if (!longest || possible >= period / 2) continue;
       const first = Math.floor((start - epoch - possible) / period), last = Math.ceil((end - epoch + possible) / period);
       if (last - first > 10000) continue;
@@ -117,17 +108,14 @@ export function matchTransitWindow(names: string[], rows: TransitRow[], times: s
       for (let cycle = first; cycle <= last; cycle++) {
         const mid = epoch + cycle * period;
         if (windows.some(([a, b]) => mid + possible >= a && mid - possible <= b)) touching.push([mid - possible, mid + possible]);
-        // Three frames certainly in transit identify it, even when the frames
-        // miss the midpoint; a padded overlap alone cannot select a planet.
+        //three certain frames identify the transit
         if (certain > 0 && below(points, mid + certain + 1e-9) - below(points, mid - certain) >= 3) transiting = true;
       }
       predictions.push({ complete, period, epoch, timing, status: transiting ? "overlap" : touching.length ? "uncertain" : "outside", windows: touching });
     }
     const precise = predictions.filter(value => value.complete).sort((a, b) => a.timing - b.timing)[0];
     if (precise) {
-      // The most precise complete prediction decides when every other published
-      // prediction puts its transits around these frames within their combined
-      // uncertainty. A conflict stays a manual decision, keeping every window.
+      //most precise prediction decides, conflicts stay manual
       const mids: number[] = [];
       for (let cycle = Math.ceil((start - precise.period / 2 - precise.epoch) / precise.period); precise.epoch + cycle * precise.period <= end + precise.period / 2; cycle++) mids.push(precise.epoch + cycle * precise.period);
       const consistent = predictions.every(other => mids.every(mid => {
@@ -153,7 +141,7 @@ export function matchTransitWindow(names: string[], rows: TransitRow[], times: s
       result.reason = `Selected ${result.planet}: the only planet certain to transit during these frames, allowing for published timing uncertainty.`;
     }
   } else if (onlyTransiting) selectOnlyTransiting(possible.length ? "" : " Its predicted transits fall outside these frames.");
-  // Every other planet's transit is ruled out, so only this one can dip.
+  //other planets ruled out, only this dips
   else if (names.length > 1 && possible.length === 1) {
     result.planet = possible[0].name;
     result.reason = `Selected ${result.planet}: the only planet that may transit during these frames.`;
@@ -163,9 +151,7 @@ export function matchTransitWindow(names: string[], rows: TransitRow[], times: s
   return result;
 }
 
-// Frames during another catalogued planet's possible transit. EXOTIC fits one
-// planet, so they can be cut only when that dip cannot overlap the chosen
-// planet's transit, which must itself be certain to fall in the frames.
+//cut sibling dips only when clear
 export function siblingTransits(match: TransitWindowMatch, planet: string, timed: { path: string; time: string }[]): SiblingTransits | null {
   const candidates = Array.isArray(match?.candidates) ? match.candidates : [];
   const chosen = candidates.find(candidate => planetCatalogKey(candidate.name) === planetCatalogKey(planet));
@@ -199,22 +185,19 @@ export function siblingWarning(name: string) {
   return `${name} may be in transit.`;
 }
 
-/** One publication's own period and mid-transit time. Errors are the larger published side, or null. */
+//one publication period and mid transit
 export type PublishedEphemeris = { period: number; tranmid: number; periodError: number | null; tranmidError: number | null; reference: string | null; url?: string | null };
-/** `periodUncertainty` and `tranmidUncertainty` are EXOTIC's own (zero when NASA lists none); they set the width
- * of its search. `published` is set only when EXOTIC's period and time come from different publications: the
- * newest single publication giving both, with `periodReference` and `tranmidReference` naming the two EXOTIC pairs. */
+//exotic uncertainties and mixed publication fields
 export type ExoticEphemeris = { period: number; tranmid: number; duration?: number | null;
   periodUncertainty?: number; tranmidUncertainty?: number;
   published?: PublishedEphemeris | null; periodReference?: string | null; tranmidReference?: string | null };
-// `partial`: the frames miss every predicted midpoint but overlap the end of the
-// transit EXOTIC fits around ("egress") or the start of the next one ("ingress").
+//partial overlap at egress or ingress
 export type ExoticMidpoint = { inside: boolean; nearest: number; distance: number; after: boolean;
   before: number; next: number; partial: "egress" | "ingress" | null };
 
 const entities: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", oslash: "ø", Oslash: "Ø", szlig: "ß", aelig: "æ", AElig: "Æ" };
 const marks: Record<string, string> = { acute: "\u0301", grave: "\u0300", circ: "\u0302", uml: "\u0308", tilde: "\u0303", caron: "\u030c", cedil: "\u0327", ring: "\u030a" };
-/** NASA's reference label, such as "Cadieux et al. 2025", without its link markup. */
+//nasa reference label without link markup
 export function referenceName(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const text = value.replace(/<[^>]*>/g, "").replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (match, code: string) => {
@@ -224,19 +207,16 @@ export function referenceName(value: unknown): string | null {
   }).normalize("NFC").replace(/\s+/g, " ").trim();
   return text && text.length <= 80 ? text : null;
 }
-/** The publication NASA's reference label links to. */
+//publication the reference label links to
 export function referenceUrl(value: unknown): string | null {
   const link = typeof value === "string" ? /href=["']?(https:\/\/[^\s"'<>]{1,300})/.exec(value)?.[1] ?? null : null;
   return link && URL.canParse(link) ? link : null;
 }
 
-/** The period and mid-transit time EXOTIC 4.3.1 reads from NASA's PS table. EXOTIC orders a planet's rows
- * newest publication first and takes each value from the first row that has one (exotic/api/nea.py), so a
- * newest row holding only a period is paired with an older publication's transit time. Rows published in the
- * same month keep the order given. The published duration (hours) only describes where the transit extends. */
+//period and time exotic reads from ps
 export function exoticEphemeris(rows: TransitRow[], name: string): ExoticEphemeris | null {
   const date = (row: TransitRow) => typeof row.pl_pubdate === "string" && row.pl_pubdate ? row.pl_pubdate : null;
-  // Newest first; a missing date sorts first, as in NASA's own ordering.
+  //newest first, missing date first
   const ordered = rows.filter(row => row.pl_name === name && row.tran_flag === 1).map((row, index) => ({ row, index }))
     .sort((a, b) => { const x = date(a.row), y = date(b.row); return x === y ? a.index - b.index : x === null ? -1 : y === null ? 1 : y.localeCompare(x) || a.index - b.index; })
     .map(entry => entry.row);
@@ -257,8 +237,7 @@ export function exoticEphemeris(rows: TransitRow[], name: string): ExoticEphemer
       tranmidError: error(own, "pl_tranmid"), reference: referenceName(own.pl_refname), url: referenceUrl(own.pl_refname) } : null };
 }
 
-/** Where EXOTIC 4.3.1 looks for the mid-transit, in days: around the last predicted midpoint at or before the
- * final frame, within 35 times the propagated uncertainty and never more than a quarter of the period. */
+//where exotic searches for mid transit
 export function exoticSearch(ephemeris: ExoticEphemeris, first: number, last: number): { mid: number; halfWidth: number } {
   const { period, tranmid } = ephemeris;
   const previous = tranmid + Math.floor((first - CLOCK_ALLOWANCE_DAYS - tranmid) / period) * period, upcoming = previous + period;
@@ -267,13 +246,11 @@ export function exoticSearch(ephemeris: ExoticEphemeris, first: number, last: nu
   return { mid, halfWidth: Math.min(Math.abs(35 * ((ephemeris.tranmidUncertainty ?? 0) + cycles * (ephemeris.periodUncertainty ?? 0))), period / 4) };
 }
 
-/** `mid`: the transit nearest the frames by one publication's own period and time. `missed`: it lies outside
- * EXOTIC's search, so EXOTIC cannot fit it. `inside`: its midpoint is in the frames. */
+//nearest transit by one publication
 export type PublishedTransit = { mid: number; uncertainty: number | null; inside: boolean; missed: boolean;
   searched: number; halfWidth: number; published: PublishedEphemeris };
 
-/** Compares EXOTIC's search with the transit one publication predicts, when EXOTIC pairs a period and a time
- * from different publications. Null when it does not, or the frames' span is unusable. Frame times in JD. */
+//compare exotic search with published transit
 export function publishedTransit(ephemeris: ExoticEphemeris | null | undefined, first: number, last: number): PublishedTransit | null {
   const published = ephemeris?.published;
   if (!ephemeris || !published || !Number.isFinite(first) || !Number.isFinite(last) || last < first || last - first > 2) return null;
@@ -287,11 +264,7 @@ export function publishedTransit(ephemeris: ExoticEphemeris | null | undefined, 
   return { mid, uncertainty, inside, missed: Math.abs(mid - search.mid) > search.halfWidth, searched: search.mid, halfWidth: search.halfWidth, published };
 }
 
-/** EXOTIC fits a transit near its linear-ephemeris prediction and reports an
- * error when no predicted midpoint lies between the first and last frame; it
- * then fits around the last predicted midpoint before the frames. Scheduling
- * aid only: UTC frame times get the same 20-minute allowance. Distances are
- * from the first or last frame, in days. */
+//exotic errors if no midpoint in frames
 export function exoticMidpoint(times: string[], ephemeris: ExoticEphemeris | null | undefined): ExoticMidpoint | null {
   const observed = coverage(times);
   if (!observed || !ephemeris || !positive(ephemeris.period) || !positive(ephemeris.tranmid)) return null;
@@ -307,10 +280,7 @@ export function exoticMidpoint(times: string[], ephemeris: ExoticEphemeris | nul
   return { inside: false, nearest: after ? upcoming : previous, distance: after ? next : before, after, before, next, partial };
 }
 
-/** Frames spanning under a tenth of the transit cannot show its dip against the star's normal brightness,
- * wherever they fall: there is nothing for EXOTIC to fit. Archives hold many such sequences (a few minutes on
- * a planet host each night). The archive lists rank a night low from half the transit down; the review calls
- * the frames unusable only at this clear-cut size. `span` is in days, `duration` in hours. */
+//frames under a tenth of transit unusable
 export const TOO_SHORT_FRACTION = 0.1;
 export function sequenceTooShort(times: string[], ephemeris: Pick<ExoticEphemeris, "duration"> | null | undefined): { span: number; duration: number } | null {
   const observed = coverage(times), duration = ephemeris?.duration;
@@ -319,17 +289,14 @@ export function sequenceTooShort(times: string[], ephemeris: Pick<ExoticEphemeri
   return span < duration / 24 * TOO_SHORT_FRACTION ? { span, duration } : null;
 }
 
-/** Minutes from the linear-ephemeris prediction nearest a published transit time to that time;
- * negative when the prediction is earlier. Null without a usable ephemeris or time. */
+//minutes from prediction to published time
 export function predictionOffsetMinutes(ephemeris: ExoticEphemeris | null | undefined, published: number | null | undefined): number | null {
   if (!ephemeris || !positive(ephemeris.period) || !positive(ephemeris.tranmid) || !positive(published)) return null;
   const predicted = ephemeris.tranmid + Math.round((published - ephemeris.tranmid) / ephemeris.period) * ephemeris.period;
   return (predicted - published) * 1440;
 }
 
-// Archive listings give only each observation's first and last frame time.
-// `late-start`/`early-end`/`middle`: a predicted midpoint lies in the frames but
-// the transit begins before them, ends after them, or both, leaving no baseline.
+//archive listings give first and last frame
 export type ArchiveTransitCoverage =
   | { kind: "full" | "midpoint-only" | "duration-unknown" }
   | { kind: "late-start" | "early-end"; missed: number }
@@ -339,11 +306,9 @@ export type ArchiveTransitCoverage =
   | { kind: "none"; distance: number; after: boolean };
 export type ArchiveTransitNote = { level: "note" | "warning"; text: string };
 
-/** Where EXOTIC's predicted transit falls relative to an archive observation,
- * before its frames are downloaded. Same allowance and midpoint test as
- * `exoticMidpoint`; the published duration bounds the transit. */
+//predicted transit versus archive observation
 export function archiveTransitCoverage(start: string, end: string, ephemeris: ExoticEphemeris | null | undefined): ArchiveTransitCoverage | null {
-  // Only times that state their offset; never the server's local time zone.
+  //only times that state their offset
   const zoned = (value: string) => /^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)$/.test(value);
   const first = zoned(start) ? julian(Date.parse(start)) : NaN, last = zoned(end) ? julian(Date.parse(end)) : NaN;
   if (!Number.isFinite(first) || !Number.isFinite(last) || last < first || last - first > 2
@@ -377,8 +342,7 @@ const archiveLabels: Record<Exclude<ArchiveTransitCoverage["kind"], "full">, Arc
   none: { level: "warning", text: "No predicted transit" },
 };
 
-/** Row labels for one listed observation. A target naming a system prefixes
- * each label with the planet whose transit reaches the frames. */
+//row labels per listed observation
 export function archiveTransitNotes(planets: { name: string; coverage: ArchiveTransitCoverage | null }[]): ArchiveTransitNote[] {
   const known = planets.filter(planet => planet.coverage);
   const label = (coverage: ArchiveTransitCoverage | null): ArchiveTransitNote | null => !coverage ? null :

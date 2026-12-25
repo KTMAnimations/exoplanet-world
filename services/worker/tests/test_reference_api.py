@@ -1,4 +1,4 @@
-"""API regression tests use temporary FITS fixtures, never public observations."""
+"""api tests use temporary fits fixtures"""
 import base64
 import json
 import os
@@ -302,7 +302,7 @@ class ReferenceApiTests(unittest.TestCase):
         fits.writeto(self.dataset / "earlier.fits", data, overwrite=True)
         self.frames[0].update(width=120, height=100)
         for frame in self.frames:
-            frame["warning"] = None  # Old inspection passed its basic checks.
+            frame["warning"] = None  #old inspection passed basic checks
         review_file = self.root / "observation-review.json"
         review_file.write_text(json.dumps(self.review))
         revision = review_revision(self.review)

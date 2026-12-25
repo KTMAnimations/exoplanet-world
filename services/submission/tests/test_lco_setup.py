@@ -10,7 +10,7 @@ from app.setup import equipment_fields, setup_for_job
 
 
 def metadata():
-    # Identity and numerical values from the real 2024-06-06 OGG ep02 file.
+    #values from the real ogg file
     return {"instrument": "lco", "latitude": 20.7069, "longitude": -156.258, "elevation": 3050.6,
             "filter": "Na_D", "width": 2048, "height": 2048,
             "lco": {"ORIGIN": "LCOGT", "SITEID": "ogg", "TELID": "2m0a", "INSTRUME": "ep02", "FILTER": "Na_D",
@@ -26,7 +26,7 @@ def qhy_metadata():
 
 
 def cpt_qhy_metadata():
-    # Original CPT sq45 FITS header from 2026-08-24; no account or result data.
+    #original cpt header no account data
     result = qhy_metadata()
     result.update(latitude=-32.3806333, longitude=20.8099333, elevation=1760.,
                   width=2400, height=2400, filter="Johnson V")
@@ -50,7 +50,7 @@ class EquipmentCommentLimitTests(unittest.TestCase):
                 try:
                     setup = setup_from_metadata(m)
                 except (SubmissionError, ValueError):
-                    continue  # This camera does not offer that filter.
+                    continue  #camera does not offer that filter
                 description = equipment_description(setup)
                 with self.subTest(camera=m["lco"]["INSTRUME"], filter=row["name"]):
                     self.assertLessEqual(len(description), COMMENTS_LIMIT)
@@ -92,7 +92,7 @@ class LcoSetupTests(unittest.TestCase):
         self.assertIn("BANZAI", fields["comments"])
         self.assertIn("FITS PIXSCALE", fields["comments"])
         self.assertNotIn("NASA", fields["comments"])
-        self.assertEqual(setup["linearity"], "")  # Saturation is not a linearity measurement.
+        self.assertEqual(setup["linearity"], "")  #saturation is not linearity
 
     def test_all_documented_muscat_channels_keep_distinct_detector_identity(self):
         names = set()
@@ -184,7 +184,7 @@ class LcoSetupTests(unittest.TestCase):
             setup_from_metadata(m)
 
     def test_unknown_cameras_and_inconsistent_geometry_fail_before_creating_equipment(self):
-        # A replacement camera at a MuSCAT site is described by instrument and channel, naming no detector model.
+        #replacement camera named by channel
         replaced = metadata()
         replaced["lco"].update(INSTRUME="ep99")
         self.assertRegex(setup_from_metadata(replaced)["camera"], r"^MuSCAT[34] \w+-channel camera \(ep99\)$")
@@ -249,11 +249,11 @@ class LcoSetupTests(unittest.TestCase):
                     else:
                         with self.assertRaises(SubmissionError):
                             validate_report(m, path)
-                # The same legacy label has a different passband on Spectral.
+                #same label differs on spectral
                 m["lco"].update(TELID="2m0a", INSTRUME="fs01")
                 validate_report(m, path)
             m["lco"].update(TELID="0m4c", INSTRUME="sq30", FILTER="V")
-            validate_report(m, path)  # Preserve reviewed custom broad-band reductions.
+            validate_report(m, path)  #keep reviewed custom broad band reductions
 
 
 if __name__ == "__main__":

@@ -7,8 +7,7 @@ import { finderChartImage } from "@/lib/worker";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-// A rendered chart of public catalog data. It is not tied to an observation so
-// browser-run reviews, whose observations stay on the device, can show it too.
+//rendered chart not tied to observation
 export async function GET(request: Request) {
   try {
     await requireUser();

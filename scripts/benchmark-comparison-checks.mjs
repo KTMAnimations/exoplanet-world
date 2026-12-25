@@ -1,5 +1,4 @@
-// Run after build:browser: node scripts/benchmark-comparison-checks.mjs BASELINE_SHA
-// Uses the pinned browser scientific runtime and synthetic 24-frame/10-star inputs.
+//run after build browser with baseline sha
 import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';

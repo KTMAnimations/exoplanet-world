@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import { eclipsingBinary, eclipsingBinaryNote, hostEclipsingBinary, nearestEclipse, reportSpan } from '../src/lib/eclipsing-binary.ts';
 
-// Types, periods and epochs as AAVSO's variable star index returned them on 2026-12-16.
+//values from aavso index on 2026-12-16
 const kepler47 = { Name: 'KID 10020423', VariabilityType: 'EA+BY+EP', Period: '7.44837605', Epoch: '2454963.2454', MinMag: '(0.18)Kp', OID: '243213' };
 const kepler1647 = { Name: 'KID 05473556', VariabilityType: 'EA', Period: '11.258815', Epoch: '2454956.4789', OID: '243535' };
 const kepler453 = { Name: 'KID 09632895', VariabilityType: 'EA', Period: '27.322116', Epoch: '2454965.4243' };
@@ -36,11 +36,11 @@ test('planet transits, other variability and doubtful types are not stellar ecli
 });
 
 test('the catalogue eclipse is placed within, before or after the frames', () => {
-  // Liverpool RISE, 2025-08-12: Kepler-47's frames span the predicted primary eclipse.
+  //kepler 47 frames span primary eclipse
   const during = nearestEclipse(binary47, 2460899.51307, 2460899.61557);
   assert.equal(during.position, 'during');
   assert.ok(Math.abs(during.mid - 2460899.6011) < 0.0005);
-  // Liverpool RISE, 2025-07-22: Kepler-1647, mid-eclipse 1.6 hours into the run.
+  //kepler 1647 mid eclipse in the run
   const second = nearestEclipse(eclipsingBinary('Kepler-1647', kepler1647), 2460878.55020, 2460878.68979);
   assert.equal(second.position, 'during');
   assert.ok(Math.abs(second.mid - 2460878.6156) < 0.0005);
@@ -48,9 +48,9 @@ test('the catalogue eclipse is placed within, before or after the frames', () =>
   assert.deepEqual([after.position, after.hours.toFixed(1)], ['after', '2.4']);
   const before = nearestEclipse(binary47, 2460899.70, 2460899.80);
   assert.deepEqual([before.position, before.hours.toFixed(1)], ['before', '2.4']);
-  // More than six hours from the frames is not a prediction for this night.
+  //over six hours away is no prediction
   assert.equal(nearestEclipse(binary47, 2460900.0, 2460900.1), null);
-  // A short-period binary eclipses within any run.
+  //short period binary eclipses within any run
   assert.equal(nearestEclipse(eclipsingBinary('NN Ser', nnSer), 2460899.5, 2460899.6).position, 'during');
 });
 
@@ -85,7 +85,7 @@ test('the first and last times are read from an EXOTIC report', () => {
   assert.equal(reportSpan('#TYPE=EXOPLANET\n'), null);
 });
 
-// Serves the two catalogues from fixed replies and records what was asked.
+//serves catalogues from fixed replies
 function catalogues(replies) {
   const requests = [];
   const original = globalThis.fetch;
@@ -110,7 +110,7 @@ test('the lookup asks for the host star, caches the answer and never caches an o
     assert.equal((await hostEclipsingBinary('Kepler-47 b')).periodDays, 7.44837605);
     assert.equal((await hostEclipsingBinary('kepler-47  b')).host, 'Kepler-47');
     assert.deepEqual(requests, ['name Kepler-47', 'name Kepler-47']);
-    // A name without a planet suffix has no host to look up.
+    //no planet suffix means no host
     assert.equal(await hostEclipsingBinary('Kepler47'), null);
     assert.equal(requests.length, 2);
   } finally { restore(); }
@@ -129,10 +129,10 @@ test('a transiting planet around both stars is flagged when the index records on
   const circumbinary = catalogues({ name: toi1338, nasa: [{ ra: 99.5, dec: -59.5, cb_flag: 1, tran_flag: 1 }] });
   try {
     assert.deepEqual(await hostEclipsingBinary('TOI-1338 b'), { host: 'TOI-1338 b', type: null, periodDays: null, epoch: null, periodError: null, url: null });
-    // The index holds the star, so its neighbours are not searched.
+    //index has the star so skip neighbours
     assert.equal(circumbinary.requests.length, 2);
   } finally { circumbinary.restore(); }
-  // An ordinary host, a planet that does not transit, a candidate NASA does not list, and no eclipsing star at the position.
+  //cases that must give no binary
   for (const [planet, replies] of [
     ['Qatar-1 b', { name: { VariabilityType: 'EP' }, nasa: [{ ra: 1, dec: 2, cb_flag: 0, tran_flag: 1 }] }],
     ['HD 202206 c', { name: [], nasa: [{ ra: 1, dec: 2, cb_flag: 1, tran_flag: 0 }], position: [] }],
@@ -142,12 +142,12 @@ test('a transiting planet around both stars is flagged when the index records on
     const { restore } = catalogues(replies);
     try { assert.equal(await hostEclipsingBinary(planet), null, planet); } finally { restore(); }
   }
-  // NASA being unreachable is an outage, not "not a binary".
+  //nasa outage is not a non binary
   const outage = catalogues({ name: { VariabilityType: 'EP' } });
   try { await assert.rejects(hostEclipsingBinary('WASP-12 b')); } finally { outage.restore(); }
 });
 
-// Renders a note component with the given saved state, in hook order, and collects its text.
+//renders component with saved state in order
 function component(name, props, states, fetcher = async () => ({ ok: false })) {
   const source = ts.transpileModule(readFileSync(new URL('../src/components/result-caution.tsx', import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
@@ -181,7 +181,7 @@ test('the result note states the missing transit, the eclipsing binary, or both'
     text: `EXOTIC predicted no transit midpoint in these frames, so this light curve may not show a transit. ${sentence} Variable star record (AAVSO). Check it before submitting.` });
   assert.equal(component('ResultCaution', { planet: 'Kepler-47 b', transitOutsideFrames: false }, [found('Kepler-47 b', binary47), null]).render().text,
     `${sentence} Variable star record (AAVSO). Check it before submitting.`);
-  // A record fetched for another observation's planet is not shown.
+  //record for another planet is hidden
   assert.equal(component('ResultCaution', { planet: 'Qatar-1 b', transitOutsideFrames: false }, [found('Kepler-47 b', binary47), null]).render(), null);
 });
 
@@ -202,7 +202,7 @@ test('the result note places the eclipse from the report\'s times', async () => 
   await new Promise(setImmediate);
   assert.equal(requests.at(-1), '/report.txt');
   assert.match(shown.render().text, /A stellar eclipse is predicted to be deepest at about 02:30 UTC, during these frames, and EXOTIC does not fit it\. Variable star record \(AAVSO\)\. Check it before submitting\.$/);
-  // Times read from another observation's report are not used.
+  //times from another report are ignored
   assert.match(component('ResultCaution', { planet: 'Kepler-47 b', transitOutsideFrames: false, reportUrl: '/other.txt' }, [found('Kepler-47 b', binary47), { url: '/report.txt', times: [2460899.51, 2460899.62] }]).render().text, /so a dip here may be a stellar eclipse/);
 });
 
@@ -219,7 +219,7 @@ test('the note before a run uses the retained frames\' times', () => {
   assert.equal(component('EclipsingBinaryNote', { planet: 'Qatar-1 b', times: frames }, [null]).render(), null);
   assert.deepEqual(component('EclipsingBinaryNote', { planet: 'Kepler-47 b', times: frames }, [found('Kepler-47 b', binary47)]).render(), { className: yellow, links: [binary47.url],
     text: 'Kepler-47 is an eclipsing binary: its two stars pass in front of each other every 7.45 days. A stellar eclipse is predicted to be deepest at about 02:30 UTC, during these frames, and EXOTIC does not fit it. Variable star record (AAVSO).' });
-  // Frames cut back to the hours before the eclipse.
+  //frames cut back before the eclipse
   assert.match(component('EclipsingBinaryNote', { planet: 'Kepler-47 b', times: frames.slice(0, 2) }, [found('Kepler-47 b', binary47)]).render().text,
     /deepest less than an hour after these frames end, so a dip here may be its start/);
   assert.equal(component('EclipsingBinaryNote', { planet: 'Kepler-47 b', times: [] }, [found('Kepler-47 b', binary47)]).render().text, `${sentence} Variable star record (AAVSO).`);

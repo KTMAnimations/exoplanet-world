@@ -46,7 +46,7 @@ def test_a_frame_the_browser_verified_while_saving_is_not_hashed_again(tmp_path,
             with opened.open('rb') as stream:
                 assert file_integrity.file_sha256(stream) == digest
                 assert stream.tell() == len(data)
-    # Any other file, a changed length or a partial read is hashed as before.
+    #other files are hashed as before
     other = tmp_path / 'other.fits.fz'; other.write_bytes(b'other')
     with other.open('rb') as stream:
         assert file_integrity.file_sha256(stream) == hashlib.sha256(b'other').hexdigest()

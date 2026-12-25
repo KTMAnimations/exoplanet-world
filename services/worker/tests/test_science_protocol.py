@@ -73,7 +73,7 @@ def test_frame_checks_read_the_installed_library_versions_once():
             assert [calibration_runtime() for _ in range(3)] == [first] * 3
         assert sorted(call.args[0] for call in lookup.call_args_list) == ["astropy", "ccdproc", "numpy"]
         assert list(first) == ["platform", "numpy", "astropy", "ccdproc"]
-        # Each caller stores its own copy in a calibration report.
+        #each caller stores its own copy
         first["numpy"] = "changed"
         assert calibration_runtime()["numpy"] != "changed"
     finally:
@@ -97,8 +97,7 @@ def test_browser_scale_uses_the_same_fits_value_as_server_even_with_a_saved_solv
     fits.writeto(dataset/'frame.fits', np.ones((20, 20)), fits.Header({'PIXSCALE': 5.0}))
     (tmp_path/'observation-review.json').write_text(json.dumps({'frames': [{'path': 'frame.fits', 'error': None}]}))
     (tmp_path/'browser-wcs-saved.json').write_text(json.dumps({'reference_file': 'frame.fits', 'state': 'succeeded'}))
-    # A historical browser solve reporting 5.1586 must not replace a known FITS
-    # value just because the chart happened to be opened before reduction.
+    #old browser solve keeps known fits value
     with patch('app.execution_workspace.checked_wcs', return_value=fits.Header({'PIXSCALE': 5.1586})) as solved:
         assert engine.image_scale(tmp_path, 'frame.fits') == 5.0
         solved.assert_not_called()

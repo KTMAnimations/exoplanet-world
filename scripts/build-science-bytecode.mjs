@@ -1,5 +1,4 @@
-// Generate trusted digests with the same WASM compiler used in production.
-// The compiled files stay out of the release; normal imports populate the cache.
+//digests use same wasm compiler as production
 import { loadRuntime } from "../services/worker/app/exotic_runtime.mjs";
 import { bytecodeRuntimeFingerprint, validateBytecodeIndex } from "../services/worker/app/exotic_bytecode.mjs";
 import { writeFile } from "node:fs/promises";
@@ -19,7 +18,7 @@ from app.exotic_host_photometry import worker_kernel
 _measure, _events = worker_kernel()
 photometry_sources = bytecode_sources()
 `);
-// Capture the smaller profile before loading packages used only by the parent.
+//capture smaller profile before parent only packages
 await python.loadPackage(manifest.packages, { checkIntegrity: true, messageCallback: () => {} });
 const index = JSON.parse(python.runPython(`
 from browser_support import initialize, install_host_transport

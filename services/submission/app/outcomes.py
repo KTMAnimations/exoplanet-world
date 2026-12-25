@@ -1,4 +1,4 @@
-"""Durable submission outcomes; no credentials, cookies, or observation data."""
+"""durable outcomes without secrets"""
 import json
 import os
 from pathlib import Path

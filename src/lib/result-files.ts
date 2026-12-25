@@ -18,20 +18,20 @@ async function readAt(file: Awaited<ReturnType<typeof open>>, length: number, of
   return data;
 }
 
-/** Resolve one original result, reading only its ZIP member when compacted. */
+//resolve original result, read only zip member
 export async function resultFileSource(directory: string, relative: string, maxBytes = 32 * 1024 * 1024): Promise<ResultSource | null> {
   if (relative.includes("\\") || relative.includes("\0") || relative.split("/").some(p => !p || p === "." || p === "..")) return null;
-  const root = await realpath(/* turbopackIgnore: true */ directory);
+  const root = await realpath(/*keep turbopack from tracing this path*/ directory);
   const candidate = resolve(root, relative);
   if (!candidate.startsWith(`${root}${sep}`)) return null;
   try {
-    const absolute = await realpath(/* turbopackIgnore: true */ candidate);
+    const absolute = await realpath(/*keep turbopack from tracing this path*/ candidate);
     if (!absolute.startsWith(`${root}${sep}`)) return null;
-    const info = await stat(/* turbopackIgnore: true */ absolute);
+    const info = await stat(/*keep turbopack from tracing this path*/ absolute);
     if (!info.isFile() || info.size > maxBytes) return null;
     return { size: info.size, read: async (signal?: AbortSignal): Promise<Buffer> => {
       try {
-        const file = await open(/* turbopackIgnore: true */ absolute, "r");
+        const file = await open(/*keep turbopack from tracing this path*/ absolute, "r");
         try {
           const data = await file.readFile({ signal });
           if (data.length > maxBytes) throw new Error("Result file is too large.");
@@ -39,7 +39,7 @@ export async function resultFileSource(directory: string, relative: string, maxB
         } finally { await file.close(); }
       } catch (error) {
         if (!missing(error)) throw error;
-        // Compaction may atomically publish the ZIP between resolving and reading.
+        //compaction may publish zip mid read
         const archived = await archivedSource(root, relative, maxBytes);
         if (!archived) throw error;
         return archived.read(signal);
@@ -56,9 +56,9 @@ async function archivedSource(root: string, relative: string, maxBytes: number):
   const archive = resolve(root, "results.zip");
   let file;
   try {
-    const absolute = await realpath(/* turbopackIgnore: true */ archive);
+    const absolute = await realpath(/*keep turbopack from tracing this path*/ archive);
     if (absolute !== archive) throw new Error("Invalid results archive path.");
-    file = await open(/* turbopackIgnore: true */ absolute, "r");
+    file = await open(/*keep turbopack from tracing this path*/ absolute, "r");
   } catch (error) { if (missing(error)) return null; throw error; }
   try {
     const info = await file.stat();
@@ -92,8 +92,8 @@ async function archivedSource(root: string, relative: string, maxBytes: number):
     const selectedEntry = selected;
     return { size: selected.size, read: async (signal?: AbortSignal) => {
       signal?.throwIfAborted();
-      // Reopen by name and resolve again if a refit/restoration changed generations.
-      const current = await open(/* turbopackIgnore: true */ archive, "r").catch(async error => {
+      //reopen by name after refit or restore
+      const current = await open(/*keep turbopack from tracing this path*/ archive, "r").catch(async error => {
         if (!missing(error)) throw error;
         return null;
       });

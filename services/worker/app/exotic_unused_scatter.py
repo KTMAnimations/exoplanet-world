@@ -1,4 +1,4 @@
-"""Skip a discarded statistic only in the exact pinned aperture implementation."""
+"""skip discarded statistic in aperture code"""
 import ast
 import hashlib
 import inspect
@@ -15,15 +15,13 @@ _ERRORS = {'divide': 'warn', 'over': 'warn', 'under': 'ignore', 'invalid': 'warn
 
 
 def discards_scatter(aperture, background):
-    # These pinned bodies assign sigmabg and Nbg without ever reading them.
-    # Source changes (including beginning to use those values) fail closed.
+    #pinned bodies never read sigmabg or nbg
     try:
         for name, function in (('aperPhot', aperture), ('skybg_phot', background)):
             if function.__globals__.get('np') is not np:
                 return False
             tree = ast.parse(inspect.getsource(function))
-            # Python 3.12 adds empty type-parameter fields to ordinary function
-            # nodes. They do not change these bodies; real generics fail closed.
+            #python 3.12 adds empty type fields
             for node in ast.walk(tree):
                 if getattr(node, 'type_params', None) == []:
                     del node.type_params
@@ -44,14 +42,9 @@ class UnusedScatter:
         if (type(data) is not np.ndarray or data.dtype.kind != 'f' or data.dtype.itemsize != 8
                 or not data.flags.c_contiguous):
             return
-        # A private immutable frame bounds every clipped background subset.
-        # Inspect IEEE bits so this precheck cannot emit floating-point warnings
-        # for NaNs/infinities outside the measured apertures. Allow NaNs; reject
-        # infinities and finite magnitudes above 2**64. This conservative bound
-        # keeps sums and squared deviations far below float64 overflow.
+        #private frame bounds clipped background subsets
         bits = data.view(np.dtype('u8').newbyteorder(data.dtype.byteorder)).reshape(-1)
-        # At most 1 MiB of magnitudes plus two boolean masks, even for 16 MP
-        # images. The bounds check must not add another full-image working set.
+        #at most 1 mib of working memory
         for start in range(0, bits.size, 128 * 1024):
             magnitude = bits[start:start + 128 * 1024] & np.uint64(0x7fffffffffffffff)
             if np.any((magnitude > np.uint64(0x43f0000000000000))
@@ -65,8 +58,6 @@ class UnusedScatter:
                 and not args and not kwargs and type(values) is np.ndarray
                 and values.ndim == 1 and values.dtype == np.dtype('float64')
                 and np.geterr() == _ERRORS and np.isfinite(values).any()):
-            # The verified aperPhot body discards this slot. No returned flux or
-            # background is changed. Empty/all-NaN subsets, extreme inputs and
-            # custom numerical policies keep the original warning/error behavior.
+            #slot discarded by verified aperphot body
             return 0.
         return np.nanstd(values, *args, **kwargs)

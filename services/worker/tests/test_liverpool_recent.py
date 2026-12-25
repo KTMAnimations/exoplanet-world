@@ -203,7 +203,7 @@ class LiverpoolIndexTests(unittest.TestCase):
         self.assertEqual(result["unavailable_reason"], message)
         self.assertEqual(result["next_search_at"], self.now + 3600)
         self.assertEqual(len(result["runs"]), 1)
-        # Once the pause has passed, the old failure is no longer reported as current.
+        #old failure stops showing after pause
         paused_until = restarted.state["retry_after"]
         restarted.state["retry_after"] = 1
         self.assertIsNone(restarted.listing(background=False)["unavailable_reason"])
@@ -237,7 +237,7 @@ class LiverpoolIndexTests(unittest.TestCase):
         restarted = RecentTargets(self.path, self.client)
         result = restarted.listing(background=False)
         self.assertEqual(len(result["runs"]), 1)
-        self.assertEqual(result["searched_hosts"], 0)  # Old time-window checks were not host searches.
+        self.assertEqual(result["searched_hosts"], 0)  #old time checks were not host searches
         self.assertEqual(result["next_search_at"], self.now - 1 + 86400)
         self.assertFalse(restarted.step(self.now))
         self.client.scan.assert_not_called()
@@ -274,7 +274,7 @@ class LiverpoolIndexTests(unittest.TestCase):
         self.assertIsNone(self.index.state["error"])
         self.assertTrue(self.index.state["queries"], "The night's listed frames are saved")
         self.assertEqual(self.index.listing(background=False)["searched_hosts"], 0)
-        # The night is asked for again in a month, not every hour.
+        #night asked again monthly not hourly
         self.client.scan.reset_mock()
         self.client.listing.return_value = {"runs": [], "truncated": False}
         while self.index.step(self.now + 2 * 86400):

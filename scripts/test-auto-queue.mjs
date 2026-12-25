@@ -50,11 +50,11 @@ test("a downloaded observation runs before one still downloading, and the one a 
   const ready = entry => autoReady(entry, facts[entry.id]);
   assert.equal(currentAutoItem(items, ready, "open").id, "ready");
   assert.equal(currentAutoItem(items, ready).id, "open");
-  // Nothing is ready: the queue waits without starting on a download.
+  //nothing ready so queue waits
   assert.equal(currentAutoItem([item("downloading")], ready), null);
-  // One already started stays the current one.
+  //started run stays current
   assert.equal(currentAutoItem([item("downloading"), item("ready"), item("later", { state: "working" })], ready, "later").id, "later");
-  // An account copy held by another device is not ready for this browser, but is for the server.
+  //held elsewhere so ready only for server
   const held = { account: { state: "ready", progress: 18, execution: { runtime: "browser" } }, stored: false };
   assert.equal(autoReady(item("held"), held), false);
   assert.equal(autoReady(item("held", { execution: "server" }), held), true);
@@ -69,7 +69,7 @@ test("observations with their data and no run are taken; reports, runs and other
   assert.equal(autoCandidate({ state: "ready", progress: 18, execution: { runtime: "browser" } }, false), false);
   assert.equal(autoCandidate({ state: "ready", progress: 18, execution: { runtime: "browser" } }, true), true);
   for (const state of ["succeeded", "cancelled"]) assert.equal(autoCandidate({ state, progress: 100 }, true), false);
-  // A failed run is taken again unless its data is the reason, a person is needed, or another device holds it.
+  //failed runs retry unless data blocks
   assert.equal(autoCandidate({ state: "failed", progress: 60, error: "The browser science worker stopped. Retry to restore the observation." }, true), true);
   assert.equal(autoCandidate({ state: "failed", progress: 5, error: "Could not download an LCO image. Retry the import; no frames were skipped." }, false), true);
   assert.equal(autoCandidate({ state: "failed", progress: 60, error: "No usable target measurement was found in any retained frame." }, true), false);
@@ -89,12 +89,11 @@ test("the queue follows the observations: deleted, started by hand, finished or 
   assert.deepEqual(next.map(entry => [entry.id, entry.state, entry.note]), [["just-added", "waiting", undefined], ["finished", "done", "Choose the observation filter."],
     ["import-failed", "waiting", undefined], ["stopped", "review", "Stopped."], ["kept", "waiting", undefined], ["running", "working", undefined]]);
   assert.equal(reconcileAuto(next, id => known[id] ?? { stored: true }, now), next);
-  // A failed import stays the queue's: it is tried again, after a pause since the last try.
+  //failed import retries after a pause
   assert.equal(autoReady(item("import-failed"), known["import-failed"], null, now), true);
   assert.equal(autoReady(item("import-failed", { retriedAt: now - 5_000 }), known["import-failed"], null, now), false);
   assert.equal(autoReady(item("import-failed", { retriedAt: now - 90_000 }), known["import-failed"], null, now), true);
-  // After a reload the account still calls an interrupted run "running". An entry the queue stopped on is kept
-  // unless this tab can see the run, or the run is on the server.
+  //keep stopped entry unless tab sees it
   const stopped = [item("a", { state: "failed", note: "The tab closed during computation." }), item("b", { state: "review", note: "Choose an EXOTIC filter." })];
   const stale = { account: { state: "running", progress: 40, execution: { runtime: "browser" } }, stored: true };
   assert.equal(reconcileAuto(stopped, () => stale, now), stopped);
@@ -119,15 +118,15 @@ test("frames that expired before an observation's turn are fetched again from th
     assert.deepEqual(autoStep(queued, undefined, { ...archive, state: "failed", error: "Import failed." }), { kind: "fetch" }, execution);
     assert.deepEqual(autoStep(queued, undefined, upload), { kind: "settle", state: "failed", note: "Source data expired. Upload the file again." }, execution);
     assert.equal(autoStep({ ...queued, attempts: AUTO_RETRIES }, undefined, archive).state, "failed", execution);
-    // Frames still held, or a copy saved in this browser, open as before.
+    //held frames or saved copy open normally
     assert.notEqual(autoStep(queued, undefined, { ...archive, inputs: { expired: false, restore: "archive" } }).kind, "fetch", execution);
   }
   assert.deepEqual(autoStep(item("a"), undefined, archive, true), { kind: "open" });
-  // A fetch that has just been asked for waits a minute before the next.
+  //wait a minute after a fetch request
   assert.equal(autoReady(item("a"), { account: archive, stored: false }, null, 1_000_000), true);
   assert.equal(autoReady(item("a", { retriedAt: 990_000 }), { account: archive, stored: false }, null, 1_000_000), false);
   assert.equal(autoReady(item("a", { retriedAt: 900_000 }), { account: archive, stored: false }, null, 1_000_000), true);
-  // Rows that stopped on expired frames before this run once more.
+  //rerun rows stopped on expired frames
   const stopped = item("a", { state: "failed", note: "Restore this observation's inputs before opening browser execution." });
   const [again] = parseAutoQueue(JSON.stringify([stopped]));
   assert.equal(again.state, "waiting");
@@ -140,19 +139,19 @@ test("an archive import waits for the account's download, then opens in this bro
   assert.deepEqual(autoStep(queued, undefined, { state: "queued", progress: 4, message: "Downloading FITS 3 of 90" }), { kind: "wait", message: "Downloading FITS 3 of 90" });
   assert.deepEqual(autoStep(queued, undefined, { state: "queued", progress: 2, message: "Waiting for FITS inspection" }), { kind: "wait", message: "Waiting for FITS inspection" });
   assert.deepEqual(autoStep(queued, undefined, { state: "ready", progress: 18 }), { kind: "open" });
-  // A failed import is asked for again, a set number of times.
+  //failed import retries a set count
   const failedImport = { state: "failed", progress: 6, error: "Could not download an LCO image. Retry the import; no frames were skipped." };
   assert.deepEqual(autoStep(queued, undefined, failedImport), { kind: "again" });
   assert.deepEqual(autoStep({ ...queued, attempts: AUTO_RETRIES }, undefined, failedImport),
     { kind: "settle", state: "failed", note: `Could not download an LCO image. Retry the import; no frames were skipped. Tried ${AUTO_RETRIES + 1} times.` });
   assert.deepEqual(autoStep(queued, undefined, { state: "failed", progress: 6, error: "At least five frames are needed for a reduction." }),
     { kind: "settle", state: "failed", note: "At least five frames are needed for a reduction.", bad: "Too few frames" });
-  // The account's record has not reached this page yet: asking for the files now would be refused.
+  //record not loaded so request fails
   assert.deepEqual(autoStep(queued, undefined, undefined), { kind: "wait", message: "Opening" });
-  // A ZIP saved in this browser opens from here, with or without an account record.
+  //zip saved in browser opens without record
   assert.deepEqual(autoStep(queued, undefined, undefined, true), { kind: "open" });
   assert.deepEqual(autoStep(queued, undefined, { state: "running", progress: 8, execution: { runtime: "browser" } }, true), { kind: "open" });
-  // Another device holds it: the lane goes to the next observation and this one waits.
+  //held elsewhere so lane goes to next
   assert.deepEqual(autoStep(queued, undefined, { state: "ready", progress: 18, execution: { runtime: "browser" } }), { kind: "settle", state: "waiting", note: AUTO_ELSEWHERE_NOTE });
 });
 
@@ -172,19 +171,19 @@ test("a run cut off by a reload is restored each time, and a failed run is run a
   const working = item("a", { state: "working" });
   const interrupted = { state: "failed", progress: 40, message: "Browser run interrupted", error: "The tab closed during computation. Retry to restore the observation." };
   assert.deepEqual(autoStep(working, interrupted, undefined), { kind: "restore", count: "interruptions" });
-  // A second and third reload are restored too: an interruption says nothing about the run.
+  //later reloads restore too
   assert.deepEqual(autoStep({ ...working, interruptions: 3, attempts: AUTO_RETRIES }, interrupted, undefined), { kind: "restore", count: "interruptions" });
   assert.deepEqual(autoStep({ ...working, interruptions: AUTO_INTERRUPTIONS }, interrupted, undefined),
     { kind: "settle", state: "failed", note: "The tab closed during computation. Retry to restore the observation." });
 
-  // Anything not about the data is run again, then given up on.
+  //non data failures rerun then give up
   const stoppedWorker = { state: "failed", progress: 83, message: "EXOTIC stopped", error: "The browser science worker stopped. Retry to restore the observation." };
   assert.deepEqual(autoStep(working, stoppedWorker, undefined), { kind: "restore", count: "attempts" });
   assert.deepEqual(autoStep({ ...working, attempts: 1 }, stoppedWorker, undefined), { kind: "restore", count: "attempts" });
   assert.deepEqual(autoStep({ ...working, attempts: AUTO_RETRIES }, stoppedWorker, undefined),
     { kind: "settle", state: "failed", note: `The browser science worker stopped. Retry to restore the observation. Tried ${AUTO_RETRIES + 1} times.` });
 
-  // The data is the reason: no second run, and the reason is kept for the row's label.
+  //data is the cause so no rerun
   const unmeasurable = { state: "failed", progress: 60, message: "EXOTIC stopped", error: "No usable target measurement was found in any retained frame." };
   assert.deepEqual(autoStep(working, unmeasurable, undefined), { kind: "settle", state: "failed", note: unmeasurable.error, bad: "Target not measurable" });
   assert.equal(autoStep({ ...working, note: "Target warning accepted: LCO flags the target as saturated in 9 of 12 frames sampled across the night." }, unmeasurable, undefined).bad, "Target saturated");
@@ -194,10 +193,10 @@ test("a run cut off by a reload is restored each time, and a failed run is run a
   assert.equal(badDataReason({ ...unmeasurable, state: "ready" }), null);
   assert.equal(badDataReason(stoppedWorker), null);
 
-  // A person has to supply something: the queue stops there without running again.
+  //person must supply something so queue stops
   assert.deepEqual(autoStep(working, { state: "failed", error: "NASA recognizes the selected identity but has no transiting-planet parameter row." }, undefined),
     { kind: "settle", state: "review", note: "NASA recognizes the selected identity but has no transiting-planet parameter row." });
-  // The page holds program files a release replaced: the queue holds until it is reloaded, then restores the run.
+  //stale page files hold queue until reload
   assert.deepEqual(autoStep(working, { state: "failed", error: "Scientific files unavailable. Reload this page." }, undefined), { kind: "wait", message: "Reload this page to continue" });
   assert.deepEqual(autoFailure({ error: "The site was updated while this observation was open. Try again to restore it.", message: "Browser science stopped" }), { kind: "retry" });
   assert.deepEqual(autoFailure({ error: "EXOTIC reduction failed: LostTarget: EXOTIC lost the target star in 57 of 60 frames: it was measuring empty sky." }), { kind: "data", reason: "Target lost" });
@@ -231,7 +230,7 @@ test("a review stopped under older rules runs once more, and a stop under the cu
     entry("kept", "Choose the observation filter."), entry("current", older[0], { rechecked: true })]));
   assert.deepEqual(read.slice(0, 4).map(item => [item.state, item.note, item.rechecked]), older.map(() => ["waiting", undefined, true]));
   assert.deepEqual(read.slice(4).map(item => item.state), ["review", "review"]);
-  // Once it has run again, whatever it stops on is the current rules' answer.
+  //after rerun stop reflects current rules
   const again = parseAutoQueue(JSON.stringify(read.map(item => item.state === "waiting" ? { ...item, ...autoReviewStop({ message: older[0] }) } : item)));
   assert.ok(again.every(item => item.state === "review"));
 });
@@ -247,7 +246,7 @@ test("Try again puts failed observations and refused imports back in the queue, 
   assert.deepEqual(again[0], { id: "a", name: "A", addedAt: 1, state: "waiting", execution: "browser" });
   assert.deepEqual(again.slice(1), items.slice(1));
   assert.equal(retryFailedAuto(again), again);
-  // The account still holds the failed import: with its count of tries cleared, the queue asks for it again.
+  //failed import retried with tries cleared
   assert.deepEqual(autoStep(again[0], undefined, { state: "failed", progress: 3, error: "This complete sequence needs about 1.5 GB free for import, review and reduction; 1.4 GB is available." }), { kind: "again" });
   const picks = [
     { key: "liverpool:x", provider: "liverpool", runId: "x", name: "X", addedAt: 1, state: "failed", note: "The archive did not answer.", refusals: 120 },
@@ -289,31 +288,30 @@ test("a refused import keeps its place, and only a real refusal fails it", () =>
   const job = { id: "job-1" };
   assert.deepEqual(autoImportOutcome(202, { job }), { kind: "imported", job });
   assert.equal(autoImportOutcome(200, {}).kind, "failed");
-  // The server's two limits on waiting imports, and passing faults, are waited out.
+  //server limits and faults get waited out
   assert.deepEqual(autoImportOutcome(409, "The worker queue is full. Try importing in a moment."), { kind: "later", message: "The worker queue is full. Try importing in a moment." });
   assert.equal(autoImportOutcome(409, { error: "Ten of your observations are still opening. Wait for one to finish, or remove one from Observations." }).kind, "later");
   for (const status of [429, 500, 502, 503, 504]) assert.equal(autoImportOutcome(status, "").kind, "later");
-  // The worker is busy downloading, perhaps this account's other night: that ends by itself, so the pick keeps its tries.
+  //worker busy so pick keeps its tries
   assert.deepEqual(autoImportOutcome(409, { error: "Waiting for your other download to finish.", busy: true }),
     { kind: "later", hold: true, message: "Waiting for your other download to finish." });
-  // An account at its allowance of unreduced data: the pick waits for the queue to reduce what it holds, however long.
+  //account at allowance waits for reductions
   const full = autoImportOutcome(409, { storageLimit: true, error: "Your unreduced observations hold 4.2 GB of source data. Reduce or delete one to get more." });
   assert.deepEqual(full, { kind: "later", hold: true, message: "Your unreduced observations hold 4.2 GB of source data. Reduce or delete one to get more." });
   let held = addAutoImport([], { provider: "liverpool", runId: "a".repeat(64), name: "Night" });
   for (let attempt = 0; attempt < 500; attempt += 1) held = settleAutoImport(held, held[0].key, full);
   assert.equal(held[0].state, "waiting");
   assert.equal(held[0].refusals, undefined);
-  // A dataset already imported is not imported again without a person saying so.
-  // It is in the workspace or at AAVSO already, so the pick has nothing left to do and leaves the list.
+  //already imported data leaves the list
   assert.deepEqual(autoImportOutcome(409, { confirmationRequired: true, history: [{ id: "there" }], matches: [] }), { kind: "present" });
   assert.deepEqual(autoImportOutcome(409, { confirmationRequired: true }), { kind: "present" });
   assert.deepEqual(settleAutoImport(addAutoImport([], { provider: "lco", runId: "a", name: "A" }, 1), "lco:a", { kind: "present" }), []);
-  // The workspace has no copy and only AAVSO did not answer: the queue confirms the import rather than wait on AAVSO.
+  //confirm import when aavso did not answer
   assert.deepEqual(autoImportOutcome(409, { confirmationRequired: true, history: [], matches: [], submissionCheckError: "AAVSO did not answer." }), { kind: "confirm" });
-  // A copy the server did find still keeps it out, whether or not AAVSO answered.
+  //found copy keeps it out
   assert.deepEqual(autoImportOutcome(409, { confirmationRequired: true, history: [{ id: "there" }], matches: [], submissionCheckError: "AAVSO did not answer." }), { kind: "present" });
   assert.deepEqual(autoImportOutcome(409, { confirmationRequired: true, history: [], matches: [{ id: "18957" }], submissionCheckError: "NASA did not answer." }), { kind: "present" });
-  // A pick an older version kept as a failure for the same reason is dropped when the list is read.
+  //drop old failures on read
   const saved = [{ provider: "lco", runId: "a", key: "lco:a", name: "A", addedAt: 1, state: "failed", note: "Already in your workspace." },
     { provider: "lco", runId: "b", key: "lco:b", name: "B", addedAt: 2, state: "failed", note: "This dataset cannot be imported." }];
   assert.deepEqual(parseAutoImports(JSON.stringify(saved)).map(item => item.runId), ["b"]);
@@ -327,9 +325,9 @@ test("a refused import keeps its place, and only a real refusal fails it", () =>
   assert.deepEqual(picks.map(pick => pick.runId), ["b"]);
   picks = settleAutoImport(picks, "lco:b", { kind: "failed", message: "Too few frames." });
   assert.deepEqual(picks.map(pick => [pick.state, pick.note]), [["failed", "Too few frames."]]);
-  // Adding it again from the archive list tries it again.
+  //adding again from archive list retries
   assert.deepEqual(addAutoImport(picks, { provider: "lco", runId: "b", name: "B" }, 9).map(pick => [pick.state, pick.note]), [["waiting", undefined]]);
-  // An import the server keeps refusing does not hold the rest back for ever.
+  //refused import must not block the rest
   let stuck = addAutoImport([], { provider: "lco", runId: "c", name: "C" });
   for (let attempt = 0; attempt < 200 && stuck[0].state === "waiting"; attempt++) stuck = settleAutoImport(stuck, "lco:c", { kind: "later", message: "The worker queue is full." });
   assert.deepEqual([stuck[0].state, stuck[0].note], ["failed", "The worker queue is full."]);
@@ -339,46 +337,43 @@ test("auto mode never stops on an observation another browser holds: it takes ba
   const now = Date.parse("2026-12-24T22:00:00Z"), ago = minutes => new Date(now - minutes * 60_000).toISOString();
   const held = (deviceId, changes = {}, seen = ago(1)) => ({ state: "ready", sourceName: "Liverpool-night.zip", execution: { runtime: "browser", deviceId, attempt: "attempt-1", lastSeenAt: seen }, ...changes });
   const working = item("a", { state: "working" });
-  // A tab crashed or reloaded while opening: the account points at this browser, which has no copy.
+  //tab crashed so browser has no copy
   assert.deepEqual(autoStep(working, undefined, held("here"), false, "here", now), { kind: "reclaim", attempt: "attempt-1" });
   assert.equal(autoReady(item("a"), { account: held("here"), stored: false }, "here", now), true);
   assert.equal(autoCandidate(held("here"), false, "here", now), true);
-  // Another browser that has not checked in for ten minutes has closed or slept: the observation moves here.
+  //silent other browser means observation moves here
   assert.deepEqual(autoStep(working, undefined, held("there", {}, ago(11)), false, "here", now), { kind: "reclaim", attempt: "attempt-1" });
   assert.equal(autoReady(item("a"), { account: held("there", {}, ago(11)), stored: false }, "here", now), true);
   assert.equal(autoCandidate(held("there", {}, ago(11)), false, "here", now), true);
-  // Another browser still checking in, an unknown one, or a helper on this computer is working on it: the queue
-  // waits for it and runs the others meanwhile.
+  //active other browser so queue runs others
   for (const [account, device] of [[held("there"), "here"], [held("here", {}, undefined), null], [held("here", { execution: { kind: "local", deviceId: "here", attempt: "attempt-1" } }), "here"]]) {
     assert.deepEqual(autoStep(working, undefined, account, false, device, now), { kind: "settle", state: "waiting", note: AUTO_ELSEWHERE_NOTE });
     assert.equal(autoReady(item("a"), { account, stored: false }, device, now), false);
     assert.equal(autoCandidate(account, false, device, now), false);
   }
-  // A copy still running in another tab of this browser is not idle, so it is not taken.
+  //copy in another tab is not taken
   assert.deepEqual(autoStep(working, undefined, held("here", { state: "running", progress: 40 }), false, "here", now), { kind: "settle", state: "waiting", note: AUTO_ELSEWHERE_NOTE });
-  // Each reload can lose the copy again, so it is taken back each time, up to a limit. An entry saved by the
-  // older rules, which took it back once, counts that once.
+  //reclaim each reload up to a limit
   assert.deepEqual(autoStep({ ...working, reclaimed: true }, undefined, held("here"), false, "here", now), { kind: "reclaim", attempt: "attempt-1" });
   assert.deepEqual(autoStep({ ...working, reclaims: AUTO_RECLAIMS - 1 }, undefined, held("here"), false, "here", now), { kind: "reclaim", attempt: "attempt-1" });
   assert.deepEqual(autoStep({ ...working, reclaims: AUTO_RECLAIMS }, undefined, held("here"), false, "here", now),
     { kind: "settle", state: "failed", note: `Could not open this observation in this browser. Tried ${AUTO_RECLAIMS} times.` });
-  // A refused or unanswered try waits a minute before the next.
+  //refused or unanswered try waits a minute
   assert.equal(autoReady(item("a", { retriedAt: now - 10_000 }), { account: held("here"), stored: false }, "here", now), false);
   assert.equal(autoReady(item("a", { retriedAt: now - 61_000 }), { account: held("here"), stored: false }, "here", now), true);
-  // Released: it opens like any observation the account has ready.
+  //released so it opens like normal
   assert.deepEqual(autoStep({ ...working, reclaims: 1 }, undefined, { state: "ready", execution: null }, false, "here", now), { kind: "open" });
 
-  // Entries the older rules stopped on this way wait now: one this browser held runs at once, one another browser
-  // is working on runs once it is free.
+  //older rule stops now wait or run
   const stopped = [item("a", { state: "review", note: AUTO_HELD_NOTE }), item("b", { state: "review", note: AUTO_HELD_NOTE }), item("c", { state: "review", note: "Choose an EXOTIC filter." })];
   const facts = id => ({ account: id === "b" ? held("there") : held("here"), stored: false });
   assert.deepEqual(reconcileAuto(stopped, facts, now, "here").map(entry => [entry.id, entry.state, entry.note]),
     [["a", "waiting", undefined], ["b", "waiting", AUTO_ELSEWHERE_NOTE], ["c", "review", "Choose an EXOTIC filter."]]);
-  // The copy turned out to be saved in this browser all along (its list had not loaded): queue it again, whoever the account names.
+  //copy was saved locally so requeue it
   const saved = id => ({ account: held("there"), stored: id === "a", local: id === "b" ? { state: "ready" } : undefined });
   assert.deepEqual(reconcileAuto(stopped, saved, now, null).map(entry => [entry.id, entry.state, entry.note]), [["a", "waiting", undefined], ["b", "waiting", undefined], ["c", "review", "Choose an EXOTIC filter."]]);
   assert.deepEqual(autoStep(item("a", { state: "working" }), undefined, held("there"), true, null, now), { kind: "open" });
-  // The other browser finished with it, or went silent: the note goes, and it runs.
+  //other browser finished or went silent
   const elsewhere = [item("b", { note: AUTO_ELSEWHERE_NOTE })];
   assert.equal(reconcileAuto(elsewhere, () => ({ account: held("there"), stored: false }), now, "here"), elsewhere);
   for (const account of [{ state: "ready", execution: null }, held("there", {}, ago(11))])
@@ -389,7 +384,7 @@ test("add all takes only shown datasets the queue can add and the list does not 
   const { readFileSync } = await import("node:fs");
   const ts = (await import("typescript")).default, vm = await import("node:vm");
   const exports = {};
-  // The switch as the page holds it: the add button reads it and turns it on.
+  //switch as the page holds it
   const mode = { enabled: false, setEnabled(value) { mode.enabled = value; } };
   const jsx = { jsx: (type, props) => ({ type, props }), jsxs: (type, props) => ({ type, props }) };
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL("../src/components/auto-picks.tsx", import.meta.url), "utf8"),
@@ -417,7 +412,7 @@ test("add all takes only shown datasets the queue can add and the list does not 
   assert.equal(exports.AutoPickAll({ count: 0, onAdd() {} }), null);
   assert.equal(exports.ARCHIVE_PAGE, 12, "Lists open with a dozen rows and one press queues a dozen at most");
   assert.equal(exports.AutoPickAll({ count: 2, disabled: true, onAdd() {} }).props.disabled, true);
-  // A screen whose rows are all queued gives way to the page holding the next dataset to add.
+  //queued screen gives way to next page
   assert.equal(exports.autoPickShown(12, 0), 12, "Something on screen can still be added");
   assert.equal(exports.autoPickShown(12, 11), 12);
   assert.equal(exports.autoPickShown(12, 12), 24, "The first dozen are queued: the next page is shown");
@@ -431,7 +426,7 @@ test("a row stopped because the account no longer listed it as this browser's ru
   const [again] = parseAutoQueue(JSON.stringify([stopped]));
   assert.deepEqual(again, { id: "night", name: "night.zip", addedAt: 1, execution: "browser", state: "waiting", rechecked: true, resynced: true });
   const second = { ...again, state: "review", note: "Plate solving failed. Local observation not found." };
-  // It also stopped at plate solving, which earns one more run of its own; after that it shows as failed.
+  //plate solving stop earns one more run
   const [third] = parseAutoQueue(JSON.stringify([second]));
   assert.deepEqual(third, { ...again, presolved: true });
   const last = { ...third, state: "review", note: "Plate solving failed. Local observation not found." };
@@ -470,17 +465,17 @@ test("a row that stopped at plate solving runs once more, so a sequence too shor
 });
 
 test("a review that stops ends as bad data or as a failure, and waits for a person only when a person must act", () => {
-  // The frames cannot give a light curve.
+  //frames cannot give a light curve
   for (const [message, bad] of [["Plate solving failed. Local Astrometry.net could not match this star field.", "Star field not recognised"],
     ["The target star was not located on the solved image. Select it yourself.", "Target star not found"],
     ["No comparison stars were suggested. Select them yourself.", "No comparison stars"],
     ["30 of 39 frames are flagged. Excluding them leaves 9, too few for EXOTIC.", "Too few usable frames"],
     ["No frame can serve as the reference image.", "No usable reference frame"]])
     assert.deepEqual(autoReviewStop({ message }), { state: "failed", bad, note: message });
-  // Only a person can clear these.
+  //only a person can clear these
   for (const message of ["Connect your AAVSO observer code.", "Choose the observation filter.", "Planet not identified. Enter the full planet designation.", "Left for you to review.", AUTO_HELD_NOTE])
     assert.deepEqual(autoReviewStop({ message }), { state: "review", note: message, rechecked: true });
-  // Anything else is the site's: one more run after a pause, then failed.
+  //anything else reruns once then fails
   const message = "Plate solving failed. Local observation not found.";
   const first = autoReviewStop({ message }, {}, 1_000_000);
   assert.deepEqual(first, { state: "waiting", note: message, stops: 1, retriedAt: 1_000_000 });
@@ -488,7 +483,7 @@ test("a review that stops ends as bad data or as a failure, and waits for a pers
   assert.equal(autoStopPaused(first, 1_061_000), false);
   assert.equal(autoStopPaused({}, 1_000_000), false);
   assert.deepEqual(autoReviewStop({ message }, first, 1_100_000), { state: "failed", note: message });
-  // A restarting or busy site passes, so those stops run four more times with longer pauses before failing.
+  //busy sites pass so retry four times
   const busy = "Could not download this original frame. Service unavailable. Try again shortly.";
   let entry1 = {}, at = 1_000_000;
   for (const [stops, pause] of [[1, 60_000], [2, 180_000], [3, 600_000], [4, 1_800_000]]) {
@@ -499,22 +494,22 @@ test("a review that stops ends as bad data or as a failure, and waits for a pers
     at += pause;
   }
   assert.deepEqual(autoReviewStop({ message: busy }, entry1, at), { state: "failed", note: busy });
-  // A row that failed after its one further run under the older rule resumes; bad data and spent rows stay put.
+  //resume rows failed after old single rerun
   const older = [{ ...item("restart"), state: "failed", note: busy, stops: 1, retriedAt: 5 },
     { ...item("spent"), state: "failed", note: busy, stops: 4, retriedAt: 5 },
     { ...item("bad"), state: "failed", note: busy, bad: "Star field not recognised" },
     { ...item("other"), state: "failed", note: "Plate solving failed. Local observation not found.", stops: 1, retriedAt: 5 },
-    // A dropped request as the page words it, and a restore refused while the browser was busy, pass too.
+    //dropped requests and busy restores pass too
     { ...item("dropped"), state: "failed", note: "Plate solving failed. Local computation failed. Check your connection." },
     { ...item("busy"), state: "failed", note: "Wait for the current calculation to finish before restoring an observation." }];
   assert.deepEqual(parseAutoQueue(JSON.stringify(older)).map(entry => [entry.id, entry.state, entry.stops]),
     [["restart", "waiting", 1], ["spent", "failed", 4], ["bad", "failed", undefined], ["other", "failed", 1], ["dropped", "waiting", 1], ["busy", "waiting", 1]]);
-  // A paused entry is not picked up, whatever copies of it exist; afterwards it is.
+  //paused entry waits then becomes pickable
   const entry = { ...item("night"), ...first }, facts = { stored: true, account: { state: "ready" } };
   assert.equal(autoReady(entry, facts, null, 1_030_000), false);
   assert.equal(autoReady(entry, facts, null, 1_061_000), true);
   assert.deepEqual(retryFailedAuto([{ ...entry, state: "failed" }]), [{ id: "night", name: "night.zip", addedAt: 1, execution: "browser", state: "waiting" }]);
-  // Rows saved as waiting for a person under the old rule are sorted the same way when the queue is read.
+  //old waiting rows get sorted on read
   const saved = [item("a", { state: "review", rechecked: true, presolved: true, note: "No comparison stars were suggested. Select them yourself." }),
     item("b", { state: "review", rechecked: true, note: "The catalog lookup did not finish." }), item("c", { state: "review", rechecked: true, note: "Choose the observation filter." })];
   assert.deepEqual(parseAutoQueue(JSON.stringify(saved)).map(entry => [entry.id, entry.state, entry.bad]), [["a", "failed", "No comparison stars"], ["b", "failed", undefined], ["c", "review", undefined]]);
@@ -533,7 +528,7 @@ test("the banner states one thing: the run in progress, else why the queue is no
   const { autoActivity } = await import("../src/lib/auto-queue.ts");
   const pick = (key, changes = {}) => ({ key, provider: "liverpool", runId: key, name: "TRAPPIST-1", addedAt: 1, state: "waiting", ...changes });
   const base = { items: [], imports: [], lanes: [], serverImports: [], importing: null, importNote: null, updating: false, moving: false, elsewhere: false };
-  // RUAA on 18 December: thirteen datasets to import while a release waited.
+  //ruaa had thirteen imports during release
   const held = autoActivity({ ...base, items: [item("a", { state: "done" })], imports: Array.from({ length: 13 }, (_, n) => pick(`p${n}`)), updating: true });
   assert.equal(held.line, "Paused while the site updates");
   assert.equal(held.active, true);
@@ -549,10 +544,10 @@ test("the banner states one thing: the run in progress, else why the queue is no
     serverImports: [{ name: "WASP-35", message: "Downloading LCO FITS 643 of 1596" }] }).line, "Importing WASP-35: Downloading LCO FITS 643 of 1596");
   assert.equal(autoActivity({ ...base, imports: [pick("p")], importNote: "The worker queue is full. Try importing in a moment." }).line,
     "Next import waits: The worker queue is full. Try importing in a moment.");
-  // Imports stay only a few ahead of the observations being run; a held import is not news while one is waiting to run.
+  //imports stay few ahead of runs
   assert.equal(autoActivity({ ...base, items: ["a", "b", "c"].map(id => item(id)), imports: [pick("p")], importNote: "Your unreduced observations hold 8.0 GB of source data." }).line, "Starting the next observation");
   assert.deepEqual(autoActivity({ ...base, items: [item("a")], elsewhere: true }), { line: "Running in another tab.", percent: 0, active: false });
-  // Settled observations and the share of a run in progress move the bar.
+  //settled runs and progress move the bar
   const moving = autoActivity({ ...base, items: [item("a", { state: "done" }), item("b", { state: "failed", bad: "Too short" }), item("c", { state: "working" }), item("d")],
     imports: [pick("p")], lanes: [{ name: "c", message: "EXOTIC", percent: 50 }] });
   assert.equal(moving.percent, 50);
@@ -591,17 +586,17 @@ test("the next archive night is copied ahead only once every observation in hand
   const items = [item("a", "working"), item("b"), item("c")];
   const jobs = [job("a", "running"), job("b"), job("c")];
   const none = new Set();
-  // The night in hand is still downloading: nothing else competes with it.
+  //night in hand still downloading
   assert.equal(autoDownloadAhead(items, [items[0]], jobs, none, none), null);
   assert.deepEqual(autoDownloadAhead(items, [items[0]], jobs, new Set(["a"]), none), { id: "b", ready: true });
-  // A night still importing on the server is copied as its frames arrive.
+  //server importing night copies as frames arrive
   assert.deepEqual(autoDownloadAhead(items, [items[0]], [job("a", "running"), job("b", "running", undefined, 5)], new Set(["a"]), none), { id: "b", ready: false });
-  // A night already copied here is passed over.
+  //skip nights already copied here
   assert.equal(autoDownloadAhead(items, [items[0]], jobs, new Set(["a"]), new Set(["b"]))?.id, "c");
-  // An upload, a server run or one past import comes next in turn, so nothing is copied ahead of it.
+  //upload or server run comes first
   assert.equal(autoDownloadAhead(items, [items[0]], [job("a", "running"), job("b", "ready", "night.zip")], new Set(["a"]), none), null);
   assert.equal(autoDownloadAhead([items[0], item("b", "waiting", "server")], [items[0]], jobs, new Set(["a"]), none), null);
   assert.equal(autoDownloadAhead(items, [items[0]], [job("a", "running"), job("b", "succeeded", undefined, 100)], new Set(["a"]), none), null);
-  // Nothing in hand: the queue takes the next night itself.
+  //nothing in hand so take next night
   assert.equal(autoDownloadAhead(items, [], jobs, none, none), null);
 });

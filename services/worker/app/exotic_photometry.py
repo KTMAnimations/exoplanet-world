@@ -1,4 +1,4 @@
-"""Evaluate independent pinned aperture trials in two processes, sharing pixels."""
+"""run aperture trials in two processes"""
 import ast
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
@@ -15,7 +15,7 @@ import numpy as np
 
 try:
     from .exotic_aperture_cache import cached_aperture_kernel
-except ImportError:  # The reduction launcher also loads this module as a script.
+except ImportError:  #reduction launcher loads this as script
     from exotic_aperture_cache import cached_aperture_kernel
 
 
@@ -43,8 +43,7 @@ def _initialize(raw, shape):
     _worker_pixels = np.frombuffer(raw, dtype=np.float64).reshape(shape)
     _worker_pixels.flags.writeable = False
     _worker_events = _Events()
-    # Load only these original bodies. Importing the CLI would initialize remote
-    # databases and a competing file logger in each child process.
+    #importing cli would start databases and logger
     source = Path(importlib.util.find_spec("exotic.exotic").origin)
     names = {"mesh_box", "aperPhot", "skybg_phot"}
     body = [node for node in ast.parse(source.read_text()).body
@@ -54,8 +53,7 @@ def _initialize(raw, shape):
     namespace = {"np": np, "CircularAperture": CircularAperture, "mode": mode,
                  "plateStatus": _worker_events, "log": _worker_events}
     exec(compile(ast.Module(body=body, type_ignores=[]), str(source), "exec"), namespace)
-    # Reuse only exact aperture geometry; keep the original pixel/background
-    # arithmetic and extract fresh pixels for every annulus trial.
+    #reuse aperture geometry, extract fresh pixels
     _worker_kernel = cached_aperture_kernel(namespace["aperPhot"])
 
 
@@ -99,21 +97,19 @@ class ParallelPhotometry:
     def _batch(self, data):
         errors = np.geterr()
         if any(mode in {"call", "log"} for mode in errors.values()):
-            self.disabled = True  # Arbitrary parent callbacks stay in-process.
+            self.disabled = True  #arbitrary parent callbacks stay in process
             return
         if self.pairs is None:
             if self.sigma is None or not np.isfinite(self.sigma) or self.sigma <= 0:
                 return
-            # The exact pinned grid. These operations match its in-place scale;
-            # every cache hit also checks the actual requested r/dr and position.
+            #exact pinned grid, hits recheck radii
             apers, annuli = np.linspace(1.5, 6, 20), np.linspace(6, 15, 19)
             apers *= self.sigma
             annuli *= self.sigma
             self.pairs = [(r, dr) for r in apers for dr in annuli]
         if self.pool is None:
             context = multiprocessing.get_context("spawn")
-            # RawArray uses an anonymous shared mmap. It has no named shared-
-            # memory segment to leak if cancellation kills the whole job group.
+            #rawarray leaves no named memory to leak
             self.raw = context.RawArray("d", data.size)
             self.shared = np.frombuffer(self.raw, dtype=np.float64).reshape(data.shape)
             self.pool = ProcessPoolExecutor(max_workers=self.workers, mp_context=context,

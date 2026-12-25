@@ -27,7 +27,7 @@ class WithdrawalTests(unittest.IsolatedAsyncioTestCase):
         (output / "report.txt").write_text("#OBSCODE=REAL\n")
         self.session = MagicMock(owner_id=self.request.owner_id)
         self.session.lock = main.asyncio.Lock()
-        self.found = [RECORD, None]          # Before the delete, then after it.
+        self.found = [RECORD, None]          #before the delete then after
         self.matches, self.code, self.deleted = True, "REAL", []
 
         async def find(*_args, **_kwargs):
@@ -124,7 +124,7 @@ class DeleteRecordTests(unittest.IsolatedAsyncioTestCase):
             await delete_record(page, 20243)
             self.assertEqual([call.args[0] for call in page.goto.await_args_list], [AAVSO_SUBMIT_URL, AAVSO_DELETE_URL.format(20243)])
             page.goto.reset_mock()
-            links.count = AsyncMock(return_value=1)   # Still signed out after renewing the login.
+            links.count = AsyncMock(return_value=1)   #still signed out after renewal
             with self.assertRaises(SubmissionError) as raised:
                 await delete_record(page, 20243, renew_login=AsyncMock())
         self.assertEqual(raised.exception.status, SubmissionStatus.INTERACTION_REQUIRED)

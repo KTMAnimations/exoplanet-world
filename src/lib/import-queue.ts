@@ -1,7 +1,7 @@
 import { query } from "@/lib/db";
 import type { JobRow } from "@/lib/jobs";
 
-/** The worker opens two observations at a time; a waiting one reports its place in line. */
+//worker opens two at a time
 export async function withImportQueuePosition(row: JobRow): Promise<JobRow> {
   if (row.state !== "queued" || row.progress >= 19 || row.execution) return row;
   try {

@@ -1,5 +1,4 @@
-// Only these first-page GETs can be started before navigation. No file transfers
-// or per-dataset operations belong in this list.
+//first page gets only, no transfers
 export const firstLcoSessions = "/api/lco/recent?limit=12&view=sessions&status=confirmed&search=&sort=coverage&minimum_frames=25&maximum_frames=350";
 export const galleryPreviewURL = "/api/gallery?view=preview";
 const listingURLs = new Set(["/api/microobservatory", firstLcoSessions, "/api/liverpool", "/api/eso", "/api/noirlab", galleryPreviewURL]);
@@ -18,14 +17,14 @@ export function whenIdle(callback: () => void) {
   return () => window.clearTimeout(id);
 }
 
-/** A short-lived, one-use handoff between a navigation hint and its destination. */
+//one use handoff from hint to destination
 export class ListingPreloads {
   private entries = new Map<string, { until: number; response: Promise<Response | null> }>();
   private readonly userId?: string;
   constructor(userId?: string) { this.userId = userId; }
 
   warmArchives() {
-    // Independent requests. A slow or unavailable provider must never gate another.
+    //independent requests, slow provider gates nothing
     void this.warm("/api/microobservatory");
     void this.warm(firstLcoSessions);
     void this.warm("/api/liverpool");
@@ -38,8 +37,7 @@ export class ListingPreloads {
     const response = fetch(url, { cache: "no-store", priority: "low", signal: AbortSignal.timeout(15_000) })
       .then(async result => {
         if (!result.ok) return null;
-        // Finish the body while the request is live. A later navigation must
-        // still be able to read it after the speculative request's timeout.
+        //finish body before speculative timeout
         return new Response(await result.arrayBuffer(), { headers: result.headers, status: result.status });
       }).catch(() => null);
     this.entries.set(url, { response, until: Date.now() + 30_000 });
@@ -51,8 +49,7 @@ export class ListingPreloads {
     if (entry && entry.until > Date.now()) {
       const response = await entry.response;
       signal?.throwIfAborted();
-      // A quick tab switch may have aborted the first consumer. Keep its
-      // handoff available and let simultaneous consumers read separate bodies.
+      //aborted consumer leaves handoff for others
       if (this.entries.get(url) === entry) this.entries.delete(url);
       if (response) return response.clone();
     }

@@ -1,6 +1,6 @@
 import type { Artifact } from "./jobs";
 
-/** One identity for a planet however its name is spaced or hyphenated. Gallery search and planet pages share it. */
+//one planet key for any spelling
 export function planetKey(name: string) {
   return name.normalize("NFKC").trim().toLowerCase().replace(/[\u2010-\u2015]/g, "-")
     .replace(/([jb]\d{4,}(?:\.\d+)?)-(?=\d)/g, "$1−").replace(/^(bd|cd|cpd)\s*-\s*(?=\d)/, "$1−").replace(/[\s_\-]/g, "");
@@ -66,7 +66,7 @@ export type GalleryPlanet<T extends PlanetCard = GalleryCard> = {
   firstObserved: string | null; lastObserved: string | null; bestSnr: number | null;
 };
 
-// "+" is spelled out so a northern and a southern designation never share a slug.
+//plus spelled out keeps slugs distinct
 const planetSlugText = (name: string) => name.normalize("NFKC").toLowerCase().replace(/\+/g, " plus ").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 const planetSlugKey = (slug: string) => planetKey(slug.toLowerCase().replace(/-plus-/g, "+"));
 const shortHash = (value: string) => {
@@ -75,7 +75,7 @@ const shortHash = (value: string) => {
   return hash.toString(36).padStart(7, "0");
 };
 
-/** Planets with their light curves newest first, ordered by number of light curves, then name. */
+//planets by light curve count, then name
 export function galleryPlanets<T extends PlanetCard>(cards: T[]): GalleryPlanet<T>[] {
   const groups = new Map<string, T[]>();
   for (const card of cards) {
@@ -85,7 +85,7 @@ export function galleryPlanets<T extends PlanetCard>(cards: T[]): GalleryPlanet<
   const time = (card: T) => Date.parse(card.observedAt ?? "") || Date.parse(card.submittedAt ?? "") || 0;
   const planets = [...groups].map(([key, items]): GalleryPlanet<T> => {
     const sorted = [...items].sort((left, right) => time(right) - time(left));
-    // The most used spelling names the planet; the newest light curve settles a tie.
+    //most used spelling wins, newest breaks ties
     const spellings = new Map<string, number>();
     for (const card of sorted) {
       const spelling = card.target.normalize("NFKC").trim().replace(/\s+/g, " ");
@@ -97,8 +97,7 @@ export function galleryPlanets<T extends PlanetCard>(cards: T[]): GalleryPlanet<
     return { key, name, slug: planetSlugText(name), cards: sorted, observers: new Set(sorted.map(card => card.observerCode)).size,
       firstObserved: dates[0] ?? null, lastObserved: dates.at(-1) ?? null, bestSnr: snrs.length ? Math.max(...snrs) : null };
   });
-  // Two planets can reduce to one slug only when punctuation other than spaces and
-  // hyphens tells them apart. The planet the slug reads back to keeps it.
+  //slug collisions go to matching planet
   const uses = new Map<string, number>();
   for (const planet of planets) uses.set(planet.slug, (uses.get(planet.slug) ?? 0) + 1);
   for (const planet of planets) {
@@ -107,13 +106,13 @@ export function galleryPlanets<T extends PlanetCard>(cards: T[]): GalleryPlanet<
   return planets.sort((left, right) => right.cards.length - left.cards.length || left.name.localeCompare(right.name, "en", { numeric: true }));
 }
 
-/** The planet a slug names. Other spellings of its slug ("wasp-12b", "WASP-12-b") find it too. */
+//planet for a slug, any spelling
 export function planetBySlug<T extends PlanetCard>(planets: GalleryPlanet<T>[], slug: string) {
   const key = planetSlugKey(slug);
   return planets.find(planet => planet.slug === slug) ?? (key ? planets.find(planet => planet.key === key) : undefined);
 }
 
-/** "5 light curves from 3 observers, observed 2017-02-25 to 2026-07-22". Naming the planet gives the page description's wording. */
+//summary line for a planet
 export function planetSummary(planet: Pick<GalleryPlanet<PlanetCard>, "cards" | "observers" | "firstObserved" | "lastObserved">, of?: string) {
   const count = planet.cards.length, dates = !planet.firstObserved ? "" : planet.firstObserved === planet.lastObserved
     ? `, observed ${planet.firstObserved}` : `, observed ${planet.firstObserved} to ${planet.lastObserved}`;
@@ -125,7 +124,7 @@ export function sortGalleryContributions(contributions: PublicContribution[]) {
   return [...contributions].sort((left, right) => submittedTime(right.submittedAt) - submittedTime(left.submittedAt));
 }
 
-// Provenance is separate from the observer credits in the submitted report.
+//source is separate from observer credits
 export function observationSource(sourceName?: string | null, telescope?: string | null, secondary?: string | null): PublicContribution["dataSource"] {
   if (/^LCO-/i.test(sourceName ?? "") || /^(?:LCO\b|Las Cumbres\b)/i.test(telescope ?? "")) return "LCO";
   if (/^Liverpool-/i.test(sourceName ?? "") || /^Liverpool Telescope\b/i.test(telescope ?? "")) return "LT";
@@ -153,7 +152,7 @@ export function aavsoRecordId(value: string | undefined) {
   }
 }
 
-// Publish scientific outputs, never uploaded FITS, configuration, credentials or logs.
+//publish science outputs only
 export function isPublicOutput(artifact: Artifact) {
   const parts = artifact.path.split("/");
   if (parts[0] !== "output" || parts.some((part) => !part || part === "." || part === "..")
@@ -194,7 +193,7 @@ export function publicGraphs(outputs: PublicOutput[], archivedCurveUrl?: string)
     candidates.sort((a, b) => {
       const score = (output: PublicOutput) =>
         (output.path.startsWith("output/AAVSO_Files/") ? 0 : output.path.startsWith("output/Diagnostics/") ? 2 : 1)
-        // EXOTIC draws the field in several stretches. Show the squared one, then linear, then square-root.
+        //prefer squared stretch, then linear, then root
         + (key !== "field" || output.name.includes("SquaredStretch") ? 0 : output.name.includes("LinearStretch") ? 0.1 : 0.2);
       return score(a) - score(b) || a.path.localeCompare(b.path);
     });
@@ -208,7 +207,7 @@ export function publicGraphs(outputs: PublicOutput[], archivedCurveUrl?: string)
 }
 
 export function publicReport(report: string) {
-  // Public scientific reports expose observer codes, never account/contact data.
+  //reports expose observer codes only
   const headers = new Set(["TYPE", "OBSCODE", "SECONDARY_OBSCODES", "EXOPLANET_NAME", "DELIM", "DATE_TYPE", "OBSTYPE", "FILTER", "PRIORS", "RESULTS"]);
   return report.split(/\r?\n/).filter((line) => {
     const key = line.match(/^#([A-Z_]+)=/)?.[1];

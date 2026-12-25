@@ -1,18 +1,11 @@
-"""Black/white levels for display only; never modify photometry pixels."""
+"""display levels only, photometry untouched"""
 import numpy as np
 
 from .image_analysis import ImageAnalysis
 
 
 def auto_display_limits(data: np.ndarray, *, analysis=None) -> list[float]:
-    """Keep sky dark and leave headroom for stars without following hot pixels.
-
-    Use the full image: a small regular sample can miss the bright star wings.
-    Estimate the sky with the median/MAD so dark defects cannot pull black down.
-    Aim for a 10% sky level on the linear display, with extra highlight headroom
-    for stars. The upper percentile avoids stretching to isolated hot pixels.
-    Constant images retain their true range, including truly saturated uploads.
-    """
+    """dark sky with headroom for stars"""
     analysis = analysis or ImageAnalysis(data)
     finite = analysis.display_finite
     if not finite.size:

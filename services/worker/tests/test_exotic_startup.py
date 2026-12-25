@@ -23,7 +23,7 @@ class StartupProgressTests(unittest.TestCase):
             self.assertEqual(next(frames), (1, "b"))
             self.assertIn("Registered 1 of 2 frames", output.getvalue())
             self.assertNotIn("Registered 2", output.getvalue())
-            frames.close()  # aborting mid-frame cannot complete it
+            frames.close()  #aborting mid frame cannot complete it
             self.assertNotIn("Registered 2", output.getvalue())
             self.assertEqual(list(registration_frames(["a"])), [(0, "a")])
             self.assertIn("Registered 1 of 1 frames", output.getvalue())

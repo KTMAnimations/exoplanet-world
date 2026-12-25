@@ -7,7 +7,7 @@ export function NumberInputScrollGuard() {
     const keepNumber = (event: WheelEvent) => {
       const input = event.target;
       if (input instanceof HTMLInputElement && input.type === "number" && document.activeElement === input) {
-        // Remove native wheel stepping without consuming the page's scroll.
+        //stop wheel stepping without blocking scroll
         input.blur();
       }
     };

@@ -97,7 +97,7 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
       try { accountKey = await getAccountAstrometryKey(user.id); }
       catch {
         if (body.solver !== "auto") throw new Response("Could not read your Astrometry.net key. Save it again in your account settings.", { status: 422 });
-        // Automatic solving can still start with the local solver.
+        //automatic solving can use local solver
       }
     }
     if (aid === "solve" && method === "POST" && accountKey) body.api_key = accountKey;
@@ -106,7 +106,7 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
     if (aid === "solve" && method === "GET") {
       try {
         if (await getAccountAstrometryKey(user.id)) { payload.configured = true; payload.nova_configured = true; }
-      } catch { /* Saved credentials must not block local solver status. */ }
+      } catch { /*saved credentials must not block solver status*/ }
     }
     return NextResponse.json(payload, { status: aid === "target-check" && payload?.retry === true ? 409 : 200,
       headers: { "Cache-Control": "private, no-store" } });

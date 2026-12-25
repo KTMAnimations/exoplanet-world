@@ -116,7 +116,7 @@ test("the server sweep copies a finished run's worker status into the database w
   assert.match(selects[0], /execution IS NULL AND state IN \('queued', 'running'\)/);
   assert.equal(rows[0].state, "ready");
   assert.equal(rows[0].frame_count, 100);
-  // A run the worker has no record of keeps its saved state and is named in the log once.
+  //unknown run keeps state and logs once
   assert.equal(rows[1].state, "queued");
   assert.equal(warned.length, 1);
   assert.match(warned[0], /Server run unchanged.*"lost".*"minutes":33/);
@@ -132,11 +132,10 @@ test("cancelled, deleting and input-uploading runs never query the worker", asyn
   assert.equal(f.checked.length, 0);
 });
 
-// Exercise the actual polling effect with a held queued response. Other runs
-// must still refresh, including when the selected run has already completed.
+//run real polling effect with held response
 test("live polling updates all pending pills independently and preserves local actions", async () => {
   const source = readFileSync(new URL("../src/components/transit-dashboard.tsx", import.meta.url), "utf8");
-  const start = source.indexOf("  // Poll every pending run");
+  const start = source.indexOf("  //poll every pending run");
   const end = source.indexOf("\n  useEffect(() => {\n    if (!pendingSubmissionId)", start);
   const effect = ts.transpileModule(source.slice(start, end), {}).outputText;
   let jobs = [{ id: "queued", state: "queued" }, { id: "finished", state: "running" }, { id: "edited", state: "running" }];
@@ -234,7 +233,7 @@ test("reduction bars and log only show measured phase progress", async () => {
   assert.ok(!nodes(browserTree).some(node => node.type === "small"), "Local runs never say the page can be left");
   executionContext.value = "server";
   assert.match(note(render("Starting EXOTIC")), /You can leave this page/);
-  // Startup phases have their own denominators, regardless of the overall estimate.
+  //startup phases have own denominators
   for (const [prefix, label] of [["Verifying imported FITS", "FITS verification"],
     ["Reading FITS headers", "FITS headers"], ["Preparing EXOTIC images", "Image preparation"],
     ["Checking EXOTIC FITS", "EXOTIC input checks"], ["Reading EXOTIC timestamps", "Exposure timestamps"]]) {
@@ -257,7 +256,7 @@ test("reduction bars and log only show measured phase progress", async () => {
     const logHead = nodes(tree).find(node => node.props?.className === "run-log__head");
     assert.doesNotMatch(JSON.stringify(logHead), /estimate|31%/);
   }
-  // A later posterior-fitting pass can restart while the overall estimate stays high.
+  //posterior pass can restart while estimate high
   for (const [count, percent] of [[0, 0], [761, 50], [1523, 100]]) {
     const tree = render(`Testing photometry · ${count} of 1523 combinations`, 83);
     const bar = nodes(tree).find(node => node.props?.role === "progressbar");

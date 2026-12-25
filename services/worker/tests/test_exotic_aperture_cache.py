@@ -19,8 +19,7 @@ from app.exotic_photometry import ParallelPhotometry
 
 class ExactApertureReuseTests(unittest.TestCase):
     def test_installed_runtime_keeps_aperture_reuse_in_the_actual_reduction_entry(self):
-        # Initialization replaces native accelerators globally. Use a fresh
-        # interpreter and exercise the context used by guarded_entry itself.
+        #fresh interpreter for native accelerators
         support = Path(__file__).resolve().parents[2] / 'browser_runner/browser_support.py'
         code = f'''
 import runpy, sys
@@ -131,7 +130,7 @@ assert namespace['aperPhot'] is original
         self.assertLessEqual(background.cache_bytes, 4 * 1024**2)
         self.assertLessEqual(len(background.cache), 1024)
         previous = background.data_ref()
-        # Other callers may mutate their data: they must never see this cache.
+        #callers that mutate never see cache
         pixels += 50
         self.assert_bytes(self.cached(pixels, 0, 65.2, 58.1, 4., 6.),
                           self.original(pixels, 0, 65.2, 58.1, 4., 6.))
@@ -173,7 +172,7 @@ assert namespace['aperPhot'] is original
 
     def test_error_modes_invalid_positions_and_nonexact_masks_keep_original_behavior(self):
         pixels = np.ones((80, 90), dtype=np.float64)
-        pixels[31, 36] = np.inf  # Zero-weight corner: upstream evaluates 0 * inf.
+        pixels[31, 36] = np.inf  #zero weight corner gives 0 times inf
         for kernel in [self.original, self.cached]:
             with np.errstate(invalid="raise"), self.assertRaises(FloatingPointError):
                 kernel(pixels, 0, 40.2, 35.1, 4., 0)
@@ -232,7 +231,7 @@ assert namespace['aperPhot'] is original
             measure_grid(instrumented, pixels, {0: (65.2, 58.1)}, self.apers, self.annuli)
             traces.append(np.asarray(trace))
         self.assertEqual(len(traces[0]), 380)
-        self.assert_bytes(traces[1], traces[0])  # Includes sky level, scatter and pixel count.
+        self.assert_bytes(traces[1], traces[0])  #sky level scatter and pixel count
 
     def test_default_worker_reuses_20_masks_for_380_original_trials(self):
         from app import exotic_photometry

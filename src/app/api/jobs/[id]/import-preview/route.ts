@@ -6,7 +6,7 @@ import { getWorkerImportPreview } from "@/lib/worker";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-/** The newest original frame of an archive import, while the browser is still downloading the night. */
+//newest original frame during download
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
     const user = await requireUser();

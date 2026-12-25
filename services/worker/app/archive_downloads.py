@@ -1,4 +1,4 @@
-"""Bounded downloads with ordered validation and cancellation before publication."""
+"""bounded downloads with ordered validation"""
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
@@ -10,12 +10,7 @@ from .lco_resources import download_workers, overlap_downloads
 
 @contextmanager
 def ordered_downloads(count, fetch, session_factory, cancelled):
-    """Fetch(index, session, stop) in parallel; yield in manifest order.
-
-    The consumer validates/admitting the first image before more are fetched.
-    One Session per slot; overlap validation only with room for an extra buffer.
-    On any validation/network error, stop and drain before closing Sessions.
-    """
+    """fetch in parallel yield in order"""
     stopped = _Cancellation(cancelled)
     pool = None
     with ExitStack() as stack:

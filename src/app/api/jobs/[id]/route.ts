@@ -27,15 +27,13 @@ export async function GET(_request: Request, context: Context) {
     if (existing.rows[0].state === "deleting") return NextResponse.json({ error: "This run is being deleted." }, { status: 409 });
 
     const { job: updated, logTail, refreshed } = await refreshWorkerJob(existing.rows[0]);
-    // UPDATE ... RETURNING already read this owned row. Without a successful
-    // write, recheck for actions (including deletion) during the worker call.
+    //recheck for actions during worker call
     const current = refreshed ? updated : (await query<JobRow>(
       "SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id])).rows[0];
     if (!current) return NextResponse.json({ error: "Observation not found." }, { status: 404 });
     const job = await reconcileAavsoSubmission(current, user.id, undefined, user.observerCode);
     const serialized = serializeJob(await withImportQueuePosition(job));
-    // Opening/polling a run replaces its list entry. Return the same read-only
-    // expiry status so that replacement cannot discard a valid countdown.
+    //keep expiry status so countdown survives
     const inputs = showsInputExpiry(serialized)
       ? { inputs: await observationInputStatuses([id]).then(items => items[id] ?? null, () => null) } : {};
     return NextResponse.json({ job: { ...serialized, ...inputs, logTail } }, { headers: { "Cache-Control": "private, no-store" } });
@@ -45,9 +43,9 @@ export async function GET(_request: Request, context: Context) {
   }
 }
 
-/** Remove the account's side of a claimed observation once the worker holds nothing of it. */
+//remove account side once worker holds nothing
 async function finishDeletion(job: JobRow, owner: string) {
-  const directory = join(/* turbopackIgnore: true */ (process.env.EXOPLANET_WORLD_DATA_ROOT ?? process.env.EXORELAY_DATA_ROOT) ?? join(process.cwd(), "runtime", "data"), job.id);
+  const directory = join(/*stops turbopack tracing this path*/ (process.env.EXOPLANET_WORLD_DATA_ROOT ?? process.env.EXORELAY_DATA_ROOT) ?? join(process.cwd(), "runtime", "data"), job.id);
   await rm(directory, { recursive: true, force: true });
   if (job.execution?.kind === "local") {
     await query(`WITH tombstone AS (INSERT INTO local_job_tombstones (job_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING)
@@ -55,7 +53,7 @@ async function finishDeletion(job: JobRow, owner: string) {
   } else {
     await query("DELETE FROM jobs WHERE id = $1 AND user_id = $2 AND state = 'deleting'", [job.id, owner]);
   }
-  await forgetArchiveImport(owner, job.id).catch(() => { /* Deletion is complete; a stale import receipt is harmless. */ });
+  await forgetArchiveImport(owner, job.id).catch(() => { /*stale import receipt is harmless*/ });
 }
 
 export async function DELETE(request: Request, context: Context) {
@@ -82,8 +80,7 @@ export async function DELETE(request: Request, context: Context) {
     if (["queued", "running", "uploading"].includes(job.state) && job.progress >= 19) {
       return NextResponse.json({ error: "Cancel the reduction before deleting it." }, { status: 409 });
     }
-    // Claim the run before touching files. Submission/start claims cannot win
-    // after this update, and status polling cannot resurrect it during deletion.
+    //claim run before touching files
     const claim = await query<JobRow>(
       `UPDATE jobs SET state = 'deleting', updated_at = now()
        WHERE id = $1 AND user_id = $2 AND state = $3
@@ -108,10 +105,9 @@ export async function DELETE(request: Request, context: Context) {
     claimed = undefined;
     return NextResponse.json({ removed: true });
   } catch (error) {
-    // No answer from the worker says nothing about whether it deleted the files. If it holds no record of the
-    // observation any more, they are gone: finish the deletion instead of keeping a record whose results cannot open.
+    //finish deletion if worker lost record
     if (claimed && !(error instanceof Response) && await getWorkerJob(claimed.id).then(status => status === null, () => false)) {
-      try { await finishDeletion(claimed, ownerId); return NextResponse.json({ removed: true }); } catch { /* Restored below. */ }
+      try { await finishDeletion(claimed, ownerId); return NextResponse.json({ removed: true }); } catch { /*state restored below after failure*/ }
     }
     if (claimed) await query("UPDATE jobs SET state = $3 WHERE id = $1 AND user_id = $2 AND state = 'deleting'", [claimed.id, ownerId, claimed.state]);
     if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status });

@@ -5,8 +5,7 @@ import type { ArchiveTransitNote } from "@/lib/transit-window";
 
 type ListedRun = { id: string; target: string; host?: string | null; start: string; end: string };
 
-// Canonical catalog names are screened in the listing response. Resolve any
-// remaining aliases in bounded batches without delaying the usable rows.
+//resolve remaining aliases in bounded batches
 export function useArchiveTransitTiming(runs: ListedRun[]): Record<string, ArchiveTransitNote[]> {
   const [notes, setNotes] = useState<Record<string, ArchiveTransitNote[]>>({});
   const saved = useRef(new Map<string, ArchiveTransitNote[]>());
@@ -30,7 +29,7 @@ export function useArchiveTransitTiming(runs: ListedRun[]): Record<string, Archi
         }
         publish();
       }
-    })().catch(() => {}); // The listing already shows when timing is unavailable.
+    })().catch(() => {}); //listing already shows unavailable timing
     return () => controller.abort();
   }, [key]);
   return notes;

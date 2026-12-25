@@ -1,9 +1,4 @@
-"""Native host boundary for the complete, shared WebAssembly science engine.
-
-The server keeps its files on disk and runs this engine locally in Node. The
-browser runs the same Python archive and compiled libraries on the user's CPU.
-There is deliberately no native numerical fallback.
-"""
+"""node host for shared wasm science engine"""
 import hashlib
 import json
 import os
@@ -27,7 +22,7 @@ class TargetCheckBusy(RuntimeError):
 
 
 def reference_target_check(dataset, reference_file, target, revision):
-    """Use the reduction's WASM code and libraries, never a native fitter."""
+    """use wasm code, never native fitter"""
     from .reference_context import reference_context
     from .local_results import worker_digest
     from .exotic_portable import runtime_directory
@@ -81,7 +76,7 @@ def reference_target_check(dataset, reference_file, target, revision):
         temporary.write_text(json.dumps(result, allow_nan=False))
         temporary.replace(cache)
         return result
-    # HTTP requests poll this single task instead of restarting a cold engine.
+    #requests poll one task, no cold restart
     global _target_check_task
     if not _target_check_lock.acquire(blocking=False):
         raise TargetCheckBusy("An EXOTIC target check is running")
@@ -93,7 +88,7 @@ def reference_target_check(dataset, reference_file, target, revision):
             _target_check_task = None
             if previous_key == key:
                 return future.result()
-            # Retrieve failures for diagnostics even if the selection changed.
+            #keep failures for diagnostics
             if future.exception() is not None:
                 logging.getLogger(__name__).warning("Previous target check failed: %s", future.exception())
         _target_check_task = (key, _target_check_executor.submit(measure))
@@ -142,8 +137,7 @@ def prepare(request, *, cancelled=None, inspection_progress=None):
         args, result = command({"operation": "prepare", "root": str(root), "archive": str(archive),
                                 "data_root": str(data_root), "work_root": str(work_root),
                                 "request": request.model_dump(mode="json")}, directory)
-        # Preserve setup diagnostics just like exotic.log; a failed preparation
-        # previously removed its only traceback with the temporary directory.
+        #keep setup diagnostics like exotic.log
         log = root / "science-preparation.log"
         offset = 0
         def progress():
@@ -155,7 +149,7 @@ def prepare(request, *, cancelled=None, inspection_progress=None):
                         offset = source.tell()
                         line = source.readline()
                         if not line.endswith("\n"):
-                            break  # Keep a partial write for the next poll.
+                            break  #keep partial write for next poll
                         if line.startswith("SCIENCE_PREPARATION: "):
                             value = json.loads(line.removeprefix("SCIENCE_PREPARATION: "))
                             inspection_progress(value[0], value[1])
@@ -178,6 +172,5 @@ def reduce(argv=None):
     with tempfile.TemporaryDirectory(prefix="science-reduce-") as directory:
         args, _ = command({"operation": "reduce", "root": str(Path(root).resolve()),
                            "argv": list(argv or sys.argv[1:])}, directory)
-        # Keep the child in the job's existing process group so cancellation
-        # cannot leave an orphaned reduction running on the server.
+        #keep child in job process group
         return subprocess.run(args, stdin=subprocess.DEVNULL).returncode

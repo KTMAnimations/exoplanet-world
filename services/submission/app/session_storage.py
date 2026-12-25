@@ -1,4 +1,4 @@
-"""Private, expiring AAVSO browser cookies; never usernames or passwords."""
+"""private expiring aavso cookies"""
 import json
 import os
 import re

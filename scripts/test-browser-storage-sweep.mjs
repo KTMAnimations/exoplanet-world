@@ -13,12 +13,12 @@ const folder = (name, entries, removed) => ({ kind: "directory", name,
 test("only idle observation folders that no saved record refers to are removed", async () => {
   const removed = [], key = letter => letter.repeat(64), old = Date.now() - 3 * day;
   const tree = folder("root", [folder("exoplanet-local-v1", [
-    folder(key("a"), [folder("sources", [file("frame", old)], removed)], removed),                 // saved observation
-    folder(key("b"), [folder("sources", [file("frame", old)], removed), folder("filesystem", [file("db", old)], removed)], removed), // left behind
-    folder(key("c"), [folder("sources", [file("frame", old), file("new", Date.now())], removed)], removed), // written today
-    folder(key("d"), [folder("filesystem", [file("db", old, true)], removed)], removed),            // open in a worker
-    folder(key("e"), [folder("sources", [], removed)], removed),                                     // about to receive files
-    folder("notes", [file("x", old)], removed),                                                      // not an observation folder
+    folder(key("a"), [folder("sources", [file("frame", old)], removed)], removed),                 //saved observation folder
+    folder(key("b"), [folder("sources", [file("frame", old)], removed), folder("filesystem", [file("db", old)], removed)], removed), //left behind folder
+    folder(key("c"), [folder("sources", [file("frame", old), file("new", Date.now())], removed)], removed), //written today folder
+    folder(key("d"), [folder("filesystem", [file("db", old, true)], removed)], removed),            //open in a worker
+    folder(key("e"), [folder("sources", [], removed)], removed),                                     //about to receive files
+    folder("notes", [file("x", old)], removed),                                                      //not an observation folder
   ], removed)], removed);
   globalThis.navigator ??= {};
   Object.defineProperty(globalThis.navigator, "storage", { configurable: true, value: { getDirectory: async () => tree } });

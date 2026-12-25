@@ -1,12 +1,11 @@
-// A separate process keeps synchronous Python downloads from blocking Node's
-// fetch event loop. One deadline bounds both attempts, including body reads.
+//separate process keeps downloads from blocking fetch
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 
-// Matches nasa_snapshot.SAVED_URL: the worker's saved copy of NASA's PS table.
+//matches saved nasa ps table url
 export const SAVED_NASA_URL = "https://exoplanet.world/api/nasa-ps";
 
 export async function savedNasaCatalog(workRoot = process.env.EXOPLANET_WORLD_WORK_ROOT || process.env.EXORELAY_WORK_ROOT || "/work") {
@@ -17,7 +16,7 @@ export async function savedNasaCatalog(workRoot = process.env.EXOPLANET_WORLD_WO
         || !Number.isFinite(metadata.retrieved_at)) throw Error("Invalid saved NASA catalog");
     const data = await readFile(path.join(folder, metadata.file));
     if (data.length > 64 * 1024 ** 2) throw Error("Saved NASA catalog exceeds its limit");
-    // The engine checks the checksum and age before using any row.
+    //engine checks checksum and age first
     return { status: 200, data: data.toString("base64"), headers: { "content-type": "text/csv",
       "x-exoplanet-world-retrieved-at": String(metadata.retrieved_at), "x-exoplanet-world-sha256": metadata.sha256 } };
   } catch {
@@ -62,7 +61,7 @@ export async function downloadReference(request, { fetchImpl = fetch, sleep = de
         continue;
       }
       const reason = error.cause?.code || error.cause?.message || error.message;
-      // Do not expose catalogue queries, proxy addresses or request bodies.
+      //hide catalogue queries and proxy addresses
       throw Error(`Public reference ${url.hostname}${url.pathname}: ${reason}`, { cause: error });
     }
   }

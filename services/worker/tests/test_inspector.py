@@ -33,7 +33,7 @@ class ObservationSelectionTests(unittest.TestCase):
                 relative = f"nested/{'z' if index == 0 else 'a'}{index}.fits"
                 self.originals[relative] = image.read_bytes()
                 bundle.writestr(relative, self.originals[relative])
-            # Calibration frames must not enter the science input even outside a darks folder.
+            #calibration frames stay out of science input
             dark = self.root / "dark.fits"
             fits.writeto(dark, np.ones((100, 120), dtype=np.float32), fits.Header({"IMAGETYP": "Dark Frame"}))
             bundle.write(dark, "calibration/dark.fits")
@@ -254,7 +254,7 @@ class ObservationSelectionTests(unittest.TestCase):
         self.assertEqual(started["frames"], inspected["frames"])
         staged = sorted(Path(initialization["user_info"]["Directory with FITS files"]).iterdir())
         self.assertEqual(len(staged), 3)
-        # A different image, a different check version or a first inspection is measured, never assumed.
+        #new image or version is measured
         review = self.root / "observation-review.json"
         for change in (lambda saved: saved["frames"][1].update(jd=saved["frames"][1]["jd"] + 1e-6),
                        lambda saved: saved["frames"][1].update(width=119),

@@ -165,7 +165,7 @@ class FramePreparationTests(unittest.TestCase):
             os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
             self.assertEqual(self.manager.status(self.dataset, self.revision)["message"], "Changed checkpoint")
             self.assertEqual(parse.call_count, 2)
-        # Parsed metadata never hides deleted scientific calibration caches.
+        #parsed metadata never hides deleted caches
         shutil.rmtree(self.dataset.parent / "preview-calibration")
         self.assertEqual(self.manager.status(self.dataset, self.revision)["state"], "idle")
 

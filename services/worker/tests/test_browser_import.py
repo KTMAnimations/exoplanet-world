@@ -70,8 +70,7 @@ class DirectoryPrefetchTests(unittest.TestCase):
         from fastapi.testclient import TestClient
         from app.models import JobState, ReductionStatus
         from uuid import uuid4
-        # App globals outlive a test's patch; keep their initial storage alive
-        # for later endpoint tests sharing the imported app module.
+        #keeps app storage for later tests
         with patch.dict("os.environ", {"EXORELAY_WORK_ROOT": _application_root.name}):
             from app import main
         with tempfile.TemporaryDirectory() as directory, patch.dict("os.environ", {"EXORELAY_WORK_ROOT": directory, "EXORELAY_WORKER_TOKEN": "prefetch-test-token"}):

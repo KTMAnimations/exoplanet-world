@@ -1,4 +1,4 @@
-"""Explicit maintainer command: pin upstream Python source archives and hashes."""
+"""pins upstream python source archives"""
 import json
 from pathlib import Path
 from urllib.request import urlopen

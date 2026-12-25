@@ -1,6 +1,6 @@
-# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
+#docs for ignore file rules
 
-# dependencies
+#installed package folders
 /node_modules
 /.pnp
 .pnp.*
@@ -10,21 +10,21 @@
 !.yarn/releases
 !.yarn/versions
 
-# testing
+#test output folders
 /coverage
 /output
 /.playwright-cli
 /.playwright-mcp
 
-# Frozen research evidence lives in versioned archives; keep only its index here.
+#keep only the reports index
 /docs/reports/*
 !/docs/reports/README.md
 
-# next.js
+#next build output folders
 /.next/
 /out/
 
-# production
+#production build output files
 /build
 /native-web.tar.gz
 /.local-build/
@@ -32,26 +32,26 @@
 /.browser-build/
 /public/browser/
 
-# misc
+#stray system and key files
 .DS_Store
 *.pem
 
-# debug
+#package manager debug logs
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 .pnpm-debug.log*
 
-# env files (can opt-in for committing if needed)
+#local env files stay private
 .env*
 !.env.example
 
-# Python
+#python cache files
 __pycache__/
 *.py[cod]
 .venv/
 
-# Exoplanet World runtime data
+#local runtime data folders
 /data
 /work
 /runtime
@@ -59,9 +59,9 @@ __pycache__/
 /pl_names.json
 /exotic.log
 
-# vercel
+#vercel config folder
 .vercel
 
-# typescript
+#typescript build info files
 *.tsbuildinfo
 next-env.d.ts

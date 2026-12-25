@@ -1,4 +1,4 @@
-"""Bound caches and expire submitted FITS inputs; retain scientific results."""
+"""bound caches and expire submitted inputs"""
 from __future__ import annotations
 
 import os
@@ -17,7 +17,7 @@ RECEIPT = re.compile(r"https://apps\.aavso\.org/exosite/[gd]/[1-9][0-9]*/?")
 
 
 def mark_submitted(job: Path, receipt: str) -> bool:
-    """Only the authenticated web service may attest a confirmed submission."""
+    """only web service attests confirmed submissions"""
     if not RECEIPT.fullmatch(receipt):
         raise ValueError("A confirmed AAVSO receipt is required")
     marker = job / "submitted-input-retention.json"
@@ -34,7 +34,7 @@ def mark_submitted(job: Path, receipt: str) -> bool:
 
 
 def release_submitted_inputs(job: Path) -> int:
-    """Expire FITS inputs only; keep outputs, settings, provenance and the job."""
+    """expire fits inputs and keep results"""
     marker = job / "submitted-input-retention.json"
     if marker.is_symlink() or not marker.is_file():
         return 0
@@ -42,7 +42,7 @@ def release_submitted_inputs(job: Path) -> int:
     if record.get("completed_at") or not RECEIPT.fullmatch(record.get("receipt_url", "")):
         return 0
     removed = 0
-    # These directories contain inputs, never fitted outputs or submission files.
+    #these folders hold inputs only
     for name in ("dataset", "science-input", "calibration-input", "preview-calibration"):
         root = job / name
         if root.is_symlink() or not root.is_dir():
@@ -54,8 +54,7 @@ def release_submitted_inputs(job: Path) -> int:
                 if not file.is_symlink() and re.search(r"\.(?:fits?|fts)(?:\.(?:gz|fz))?$", filename, re.I):
                     removed += file.stat().st_size
                     file.unlink()
-    # Imported archives live in worker-owned storage. The web service owns
-    # uploaded input.zip files and expires those separately after this request.
+    #web service expires uploaded zips separately
     for file in (job / "lco.zip", job / "microobservatory.zip"):
         if not file.parent.is_symlink() and not file.is_symlink() and file.is_file():
             removed += file.stat().st_size
@@ -112,7 +111,7 @@ def has_originals(job: Path) -> bool:
     dataset = job / "dataset"
     if dataset.is_symlink() or not dataset.is_dir():
         return False
-    # Verify every immutable science frame in the saved review still exists.
+    #check every saved science frame exists
     try:
         frames = json.loads((job / "observation-review.json").read_text())["frames"]
         if not isinstance(frames, list) or not frames:
@@ -148,15 +147,7 @@ def _cache_access(job: Path, cache: Path) -> float:
 def cleanup_generated(work_root: Path, states, *, budget: int = 2 * GIB,
                       max_age: float = 7 * 86400, idle_age: float = 3600, now: float | None = None,
                       turn: Callable[[], AbstractContextManager[bool]] = _caller_holds_locks) -> dict:
-    """Each observation is handled inside `turn()`, which excludes concurrent review/solver/reduction work and
-    yields False while any is busy; the pass then stops and the next one starts over. By default the caller holds
-    the locks for the whole pass. `states.get(job)` is read inside the turn, so it may look the state up live.
-
-    Cache eviction preserves unknown jobs, symlinks and missing originals.
-    Submitted FITS expiration additionally requires a durable receipt marker.
-    Uploads are read-only in the worker service and are expired by the web
-    service instead.
-    """
+    """each observation handled inside its own turn"""
     now = time.time() if now is None else now
     removed = {"science_input_bytes": 0, "preview_bytes": 0, "preview_jobs": 0, "submitted_input_bytes": 0}
     removed.update(result_bytes_saved=0, result_jobs_compacted=0)
@@ -175,7 +166,7 @@ def cleanup_generated(work_root: Path, states, *, budget: int = 2 * GIB,
         with turn() as free:
             if not free:
                 return {**removed, "preview_bytes_remaining": total, "skipped": "busy"}
-            # Checked again: the observation may have been opened or rerun since it was measured.
+            #recheck since observation may have changed
             if (cache.is_symlink() or not cache.is_dir() or states.get(name) not in TERMINAL | {"ready"}
                     or now - _cache_access(cache.parent, cache) < idle_age):
                 continue
@@ -187,7 +178,7 @@ def cleanup_generated(work_root: Path, states, *, budget: int = 2 * GIB,
 
 
 def _cleanup_job(job: Path, state, now: float, idle_age: float, removed: dict, candidates: list) -> int:
-    """One observation's share of cleanup_generated; returns the size of its preview cache."""
+    """one observation's share of cleanup"""
     size = 0
     if state == "succeeded":
         removed["submitted_input_bytes"] += release_submitted_inputs(job)
@@ -196,8 +187,7 @@ def _cleanup_job(job: Path, state, now: float, idle_age: float, removed: dict, c
             from .result_storage import compact_results
             record = job / "results-storage.json"
             saved = json.loads(record.read_text()) if record.is_file() and not record.is_symlink() else {}
-            # A package/refit can materialize files for submission. Leave them
-            # available for an hour; submission itself times out at 20 minutes.
+            #leave files an hour for submission
             if now - saved.get("restored_at", 0) >= 3600:
                 result = compact_results(job)
                 if result:

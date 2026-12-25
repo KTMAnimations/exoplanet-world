@@ -1,4 +1,4 @@
-"""Portable LCO setup and provenance, without originals or machine-specific paths."""
+"""portable lco setup without local paths"""
 import hashlib
 import json
 
@@ -9,7 +9,7 @@ VERSION = 1
 MAX_METADATA = 16 * 1024**2
 FRAME_KEYS = ("id", "role", "filename", "target", "observed_at", "night", "site", "telescope_id", "camera",
               "filter", "exposure", "request", "proposal", "path", "bytes", "sha256", "source_sha256", "transform")
-# Archives whose packages carry setup, equipment and provenance, with each archive's public source.
+#archive sources for packages
 SOURCES = {"lco": "https://archive.lco.global/", "liverpool": "https://telescope.livjm.ac.uk/DataProd/",
            "eso": "https://archive.eso.org/", "noirlab": "https://astroarchive.noirlab.edu/"}
 RAW_README = (

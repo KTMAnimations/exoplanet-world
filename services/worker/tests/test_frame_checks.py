@@ -45,7 +45,7 @@ class FrameCheckTests(unittest.TestCase):
             for x in (15, 35, 55, 75, 95):
                 data[y, x] += 1500
         yy, xx = np.indices(data.shape)
-        # All twenty detector spikes outrank this real multi-pixel profile.
+        #spikes outrank the real profile
         data += 300 * np.exp(-((xx-105)**2+(yy-85)**2)/(2*1.2**2))
         original = data.copy()
         self.assertIsNone(image_statistics(data)["warning"])
@@ -76,7 +76,7 @@ class FrameCheckTests(unittest.TestCase):
             for x in (15, 35, 55, 75, 95):
                 data[y, x] += 500
         self.assertIn("Single-pixel", image_statistics(data)["warning"])
-        # Give half the peaks real multi-pixel profiles: no majority of spikes.
+        #half the peaks get real profiles
         for y in (15, 35):
             for x in (15, 35, 55, 75, 95):
                 data[y-1:y+2, x-1:x+2] += 50

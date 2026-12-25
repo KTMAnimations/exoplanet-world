@@ -1,4 +1,4 @@
-"""Compare the cached statistic with SciPy, including its dtype/shape contract."""
+"""compare cached statistic with scipy"""
 import unittest
 import warnings
 
@@ -9,7 +9,7 @@ from app.exotic_background_cache import FrameBackground
 
 
 def clipped_background(data, cutoff, columns=None, debug=False):
-    # The same upper-clipping operation and exact mode call as skybg_phot.
+    #same clipping and mode as skybg_phot
     xv, yv = np.meshgrid(np.arange(columns or data.shape[1]), np.arange(data.shape[0]))
     dat = np.array(data[yv, xv], dtype=float)
     dat[dat > cutoff] = np.nan

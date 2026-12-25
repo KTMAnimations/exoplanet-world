@@ -29,13 +29,13 @@ export function assignComparisonLabels(pixels: Pixel[], labels: Record<string, s
 }
 export const reviewDraftKey = (jobId: string, revision: string) => `observation-review:${jobId}:${revision}`;
 export function saveReviewDraft(key: string, draft: ReviewDraft) {
-  try { setStoredItem(key, JSON.stringify(draft)); removeOlderRevisions(key); } catch { /* Review remains usable without browser storage. */ }
+  try { setStoredItem(key, JSON.stringify(draft)); removeOlderRevisions(key); } catch { /*review works without browser storage*/ }
 }
 export function loadReviewDraft(key: string, review: ObservationReview, excluded: string[]): ReviewDraft | null {
   try { return validateReviewDraft(JSON.parse(localStorage.getItem(key) ?? "null"), review, excluded); }
   catch { return null; }
 }
-/** The choices of this observation's last run as a review draft, for a run that is opened again without a saved draft. */
+//last run choices as review draft
 export function draftFromSelection(review: ObservationReview, excluded: string[]): ReviewDraft | null {
   try {
     const previous = review.previous_selection;
@@ -76,8 +76,7 @@ function validateReviewDraft(draft: ReviewDraft | null, review: ObservationRevie
         || entries.some(([key, label]) => !/^\d+,\d+$/.test(key) || typeof label !== "string" || !/^C[1-9]\d{0,5}$/.test(label)
           || key.split(",").some((value, i) => Number(value) >= (i === 0 ? reference.width : reference.height)))) return null;
     }
-    // Older reviews predate the optional scale field. Carry their full UI
-    // state forward while filling only this newly introduced setting.
+    //fill new scale field in older reviews
     if (draft.settings.pixel_scale === undefined && review.settings.pixel_scale !== undefined) {
       draft.settings = { ...draft.settings, pixel_scale: review.settings.pixel_scale };
     }
@@ -102,14 +101,12 @@ function validateReviewDraft(draft: ReviewDraft | null, review: ObservationRevie
     else delete draft.settings.candidate_parameter_draft;
     if (draft.settings.planetary_parameters && draft.settings.planetary_parameter_sources) draft.settings.planetary_parameter_sources = parameterSources(draft.settings.planetary_parameter_sources);
     else delete draft.settings.planetary_parameter_sources;
-    // Only the original FITS profile can identify an old raw filter code as an
-    // alias. Preserve explicit ranges and choices for different filters.
+    //only fits profile identifies old filter alias
     if (review.settings_sources?.filter_name?.aliases?.includes(draft.settings.filter_name)
       && draft.settings.filter_min_nm === null && draft.settings.filter_max_nm === null) {
       draft.settings = { ...draft.settings, filter_name: review.settings.filter_name };
     }
-    // A draft saved before instrument metadata was available must not hide newly
-    // documented bounds. Preserve every explicit edit and any different filter.
+    //keep explicit edits, add newly documented bounds
     if (typeof draft.settings.filter_name === "string" && typeof review.settings.filter_name === "string"
       && draft.settings.filter_name.trim() === review.settings.filter_name.trim()
       && draft.settings.filter_min_nm === null && draft.settings.filter_max_nm === null
@@ -129,10 +126,10 @@ export function saveReviewSession(jobId: string, review: ObservationReview, draf
     setStoredItem(sessionKey(jobId), JSON.stringify({
       frames: review.frames.map(({ path, width, height, observed_at }) => ({ path, width, height, observed_at })), draft, excluded, source,
     } satisfies ReviewSession));
-  } catch { /* Revision-specific and server saves remain available. */ }
+  } catch { /*revision and server saves still work*/ }
 }
 
-/** Carry a review between runtimes only when every original frame matches. */
+//carry review only when frames match
 export function restoreReviewSession(jobId: string, review: ObservationReview, source?: "server" | "browser"): { draft: ReviewDraft; excluded: string[] } | null {
   try {
     const saved = JSON.parse(localStorage.getItem(sessionKey(jobId)) ?? "null") as ReviewSession | null;
@@ -187,17 +184,17 @@ export function clearObservationDrafts(jobId: string) {
       if (key && prefixes.some(prefix => key.startsWith(prefix))) keys.push(key);
     }
     for (const key of keys) localStorage.removeItem(key);
-  } catch { /* Storage may be unavailable. */ }
+  } catch { /*storage may be unavailable*/ }
 }
 
-/** First transfer also preserves exclusions saved on another computer. */
+//first transfer keeps other computer exclusions
 export function seedReviewSession(jobId: string, review: ObservationReview) {
   if (restoreReviewSession(jobId, review)) return;
   let excluded = review.excluded_frames ?? [];
   try {
     const backup = JSON.parse(localStorage.getItem(`frame-exclusions:${jobId}:${review.revision}`) ?? "null");
     if (Array.isArray(backup) && backup.length < review.frames.length && backup.every(path => typeof path === "string" && review.frames.some(frame => frame.path === path))) excluded = [...new Set(backup)] as string[];
-  } catch { /* Use the saved server review. */ }
+  } catch { /*fall back to saved server review*/ }
   const reference = review.frames.find(frame => !frame.error && !excluded.includes(frame.path));
   if (!reference) return;
   const saved = loadReviewDraft(reviewDraftKey(jobId, review.revision), review, excluded);

@@ -30,7 +30,7 @@ function uploadName(request: Request) {
   try {
     decoded = decodeURIComponent(encoded);
   } catch {
-    // Keep the original value and sanitize it below.
+    //keep original value and sanitize below
   }
   const name = basename(decoded).replace(/[^a-zA-Z0-9._ -]/g, "_").slice(0, 180);
   return name || "observation.zip";
@@ -43,8 +43,7 @@ export async function GET(request?: Request) {
       `SELECT * FROM jobs WHERE user_id = $1 ORDER BY created_at DESC, id DESC LIMIT 1000`,
       [user.id],
     );
-    // Open the saved workspace without waiting for external submission services.
-    // Regular list polling and individual-job reads still reconcile live state.
+    //open workspace without waiting on external services
     if (request && new URL(request.url).searchParams.get("snapshot") === "1") {
       return NextResponse.json({ jobs: result.rows.map(serializeJob) }, { headers: { "Cache-Control": "private, no-store" } });
     }
@@ -52,15 +51,14 @@ export async function GET(request?: Request) {
       const status = ["queued", "running", "uploading"].includes(job.state)
         ? await refreshWorkerJob(job) : null;
       const current = await reconcileAavsoSubmission(status?.job ?? job, user.id, undefined, user.observerCode);
-      // List polling also refreshes the selected run. Keep its live output so
-      // that poll cannot replace an active log with “Waiting for EXOTIC”.
+      //poll must not replace active log
       return { ...serializeJob(await withImportQueuePosition(current)), ...(status ? { logTail: status.logTail } : {}) };
     }));
     const expiring = jobs.filter(showsInputExpiry);
-    // One bounded read for this owner's list. Browsing never touches last-used time.
+    //one bounded read per owner list
     const inputs: Record<string, ObservationInputs> = expiring.length
       ? await observationInputStatuses(expiring.map(job => job.id)).catch(() => ({})) : {};
-    // Auto mode starts nothing new while a deployment waits for running work to finish.
+    //auto mode pauses during deployment
     const updating = await siteUpdating();
     return NextResponse.json({ jobs: jobs.map(job => showsInputExpiry(job) ? { ...job, inputs: inputs[job.id] ?? null } : job), ...(updating ? { updating } : {}) }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
@@ -89,13 +87,13 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: `Upload exceeds the ${limit} limit.` }, { status: 413 });
     }
 
-    // A report is a few kilobytes; only frames count against the account's allowance.
+    //only frames count against allowance
     if (await siteUpdating()) return NextResponse.json({ error: SITE_UPDATING, updating: true }, { status: 503 });
     const over = isReport ? null : await sourceAllowanceRefusal(user.id);
     if (over) return NextResponse.json({ error: over, storageLimit: true }, { status: 409 });
     await requireStorageSpace(dataRoot(), declaredSize);
     const jobId = randomUUID();
-    directory = join(/* turbopackIgnore: true */ dataRoot(), jobId);
+    directory = join(/*stops turbopack tracing this path*/ dataRoot(), jobId);
     await mkdir(directory, { recursive: true });
     const temporary = join(directory, ".uploading");
     const destination = join(directory, isReport ? "input.txt" : "input.zip");

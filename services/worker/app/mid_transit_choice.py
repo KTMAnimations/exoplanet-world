@@ -1,12 +1,4 @@
-"""An observer-chosen mid-transit prior for a confirmed planet.
-
-EXOTIC searches for the transit around a time predicted from NASA's entry. For
-planets with transit-timing variations that prediction can miss the frames'
-transit by more than the search range. EXOTIC lets any user supply planet
-parameters instead of the catalog's (-ov). This passes EXOTIC's own catalog
-values with the published time the observer chose in place of the catalog's,
-and with it, when given, the period from the same publication.
-"""
+"""observer chosen mid transit prior"""
 import ast
 import importlib.util
 import json
@@ -19,7 +11,7 @@ KEY = "exoplanet_world_mid_transit"
 
 
 def labelled_parameters(values: dict) -> dict:
-    """EXOTIC's catalog values under the names its initialization file uses, by its own mapping."""
+    """exotic catalog values under init file names"""
     source = Path(importlib.util.find_spec("exotic.inputs").origin)
     tables = [node.value for node in ast.walk(ast.parse(source.read_text()))
               if isinstance(node, ast.Assign) and isinstance(node.value, ast.Dict)
@@ -33,7 +25,7 @@ def labelled_parameters(values: dict) -> dict:
         if key not in {"pName", "sName"} and not np.isfinite(value):
             if key not in {"dist", "pm_ra", "pm_dec"}:
                 raise ValueError("The saved stellar/orbital parameters are incomplete; review them before refitting.")
-            value = 0  # Same optional-field handling as the pinned CLI.
+            value = 0  #same optional field handling as cli
         result[label[0] if isinstance(label, tuple) else label] = value
     return result
 
@@ -42,7 +34,7 @@ PERIOD = {"period", "period_uncertainty"}
 
 
 def valid(choice) -> bool:
-    """A time, its uncertainty and its source; optionally the period published with that time."""
+    """time uncertainty source and optional period"""
     if not isinstance(choice, dict) or set(choice) - PERIOD != {"bjd_tdb", "uncertainty", "source"} or (set(choice) & PERIOD) not in (set(), PERIOD):
         return False
     numbers = [key for key in ("bjd_tdb", "uncertainty", "period", "period_uncertainty") if key in choice]
@@ -53,7 +45,7 @@ def valid(choice) -> bool:
 
 
 def apply(argv) -> bool:
-    """Before EXOTIC starts a reduction: resolve its catalog parameters now and pass them with the chosen time."""
+    """resolve catalog parameters before exotic starts"""
     if len(argv) < 4 or argv[1] != "-red" or argv[3] != "-nea":
         return False
     path = Path(argv[2])
@@ -64,7 +56,7 @@ def apply(argv) -> bool:
     if not valid(choice):
         raise ValueError("The chosen mid-transit time is invalid.")
     from exotic.api.nea import NASAExoplanetArchive
-    # The same lookup, selection and conversions EXOTIC performs for a catalog run.
+    #same lookup exotic does for catalog runs
     name, candidate, values = NASAExoplanetArchive(planet=data["planetary_parameters"]["Planet Name"]).planet_info()
     if candidate:
         raise ValueError("A chosen mid-transit time needs a confirmed planet's catalog parameters.")
@@ -75,7 +67,7 @@ def apply(argv) -> bool:
     record = {**choice, "catalog_mid_transit": replaced[0], "catalog_uncertainty": replaced[1]}
     period = ""
     if "period" in choice:
-        # NASA's entry can pair this time with a period from another paper; use the one published with it.
+        #use period published with chosen time
         catalog = (parameters["Orbital Period (days)"], parameters["Orbital Period Uncertainty"])
         parameters["Orbital Period (days)"], parameters["Orbital Period Uncertainty"] = choice["period"], choice["period_uncertainty"]
         record.update(catalog_period=catalog[0], catalog_period_uncertainty=catalog[1])

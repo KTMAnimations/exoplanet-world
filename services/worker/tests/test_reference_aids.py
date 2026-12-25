@@ -23,7 +23,7 @@ from app.preview import calibrated_selection_preview, reference_chart, reference
 class OverviewPreviewTests(unittest.TestCase):
     def test_overview_keeps_stars_between_sample_positions_and_partial_edges(self):
         data = np.full((5, 7), 100.)
-        data[1, 1] = 500.  # The previous every-other-pixel preview missed this star.
+        data[1, 1] = 500.  #old preview missed this star
         data[4, 6] = 900.
         with tempfile.TemporaryDirectory() as temporary:
             file = Path(temporary) / "image.fits"
@@ -109,8 +109,7 @@ class CalibrationTests(unittest.TestCase):
         self.assertFalse((self.dataset / "masterbias.fits").exists())
 
     def test_preview_has_same_geometry_and_original_pixel_origin(self):
-        # Detector-threshold interpretation is EXOTIC's separately-tested API;
-        # do not download its external timing/catalog caches in this unit test.
+        #skip exotic cache downloads in unit test
         with patch("app.preview._image_statistics", return_value={"constant": False, "minimum": 12000., "maximum": 50000., "warning": None}):
             preview = calibrated_selection_preview(self.dataset)
         pixels = np.frombuffer(base64.b64decode(preview["pixels"]["data"]), dtype="<f8").reshape(2, 2)
@@ -194,8 +193,7 @@ class CalibrationTests(unittest.TestCase):
                 self.assertEqual(path.read_bytes(), before)
 
     def test_closest_temperature_is_selected_per_science_frame_and_flat(self):
-        # Flat dark current must be removed using the flat's temperature, not
-        # the light's. A uniform offset in the flat would bias the normalization.
+        #flat dark current uses flat temperature
         for directory in ("darks", "flats"):
             for path in (self.dataset / directory).glob("*"):
                 path.unlink()
@@ -964,7 +962,7 @@ class ProperMotionTests(unittest.TestCase):
         chart = {"ra": "23:06:29.37", "dec": "-05:02:29.0", "proper_motion": {"pmra": 901., "pmdec": -492., "epoch": 2000.}}
         moved = position_at(chart, 2015.5)
         coordinate = SkyCoord(moved["ra"], moved["dec"], unit=(u.hourangle, u.deg))
-        # NASA lists TRAPPIST-1 at this Gaia-epoch position.
+        #nasa lists trappist-1 at gaia epoch
         self.assertLess(coordinate.separation(SkyCoord(346.6263919, -5.0434618, unit=u.deg)).arcsec, 1)
         self.assertEqual(moved["position_epoch"], 2015.5)
         self.assertEqual(position_at(chart, None), chart)

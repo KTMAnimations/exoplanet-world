@@ -1,4 +1,4 @@
-"""Exact background modes for nested rounded boxes in one immutable frame."""
+"""exact modes for nested boxes"""
 from collections import OrderedDict
 import numpy as np
 
@@ -14,8 +14,7 @@ class PrefixStatistics:
         self.bytes = 0
 
     def get(self, geometry, data, xc, yc, r, dr):
-        # Called only after FrameBackground's source/caller/float64/policy
-        # guards and BackgroundGeometry.get, within its immutable frame loop.
+        #called after guards and geometry get
         key = (float(xc).hex(), float(yc).hex(), *data.shape)
         grid = geometry.cache.get(key)
         if grid is None:
@@ -27,8 +26,7 @@ class PrefixStatistics:
                 statistics = self.build(data, xc, yc, capacity, xv, yv)
             except MemoryError:
                 statistics = None
-            # Failure is cached at this capacity so optional allocation is not
-            # retried on every trial. Growth, frame changes and eviction reset it.
+            #cache failure so allocation is not retried
             if entry is not None:
                 self.bytes -= entry[1].nbytes if entry[1] is not None else 0
             self.cache[key] = entry = (capacity, statistics)
@@ -49,8 +47,7 @@ class PrefixStatistics:
     @staticmethod
     def build(data, xc, yc, capacity, xv, yv):
         raw = data[yv, xv].ravel()
-        # Inspect bits before any arithmetic: extra pixels in the capacity box
-        # must not introduce NaN/overflow/underflow warnings absent upstream.
+        #inspect bits before arithmetic, avoid warnings
         words = raw.view(np.dtype('u8').newbyteorder(raw.dtype.byteorder))
         magnitude = words & np.uint64(0x7fffffffffffffff)
         limit = np.float64(2**30).view(np.uint64)
@@ -76,8 +73,7 @@ class PrefixStatistics:
             if end:
                 mode = distinct[winner]
                 boundary = np.searchsorted(distinct, mode + 2**-18, side='left')
-                # Counts are <= 257**2, exactly representable as float64. The
-                # only retained array is <= 129*3*8 bytes, not detector pixels.
+                #counts fit float64, array stays small
                 statistics[box] = mode, distinct[maximum], int(np.sum(counts[:boundary]))
             start = end
         statistics.flags.writeable = False

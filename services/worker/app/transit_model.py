@@ -1,4 +1,4 @@
-"""Read-only comparison of a saved EXOTIC result and NASA composite values."""
+"""read only compare saved result with nasa"""
 import csv
 import hashlib
 import io
@@ -56,7 +56,7 @@ def depth(radius):
     if radius is None:
         return None
     value = radius["value"]
-    # Same radius-ratio depth convention as the native EXOTIC summary.
+    #same depth convention as exotic summary
     return measurement(100 * value ** 2,
                        200 * abs(value) * radius["plus"] if radius["plus"] is not None else None,
                        200 * abs(value) * radius["minus"] if radius["minus"] is not None else None,
@@ -73,8 +73,7 @@ def archive_parameters(row):
         compatible = all(references) and len(set(references)) == 1
         if (axis is not None and radius is not None and axis > 0 and radius > 0 and compatible
                 and all(finite(row.get(field + 'lim')) in (None, 0) for field in ('pl_orbsmax', 'st_rad'))):
-            # Do not assume independent errors for measurements from one fit.
-            # Without covariance, report the central ratio without an uncertainty.
+            #no independent errors without covariance
             derived = measurement(axis / radius * (au / R_sun).value, kind='derived')
             if derived is not None:
                 params['scaledAxis'] = {**derived, 'derivedFrom': ['pl_orbsmax', 'st_rad']}
@@ -84,8 +83,7 @@ def archive_parameters(row):
 
 def download_planet(planet, _deadline=None):
     columns = ["pl_name", *(field + suffix for field in FIELDS.values() for suffix in ("", "err1", "err2", "lim")), *EXTRA_COLUMNS]
-    # Match formatting variants, then require a unique row with the stricter
-    # identity key (which retains planet suffixes and signed coordinates).
+    #match formats then require unique row
     quoted = planet_key(planet).replace("−", "").replace("'", "''")
     query = f"select {','.join(columns)} from pscomppars where lower(replace(replace(replace(pl_name,'-',''),' ',''),'_',''))='{quoted}'"
     deadline = _deadline if _deadline is not None else time.monotonic() + 16
@@ -115,7 +113,7 @@ def download_planet(planet, _deadline=None):
                 raise ValueError("NASA returned an ambiguous or mismatched planet")
             if not set(columns).issubset(rows[0]):
                 raise ValueError("NASA returned an incomplete table schema")
-            # A partial catalog row is useful even when it cannot draw a full orbit.
+            #partial catalog row still useful
             return rows[0]
         except (requests.RequestException, ValueError, TypeError):
             if attempt:
@@ -155,7 +153,7 @@ def nasa_parameters(planet, refresh=False):
                         json.dump(saved, file, allow_nan=False)
                     temporary.replace(path)
                 except (OSError, ValueError):
-                    pass  # A cache write failure must not hide valid live values.
+                    pass  #cache write failure keeps live values
                 finally:
                     if temporary is not None:
                         try:
@@ -200,7 +198,7 @@ def saved_curve(root, planet):
 
 
 def curve_from_text(text, planet, matches=None):
-    """Read the native Model column without exposing the input observations."""
+    """read native model column only"""
     matches = matches or (lambda reported, requested: planet_key(reported) == planet_key(requested))
     try:
         if not text or len(text.encode("utf-8")) > 5 * 1024 * 1024:
@@ -221,8 +219,7 @@ def curve_from_text(text, planet, matches=None):
                     return None
                 points[phase] = {"phase": phase, "flux": min(1, flux)}
         curve = [points[key] for key in sorted(points)]
-        # Preserve the whole saved model; refuse exceptionally large series
-        # rather than silently reducing the resolution of ingress/egress.
+        #refuse huge series instead of downsampling
         return curve if 2 <= len(curve) <= 20000 else None
     except (OSError, ValueError, csv.Error):
         return None
@@ -241,11 +238,7 @@ def saved_result(root, planet):
 
 
 def report_result(report_text, params_text, planet, curve=None, matches=None):
-    """Use measured RESULTS, never pass orbital PRIORS off as fitted values.
-
-    The public gallery uses this same allowlisted parser on verified scientific
-    attachments, including historic AAVSO exports which have no local job.
-    """
+    """use measured results not orbital priors"""
     matches = matches or (lambda reported, requested: planet_key(reported) == planet_key(requested))
     headers, final = {}, {}
     try:

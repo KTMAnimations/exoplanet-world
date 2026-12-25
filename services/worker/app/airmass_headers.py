@@ -1,22 +1,9 @@
-"""Find airmass headers that an instrument wrote once for a whole sequence.
-
-EXOTIC 4.3.1 reads AIRMASS from each FITS header, then TELALT, and only
-calculates airmass from the target position, site and time when neither is
-present. Some cameras (Liverpool RISE for one) record the telescope state once
-at the start of a multi-hour run and copy it into every frame. EXOTIC then
-receives one airmass for the whole night: its airmass coefficient cannot be
-measured, and the baseline it derives from that unconstrained coefficient can
-sit several percent away from the data.
-
-A true airmass cannot stay identical over a long sequence, so such a header is
-omitted from EXOTIC's private input copies. EXOTIC's own calculation then
-supplies the airmass. Original files and EXOTIC itself are unchanged.
-"""
+"""finds airmass headers written once"""
 import math
 
-# EXOTIC's lookup order. TELALT is only consulted when AIRMASS is absent.
+#exotic lookup order for airmass
 AIRMASS_KEYS = ("AIRMASS", "TELALT")
-# Shorter sequences can legitimately round to one value near the zenith.
+#short runs may round to one
 MINIMUM_SPAN_DAYS = 30 / 1440
 
 
@@ -37,10 +24,7 @@ def _constant(headers, key):
 
 
 def frozen_airmass_keys(headers, times):
-    """Return the airmass keywords to leave out of EXOTIC's inputs.
-
-    headers: the retained science headers. times: their observation times in days.
-    """
+    """airmass keywords to leave out"""
     headers, times = list(headers), list(times)
     if len(headers) < 3 or len(times) != len(headers) or max(times) - min(times) < MINIMUM_SPAN_DAYS:
         return ()
@@ -49,7 +33,7 @@ def frozen_airmass_keys(headers, times):
         if not any(key in header for header in headers):
             continue
         if not _constant(headers, key):
-            # A varying or partly missing keyword is left for EXOTIC to read as usual.
+            #varying keywords left for exotic
             break
         frozen.append(key)
     return tuple(frozen)

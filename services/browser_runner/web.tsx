@@ -1,4 +1,4 @@
-/* eslint-disable @next/next/no-html-link-for-pages, @next/next/no-img-element, @next/next/no-location-assign-relative-destination -- Standalone browser workspace. */
+/* eslint-disable @next/next/no-html-link-for-pages, @next/next/no-img-element, @next/next/no-location-assign-relative-destination */
 import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { NumberInputScrollGuard } from "@/components/number-input-scroll-guard";
@@ -41,9 +41,7 @@ function Workspace() {
       if (disposed) { client.dispose(); return; }
       const chosen = client.jobs.get(new URLSearchParams(location.hash.slice(1)).get("job") ?? "");
       if (chosen?.preparedOnly) client.startStaged(chosen);
-      // This standalone document routes shared review API calls into its worker.
-      // BrowserWorkspace rejects every unknown observation action; no FITS data
-      // or science request can accidentally reach the server's job endpoints.
+      //routes review api calls into worker
       globalThis.fetch = client.fetch;
       setWorkspace(client); client.onChange();
       const imported = new URLSearchParams(location.hash.slice(1)).get("import");
@@ -84,7 +82,7 @@ function Workspace() {
     let sentinel: WakeLockSentinel | null = null, disposed = false;
     const acquire = async () => {
       if (disposed || document.visibilityState !== "visible") return;
-      try { sentinel = await navigator.wakeLock.request("screen"); if (disposed) await sentinel.release(); } catch { /* User/browser power policy. */ }
+      try { sentinel = await navigator.wakeLock.request("screen"); if (disposed) await sentinel.release(); } catch { /*user and browser power policy*/ }
     };
     void acquire(); document.addEventListener("visibilitychange", acquire);
     return () => { disposed = true; document.removeEventListener("visibilitychange", acquire); void sentinel?.release(); };

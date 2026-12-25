@@ -1,9 +1,4 @@
-"""Explicit, bounded reference-frame solves for browser-owned observations.
-
-The browser sends one header-stripped image. Native installed solvers return a
-WCS; catalog identification, comparison analysis and EXOTIC stay in the browser.
-Images exist only in the native adapters' disposable temporary directories.
-"""
+"""explicit reference frame solves for browser observations"""
 from __future__ import annotations
 
 import hashlib
@@ -51,8 +46,7 @@ def capabilities():
 
 
 def solve_path(job_id: UUID, request: BrowserSolveRequest) -> Path:
-    # A sibling of native observation directories makes active solves visible to
-    # the existing deployment idle check, without touching observation inputs.
+    #makes active solves visible to idle check
     root = Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))) / f"browser-solve-{job_id}"
     identity = [str(request.attempt), request.reference_file, request.revision,
                 request.planet_name, request.calibrated]
@@ -83,7 +77,7 @@ def cancel(job_id: UUID, request: BrowserSolveRequest) -> dict:
         path.parent.mkdir(parents=True, exist_ok=True)
         payload = json.loads(path.read_text()) if path.is_file() else {**_base(request), "state": "idle"}
         if request.request_id:
-            # Remember Stop even when it beats the image upload to this service.
+            #remember stop even if upload is later
             cancelled = payload.get("cancelled_requests", [])
             payload["cancelled_requests"] = list(dict.fromkeys([*cancelled, str(request.request_id)]))[-64:]
             if payload.get("request_id") and payload["request_id"] != str(request.request_id):
@@ -91,7 +85,7 @@ def cancel(job_id: UUID, request: BrowserSolveRequest) -> dict:
                 return {**payload, **capabilities()}
         if event := plate_solver.tasks.get(path):
             event.set()
-        # Leave a completed WCS usable; cancelling a stale request cannot erase it.
+        #completed wcs survives stale cancel
         if payload.get("state") != "succeeded":
             payload.update(state="cancelled", message="Server plate solve stopped. Manual selection remains available.")
         plate_solver._write(path, payload)
@@ -102,7 +96,7 @@ def _image(content: bytes) -> tuple[bytes, int, int]:
     if not content or len(content) > MAX_IMAGE_BYTES:
         raise ValueError("Choose a reference frame up to 16 megapixels for server plate solving.")
     try:
-        # Inspect dimensions before accessing data or allocating a conversion.
+        #check dimensions before allocating conversion
         with fits.open(io.BytesIO(content), memmap=False, do_not_scale_image_data=True) as hdul:
             header = hdul[0].header
             width, height = header.get("NAXIS1", 0), header.get("NAXIS2", 0)
@@ -145,8 +139,7 @@ def start(job_id: UUID, request: BrowserSolveRequest, content: bytes) -> dict:
             if previous.get("state") == "succeeded":
                 return {**previous, **ready}
         path.parent.mkdir(parents=True, exist_ok=True)
-        # Supersede this browser observation's older reference solves. Only
-        # regenerable WCS/status sidecars are retained, never uploaded images.
+        #supersede older reference solves
         for old_path, old_event in list(plate_solver.tasks.items()):
             if old_path.parent == path.parent:
                 old_event.set()
@@ -177,7 +170,7 @@ def _run(path, payload, content, request, event):
         with plate_solver.lock:
             if event.is_set():
                 raise InterruptedError
-            # A Stop for a different in-flight upload must survive log updates.
+            #stop for other upload survives log updates
             latest = json.loads(path.read_text()) if path.is_file() else {}
             payload["cancelled_requests"] = latest.get("cancelled_requests", [])
             payload.update(changes, last_checked_at=time.time())
@@ -209,8 +202,7 @@ def _run(path, payload, content, request, event):
         if result is None:
             result = local_astrometry.solve(content, path.parent, payload["width"], payload["height"],
                                             hints, event, progress, timeout_seconds=300)
-        # Both adapters validate celestial geometry and image dimensions. Keep
-        # only that transform; no catalogue or photometry runs on the server.
+        #keep only the validated transform
         with fits.open(io.BytesIO(result), memmap=False) as hdul:
             header = hdul[0].header.tostring()
         update(state="succeeded", wcs_header=header,

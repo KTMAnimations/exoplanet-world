@@ -1,4 +1,4 @@
-"""Resolve unique NASA planets and candidates without guessing an identity."""
+"""resolve unique nasa planets without guessing"""
 import json
 import math
 import re
@@ -10,7 +10,7 @@ ARCHIVE = "https://exoplanetarchive.ipac.caltech.edu"
 
 
 def planet_catalog_key(name):
-    # Keep component letters, planet suffixes, decimals and coordinate signs.
+    #keep letters, suffixes, decimals and signs
     name = re.sub(r"[\u2010-\u2015]", "-", name.strip().lower())
     name = re.sub(r"([jb]\d{4,}(?:\.\d+)?)-(?=\d)", r"\1−", name)
     name = re.sub(r"^(bd|cd|cpd)\s*-\s*(?=\d)", r"\1−", name)
@@ -70,7 +70,7 @@ def _candidate_coordinates(name, request):
 
 
 def resolve_planet_coordinates(planet_name, *, timeout_seconds=8):
-    """Prefer confirmed identities; exact candidate catalogs supply missing positions."""
+    """prefer confirmed names, candidates fill positions"""
     deadline = time.monotonic() + timeout_seconds
 
     def request(path, params):
@@ -100,8 +100,7 @@ def resolve_planet_coordinates(planet_name, *, timeout_seconds=8):
     direct = coordinates(planet_name)
     if direct is not None:
         return direct
-    # MicroObservatory uses HATP-10, while NASA's name resolver requires
-    # HAT-P-10 to discover its independently named WASP-11 planet alias.
+    #nasa resolver needs hyphenated hat name
     alias_name = re.sub(r"^hat[\s_-]*p[\s_-]*(?=\d)", "HAT-P-", planet_name.strip(), flags=re.I)
     aliases = request("/cgi-bin/Lookup/nph-aliaslookup.py", {"objname": alias_name})
     if not isinstance(aliases, dict) or not isinstance(aliases.get("manifest"), dict):
@@ -127,14 +126,13 @@ def resolve_planet_coordinates(planet_name, *, timeout_seconds=8):
             matches.append(alias_set["default_name"])
     if len(matches) > 1:
         return None
-    # The direct query already checked formatting-equivalent names. Candidate
-    # aliases commonly repeat that identity; do not spend the deadline twice.
+    #skip aliases already checked by direct query
     confirmed = coordinates(matches[0]) if matches and planet_catalog_key(matches[0]) != planet_catalog_key(planet_name) else None
     return confirmed if confirmed is not None else _candidate_coordinates(planet_name, request)
 
 
 def planet_proper_motion(planet_name, *, timeout_seconds=4):
-    """NASA's proper motion for a confirmed planet's host in mas/yr, or None when it lists none."""
+    """nasa proper motion in mas per year"""
     quoted = planet_catalog_key(planet_name).replace("−", "").replace("'", "''")
     query = ("select pl_name,sy_pmra,sy_pmdec from pscomppars where "
              "lower(replace(replace(replace(pl_name,'-',''),' ',''),'_','')) = '" + quoted + "'")
@@ -152,7 +150,7 @@ def planet_proper_motion(planet_name, *, timeout_seconds=4):
 
 
 def provider_target_aliases(name, *, timeout_seconds=8):
-    """Host search names derived only from planet aliases in NASA's system response."""
+    """host names from nasa planet aliases"""
     alias_name = re.sub(r"^hat[\s_-]*p[\s_-]*(?=\d)", "HAT-P-", name.strip(), flags=re.I)
     url = ARCHIVE + "/cgi-bin/Lookup/nph-aliaslookup.py?" + urllib.parse.urlencode({"objname": alias_name})
     with urllib.request.urlopen(url, timeout=timeout_seconds) as response:
@@ -172,6 +170,5 @@ def provider_target_aliases(name, *, timeout_seconds=8):
         candidates = aliases if full_planet else hosts
         if any(planet_catalog_key(alias) == planet_catalog_key(name) for alias in candidates):
             results.extend(hosts)
-    # Cap only the returned source names; provider requests have a separate time
-    # bound and report truncation instead of claiming exhaustive coverage.
+    #cap returned names, report truncation
     return list(dict.fromkeys(results))

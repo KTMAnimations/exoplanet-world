@@ -41,9 +41,7 @@ def _safe_extract(archive: Path, destination: Path, cancelled: Event | None = No
         from .lco_archive import native_members
         native = native_members(archive, destination, bundle)
         if native is not None:
-            # Native LCO ZIPs have exact server-selected membership and SHA256
-            # provenance. Their original fpacked FITS are ZIP_STORED, so they
-            # cannot expand past the measured archive size like an uploaded ZIP.
+            #native lco zips are stored uncompressed
             max_files = len(native)
             max_unpacked = sum(item["bytes"] for item in native.values())
         members = bundle.infolist()
@@ -135,8 +133,7 @@ def _science_files(root: Path) -> list[Path]:
 def _calibration_files(root: Path, cancelled: Event | None = None) -> dict[str, list[Path]]:
     files = {kind: [] for kind in CALIBRATION_FOLDERS}
     from .archive_providers import calibration_files
-    # Pipeline-calibrated archive imports carry no raw calibration frames; raw
-    # archive imports keep theirs in bias/, darks/ and flats/.
+    #raw imports keep calibration in separate folders
     archived = calibration_files(root)
     for candidate in sorted(root.rglob("*")) if archived is None else archived:
         check_cancelled(cancelled)
@@ -170,11 +167,7 @@ def _image_header(path: Path) -> fits.Header:
 
 
 def calibration_mismatch(header: fits.Header, science: fits.Header, kind: str) -> str | None:
-    """Known header conflicts shared by the preview and EXOTIC input checks.
-
-    Missing optional metadata does not establish a conflict. The shared CCDProc
-    routine additionally selects dark exposure and temperature groups per frame.
-    """
+    """known header conflicts for preview and exotic"""
     if (header.get("NAXIS1"), header.get("NAXIS2")) != (science.get("NAXIS1"), science.get("NAXIS2")):
         return "different image dimensions"
     from .color_camera import bayer_pattern
@@ -196,7 +189,7 @@ def calibration_mismatch(header: fits.Header, science: fits.Header, kind: str) -
 def validate_calibration_inputs(
     dataset: Path, retained_frames: list[dict], cancelled: Event | None = None, *, skipped: list[dict] | None = None,
 ) -> dict[str, list[Path]]:
-    """Use only calibrations compatible with every retained science frame."""
+    """use calibrations matching every kept frame"""
     if not dataset.is_dir():
         raise ValueError("The extracted observation is unavailable. Inspect the upload again.")
     files = _calibration_files(dataset, cancelled)
@@ -243,12 +236,7 @@ def _frame_time(header: fits.Header) -> float:
 
 
 def _inspected_warnings(job: Path) -> dict:
-    """The advisory pixel checks inspection already saved, by image.
-
-    Starting EXOTIC reads the same extracted observation again. The check decodes
-    every science image and is not an input to the reduction, so its saved answer
-    is kept for an image with the same path, dimensions and exposure midpoint.
-    """
+    """reuse saved pixel checks for same image"""
     try:
         review = json.loads((job / "observation-review.json").read_text())
         if review.get("frame_checks_version") != FRAME_CHECKS_VERSION:
@@ -261,7 +249,7 @@ def _inspected_warnings(job: Path) -> dict:
 
 
 def _number(header: fits.Header, names: tuple[str, ...]):
-    # Optional pixel scale and exposure come only from valid header values.
+    #pixel scale and exposure need valid headers
     value = _header_value(header, names)
     try:
         number = float(value)
@@ -271,7 +259,7 @@ def _number(header: fits.Header, names: tuple[str, ...]):
 
 
 def noirlab_note(reference, dataset: Path | None) -> str:
-    """AAVSO observing-note text for a NOIRLab import, including frames left out as damaged."""
+    """aavso observing text for noirlab imports"""
     from .noirlab import PROVENANCE
     from .noirlab_metadata import acknowledgement, profile_for
     profile = profile_for(reference)
@@ -296,8 +284,7 @@ def prepare_observation(
     from .archive_inputs import directory_members
     from .archive_providers import PROVIDERS, archive_dataset
     provider = archive_dataset(dataset)
-    # Archive imports keep science frames in dataset/science; raw archives add
-    # calibration folders beside it.
+    #archive imports keep science frames in dataset
     native = is_lco_archive(archive, dataset) or provider is not None
     calibrated = native and (provider is None or PROVIDERS[provider]["calibrated"])
     def verified(completed, total):
@@ -339,9 +326,7 @@ def prepare_observation(
             frames.append({"path": relative, "name": image.name, "width": header["NAXIS1"],
                            "height": header["NAXIS2"], "observed_at": Time(jd, format="jd").isot,
                            "jd": jd, "error": None,
-                           # Full-frame LCO pixel checks run once in background
-                           # review, with counts, rather than blocking import or
-                           # repeating the whole scan before EXOTIC can start.
+                           #full frame lco checks run in background
                            "warning": None if calibrated or is_banzai(header) else inspected[saved] if saved in inspected else frame_warning(image),
                            **({"bayer_pattern": pattern} if pattern else {})})
         except (OSError, ValueError, KeyError) as exc:
@@ -364,7 +349,7 @@ def prepare_observation(
         telescope = f"LCO {str(header['SITEID']).upper()} {header['TELID']}"
     from . import eso_metadata
     if eso_metadata.is_speculoos(header):
-        # The archive list names the telescope the same way.
+        #archive list uses same telescope name
         telescope = f"SPECULOOS-South {eso_metadata.TELESCOPES[str(header['INSTRUME']).strip().upper()][1]}"
     from . import noirlab_metadata
     if noirlab_metadata.is_noirlab(header):
@@ -439,14 +424,11 @@ def prepare_observation(
             raise ValueError("Confirm a complete planet designation (for example HAT-P-32 b or TOI-836.01).")
         from .planet_parameters import require_parameters
         planetary_parameters = require_parameters(planet, selection.planetary_parameters)
-        # EXOTIC reads only direct children and returns the first matching suffix.
-        # Apply the same pixel calibration as the preview to private copies.
-        # EXOTIC receives midpoint timestamps and no calibration directories, so
-        # its legacy routines cannot reapply calibration or shift timing again.
+        #calibrate private copies before exotic reads them
         from .calibration import CalibrationSession, calibration_header
         from .airmass_headers import frozen_airmass_keys, frozen_airmass_note, without_keys
         if is_rise(reference):
-            # midpoint_header routes each RISE frame to the geometric calculation.
+            #rise frames use geometric midpoint calculation
             frozen_airmass = ()
             airmass_note = " RISE airmass calculated from the target coordinates, Liverpool site and each UTC exposure midpoint."
         else:
@@ -472,8 +454,7 @@ def prepare_observation(
             staged_header = without_keys(midpoint_header(calibration_header(source_header, report), timing), frozen_airmass)
             from .storage import require_space
             if report.get("on_demand"):
-                # Empty FITS placeholders fail closed without the child adapter.
-                # A complete uncompressed night is never materialized on disk.
+                #empty placeholders fail without child adapter
                 require_space(staged, 32768)
                 fits.PrimaryHDU().writeto(staged / name)
                 shape = (frame["height"], frame["width"])
@@ -532,7 +513,7 @@ def prepare_observation(
             },
         }
         if selection.mid_transit is not None:
-            # The transit the observer points EXOTIC at must be in these frames (frame times are UTC; allow the barycentric offset).
+            #transit must fall inside the frame times
             times = [frame["jd"] for frame in included if frame.get("jd")]
             if not times or not min(times) - .01 <= selection.mid_transit <= max(times) + .01:
                 raise ValueError("The chosen mid-transit time is outside the retained frames.")
@@ -610,7 +591,7 @@ def validate_selection(selection: ReductionSelection, frames: list[dict]) -> lis
 
 
 def refresh_review_settings(dataset: Path, review: dict) -> dict:
-    """Refresh legacy autofill in memory without modifying runtime files or selections."""
+    """refresh autofill in memory only"""
     setup_path = dataset.parent / "observing-setup.json"
     if setup_path.is_file():
         from .lco_equipment import equipment_readiness

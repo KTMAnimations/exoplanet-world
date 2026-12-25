@@ -8,14 +8,14 @@ export function requestedExecution(search: string): ReductionExecution {
 
 type ExecutionJob = { state: string; progress?: number; sourceName?: string; sourceSize?: number; execution?: { runtime?: string } | null };
 
-/** Copy immutable originals during import only when Local is intended. */
+//copy originals during import only for local
 export function canPrefetchArchive(job: ExecutionJob | null | undefined, preferred: ReductionExecution): boolean {
   return Boolean(preferred === "browser" && job && !job.execution && job.sourceSize === 0
     && ["queued","running"].includes(job.state) && (job.progress ?? 0) < 19
     && isArchiveSource(job.sourceName));
 }
 
-/** Importing on the server does not select the host for the later reduction. */
+//server import does not pick reduction host
 export function defaultAccountExecution(job: ExecutionJob): ReductionExecution {
   if (job.execution?.runtime === "browser") return "browser";
   if (!job.execution && job.state === "ready" && isArchiveSource(job.sourceName)) return DEFAULT_REDUCTION_EXECUTION;
@@ -32,16 +32,16 @@ export function storedExecutionChoice(userId: string, jobId: string, storage?: P
 
 export function saveExecutionChoice(userId: string, jobId: string, value: ReductionExecution, storage?: Pick<Storage, "setItem">): void {
   try { (storage ?? window.localStorage).setItem(preferenceKey(userId, jobId), value); }
-  catch { /* A blocked preference store must not prevent a transfer or reduction. */ }
+  catch { /*blocked preference store must not block work*/ }
 }
 
-/** A failed archive import must be retried before its inputs can transfer. */
+//failed import must retry before transfer
 export function archiveImportNeedsServer(job: ExecutionJob | null, browserOwnsJob = false): boolean {
   return Boolean(job && !browserOwnsJob && !job.execution && job.sourceSize === 0 && isArchiveSource(job.sourceName)
     && job.state === "failed" && (job.progress ?? 0) < 19);
 }
 
-/** While work is active its owner wins over a saved choice or URL parameter. */
+//active owner beats saved choice
 export function runningExecution(job: ExecutionJob | null, preferred: ReductionExecution, browserOwnsJob = false): ReductionExecution {
   if (archiveImportNeedsServer(job, browserOwnsJob)) return "server";
   if (job && ["uploading", "queued", "running", "deleting"].includes(job.state)) {

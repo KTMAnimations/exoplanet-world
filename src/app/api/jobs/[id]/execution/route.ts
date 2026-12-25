@@ -21,7 +21,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
   }
 }
 
-/** Transfer an idle observation's input, review and solved astrometry to the next execution location. */
+//move idle observation to next location
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   let claimed: { job: JobRow; owner: string } | null = null;
   try {

@@ -1,4 +1,4 @@
-/** Read-only relay for public catalogue/model bytes. No pixels or science jobs. */
+//read only relay for catalogue bytes
 export function validBrowserCatalogQuery(body: string): boolean {
   const form = new URLSearchParams(body);
   const allowed = new Set(["REQUEST", "LANG", "FORMAT", "MAXREC", "QUERY"]);
@@ -31,14 +31,10 @@ export function allowedBrowserCatalog(address: string, method: string): URL | nu
   return url;
 }
 
-/**
- * How long a browser may keep a relayed answer. A PHOENIX model spectrum is a published file that never changes,
- * and each reduction asks for dozens of them one at a time, so a complete one is kept and not asked for again.
- * Directory listings and catalogue answers can change and are asked again after a day.
- */
+//keep phoenix spectra, refetch listings daily
 export function browserCatalogCacheControl(url: URL, declaredBytes: string | null): string {
   const bytes = Number(declaredBytes);
-  // A FITS file is a whole number of 2880-byte blocks. Anything else answering for one is not kept.
+  //fits files are 2880 byte blocks
   const spectrum = url.hostname === "ftp.gwdg.de" && /\/lte[\w.+-]+\.fits$/.test(url.pathname)
     && Number.isSafeInteger(bytes) && bytes > 0 && bytes % 2880 === 0;
   return spectrum ? "private, max-age=31536000, immutable" : "private, max-age=86400";

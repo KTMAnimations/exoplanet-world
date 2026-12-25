@@ -1,4 +1,4 @@
-"""Install the website's verified fitting assets and a private Node when needed."""
+"""install fitting assets and private node"""
 import gzip
 import hashlib
 import io

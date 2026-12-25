@@ -6,7 +6,7 @@ import { frameReviewIndices, frameWarnings, skyBackgroundNote, type FrameReviewF
 
 export type { FrameReviewFilter } from "@/lib/frame-review";
 
-/** Shared guard: page-wide frame keys must not take over text entry, sliders or dialogs. */
+//keep frame keys out of text entry
 export function ignoresFrameKeys(event: KeyboardEvent): boolean {
   if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return true;
   const target = event.target instanceof Element ? event.target : null;
@@ -47,7 +47,7 @@ export function FrameReviewList({ frames, reference, excluded, transits = noTran
   checksCompleted?: number;
   minimumRetained?: number; purpose?: string; showChecks?: boolean; keyboardShortcuts?: boolean; title?: string; children?: ReactNode;
   onFrame: (index: number) => void; onExclusions: (paths: string[]) => void;
-  /** Space does this instead of toggling the current frame; spaceHelp describes it in the hint. */
+  //space runs this instead of toggling frame
   onSpace?: () => void; spaceHelp?: string;
 }) {
   const activeFilter = filter === "all" ? "selected" : filter;
@@ -60,12 +60,11 @@ export function FrameReviewList({ frames, reference, excluded, transits = noTran
   const activeRow = useRef<HTMLLIElement>(null);
   const toggle = (path: string) => onExclusions(excluded.includes(path) ? excluded.filter(item => item !== path) : [...excluded, path]);
   const actions = useRef<RowActions>({ onFrame, toggle });
-  // A playhead change only changes the previous and next active rows. Keep
-  // their event handlers connected to the latest committed review choices.
+  //keep row handlers on latest review choices
   useLayoutEffect(() => { actions.current = { onFrame, toggle }; });
 
   useLayoutEffect(() => {
-    // Scroll only the list. Moving the page would carry the image out of view during playback.
+    //scroll only the list during playback
     const row = activeRow.current, list = row?.parentElement;
     if (!row || !list) return;
     const visible = list.getBoundingClientRect(), bounds = row.getBoundingClientRect();
@@ -79,8 +78,7 @@ export function FrameReviewList({ frames, reference, excluded, transits = noTran
       if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", " "].includes(event.key) || ignoresFrameKeys(event)) return;
       const target = event.target instanceof Element ? event.target : null;
       if (event.key === " ") {
-        // Preserve Space activation for other buttons, but toggle the displayed
-        // frame when focus is on a frame row or the preview itself.
+        //toggle frame on space in rows
         if (target?.closest('button, a, summary') && !target.closest('.frame-review-open, .frame-list-filters')) return;
         event.preventDefault();
         if (event.repeat) return;

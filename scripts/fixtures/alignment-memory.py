@@ -1,4 +1,4 @@
-"""Exercise EXOTIC's real fallback at the dimensions of the production failure."""
+"""tests fallback at production failure size"""
 def verify_alignment_memory():
     import ast
     import gc
@@ -18,8 +18,7 @@ def verify_alignment_memory():
     source = Path(importlib.util.find_spec('exotic.exotic').origin)
     body = [node for node in ast.parse(source.read_text()).body
             if isinstance(node, ast.FunctionDef) and node.name == 'transformation']
-    # In a monotonic field, the exact median of each 5x5 window is its central
-    # pixel. This independently checks every output without an 800 MiB oracle.
+    #center pixel checks every output
     image = np.arange(2048 * 2048, dtype=np.float64).reshape(2048, 2048)
     images = np.stack([image, -image])
     calls = 0
@@ -43,8 +42,7 @@ def verify_alignment_memory():
         assert adapter.workers == 1 and adapter.pool is None
         assert namespace['transformation'](images, 'large.fits') == 'exact-transform'
         assert len(adapter.cache) == 2
-        # Content-identical copies reuse the private cache without retaining
-        # source image arrays or giving downstream code mutable cache entries.
+        #identical copies share the private cache
         assert namespace['transformation'](images.copy(), 'large-copy.fits') == 'exact-transform'
         assert len(adapter.cache) == 2 and adapter.cached_bytes <= adapter.cache_bytes
     assert namespace['transformation'] is original and adapter.cached_bytes == 0

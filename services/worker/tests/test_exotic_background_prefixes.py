@@ -1,4 +1,4 @@
-"""Exact nested-box statistics, bounded lifetime and upstream fallback behavior."""
+"""nested box statistics with upstream fallback"""
 import gc
 import unittest
 import warnings
@@ -95,8 +95,7 @@ class BackgroundPrefixTests(unittest.TestCase):
                 data = np.ones((300, 303), dtype=dtype)
                 data.view(np.dtype('u8').newbyteorder(data.dtype.byteorder))[126, 126] = word
                 self.prefixes.clear()
-                # Rounded radius17 excludes this exceptional pixel; capacity32
-                # includes it. Optional indexing must not emit an extra warning.
+                #optional indexing adds no extra warning
                 with warnings.catch_warnings(record=True) as caught:
                     warnings.simplefilter('always')
                     self.assertIsNone(self.statistics(data, 100., 100., 1., 16.))
@@ -151,7 +150,7 @@ class BackgroundPrefixTests(unittest.TestCase):
         pixels = np.random.default_rng(19).normal(100., 5., (300, 303))
         with patch.object(background.prefixes, 'build', side_effect=AssertionError('Unexpected indexing')):
             self.assertEqual(cached(pixels, 0, 100.2, 99.7, 20., 20.), original(pixels, 0, 100.2, 99.7, 20., 20.))
-            pixels += 5  # Other callers may mutate their arrays between calls.
+            pixels += 5  #callers may mutate arrays between calls
             self.assertEqual(cached(pixels, 0, 100.2, 99.7, 20., 20.), original(pixels, 0, 100.2, 99.7, 20., 20.))
             self.assertEqual(self.signature(cached, pixels, np.array([2.]), np.array([4.])),
                              self.signature(original, pixels, np.array([2.]), np.array([4.])))

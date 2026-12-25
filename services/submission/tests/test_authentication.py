@@ -50,7 +50,7 @@ class AuthenticationTests(unittest.IsolatedAsyncioTestCase):
             self.page.locator("#email").fill.assert_awaited_with("new@example.org")
             self.page.locator("#username").fill.assert_not_awaited()
             self.page.locator("#password").fill.assert_awaited_with("private-password")
-            # The password rules shown on every sign-up page are not a refusal; an alert is.
+            #password rules are not a refusal
             self.page.url = "https://auth.aavso.org/u/signup"
             self.page.locator("body").inner_text.return_value = "Sign up. Your password must contain: at least 8 characters."
             with self.assertRaises(SubmissionError) as error:
@@ -69,7 +69,7 @@ class AuthenticationTests(unittest.IsolatedAsyncioTestCase):
         clicks = []
         async def click():
             clicks.append(1)
-            if len(clicks) == 2:   # The Sign up link, then Continue.
+            if len(clicks) == 2:   #sign up link then continue
                 await return_to_apps()
         self.button.click.side_effect = click
         with patch("app.automation.asyncio.sleep", new_callable=AsyncMock):

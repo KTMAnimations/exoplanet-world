@@ -133,8 +133,7 @@ class ComparisonStarTests(unittest.TestCase):
         self.star(self.target)
         positions = [(30 + 28 * (i % 6), 100 + 25 * (i // 6)) for i in range(12)]
         candidates = [self.candidate(point, str(i)) for i, point in enumerate(positions)]
-        # One clear measurement plus eleven catalog stars that our stricter
-        # preview estimator cannot validate: do not collapse to one fallback.
+        #do not collapse to one fallback
         self.star(positions[-1])
         candidates += [self.candidate((-10, 50), "outside"), self.candidate(self.target, "target")]
         with patch("app.comparison_stars.query_vsp", return_value=candidates), patch("app.comparison_stars.query_variables", return_value=[]):
@@ -313,7 +312,7 @@ class GaiaMirrorTests(unittest.TestCase):
         from astropy.coordinates import SkyCoord
         import astropy.units as u
         from app import comparison_stars
-        # One quoted field longer than the csv module's 131072-character limit.
+        #field longer than csv limit
         replies = ['source_id,ra,dec\n"' + "x" * 200_000, "source_id,ra,dec\n1,10.5,20.5\n"]
         with patch.object(comparison_stars, "download", side_effect=replies) as download:
             rows = comparison_stars.query_gaia(SkyCoord(10.5, 20.5, unit=u.deg), .1, Event())

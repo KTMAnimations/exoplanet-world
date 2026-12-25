@@ -1,9 +1,4 @@
-"""Finder-chart images drawn from AAVSO's comparison sequence over DSS2 Red.
-
-AAVSO's VSP JSON API (target position, sequence id and labelled comparison
-stars) keeps answering when its chart-image renderer cannot plot a field, so
-the image is drawn here from that same sequence over a DSS2 Red sky image.
-"""
+"""finder charts from aavso sequence over dss2"""
 from __future__ import annotations
 
 import hashlib
@@ -26,20 +21,19 @@ import numpy as np
 from .image_orientation import CHART_PIXELS
 
 VERSION = 5
-# Preserve the AAVSO D-scale field when matching the detector axes.
+#keep aavso d scale field
 FIELD_ARCMIN = 56.44
 PIXELS = CHART_PIXELS
-# A square rotated by 45 degrees spans its diagonal. Keep the same sampling
-# when requesting that margin so the displayed field retains its resolution.
+#rotated square spans its diagonal
 SURVEY_PIXELS = math.ceil(PIXELS * math.sqrt(2))
 CACHE_SECONDS = 7 * 86400
 CACHE_FILES = 400
 MAX_DOWNLOAD = 48 * 1024**2
 TARGET_COLOR = "#d62728"
 COMPARISON_COLOR = "#1f5fbf"
-MARKER_AREA = 100  # points squared
+MARKER_AREA = 100  #units are points squared
 LABEL_POINTS = 8.5
-# Label positions tried around each star, nearest first (display axes, y up).
+#label positions tried nearest first
 LABEL_DIRECTIONS = ((1, 0), (-1, 0), (0.7, 0.7), (0.7, -0.7), (-0.7, 0.7), (-0.7, -0.7), (0, 1), (0, -1))
 
 _guard = threading.Lock()
@@ -49,11 +43,11 @@ _render = threading.Lock()
 
 
 class FinderChartTargetError(ValueError):
-    """The planet name cannot identify a catalog target."""
+    """planet name cannot identify catalog target"""
 
 
 class FinderChartUnavailable(RuntimeError):
-    """A catalog or sky survey did not answer."""
+    """catalog or survey did not answer"""
 
 
 def finder_chart_png(planet_name: str, cache: Path | None = None, orientation: str | None = None, field: str | None = None) -> bytes:
@@ -70,7 +64,7 @@ def finder_chart_png(planet_name: str, cache: Path | None = None, orientation: s
     path = cache / f"{key}.png" if cache else None
     with _guard:
         lock = _locks.setdefault(planet.lower(), threading.Lock())
-    # Concurrent viewers of one target share a single survey download.
+    #viewers of one target share download
     with lock:
         try:
             if path and time.time() - path.stat().st_mtime < CACHE_SECONDS:
@@ -78,8 +72,7 @@ def finder_chart_png(planet_name: str, cache: Path | None = None, orientation: s
         except OSError:
             pass
         image, complete = _draw(host, planet, matrix, cache, footprint, detector)
-        # Without AAVSO labels the chart is still useful, but draw it again
-        # next time so the comparison sequence appears once AAVSO recovers.
+        #redraw next time to get aavso labels
         if path and complete:
             _store(path, image)
         return image
@@ -87,7 +80,7 @@ def finder_chart_png(planet_name: str, cache: Path | None = None, orientation: s
 
 def _chart_matrix(orientation):
     if orientation is None:
-        return np.diag([-1., -1.])  # Standard chart: north down, east left.
+        return np.diag([-1., -1.])  #north down, east left
     try:
         if len(orientation) > 50:
             raise ValueError
@@ -115,7 +108,7 @@ def _chart_field(value, orientation):
 
 
 def _chart_projection(encoded):
-    """Read only the bounded celestial projection cards produced for a SIP solve."""
+    """read bounded projection cards for sip solve"""
     from astropy.io.fits import Header
     from astropy.wcs import WCS
     try:
@@ -143,8 +136,7 @@ def _chart_projection(encoded):
 
 
 def _draw(host: str, planet: str, matrix, cache, footprint, detector) -> tuple[bytes, bool]:
-    # Dithers share a DSS download. Rounding the survey centre to 0.01°
-    # adds at most 0.3 arcmin per axis; pad both edges of the detector diagonal.
+    #round survey centre, pad detector diagonal
     survey = ((round(footprint[0], 2) % 360, round(footprint[1], 2), math.ceil(math.hypot(*footprint[2:])) + 1)
               if footprint else None)
     field_key = (cache, planet.lower(), survey)
@@ -173,7 +165,7 @@ def _catalog_field(host, planet, survey):
     chart = aavso_reference_chart(host, planet)
     if chart.get("ra") is None or chart.get("dec") is None:
         raise FinderChartUnavailable("Target coordinates unavailable. Try again.")
-    # The plates predate today's sky: mark a fast-moving host where the plate shows it.
+    #mark fast moving host on plate
     motion = chart.get("proper_motion")
     if motion and math.hypot(motion["pmra"], motion["pmdec"]) > 50:
         from .preview import position_at
@@ -226,7 +218,7 @@ def _position(ra, dec):
 
 def _survey_urls(target, span) -> list[str]:
     ra, dec = f"{target.ra.deg:.6f}", f"{target.dec.deg:+.6f}"
-    # The STScI DSS extraction service accepts at most 60 arcminutes per side.
+    #stsci dss accepts 60 arcminutes per side
     dss_span = min(span, 60.)
     return [
         "https://skyview.gsfc.nasa.gov/cgi-bin/images?" + urllib.parse.urlencode({
@@ -238,7 +230,7 @@ def _survey_urls(target, span) -> list[str]:
 
 
 def _plate_year(target) -> float:
-    """When the survey plate was exposed, from STScI's cutout header; SkyView omits the date."""
+    """plate exposure date from stsci header"""
     from astropy.io import fits
     from astropy.time import Time
     url = "https://archive.stsci.edu/cgi-bin/dss_search?" + urllib.parse.urlencode({
@@ -251,7 +243,7 @@ def _plate_year(target) -> float:
             return year
     except Exception:
         pass
-    return 1993.  # middle of the second-generation red survey
+    return 1993.  #middle of second generation red survey
 
 
 def _sky_image(target, span=FIELD_ARCMIN * SURVEY_PIXELS / PIXELS):
@@ -270,7 +262,7 @@ def _sky_image(target, span=FIELD_ARCMIN * SURVEY_PIXELS / PIXELS):
                     wcs = WCS(hdul[0].header).celestial
             if data.ndim != 2 or min(data.shape) < 64 or not wcs.has_celestial or not np.isfinite(data).any():
                 continue
-            # The STScI cutout is native plate resolution; bin it to the chart size.
+            #bin native plate cutout to chart size
             step = max(1, -(-max(data.shape) // SURVEY_PIXELS))
             if step > 1:
                 rows, columns = data.shape[0] // step * step, data.shape[1] // step * step
@@ -297,10 +289,10 @@ def _plot(data, wcs, target, stars, field_width) -> bytes:
     figure = Figure(figsize=(columns / 150, rows / 150), dpi=150)
     axes = figure.add_axes((0, 0, 1, 1), projection=wcs)
     finite = np.where(np.isfinite(data), data, np.nanmedian(data))
-    # Dark stars on a white sky, sized by brightness like a printed chart.
+    #dark stars on white sky
     axes.imshow(np.ma.masked_invalid(data), cmap="gray_r", origin="lower", interpolation="nearest",
                 norm=ImageNormalize(finite, interval=AsymmetricPercentileInterval(25, 99.7), stretch=AsinhStretch(0.2)))
-    # Both this chart and the FITS viewer display increasing pixel Y upward.
+    #chart and viewer both show y upward
     axes.set_xlim(-0.5, columns - 0.5)
     axes.set_ylim(-0.5, rows - 0.5)
     for coordinate in axes.coords:
@@ -311,7 +303,7 @@ def _plot(data, wcs, target, stars, field_width) -> bytes:
     outline = [patheffects.withStroke(linewidth=2.5, foreground="white")]
     display = axes.transData.transform
     obstacles = []
-    # Comparison stars stay visible where they sit under the target crosshair.
+    #comparison stars visible under crosshair
     x, y = wcs.world_to_pixel(target)
     bar_corner = "bottom left" if x > columns / 2 and y < rows / 4 else "bottom right"
     gap, arm = columns * 0.012, columns * 0.03
@@ -338,7 +330,7 @@ def _plot(data, wcs, target, stars, field_width) -> bytes:
     add_scalebar(axes, scale * u.arcmin, label=f"{scale:g}′", corner=bar_corner, color="black",
                  fontproperties={"size": LABEL_POINTS}, size_vertical=1)
     canvas.draw()
-    # A small palette keeps the labelled chart lossless at a fraction of RGBA size.
+    #small palette keeps chart lossless and small
     pixels = Image.fromarray(np.asarray(canvas.buffer_rgba())[..., :3])
     buffer = io.BytesIO()
     pixels.quantize(colors=128, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE).save(buffer, format="PNG", optimize=True)
@@ -346,14 +338,14 @@ def _plot(data, wcs, target, stars, field_width) -> bytes:
 
 
 def _label_positions(markers, obstacles, radius, width, height, measure):
-    """Lower-left corners that keep each label beside its star and off other marks."""
+    """lower left corners keeping labels clear"""
     def overlap(first, second):
         return (max(0., min(first[2], second[2]) - max(first[0], second[0]))
                 * max(0., min(first[3], second[3]) - max(first[1], second[1])))
 
     circles = [(x - radius - 1, y - radius - 1, x + radius + 1, y + radius + 1) for x, y, _ in markers]
     placed, labels = [], []
-    # Stars in crowded groups choose first, while their surroundings are free.
+    #crowded stars choose first
     crowding = [sum(math.hypot(x - other_x, y - other_y) < 80 for other_x, other_y, _ in markers) for x, y, _ in markers]
     for index in sorted((index for index, marker in enumerate(markers) if marker[2]), key=lambda index: -crowding[index]):
         x, y, label = markers[index]

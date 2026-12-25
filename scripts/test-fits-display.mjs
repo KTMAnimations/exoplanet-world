@@ -27,14 +27,14 @@ test("returning to a loaded frame reuses its decoded pixels", () => {
 });
 
 test("field exposure steps are decoded into FITS row order so the viewer draws them upright", () => {
-  // Top row first, as the pixel worker emits them: 0 marks no data, 1 is the minimum, 65535 the maximum.
+  //top row first as pixel worker emits
   const frame = { width: 2, height: 2, steps: { values: new Uint16Array([1, 65535, 0, 32768]), minimum: 10, maximum: 20 } };
   const pixels = pixelsForFrame(frame);
   assert.ok(pixels instanceof Float64Array);
   assert.deepEqual([...pixels.slice(0, 2)].map(v => Number.isNaN(v) ? "nan" : v), ["nan", 10 + 32767 * (10 / 65534)]);
   assert.deepEqual([...pixels.slice(2)], [10, 20]);
   assert.strictEqual(pixelsForFrame(frame), pixels);
-  // The viewer flips rows back when drawing, so the first step row ends up at the top of the canvas.
+  //viewer flips rows so first lands top
   const rgba = displayRgba(pixels, 2, 2, 10, 20, "linear", false);
   assert.deepEqual([rgba[0], rgba[4], rgba[8], rgba[12]], [0, 255, 0, 128]);
   assert.throws(() => pixelsForFrame({ width: 2, height: 2, steps: { values: new Uint16Array(3), minimum: 0, maximum: 1 } }), /Incomplete/);
@@ -125,7 +125,7 @@ test("constant and nonfinite images render safely; inversion never modifies pixe
 
 test("star clicks map through the displayed image bounds after zoom and pan", () => {
   const pixels = Float64Array.from({ length: 400 * 300 }, (_, index) => index);
-  // Zoomed image starts outside the scroll viewport; bounds are the image, not its viewport.
+  //zoomed image bounds are image not viewport
   const bounds = { left: -120, top: -80, width: 800, height: 600 };
   assert.deepEqual(fitsClickPixel(pixels, 400, 300, bounds, 481, 419), { x: 300, y: 50, value: 20300 });
   assert.deepEqual(fitsClickPixel(pixels, 400, 300, { left: 10, top: 20, width: 200, height: 150 }, 160.25, 144.75), { x: 300, y: 50, value: 20300 });

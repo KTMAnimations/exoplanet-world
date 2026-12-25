@@ -22,8 +22,7 @@ type GalleryRow = {
   quality: { radius_ratio?: number | null; radius_ratio_uncertainty?: number | null; residual_scatter_percent?: number | null } | null;
 };
 
-// This original NASA Colab submission predates website jobs. Verify it against
-// the public archive, rather than unconditionally inserting a client-side card.
+//colab submission predates website jobs
 const IMPORTED_RECORD = "18518";
 
 async function submittedJobs(id?: string, limit = 2000) {
@@ -64,7 +63,7 @@ async function jobContribution(row: GalleryRow, directCheck = false) {
   const version = [row.version, record, row.submission?.submittedAt].join("/");
   let saved = summaries.get(row.id);
   if (saved && row.version && saved.version === version && saved.expires <= Date.now()) {
-    // Same observation, older read: show it now and read the files again behind this visit.
+    //show stale read, reread files behind it
     const stale = saved, fresh = {version, expires:Date.now() + 5 * 60_000, value:readContribution(row, record)};
     saved.expires = fresh.expires;
     void fresh.value.then(value => { if (summaries.get(row.id) === stale) { if (value) summaries.set(row.id, fresh); else summaries.delete(row.id); } },
@@ -78,14 +77,11 @@ async function jobContribution(row: GalleryRow, directCheck = false) {
   }
   let summary;
   try { summary = await saved.value; }
-  finally { /* A missing or failed file read must be retried on the next visit. */
+  finally { /*retry failed file read next visit*/
     if (!summary && summaries.get(row.id) === saved) summaries.delete(row.id);
   }
   if (!summary) return null;
-  // Group exact receipt checks by the submitted observer code for the full
-  // index. The first cards and all file downloads can check a receipt directly.
-  // AAVSO being unreachable never means a record was removed: a removal it reports is recorded on the row as
-  // "removed", which takes the row out of this list. Until AAVSO answers, a recorded receipt stays shown.
+  //aavso outage never removes recorded receipts
   const exists = () => recordExists(record).catch(() => true);
   const published = directCheck ? await exists()
     : await aavsoSubmissionPresent(summary.observerCode, record) ?? await exists();
@@ -105,8 +101,7 @@ async function readContribution(row: GalleryRow, record: string): Promise<Public
   let snr = fitSnr({ radiusRatio: row.quality?.radius_ratio, radiusRatioUncertainty: row.quality?.radius_ratio_uncertainty });
   const savedScatter = row.quality?.residual_scatter_percent;
   let scatter = typeof savedScatter === "number" && Number.isFinite(savedScatter) && savedScatter >= 0 ? savedScatter : null;
-  // Older jobs may predate persisted fit metrics. Read their original
-  // target fit, never a comparison diagnostic or an AAVSO report's input priors.
+  //older jobs lack saved fit metrics
   if (snr === null || scatter === null) {
     const params = artifacts.filter(item => isPublicOutput(item) && /^FinalParams_.*\.json$/i.test(item.name)
       && !/\/comp\d+\/|\/variables\//i.test(item.path))
@@ -211,7 +206,7 @@ export async function publicFile(id: string, path: string) {
   return data ? publicFileData(artifact!.name, data) : null;
 }
 
-/** Bundle exactly the published download allowlist; private submission ZIPs stay private. */
+//bundle only the published allowlist
 export async function publicDownload(id: string, signal?: AbortSignal) {
   const files: ZipSource[] = [];
   let total = 0;
@@ -252,8 +247,7 @@ export async function primaryPlot(id: string) {
   return publicGraphs(publicOutputs(id, row.artifacts ?? []))[0]?.url ?? null;
 }
 
-// These originals stay server-side. The worker returns only allowlisted
-// measurements and the native Model column, never the report's private headers.
+//originals stay server side, allowlisted only
 export async function publicTransitInputs(id: string) {
   let report: Buffer | null = null, params: Buffer | null = null, curve: Buffer | null = null;
   const native = (path: string) => !/\/(?:comp\d+|variables)\//i.test(path);

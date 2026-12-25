@@ -23,7 +23,7 @@ class SequenceScreeningTests(unittest.TestCase):
         self.assertEqual([int(name) for name, row in result.items() if row["star_warning"]], [6, 7, 8, 9])
         self.assertIn("99% fainter", result["8"]["star_warning"])
         self.assertFalse(any(row["sequence_warning"] for row in result.values()))
-        # Frames measured before this check carry no star signal and are left alone.
+        #earlier frames without star signal stay
         self.assertFalse(any(row["star_warning"] for row in screen_sequence(self.rows([100.] * 12)).values()))
 
     def test_star_signal_ignores_single_hot_pixels(self):

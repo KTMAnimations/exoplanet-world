@@ -29,11 +29,10 @@ export function track(event: ActivityEvent) {
       method: "POST", credentials: "omit", keepalive: true, referrerPolicy: "origin",
       headers: { "Content-Type": "application/json" }, body: JSON.stringify({ visitor, event }),
     }).catch(() => {});
-  } catch { /* Storage restrictions and reporting failures must never block the workflow. */ }
+  } catch { /*storage failures never block the workflow*/ }
 }
 
-// Follow only work initiated in this tab. An old result appearing in a list
-// must not count as a new completion. Job IDs never leave this in-memory map.
+//follow only work started in this tab
 type Phase = "input" | "run" | "submission";
 const watched = new Map<string, { phase: Phase; previous?: string }>();
 export function followJob(id: string, phase: Phase, previous?: string) {

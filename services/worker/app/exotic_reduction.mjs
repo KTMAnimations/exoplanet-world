@@ -32,17 +32,14 @@ try {
     python.FS.mount(python.FS.filesystems.NODEFS, { root: directory }, directory);
   };
   mount(request.root);
-  // Private receipts survive retries and the prepare/reduce interpreter split.
-  // This directory is excluded from uploaded inputs and result bundles.
+  //private receipts survive retries and splits
   const integrityDirectory = path.join(request.root, "preview-calibration");
   await mkdir(integrityDirectory, { recursive: true });
   configureFileIntegrityCache(python.FS, path.join(integrityDirectory, "verified-inputs.json"));
   integrityFS = python.FS;
-  // Imported archives may already live under the job; uploaded archives live
-  // in the separate data tree. Mount only the selected source's directory.
+  //mount only the selected source directory
   if (request.archive && !request.archive.startsWith(request.root + path.sep)) mount(path.dirname(request.archive));
-  // Use the same model cache as the native supervisor's corrupt-reference
-  // recovery. Files contain upstream PHOENIX bytes, never fitted pixel data.
+  //share model cache with native supervisor
   const references = path.resolve(process.env.LDTK_ROOT || path.join(os.homedir(), ".ldtk"));
   await mountLimbDarkeningCache(python, references);
   python.globals.set("_request_json", JSON.stringify(request));

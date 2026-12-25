@@ -1,10 +1,4 @@
-"""Build EXOTIC's per-pixel RA/Dec grid in row bands instead of all at once.
-
-The pinned ``get_ra_dec`` converts every pixel in one call. For a 4096x4096
-frame that alone needs about 1.9 GiB, which exceeds the shared WebAssembly
-engine's 2 GiB heap. Each pixel's coordinates are independent of the others,
-so converting bands of rows gives the same grid with a small working set.
-"""
+"""build ra dec grid in row bands"""
 from contextlib import contextmanager
 from functools import wraps
 
@@ -12,7 +6,7 @@ import numpy as np
 
 try:
     from .liverpool_metadata import nominal_liverpool_wcs
-except ImportError:  # The native runner can import this module from a standalone script.
+except ImportError:  #native runner can import this standalone
     from liverpool_metadata import nominal_liverpool_wcs
 
 BAND_PIXELS = 2**20
@@ -59,7 +53,7 @@ def comparison_coordinates(namespace):
     @wraps(original)
     def save_comp_ra_dec(wcs_file, ra_file, dec_file, comp_coords):
         if wcs_file and nominal_liverpool_wcs(namespace["fits"].getheader(wcs_file)):
-            wcs_file = None  # EXOTIC reports just the reference pixel in this case.
+            wcs_file = None  #exotic reports reference pixel only here
         return original(wcs_file, ra_file, dec_file, comp_coords)
 
     namespace["save_comp_ra_dec"] = save_comp_ra_dec

@@ -1,4 +1,4 @@
-"""Losslessly compact submitted results; callers exclude active worker operations."""
+"""lossless compaction of submitted results"""
 from __future__ import annotations
 
 import hashlib
@@ -42,7 +42,7 @@ def archive_path(root):
 
 
 class ArchivedResult:
-    """Read-only file interface for the worker's saved scientific measurements."""
+    """read only interface for saved measurements"""
     def __init__(self, root, info):
         self.root, self.info = root, info
         self.name = PurePosixPath(info.filename).name
@@ -62,9 +62,9 @@ class ArchivedResult:
     def read_bytes(self):
         try:
             with zipfile.ZipFile(archive_path(self.root)) as bundle:
-                return bundle.read(self.info.filename)  # zipfile verifies each member's CRC.
+                return bundle.read(self.info.filename)  #zipfile verifies each member crc
         except FileNotFoundError:
-            # Restoration publishes every original before unlinking its archive.
+            #restore publishes originals before unlinking archive
             return (self.root / self.info.filename).read_bytes()
 
     def read_text(self, encoding="utf-8"):
@@ -80,19 +80,18 @@ def archived_outputs(output, pattern):
             return [ArchivedResult(output.parent, item) for item in members(bundle)
                     if PurePosixPath(item.filename).match(pattern)]
     except FileNotFoundError:
-        return []  # A concurrent restoration finished; use the complete loose tree.
+        return []  #concurrent restore finished so use loose tree
 
 
 def restore_results(root):
-    """Materialize results only for a write/refit/package operation, never a view."""
+    """materialize results only for writes"""
     archive = archive_path(root)
     if not archive.is_file():
         return
     output = root / "output"
     if output.is_symlink():
         raise ValueError("Invalid output directory.")
-    # A previous compaction may have stopped partway through removing loose copies.
-    # Verify those copies before completing the restoration, never overwrite edits.
+    #finish interrupted compaction without overwriting edits
     with zipfile.ZipFile(archive) as bundle:
         entries = members(bundle)
         for item in entries:
@@ -121,19 +120,19 @@ def restore_results(root):
     record = root / "results-storage.json"
     saved = json.loads(record.read_text()) if record.is_file() and not record.is_symlink() else {}
     write(record, {**saved, "restored_at": time.time()})
-    archive.unlink()  # All entries have passed CRC validation and are durable.
+    archive.unlink()  #all entries passed crc and are durable
     from .storage import touch_cache
-    touch_cache(root)  # Keep files available through a submission (20-minute timeout).
+    touch_cache(root)  #keep files through submission timeout
 
 
 def compact_results(root):
-    """Publish a verified archive atomically before removing any identical loose bytes."""
+    """publish verified archive before removing loose bytes"""
     archive = archive_path(root)
     output = root / "output"
     if output.is_symlink() or not output.is_dir():
         return None
     if archive.exists():
-        restore_results(root)  # Resume safely after an interrupted compaction.
+        restore_results(root)  #resume after interrupted compaction
     paths = sorted(output.rglob("*"))
     if any(p.is_symlink() or not (p.is_file() or p.is_dir()) for p in paths):
         raise ValueError("Results contain an unsupported file.")
@@ -163,7 +162,7 @@ def compact_results(root):
                     raise ValueError("Results archive failed byte verification.")
         if any(hashlib.sha256(p.read_bytes()).digest() != hashes[p.relative_to(root).as_posix()] for p in paths):
             raise ValueError("Results changed during compaction.")
-        # Do not replace loose files with an archive that consumes more space.
+        #skip archive that uses more space
         if temporary.stat().st_blocks * 512 + 4096 >= allocated:
             return None
         os.chmod(temporary, 0o640)

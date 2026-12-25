@@ -6,8 +6,7 @@ import styles from "@/app/home.module.css";
 const AUDIENCES = ["high school students", "college students", "teachers", "astronomy clubs", "citizen scientists",
   "amateur astronomers", "stargazers", "space enthusiasts", "anyone"];
 
-/** Homepage heading whose audience changes on a loop. The audience has a line
- *  of its own and every audience fits on it, so the heading never changes height. */
+//heading never changes height as audience changes
 export function HeroHeading({ id }: { id: string }) {
   const [active, setActive] = useState(0);
   useEffect(() => {

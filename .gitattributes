@@ -1,24 +1,23 @@
-# The research archive index is documentation, not a production runtime input.
+#research index is docs, not runtime
 docs/reports export-ignore
-# Documentation is read from the repository, not the release; reviewed SQL
-# migrations under docs/migrations still ship for operators.
+#docs stay in repo, migrations still ship
 docs/screenshots export-ignore
 docs/*.md export-ignore
-# The local helper ships this one as its README (scripts/build-local-runner.mjs).
+#local runner ships this as readme
 docs/local-execution.md -export-ignore
-# Discovery benchmark receipts/replay bundles remain in Git, not runtime releases.
+#benchmark receipts stay in git
 docs/discovery-*.tar.gz export-ignore
 docs/discovery-*.json export-ignore
-# Test suites stay in Git; they are checked before release and are not runtime inputs.
+#tests stay in git, not runtime
 services/*/tests/test_* export-ignore
 scripts/test-* export-ignore
 scripts/fixtures export-ignore
-# Preserve the journal fixtures byte for byte, including publisher whitespace.
+#keep journal fixtures byte for byte
 services/worker/tests/fixtures/leo-publication/*.txt -whitespace
 
-# Offline benchmark programs and test fixtures remain in Git.
+#benchmarks and fixtures stay in git
 scripts/benchmark-*.py export-ignore
 services/worker/tests/fixtures/* export-ignore
-# The native release audit reads these public inventory snapshots.
+#release audit reads these inventory snapshots
 services/worker/tests/fixtures/lco-equipment-inventory.json -export-ignore
 services/worker/tests/fixtures/lco-filter-inventory.json -export-ignore

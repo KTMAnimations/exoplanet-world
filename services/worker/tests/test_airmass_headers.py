@@ -32,14 +32,14 @@ class FrozenAirmassTests(unittest.TestCase):
         self.assertEqual(frozen_airmass_keys(headers([1.0] * 2), [0, 1 / 24]), ())
 
     def test_changing_altitude_behind_a_frozen_airmass_is_used(self):
-        # EXOTIC reads TELALT once AIRMASS is absent.
+        #exotic reads telalt without airmass
         self.assertEqual(frozen_airmass_keys(headers([1.2] * 3, TELALT=[60., 55., 50.]), HOUR), ("AIRMASS",))
 
     def test_frozen_altitude_is_omitted_with_a_frozen_airmass(self):
         self.assertEqual(frozen_airmass_keys(headers([1.2] * 3, TELALT=[60.] * 3), HOUR), ("AIRMASS", "TELALT"))
 
     def test_frozen_altitude_is_ignored_while_airmass_varies(self):
-        # EXOTIC never reads TELALT when AIRMASS is present.
+        #exotic skips telalt when airmass exists
         self.assertEqual(frozen_airmass_keys(headers([1.1, 1.2, 1.3], TELALT=[60.] * 3), HOUR), ())
 
     def test_frozen_altitude_alone_is_omitted(self):

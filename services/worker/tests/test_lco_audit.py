@@ -1,4 +1,4 @@
-"""Public FITS identities and exported-file invariants across the LCO path."""
+"""public fits identities and exports across lco"""
 import copy
 import hashlib
 import io
@@ -47,7 +47,7 @@ class LcoAuditTests(unittest.TestCase):
         Image.new("RGB", (30, 20)).save(output / "FOV_WASP52_LinearStretch.png")
         (output / "temp").mkdir()
         (output / "temp/FinalParams_WASP52.json").write_text('{"fitted":"native values"}')
-        # The saved EXOTIC curve must match both measurements in REPORT.
+        #saved curve matches report measurements
         (output / "temp/FinalLightCurve_WASP52.csv").write_text(
             "# time,phase,flux,uncertainty,transit,correction\n"
             "2461320.1,-0.05,1,0.01,1,1\n2461320.2,0,0.99,0.01,0.99,1\n")

@@ -1,4 +1,4 @@
-// Run after build:browser. Exercise the actual pinned NODEFS and Python APIs.
+//run after build browser against real nodefs
 import { mkdtemp, writeFile, mkdir, rm } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';

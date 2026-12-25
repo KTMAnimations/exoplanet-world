@@ -1,11 +1,9 @@
-"""Keep comparison quality advisory; guard only confirmed start-frame geometry."""
+"""comparison quality advisory, guard start frame"""
 
 
 def screen_candidates(stars, measurements):
     points = measurements["points"]
-    # EXOTIC initializes on the earliest retained frame, even when the user
-    # selected stars on a later one. Prefer candidates present on that frame
-    # before ranking coverage; an off-frame fallback cannot initialize a run.
+    #exotic starts on earliest retained frame
     outside = [i for i, sample in enumerate(points[0]["stars"]) if sample.get("outside_frame") is True] if points else []
     if outside and len(outside) < len(stars):
         indices = [i for i in range(len(stars)) if i not in outside]
@@ -23,7 +21,7 @@ def _screen_candidates(stars, measurements):
     points = measurements["points"]
     aligned = [point for point in points if not any(
         star.get("error", "").startswith("Field tracking unavailable:") for star in point["stars"])]
-    # Poor field alignment is inconclusive evidence about individual stars.
+    #poor alignment says nothing about single stars
     if len(aligned) < 5 or len(aligned) < .8 * len(points):
         return list(stars), [], ["Across-frame screening was inconclusive. Candidates were retained; tracking failure is not evidence that a star is bad."]
     retained, warnings = [], []

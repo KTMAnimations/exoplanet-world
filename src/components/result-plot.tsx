@@ -1,15 +1,15 @@
 "use client";
-/* eslint-disable @next/next/no-img-element -- Display the original scientific plot. */
+/* eslint-disable @next/next/no-img-element */
 
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ArrowUpRight } from "lucide-react";
 import { useObservationFetch } from "@/lib/execution-context";
 
-/** A plot that neither loads nor fails is fetched again directly, so a busy connection cannot leave it loading forever. */
+//refetch stalled plots directly
 const STALL_MS = 20_000;
 
-// The caller keys this component by URL so switching plots cancels an old retry.
-/** `thumbnail` makes the image itself the full-size link. `onStatus` tells the caller whether the plot is on screen. */
+//caller keys component by url
+//thumbnail links full size, onStatus reports plot
 export function ResultPlot({ url, label, target, thumbnail = false, onStatus }: {
   url: string; label: string; target: string; thumbnail?: boolean; onStatus?: (status: "loading" | "ready" | "failed") => void;
 }) {
@@ -21,7 +21,7 @@ export function ResultPlot({ url, label, target, thumbnail = false, onStatus }: 
   const request = useRef<AbortController | null>(null);
   const replacement = useRef<string | null>(null);
   const name = label.toLowerCase();
-  // Report each change once, to whichever callback the caller passed last.
+  //report each change to latest callback
   const report = useRef(onStatus);
   useEffect(() => { report.current = onStatus; }, [onStatus]);
   useEffect(() => { report.current?.(status); }, [status]);
@@ -32,7 +32,7 @@ export function ResultPlot({ url, label, target, thumbnail = false, onStatus }: 
       alive.current = false;
       request.current?.abort();
       request.current = null;
-      // The original Local URL belongs to the workspace, not this preview.
+      //local url belongs to workspace
       if (replacement.current) URL.revokeObjectURL(replacement.current);
     };
   }, []);
@@ -50,7 +50,7 @@ export function ResultPlot({ url, label, target, thumbnail = false, onStatus }: 
       const bytes = await response.blob();
       if (!alive.current || request.current !== controller) return;
       if (controller.signal.aborted) throw new Error("Plot load timed out");
-      // A fresh URL retries decoding the exact bytes, including Local blob: plots.
+      //fresh url retries decoding same bytes
       const next = URL.createObjectURL(bytes);
       if (replacement.current) URL.revokeObjectURL(replacement.current);
       replacement.current = next;
@@ -68,14 +68,14 @@ export function ResultPlot({ url, label, target, thumbnail = false, onStatus }: 
     retried.current = true;
     void retry();
   });
-  // Counted from when loading starts: the page re-rendering does not restart it.
+  //timer counts from load start
   useEffect(() => {
     if (status !== "loading") return;
     const timer = window.setTimeout(stalled, STALL_MS);
     return () => window.clearTimeout(timer);
   }, [status]);
 
-  // A hidden image starts at the browser's lowest priority, behind frame downloads on the same connection.
+  //hidden image has lowest priority
   const picture = image && <img key={image} src={image} alt={`EXOTIC ${name} for ${target}`} hidden={status !== "ready"} fetchPriority="high"
     onLoad={() => setStatus("ready")} onError={() => {
       if (!retried.current) {

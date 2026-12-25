@@ -2,8 +2,7 @@ import type { NextConfig } from "next";
 import { realpathSync } from "node:fs";
 
 const projectRoot = realpathSync(__dirname);
-// Names this build. An open page compares its own with the server's to tell that a newer release is live. A
-// release build is named by its commit; any other build by the time it began, kept for every pass of the build.
+//names build so open pages detect updates
 process.env.EXOPLANET_WORLD_BUILD ||= Date.now().toString(36);
 
 const nextConfig: NextConfig = {
@@ -25,7 +24,7 @@ const nextConfig: NextConfig = {
         destination: "https://exoplanet.world/:path*",
         permanent: true,
       },
-      // The film's own page was removed; the home page plays it.
+      //film page removed so home plays it
       { source: "/watch/wasp-39b-transit", destination: "/", permanent: true },
     ];
   },

@@ -21,7 +21,7 @@ const snapshots = new Map<RawArchiveProvider, Snapshot>();
 const refreshes = new Map<RawArchiveProvider, Promise<RawArchiveListing>>();
 const nextRefresh = new Map<RawArchiveProvider, number>();
 
-/** Cache only the worker's public index. Each request still reads the signed-in observer's history and flags. */
+//cache only the public worker index
 async function recentIndex(provider: RawArchiveProvider) {
   const now = Date.now();
   const saved = snapshots.get(provider);
@@ -40,7 +40,7 @@ async function recentIndex(provider: RawArchiveProvider) {
     if (usable) void refreshing.catch(error => console.warn(`${RAW_ARCHIVES[provider].label} index refresh failed`, error instanceof Response ? error.status : error));
   }
   if (usable) return usable;
-  // Several cold requests can share one rejection. Give each caller its own response body.
+  //each caller gets its own response body
   try { return await refreshing; }
   catch (error) {
     if (error instanceof Error && error.name === "TimeoutError")
@@ -56,7 +56,7 @@ async function failure(error: unknown, fallback: string, label: string) {
   return NextResponse.json({ error: fallback }, { status: 502, headers });
 }
 
-/** GET lists the cached index (or one night), POST imports a sequence, PUT flags one as bad data. */
+//get lists, post imports, put flags
 export function rawArchiveRoutes(provider: RawArchiveProvider) {
   const { label } = RAW_ARCHIVES[provider];
 
@@ -68,8 +68,7 @@ export function rawArchiveRoutes(provider: RawArchiveProvider) {
       const recent = !params.size;
       const listingRequest = checks || recent ? recentIndex(provider) : browseRawArchive(provider, rawArchiveQuery(provider, Object.fromEntries(params)));
       const [found, history, bad, known] = await Promise.all([listingRequest, archiveImportHistory(user.id), badArchiveDatasets(user.id), knownSubmittedDatasets(user.id)]);
-      // A night the archive gives no target name (or setup or exposure) cannot be imported, flagged or matched to a
-      // submission. It is left out instead of failing the whole list.
+      //skip nights missing target, setup or exposure
       const listing = { ...found, runs: found.runs.filter(isArchiveDataset) };
       const hasReceipts = listing.runs.some(run => history.get(archiveDatasetKey(run))?.some(item => item.receiptId));
       const saved = recentAavsoObservations(user.observerCode, 60_000);
@@ -82,7 +81,7 @@ export function rawArchiveRoutes(provider: RawArchiveProvider) {
         const receipts = new Set(owned.map(item => item.receiptId).filter(Boolean));
         return { ...visible, timing: liverpoolTiming(run), badData: isBadArchiveDataset(run, bad),
           history: owned.map(item => ({ ...item, submitted: Boolean(item.receiptId) })),
-          // A live AAVSO list decides. Without one, show the last completed check.
+          //live aavso list wins, else last check
           submissions: live ? live.filter(item => receipts.has(item.id)) : known.get(archiveDatasetKey(run)) ?? [] };
       });
       if (checks && submissions !== null) await rememberSubmittedDatasets(user.id, listing.runs.map((run, index) => [archiveDatasetKey(run), runs[index].submissions] as const)).catch(() => {});
@@ -101,7 +100,7 @@ export function rawArchiveRoutes(provider: RawArchiveProvider) {
       const search = rawArchiveQuery(provider, body?.query);
       if (typeof body?.runId !== "string" || !/^[a-f0-9]{64}$/.test(body.runId))
         throw new Response(`Choose a ${label} sequence from the results.`, { status: 422 });
-      // Imports wait their turn on the worker. Ten unopened ones per account keeps one person from filling the queue.
+      //ten unopened imports per account
       const active = await query("SELECT id FROM jobs WHERE user_id = $1 AND state IN ('queued', 'running', 'uploading') AND progress < 19 LIMIT 10", [user.id]);
       if (active.rows.length >= 10) throw new Response("Ten of your observations are still opening. Wait for one to finish, or remove one from Observations.", { status: 409 });
       if (await siteUpdating()) return NextResponse.json({ error: SITE_UPDATING, updating: true }, { status: 503, headers });
@@ -128,10 +127,10 @@ export function rawArchiveRoutes(provider: RawArchiveProvider) {
       } catch (error) {
         const message = error instanceof Response ? await error.text() : `Could not start the ${label} import. Try again.`;
         if (error instanceof Response && error.status === 409) {
-          // The worker had no room. Nothing started, so no observation is left behind and the same night can be asked for again.
+          //worker full, nothing started, night can retry
           await query("DELETE FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
           await forgetArchiveImport(user.id, id).catch(() => {});
-          // The worker's queue, or this account's other download, is busy: the queue waits its turn.
+          //worker queue or other download is busy
           return NextResponse.json({ error: message, busy: true }, { status: 409, headers });
         }
         await query("UPDATE jobs SET state = 'failed', error = $2, message = 'Import could not start' WHERE id = $1", [id, message]);

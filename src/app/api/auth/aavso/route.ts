@@ -44,8 +44,7 @@ export async function GET(request: Request) {
     if (status.state !== "connected" || !profile) return NextResponse.json(status, { headers });
     const code = profile.observerCode;
     if (!/^[A-Z0-9-]{2,16}$/.test(code)) throw new Error("Invalid observer code");
-    // The reviewed migration maps existing users; new accounts use an internal
-    // placeholder in the legacy email column. Email never decides ownership.
+    //new accounts use placeholder email
     const created = await query<{ id: string }>(`INSERT INTO users (id, email, observer_code, aavso_profile)
       SELECT $1, $2, $3, $4::jsonb WHERE NOT EXISTS (SELECT 1 FROM aavso_accounts WHERE observer_code = $3) ON CONFLICT (email) DO NOTHING RETURNING id`,
       [randomUUID(), `${code.toLowerCase()}@aavso.account.invalid`, code, JSON.stringify(profile)]);

@@ -144,7 +144,7 @@ class DiagnosticsPersistenceTests(unittest.TestCase):
                 began.set()
                 if not release.wait(2):
                     raise AssertionError("Test release timed out")
-                # Even a non-cooperative result may not overwrite cancellation.
+                #cancellation stays even for odd results
                 return {"stars": []}
             try:
                 original = manager.context(dataset, request)[0]

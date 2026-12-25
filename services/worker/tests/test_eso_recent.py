@@ -19,7 +19,7 @@ def records(extra_rows=()):
 
 
 class Client:
-    """The two archive calls the index makes, with no network."""
+    """the two archive calls without network"""
     def __init__(self, saved=None):
         self.saved = records() if saved is None else saved
         self.rebuilds, self.screened, self.missing, self.failure = 0, [], set(), None
@@ -87,18 +87,18 @@ class IndexTests(unittest.TestCase):
         self.assertTrue(all("calibration_error" not in run for run in self.listing()["runs"]))
         self.index.step(self.now + 10)
         self.index.step(self.now + 20)
-        self.assertFalse(self.index.step(self.now + 30))  # Nothing left to screen.
+        self.assertFalse(self.index.step(self.now + 30))  #nothing left to screen
         runs = {run["host"]: run for run in self.listing()["runs"]}
-        self.assertEqual(self.client.screened, [runs["WASP-157"]["id"], runs["WASP-163"]["id"]])  # Newest night first.
+        self.assertEqual(self.client.screened, [runs["WASP-157"]["id"], runs["WASP-163"]["id"]])  #newest night first
         self.assertEqual((runs["WASP-157"]["calibration_error"], runs["WASP-157"]["import_error"]),
                          (eso.MISSING_CALIBRATION, eso.MISSING_CALIBRATION))
         self.assertEqual((runs["WASP-163"]["calibration_error"], runs["WASP-163"]["import_error"]), (None, None))
         self.assertEqual(self.listing()["screened_sequences"], 2)
-        # A missing verdict is checked again after a month; a complete one is kept.
+        #missing verdicts recheck after a month
         self.index.step(self.now + RECHECK + 40)
         self.index.step(self.now + RECHECK + 50)
         self.assertEqual(self.client.screened[2:], [runs["WASP-157"]["id"]])
-        # A rebuild keeps verdicts for unchanged sequences only.
+        #rebuild keeps verdicts for unchanged sequences
         self.client.saved = [record for record in self.client.saved if record["id"] != runs["WASP-163"]["id"]]
         self.index.step(self.now + 2 * RECHECK)
         self.assertEqual(set(self.index.state["screens"]), {runs["WASP-157"]["id"]})

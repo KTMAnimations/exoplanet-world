@@ -1,11 +1,4 @@
-"""Public SPECULOOS-South raw frames from the ESO Science Archive; no credentials.
-
-Search: ESO TAP (https://archive.eso.org/tap_obs/sync), table dbo.raw.
-Files: https://dataportal.eso.org/dataPortal/file/<dp_id>, anonymous for public
-frames, Unix-compress (.Z) FITS. ESO asks programmatic clients for at most five
-parallel downloads. Frames are stored losslessly with only the overscan rows
-removed; calibration is the shared CCDProc step, never a pipeline product.
-"""
+"""public speculoos frames from eso archive"""
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 import csv
@@ -39,14 +32,14 @@ PROVENANCE = "eso-provenance.json"
 DP_ID = re.compile(r"SPECU([1-4])\.(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})\.(\d{3})")
 NAME = re.compile(r"SPECU[1-4]\.\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}\.fits\.fz")
 HEX = re.compile(r"[a-f0-9]{64}")
-# The longest public SPECULOOS sequence of one host holds about 1,200 frames.
+#longest public sequence is about 1200 frames
 MAX_FRAMES = 3000
-MAX_FILE = 24 * 1024**2        # One .Z download or stored .fits.fz; observed 3-8 MB.
-MAX_UNPACKED = 12 * 1024**2    # A raw 2048 x 2088 16-bit frame unpacks to 8,562,240 bytes.
-MAX_ROWS = 1_000_000           # All public SPECULOOS science frames: 180,375 in December 2026.
+MAX_FILE = 24 * 1024**2        #one download is 3 to 8 mb
+MAX_UNPACKED = 12 * 1024**2    #raw frame unpacks to 8562240 bytes
+MAX_ROWS = 1_000_000           #public science frame count in december 2026
 NIGHT_ROWS = 20_000
 MAX_RESPONSE = 160 * 1024**2
-CALIBRATION_FRAMES = 7         # The shared calibration caps a stack at 32 million pixels.
+CALIBRATION_FRAMES = 7         #calibration caps stacks at 32 million pixels
 FOLDERS = {"science": "science", "bias": "bias", "dark": "darks", "flat": "flats"}
 ENTRY_KEYS = {"id", "role", "filename", "url", "observed_at", "exposure", "filter", "estsize"}
 TRANSFORM = "ESO .Z decompressed; overscan rows trimmed; lossless RICE"
@@ -55,24 +48,24 @@ TOO_MANY = "Too many frames. Use the source archive for this night."
 FEW = "Fewer than 10 frames in this sequence."
 CHANGED = "This ESO sequence changed. Search again."
 SITE_NAME = "Paranal"
-# Chile local noon is about 16:00 UTC: one observing night runs from there to the next.
+#chile noon is around 16 utc
 NIGHT_OFFSET = timedelta(hours=16)
 SCIENCE_COLUMNS = ("dp_id, object, instrument, filter_path, exposure, mjd_obs, prog_id, release_date, "
                    "tel_airm_start, tel_ambi_fwhm_start, access_estsize, ra, dec")
 CALIBRATION_COLUMNS = "dp_id, instrument, dp_type, filter_path, exposure, mjd_obs, release_date, access_estsize"
 LAT, LON = math.radians(-24.6161111111), -70.3905555556
 LOCK = Lock()
-# Shared by every concurrent ESO import in this process.
+#shared by all concurrent eso imports
 DOWNLOADS = BoundedSemaphore(5)
 GZIP = shutil.which("gzip", path="/usr/bin:/bin")
 
 
 class ArchiveUnavailable(ValueError):
-    """Temporary provider failure; pause shared indexing, preserve saved rows."""
+    """temporary provider failure, pause indexing"""
 
 
 class DamagedImage(ValueError):
-    """A download whose bytes cannot be the archived file; another download may succeed."""
+    """bad download bytes, another may work"""
 
 
 def query(target, night, instrument):
@@ -111,7 +104,7 @@ def parse_time(text):
 
 
 def night_of(moment):
-    """The local observing night, named by the UTC date at its start (16:00 UTC)."""
+    """observing night named by start date"""
     if isinstance(moment, str):
         moment = parse_time(moment)
     return (moment.astimezone(timezone.utc) - NIGHT_OFFSET).date().isoformat()
@@ -129,7 +122,7 @@ def mjd(moment):
 
 
 def tap_rows(adql, maxrec, *, deadline=180):
-    """Rows of one synchronous TAP query, read with size and time limits."""
+    """rows of one sync tap query"""
     if type(maxrec) is not int or not 1 <= maxrec <= MAX_ROWS:
         raise ValueError("Invalid ESO result limit.")
     params = {"REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": "csv", "MAXREC": str(maxrec), "QUERY": adql}
@@ -156,7 +149,7 @@ def tap_rows(adql, maxrec, *, deadline=180):
         raise ArchiveUnavailable("ESO returned an unreadable search result. Try again later.") from error
     del content
     if text.lstrip().startswith("<"):
-        # TAP reports query and service errors as a VOTable, not CSV.
+        #tap errors come back as votable
         raise ArchiveUnavailable("ESO archive search is unavailable. Try again later.")
     reader = csv.reader(io.StringIO(text))
     columns = next(reader, None)
@@ -169,7 +162,7 @@ def tap_rows(adql, maxrec, *, deadline=180):
         count += 1
         yield dict(zip(columns, values))
     if count >= maxrec:
-        # The service stops at MAXREC without saying so in CSV.
+        #service hits maxrec silently
         raise ValueError("ESO returned more rows than one search can list.")
 
 
@@ -181,13 +174,7 @@ _labels = {}
 
 
 def label_host(label):
-    """Catalogue identity of an ESO OBJECT label, or None for non-hosts.
-
-    SPECULOOS labels look like CH_WASP-144B, Ch_Wasp-163, CH_HATS-69 B or
-    CH_LP791-18BD: strip the CH_ prefix, try the label itself, then a trailing
-    planet letter (or a pair of letters) after the host's digits. White dwarfs,
-    survey fields (CH_EM01_...), supernovae and variable stars resolve to nothing.
-    """
+    """catalogue name of eso object label"""
     if not isinstance(label, str):
         return None
     from .lco_host_catalog import archive_host, archive_target, catalog
@@ -206,7 +193,7 @@ def label_host(label):
                 key := archive_host(f"{match[1]} {match[2].lower()}")) is not None:
             target = f"{hosts[key]['name']} {match[2].lower()}"
         elif (match := re.fullmatch(r"(.*\d)[ _-]?[b-i]{2}", name, re.I)) and (key := archive_host(match[1])) is not None:
-            target = hosts[key]["name"]  # Several planets: name the host only.
+            target = hosts[key]["name"]  #several planets, name host only
     identity = None
     if key is not None:
         host = hosts[key]
@@ -249,11 +236,7 @@ def sequence_id(files):
 
 
 def airmass(ra, dec, moment):
-    """Hardie (1962) airmass from J2000 coordinates at the SPECULOOS-South site.
-
-    ESO's TAP airmass columns are empty for SPECULOOS, so the listing derives a
-    guide value from the archive's RA/Dec; FITS AIRMASS stays untouched.
-    """
+    """hardie airmass from j2000 coordinates"""
     if not (0 <= ra < 360 and -90 <= dec <= 90):
         return None
     days = mjd(moment) - 51544.5
@@ -276,7 +259,7 @@ def _number(text, low, high):
 
 
 def _group(rows, *, now=None, files=True):
-    """Yield (archive label, run) for each public host sequence."""
+    """yield label and run per sequence"""
     now = now or datetime.now(timezone.utc)
     groups = {}
     for row in rows:
@@ -337,7 +320,7 @@ def group_runs(rows, *, now=None):
 
 
 def index_runs(*, now=None):
-    """Every public SPECULOOS host sequence from one archive query, without file lists."""
+    """all public host sequences from one query"""
     now = now or datetime.now(timezone.utc)
     scanned = 0
 
@@ -356,19 +339,14 @@ def night_rows(instrument, night):
     if instrument not in TELESCOPES:
         raise ValueError("Choose a SPECULOOS-South telescope.")
     start = night_start(night)
-    # Pad the window: membership is decided by each frame's dp_id time.
+    #pad window, dp_id time decides membership
     low, high = mjd(start) - .01, mjd(start + timedelta(days=1)) + .01
     return tap(f"SELECT {SCIENCE_COLUMNS} FROM dbo.raw WHERE instrument = '{instrument}' AND dp_cat = 'SCIENCE' "
                f"AND mjd_obs >= {low:.6f} AND mjd_obs < {high:.6f}", NIGHT_ROWS)
 
 
 def calibration_for(run, *, now=None):
-    """Bias, dark and flat frames for one sequence, at most seven of each.
-
-    Bias and flats (same filter) nearest the sequence midpoint; darks from the
-    same night first, then nearest the science exposure. The shared calibration
-    scales bias-subtracted darks to each exposure.
-    """
+    """bias, dark and flat frames per sequence"""
     now = now or datetime.now(timezone.utc)
     instrument, night, band, exposure = run["camera"], run["night"], run["filter"], float(run["exposure"])
     if instrument not in TELESCOPES or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(night)):
@@ -411,7 +389,7 @@ class Archive:
         return search(target, night, background=background)
 
     def select(self, run_id, search, *, fresh=True, now=None):
-        """The current archive state of one indexed sequence, with its calibration frames."""
+        """current archive state of indexed sequence"""
         if not isinstance(run_id, str) or not HEX.fullmatch(run_id):
             raise ValueError("Choose an ESO sequence from the results.")
         search = query(**search)
@@ -430,11 +408,7 @@ archive = Archive()
 
 
 def decompress(data, limit=None, timeout=60):
-    """Unix-compress (.Z) bytes via gzip, which Python's own modules cannot read.
-
-    LZW has no checksum or end marker: a truncated stream unpacks "successfully"
-    to a shorter file. The FITS size and DATASUM checks catch that.
-    """
+    """unpack .z bytes with gzip"""
     limit = MAX_UNPACKED if limit is None else limit
     if GZIP is None:
         raise ValueError("The worker needs gzip to unpack ESO images.")
@@ -478,7 +452,7 @@ def decompress(data, limit=None, timeout=60):
 
 
 def check_frame(header, expected, *, host=None, programme=None):
-    """The FITS header describes exactly the archive frame that was selected."""
+    """header matches selected archive frame"""
     from .eso_metadata import _text
     role = expected["role"]
     validate_header(header, role)
@@ -498,7 +472,7 @@ def check_frame(header, expected, *, host=None, programme=None):
 
 
 def transcode(data, expected, *, host=None, programme=None):
-    """Original .Z bytes -> (lossless RICE .fits.fz with overscan rows removed, its image header)."""
+    """z bytes to lossless rice fits"""
     if len(data) > MAX_FILE:
         raise ValueError("ESO image exceeds the supported size.")
     if data[:2] != b"\x1f\x9d":
@@ -506,7 +480,7 @@ def transcode(data, expected, *, host=None, programme=None):
     raw = decompress(data)
     try:
         with warnings.catch_warnings():
-            warnings.simplefilter("ignore", AstropyUserWarning)  # Truncation is checked below.
+            warnings.simplefilter("ignore", AstropyUserWarning)  #truncation checked below
             hdus = fits.open(io.BytesIO(raw), memmap=False, do_not_scale_image_data=True, lazy_load_hdus=False)
     except (OSError, ValueError) as error:
         raise DamagedImage("ESO returned an unreadable FITS image. Retry the import.") from error
@@ -521,7 +495,7 @@ def transcode(data, expected, *, host=None, programme=None):
         if (header.get("NAXIS1"), header.get("NAXIS2")) != RAW_SHAPE:
             raise ValueError("This SPECULOOS image geometry is not verified yet.")
         check_frame(header, expected, host=host, programme=programme)
-        # LZW carries no checksum; ESO's DATASUM is the end-to-end check.
+        #datasum is the end to end check
         if "DATASUM" not in header or primary.verify_datasum() != 1:
             raise DamagedImage("An ESO image failed its checksum. Retry the import.")
         if header.get("BSCALE", 1) != 1 or header.get("BZERO") != 32768:
@@ -529,7 +503,7 @@ def transcode(data, expected, *, host=None, programme=None):
         stored = primary.data
         if stored.dtype.kind != "i" or stored.dtype.itemsize != 2 or stored.shape != RAW_SHAPE[::-1]:
             raise ValueError("This SPECULOOS pixel encoding is not verified yet.")
-        # Physical value = stored + 32768: exactly the unsigned 16-bit counts.
+        #stored plus 32768 gives unsigned counts
         pixels = (stored[OVERSCAN_ROWS:RAW_SHAPE[1] - OVERSCAN_ROWS].astype(np.int32) + 32768).astype(np.uint16)
         output = header.copy()
     for key in ("SIMPLE", "BITPIX", "NAXIS", "NAXIS1", "NAXIS2", "EXTEND", "BZERO", "BSCALE", "CHECKSUM", "DATASUM"):
@@ -539,7 +513,7 @@ def transcode(data, expected, *, host=None, programme=None):
     if "IMAGEH" in output:
         output["IMAGEH"] = TRIMMED_SHAPE[1]
     output["RAWSEC"] = (RAW_SECTION, "Raw pixels kept; overscan rows removed")
-    output["SRCSHA"] = hashlib.sha256(data).hexdigest()  # SHA-256 of the ESO .Z download.
+    output["SRCSHA"] = hashlib.sha256(data).hexdigest()  #sha256 of the eso download
     for line in ("Exoplanet World: ESO .Z file unpacked; raw rows 1-20 and 2069-2088",
                  "(overscan) removed; pixel values unchanged; CRPIX2 shifted by -20.",
                  "Stored with lossless RICE compression."):
@@ -558,7 +532,7 @@ def transcode(data, expected, *, host=None, programme=None):
 
 
 def stored_header(data, expected, *, host=None, programme=None):
-    """Header and source digest of a frame this importer already stored."""
+    """header and digest of stored frame"""
     try:
         with fits.open(io.BytesIO(data), memmap=False) as hdus:
             if len(hdus) != 2 or not isinstance(hdus[1], fits.CompImageHDU):
@@ -573,7 +547,7 @@ def stored_header(data, expected, *, host=None, programme=None):
 
 
 def download_plan(manifest):
-    """Validate a job's source manifest; return its files in download order."""
+    """validate manifest, files in download order"""
     files = manifest.get("files")
     if (manifest.get("provider") != "eso" or not HEX.fullmatch(str(manifest.get("id", "")))
             or manifest.get("camera") not in TELESCOPES
@@ -662,7 +636,7 @@ def import_archive(root: Path, progress, cancelled):
             if saved:
                 return saved[0], saved[1], None, None
             attempt = 0
-            # One dropped connection in a thousand-frame night must not end the import.
+            #one dropped connection must not end import
             while True:
                 try:
                     _acquire(DOWNLOADS, stopped)

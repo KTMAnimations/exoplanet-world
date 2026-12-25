@@ -1,13 +1,4 @@
-"""Public raw imaging from the NOIRLab Astro Data Archive: CTIO 0.9 m, CTIO 1.0 m Y4KCam, SOAR SOI.
-
-API: https://astroarchive.noirlab.edu/api/docs/ (anonymous for public files).
-A sequence is one night's object frames of one target, filter, exposure and
-readout layout. Its identity is the SHA-256 of the sorted archive md5 list, so
-the frames are pinned from listing to download. Each import stores the original
-integer pixels without the overscan, as one lossless RICE-compressed image, and
-the night's own bias, flat and (when present) dark frames for shared CCDProc
-calibration. Nothing is subtracted or resampled here.
-"""
+"""public raw noirlab imaging with pinned frames"""
 from collections import Counter, OrderedDict
 from datetime import date, datetime, timezone
 import hashlib
@@ -36,17 +27,17 @@ MANIFEST = "noirlab-source.json"
 PROVENANCE = "noirlab-provenance.json"
 NAME = re.compile(r"noirlab-[a-f0-9]{32}\.fits\.fz")
 MAX_FRAMES = 5000
-MAX_FILE = 64 * 1024**2          # Unbinned Y4KCam frames are about 12-23 MB compressed.
-MAX_ROWS = 20_000                # One search response; a night holds at most a few thousand files.
+MAX_FILE = 64 * 1024**2          #unbinned y4kcam frames are 12 23 mb
+MAX_ROWS = 20_000                #one search response holds few thousand files
 LOCK = Lock()
 SUPPORTED = {("ct09m", "ccd_imager"), ("ct1m", "y4kcam"), ("soar", "soi")}
 FOLDERS = {"science": "science", "bias": "bias", "dark": "darks", "flat": "flats"}
 ROLES = {"object": "science", "zero": "bias", "bias": "bias", "dark": "dark",
          "flat": "flat", "dflat": "flat", "sflat": "flat", "dome flat": "flat", "sky flat": "flat"}
 CALIBRATION_LIMIT = 7
-STACK_PIXELS = 32_000_000        # calibration.py refuses len(group) * pixels above this.
+STACK_PIXELS = 32_000_000        #calibration refuses group pixels above this
 MINIMUM_FRAMES = 10
-HOST_RADIUS = .1                 # A sequence's median pointing must lie this close to the host (degrees).
+HOST_RADIUS = .1                 #median pointing must be near host
 CORE_FIELDS = ["md5sum", "caldat", "telescope", "instrument", "obs_type", "proc_type", "prod_type", "exposure",
                "release_date", "filesize", "proposal", "ra_center", "dec_center", "seeing", "dateobs_min"]
 AUX_FIELDS = {
@@ -59,17 +50,17 @@ AUX_FIELDS = {
 POSITION_FIELDS = ["md5sum", "telescope", "instrument", "caldat", "release_date", "ra_center", "dec_center", "exposure"]
 DOWNLOAD_ATTEMPTS, DOWNLOAD_WAITS = 4, (2, 5, 15)
 MISSING_CALIBRATION = "NOIRLab bias or flat frames are missing for this night."
-# Object frames labelled as calibrations (one 2009 SOI night files 90 "dflatI" frames as science).
+#object frames mislabelled as calibrations
 CALIBRATION_LABEL = re.compile(r"(?:^|[^a-z])(?:d|dome|sky|tw|twilight)?[_\s-]?(?:flat|bias|zero|dark)", re.I)
 NOT_PUBLIC = "This NOIRLab file is not public yet."
 
 
 class ArchiveUnavailable(ValueError):
-    """Temporary provider failure; pause shared indexing, preserve saved rows."""
+    """temporary failure pauses indexing keeps saved rows"""
 
 
 class DamagedImage(ValueError):
-    """The bytes received do not form the complete, checksummed archive file."""
+    """bytes received are not complete archive file"""
 
 
 def retrieve_url(md5):
@@ -103,7 +94,7 @@ def read_response(response, limit, cancelled=None, *, seconds=180):
 
 
 class Client:
-    """Archive requests. `on_request` is called before every request (the index budget)."""
+    """archive requests with budget hook"""
 
     def __init__(self, session_factory=requests.Session):
         self.session_factory = session_factory
@@ -131,7 +122,7 @@ class Client:
             raise ArchiveUnavailable("NOIRLab returned an unreadable response. Try again later.") from error
 
     def find(self, search, outfields, limit=1000):
-        """adv_search/find over files. Returns (rows, truncated)."""
+        """adv_search find over files"""
         if type(limit) is not int or not 1 <= limit <= MAX_ROWS or not search or not outfields:
             raise ValueError("Invalid NOIRLab search.")
         data = self._call("POST", f"{FIND}?rectype=file&limit={limit}", json={"outfields": list(outfields), "search": search})
@@ -143,7 +134,7 @@ class Client:
         return rows, len(rows) >= limit
 
     def position_search(self, ra, dec, radius_deg=.05, night=None):
-        """Raw object images of the supported imagers whose pointing lies within radius_deg (on one night if given)."""
+        """raw object images near a position"""
         ra, dec, radius = float(ra), float(dec), float(radius_deg)
         if (not (math.isfinite(ra) and math.isfinite(dec) and 0 <= ra < 360 and -90 <= dec <= 90 and 0 < radius <= 1)
                 or (night is not None and not valid_night(night))):
@@ -172,7 +163,7 @@ class Client:
         return list(found.values()), truncated
 
     def night_rows(self, telescope, instrument, night):
-        """Every raw file of one archive night (calendar date of the observing night), with indexed FITS keys."""
+        """every raw file of one night"""
         if (telescope, instrument) not in SUPPORTED or not valid_night(night):
             raise ValueError("Invalid NOIRLab night.")
         rows, truncated = self.find([["telescope", telescope], ["instrument", instrument], ["proc_type", "raw"],
@@ -184,7 +175,7 @@ class Client:
         return rows
 
     def header(self, md5):
-        """Every HDU header of one file, as the archive indexes it (one request, cached)."""
+        """every hdu header from archive index"""
         if not re.fullmatch(r"[a-f0-9]{32}", md5):
             raise ValueError("Invalid NOIRLab file.")
         with self.lock:
@@ -235,11 +226,7 @@ def pointing_of(files):
 
 
 def host_at(pointing):
-    """The catalogue host nearest a sequence's median pointing, within HOST_RADIUS, or None.
-
-    Observers labelled many sequences "pointing", "test" or "wasp"; the index finds
-    those by position, and an import must name the same host.
-    """
+    """catalog host nearest sequence pointing"""
     if pointing is None:
         return None
     from .archive_host_positions import positions
@@ -250,7 +237,7 @@ def host_at(pointing):
 
 
 def candidate_nights(rows, minimum=5):
-    """Nights a position search found near a host, with how many frames each."""
+    """nights near host with frame counts"""
     counts = Counter((row["telescope"], row["instrument"], row["caldat"]) for row in rows
                      if supported(row) and valid_night(str(row.get("caldat"))))
     return [{"telescope": t, "instrument": i, "night": n, "frames": c}
@@ -273,7 +260,7 @@ def iso(seconds):
 
 
 def started(row):
-    """Exposure start (seconds since the epoch) from DATE-OBS, completing a bare date with TIME-OBS."""
+    """exposure start from date-obs"""
     value = text(row.get("DATE-OBS"))
     if value and "T" not in value and text(row.get("TIME-OBS")):
         value = f"{value}T{text(row['TIME-OBS'])}"
@@ -284,14 +271,14 @@ def started(row):
 
 
 def frame(row, today=None):
-    """One archive row in a normalised form, or None for rows that cannot be part of an import."""
+    """normalise archive row or none"""
     profile = profile_for(row)
     role = ROLES.get(text(row.get("obs_type")).lower())
     if profile is None or role is None or text(row.get("proc_type")) != "raw" or text(row.get("prod_type") or "image") != "image":
         return None
     label = text(row.get("OBJECT"))
     if role == "flat" and "flat" not in label.lower() and text(row.get("obs_type")).lower() not in {"dflat", "dome flat"}:
-        return None  # The 0.9 m archive files some galaxy frames as sky flats.
+        return None  #some galaxy frames filed as sky flats
     try:
         exposure = float(row["EXPTIME"] if row.get("EXPTIME") not in (None, "") else row["exposure"])
         observed = started(row)
@@ -323,20 +310,16 @@ def layout_pixels(layout):
     if layout:
         rows, columns = LAYOUTS[layout]["shape"]
         return rows * columns
-    return 2028 * 2048  # Both SOI layouts give the same mosaic.
+    return 2028 * 2048  #both soi layouts give same mosaic
 
 
 def calibration_for(run, rows=None, *, today=None, source=None):
-    """At most seven bias, dark and flat frames each from the same night, readout and passband.
-
-    Frames nearest in time are preferred; flats come first from the largest group
-    with one exposure time (the observer's flat sequence rather than single tests).
-    """
+    """up to seven calibration frames per kind"""
     rows = rows if rows is not None else (source or client).night_rows(run["query"]["telescope"], run["query"]["instrument"], run["night"])
     frames = [item for row in rows if (item := frame(row, today)) is not None and item["public"]]
     middle = (stamp(run["start"]) + stamp(run["end"])) / 2
     limit = max(0, min(CALIBRATION_LIMIT, STACK_PIXELS // layout_pixels(run.get("layout"))))
-    # SOI rows carry no geometry (layout ""); select() reads the chosen frames' headers.
+    #soi rows lack geometry so read headers
     same = [item for item in frames if item["layout"] in (run.get("layout"), "") and item["md5"] not in run["science_md5"]]
     groups = {
         "bias": sorted((item for item in same if item["role"] == "bias"), key=lambda item: (abs(item["observed"] - middle), item["md5"])),
@@ -352,12 +335,7 @@ def calibration_for(run, rows=None, *, today=None, source=None):
 
 
 def group_runs(rows, host=None, *, today=None, header=None):
-    """Sequences in one night's rows. `host` ({"name", "status", "ra", "dec"}) keeps only sequences pointed at it.
-
-    header(md5) may be given to read one header per sequence of at least ten frames
-    whose filter or SOI layout the archive did not index; without it such
-    sequences stay unscreened.
-    """
+    """group one night's rows into sequences"""
     from .lco_host_catalog import archive_host, archive_target, catalog
     frames = [item for row in rows if (item := frame(row, today)) is not None]
     groups = {}
@@ -379,7 +357,7 @@ def group_runs(rows, host=None, *, today=None, header=None):
                 merged = {**headers[0], **(headers[1] if len(headers) > 1 else {})}
                 layout = layout_for(headers) if layout == "" else layout
                 code, archive_filter = (band(merged), filter_label(merged)) if code is None and not archive_filter else (code, archive_filter)
-            except ValueError:  # Unavailable or unreadable: list the sequence without a verdict.
+            except ValueError:  #unreadable header lists sequence without verdict
                 screened = False
         elif layout == "":
             screened = False
@@ -432,7 +410,7 @@ def query(target, night, telescope, instrument):
 
 
 def select(run_id_value, search, *, source=None, today=None):
-    """Re-list the night, confirm the frames still hash to the run, and attach calibration frames by role."""
+    """relist night and attach calibration by role"""
     source = source or client
     if not re.fullmatch(r"[a-f0-9]{64}", str(run_id_value)):
         raise ValueError("Choose a NOIRLab sequence from the results.")
@@ -449,7 +427,7 @@ def select(run_id_value, search, *, source=None, today=None):
         raise ValueError(run["import_error"])
     chosen = calibration_for(run, rows, today=today)
     if search["instrument"] == "soi":
-        # The archive does not index SOI readout geometry: read each chosen frame's header.
+        #soi geometry needs each chosen header
         for role in chosen:
             chosen[role] = [item for item in chosen[role] if layout_for(source.header(item["md5"])) == run["layout"]]
         if not chosen["bias"] or not chosen["flat"]:
@@ -468,12 +446,12 @@ def label_key(value):
 
 
 def listing_run(run):
-    """A sequence for search results: everything but the per-frame download list."""
+    """sequence for results without frame list"""
     return {key: value for key, value in run.items() if key not in {"files", "science_md5"}}
 
 
 class Archive:
-    """Live searches by planet or host and night; imports always re-list the night (select)."""
+    """live searches by planet or host"""
 
     def __init__(self, source=None):
         self.source = source
@@ -494,15 +472,14 @@ class Archive:
         located = position(key) if host else None
         runs = []
         if located:
-            # One cone search on that night says which imagers pointed at the host;
-            # the night's full listing then supplies sequences and calibration frames.
+            #one cone search finds pointed imagers
             described = {"key": key, "name": host["name"], "status": host["status"], "ra": located[0], "dec": located[1]}
             found, _ = source.position_search(located[0], located[1], .05, night)
             for item in candidate_nights(found, minimum=1):
                 rows = source.night_rows(item["telescope"], item["instrument"], night)
                 runs += group_runs(rows, described, today=today, header=source.header)
         else:
-            # Not a catalogue host with a known position: match the archive's own target label.
+            #match archive target label without position
             for telescope, instrument in sorted(SUPPORTED):
                 rows = source.night_rows(telescope, instrument, night)
                 runs += [run for run in group_runs(rows, today=today, header=source.header)
@@ -518,7 +495,6 @@ class Archive:
 archive = Archive()
 
 
-# Transcoding -----------------------------------------------------------------
 
 STRUCTURAL = re.compile(r"(SIMPLE|BITPIX|NAXIS\d*|EXTEND|BZERO|BSCALE|BLANK|PCOUNT|GCOUNT|XTENSION|CHECKSUM|DATASUM|"
                         r"EXTNAME|EXTVER|IMAGEID|INHERIT|NEXTEND|Z\w*|TFIELDS|TTYPE\d+|TFORM\d+|THEAP)")
@@ -530,7 +506,7 @@ SITE_KEYS = {"LATITUDE", "LATITIDE", "LONGITUD", "LONGITUDE", "ALTITUDE", "HEIGH
 
 
 def verify_checksums(data):
-    """Open the downloaded file and check every recorded FITS checksum."""
+    """open file and check fits checksums"""
     if len(data) > MAX_FILE:
         raise ValueError("NOIRLab image exceeds the supported size.")
     try:
@@ -541,7 +517,7 @@ def verify_checksums(data):
                 if len(hdus) < 2 or len(data) < last["datLoc"] + last["datSpan"]:
                     raise DamagedImage("NOIRLab returned an incomplete image. Retry the import.")
                 for hdu in hdus:
-                    header = getattr(hdu, "_header", hdu.header)  # The stored (compressed) header holds the sums.
+                    header = getattr(hdu, "_header", hdu.header)  #stored compressed header holds the sums
                     if ("DATASUM" in header and hdu.verify_datasum() != 1) or ("CHECKSUM" in header and hdu.verify_checksum() != 1):
                         raise DamagedImage("NOIRLab returned a damaged image. Retry the import.")
     except DamagedImage:
@@ -573,11 +549,11 @@ def _merged_header(headers, layout, frame_entry, role, code, source_sha, host=No
                 output.add_history(str(card.value))
                 continue
             if number and any(other.get(key) != card.value for other in used[1:]):
-                continue  # Amplifier-specific values (SOI gain, name, sections) describe one piece only.
+                continue  #skip amplifier specific values
             try:
                 output[key] = (card.value, card.comment)
             except (ValueError, TypeError):
-                continue  # A malformed original card is not carried over.
+                continue  #skip malformed original cards
     profile = profile_for(output)
     site = SITES[profile["site"]]
     for key in ("GAIN", "RDNOISE", "SATURATE", "EQUINOX", "EPOCH"):
@@ -586,7 +562,7 @@ def _merged_header(headers, layout, frame_entry, role, code, source_sha, host=No
         except KeyError:
             pass
         except (TypeError, ValueError):
-            del output[key]  # SOI writes "unknown".
+            del output[key]  #soi writes unknown here
     if "FILTER" in output and not isinstance(output["FILTER"], str):
         output["FILTPOS"] = (output["FILTER"], "Original FILTER: filter wheel position")
         del output["FILTER"]
@@ -606,7 +582,7 @@ def _merged_header(headers, layout, frame_entry, role, code, source_sha, host=No
     for key in ("MJD-OBS", "MJDHDR"):
         try:
             if abs((float(output[key]) - 40587) * 86400 - start) > 1:
-                del output[key]  # SOI records an integer MJD.
+                del output[key]  #soi records integer mjd
         except KeyError:
             pass
         except (TypeError, ValueError):
@@ -637,11 +613,7 @@ def _expected_code(frame_entry):
 
 
 def transcode(data, frame_entry, *, target=None, layout=None, host=None):
-    """One downloaded archive file -> (stored .fits.fz bytes, its single-image header).
-
-    Checks the frame against the selection, trims to the verified light-sensitive
-    sections and assembles amplifiers without changing any pixel value.
-    """
+    """transcode downloaded file to stored fits"""
     role = frame_entry["role"]
     if role not in FOLDERS:
         raise ValueError("Unexpected NOIRLab calibration role.")
@@ -675,7 +647,7 @@ def transcode(data, frame_entry, *, target=None, layout=None, host=None):
                 try:
                     pixels = hdus[index].data
                 except Exception as error:
-                    # Undecodable compressed tiles: the bytes, not the selection, are bad.
+                    #bad bytes not bad selection
                     raise DamagedImage("NOIRLab returned a damaged image. Retry the import.") from error
                 if pixels is None or pixels.shape != (headers[index]["NAXIS2"], headers[index]["NAXIS1"]):
                     raise ValueError(GEOMETRY_ERROR)
@@ -696,7 +668,7 @@ def transcode(data, frame_entry, *, target=None, layout=None, host=None):
             header = _merged_header(headers, key, frame_entry, role, code, source_sha, host)
     stored = io.BytesIO()
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore")  # Long original comments are shortened to fit their cards.
+        warnings.simplefilter("ignore")  #long comments get shortened to fit
         fits.HDUList([fits.PrimaryHDU(), fits.CompImageHDU(data=image, header=header, compression_type="RICE_1")]).writeto(
             stored, output_verify="silentfix")
     stored = stored.getvalue()
@@ -708,7 +680,7 @@ def transcode(data, frame_entry, *, target=None, layout=None, host=None):
 
 
 def stored_header(stored):
-    """The single-image header of a previously transcoded file (header only)."""
+    """header of previously transcoded file"""
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         with fits.open(io.BytesIO(stored), memmap=False) as hdus:
@@ -717,13 +689,8 @@ def stored_header(stored):
             return hdus[1].header.copy()
 
 
-# Import ----------------------------------------------------------------------
 
-# Some archived files are damaged in NOIRLab's own copy: they match the archive's
-# file size but whole rows of compressed tiles cannot be decoded (5 of 141 science
-# frames on the 0.9 m WASP-19 night of 2018-01-06). No reader can recover them.
-# A science frame is left out only when a second download returns the same bytes,
-# and the omission is recorded; damaged calibration frames still stop the import.
+#some archive files damaged in noirlab copy
 DAMAGED_FRACTION = .1
 DAMAGED = "NOIRLab's copy of more than one in ten frames in this sequence is damaged. Choose another night."
 
@@ -739,7 +706,7 @@ def check_manifest(manifest):
                    or not re.fullmatch(r"[a-f0-9]{32}", str(item.get("id"))) for item in damaged)):
         raise ValueError("The NOIRLab frame list does not match the selected sequence.")
     science = [item["id"] for item in files if item.get("role") == "science"]
-    # Frames left out as damaged in the archive still belong to the selected sequence.
+    #damaged frames still belong to sequence
     if (manifest.get("provider") != "noirlab" or run_id(science + [item["id"] for item in damaged]) != manifest.get("id")
             or len(science) < MINIMUM_FRAMES or len(damaged) > damaged_limit(len(science) + len(damaged))):
         raise ValueError("The NOIRLab frame list does not match the selected sequence.")
@@ -788,7 +755,7 @@ def import_archive(root: Path, progress, cancelled):
                             raise ValueError("NOIRLab no longer serves this file. Search again.")
                         data = read_response(response, MAX_FILE, stopped)
                     if item.get("bytes_expected") and len(data) != item["bytes_expected"]:
-                        # The archive md5sum predates header updates; its file size still holds.
+                        #md5sum predates header updates so check size
                         raise DamagedImage("NOIRLab returned an incomplete image. Retry the import.")
                     verify_checksums(data)
                     return data
@@ -822,7 +789,7 @@ def import_archive(root: Path, progress, cancelled):
             except DamagedImage:
                 again = download(item, session, stopped)
                 if hashlib.sha256(again).digest() != hashlib.sha256(data).digest():
-                    # A transfer fault: the archive's copy may be intact.
+                    #transfer fault so archive copy fine
                     stored, header = transcode(again, item, target=target, layout=layout, host=host)
                     return stored, header, header["NLSRCSHA"], None
                 if item["role"] != "science":
@@ -858,8 +825,7 @@ def import_archive(root: Path, progress, cancelled):
                 report("Checking saved" if saved_digest else "Downloading")
         check_cancelled(cancelled)
         if damaged:
-            # The stored sequence is what was imported: the selection keeps its
-            # identity and lists the damaged frames apart from the frames received.
+            #stored sequence lists damaged frames apart
             kept = [item for item in files if item["id"] not in {entry["id"] for entry in damaged}]
             manifest = {**manifest, "files": kept, "damaged": damaged}
             check_manifest(manifest)

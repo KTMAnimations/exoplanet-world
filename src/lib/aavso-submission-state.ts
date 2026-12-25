@@ -7,12 +7,9 @@ import { releaseSubmittedInputs } from "@/lib/worker";
 import { removeSubmittedArchive } from "@/lib/submitted-storage";
 import { receiptUrl } from "@/lib/aavso-receipt";
 
-// The worker persists the cleanup request. Polling a dashboard must not send it
-// again for every completed observation every five seconds. Coalesce concurrent
-// callers and retry failures after a short cooldown; a restart safely retries.
+//send cleanup once with short cooldown
 const cleanups = new Map<string, { until: number; pending?: Promise<void> }>();
-// A request waits for the worker's lock, and after a restart that lock is held for minutes. At most this many are
-// sent at once, so an account with hundreds of submissions cannot tie up the worker with them.
+//cap simultaneous release requests
 const RELEASES_AT_ONCE = 2;
 let releasing = 0;
 const turns: (() => void)[] = [];
@@ -29,15 +26,14 @@ export async function cleanSubmittedInputs(job: JobRow) {
   const previous = cleanups.get(key);
   if (previous && (previous.pending || previous.until > Date.now())) return previous.pending;
   for (const [id, item] of cleanups) if (!item.pending && item.until <= Date.now()) cleanups.delete(id);
-  // Bound memory without evicting in-flight requests.
+  //bound memory, keep in flight requests
   if (cleanups.size >= 2048) {
     const oldest = [...cleanups].find(([, item]) => !item.pending);
     if (oldest) cleanups.delete(oldest[0]); else return;
   }
   const entry: { until: number; pending?: Promise<void> } = { until: 0 };
   cleanups.set(key, entry);
-  // Cleanup failure must never turn an accepted submission into a failed one.
-  // Reconciliation retries; the worker durably queues cleanup while it is busy.
+  //cleanup failure never fails a submission
   entry.pending = (async () => {
     try {
       await inTurn(async () => {
@@ -61,7 +57,7 @@ export async function reconcileAavsoSubmission(job: JobRow, ownerId: string, pro
   if (previous?.state === "submitted" && observerCode) {
     const receipt = receiptUrl(previous.receiptUrl);
     const recordId = receipt && new URL(receipt).pathname.match(/\/(\d+)\/?$/)?.[1];
-    // Give newly accepted records a minute to appear in AAVSO's search index.
+    //give new records a minute to index
     if (!recordId || Date.now() - Date.parse(previous.submittedAt ?? previous.attemptedAt) < 60_000) return job;
     if (await aavsoSubmissionPresent(observerCode, recordId) !== false) return job;
     const removed = { ...previous, state: "removed", removedAt: new Date().toISOString(),
@@ -71,16 +67,14 @@ export async function reconcileAavsoSubmission(job: JobRow, ownerId: string, pro
     [job.id, ownerId, JSON.stringify(removed), JSON.stringify(previous)]);
     return saved.rows[0] ?? (await query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [job.id, ownerId])).rows[0] ?? job;
   }
-  // A late upload result may arrive after the web deadline. Only revisit a
-  // lost upload on an explicit status read, never infer failure from a check.
+  //revisit lost upload only on explicit read
   const late = previous?.state === "uncertain" && previous.outcomePending && previous.attemptId && progress !== undefined;
   if (!previous || (previous.state !== "submitting" && !late)) return job;
   const status = progress === undefined ? await submissionProgress(job.id).catch(() => "unavailable" as const) : progress;
   const current = status === "unavailable" ? null : status;
   const result = current?.attempt_id === previous.attemptId ? current?.result : null;
   if (late && !result) return job;
-  // A service restart can lose its active task. Allow admission time after
-  // the database claim, and distinguish an explicit absence from an outage.
+  //allow admission time after restart
   const missingAttempt = status !== "unavailable" && previous.attemptId && current?.attempt_id !== previous.attemptId
     && Date.now() - Date.parse(previous.attemptedAt) >= 90_000;
   if (!result && !missingAttempt && !submissionAttemptExpired(previous)) return job;

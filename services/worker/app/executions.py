@@ -7,7 +7,7 @@ from typing import Callable
 
 
 class ReductionCancelled(RuntimeError):
-    """The user explicitly stopped this job."""
+    """user stopped this job"""
 
 
 def check_cancelled(cancelled: Event | None) -> None:
@@ -76,6 +76,6 @@ class JobExecutions:
         except (CancelledError, ReductionCancelled):
             pass
         except Exception:
-            # The worker records execution errors separately in its job store.
+            #worker records execution errors separately
             pass
         return True

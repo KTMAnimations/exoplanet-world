@@ -1,4 +1,4 @@
-"""Exclusive cache-file locks shared by worker threads and processes."""
+"""exclusive cache file locks"""
 from contextlib import contextmanager
 import errno
 import os
@@ -9,15 +9,13 @@ import time
 @contextmanager
 def exclusive_file_lock(path):
     if sys.platform == "emscripten":
-        # A browser observation is owned by one serial Web Worker. MEMFS is
-        # private to that worker and has no OS advisory-lock implementation.
+        #browser observation owned by one worker
         yield
         return
     with open(path, "a+b") as handle:
         if os.name == "nt":
             import msvcrt
-            # Windows permits locking a byte beyond EOF. Always use byte zero,
-            # including when another process opened this persistent lock file.
+            #always lock byte zero for windows
             handle.seek(0)
             while True:
                 try:

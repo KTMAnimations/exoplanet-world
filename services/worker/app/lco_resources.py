@@ -1,4 +1,4 @@
-"""Admission estimates for complete LCO sequences and bounded downloads."""
+"""admission estimates for sequences and downloads"""
 from __future__ import annotations
 
 import math
@@ -11,7 +11,7 @@ GIB = 1024**3
 
 
 def available_memory() -> int | None:
-    """Use current host availability and any enclosing cgroup memory limits."""
+    """use host memory and cgroup limits"""
     limits = []
     try:
         values = dict(line.split(":", 1) for line in Path("/proc/meminfo").read_text().splitlines())
@@ -64,45 +64,31 @@ def available_memory() -> int | None:
 
 
 def memory_required(frames: int, width: int, height: int) -> int:
-    # Estimate only — never refuse a reduction up front. This is a conservative
-    # guess about peak usage, so comparing it to a momentary MemAvailable
-    # reading would stop work that usually fits. If a sequence genuinely
-    # exhausts memory it fails during the attempt, and the user can retry once
-    # the host is quieter; we do not pre-empt that here.
-    # One image's calibration/registration working arrays, plus EXOTIC's
-    # target + ten comparisons, aperture/annulus grids and fit scratch arrays.
+    #estimate only and never refuse reductions
     return 256 * 1024**2 + width * height * 96 + frames * (11 * 20 * 20 * 3 * 8 + 32768)
 
 
 def download_limit() -> int:
     available = available_memory()
-    # Joining response chunks can briefly hold two copies of one compressed
-    # file. Leave room for validation and the rest of the worker.
+    #leave room for validation and worker
     return min(256 * 1024**2, available // 4) if available is not None else 256 * 1024**2
 
 
 def download_workers() -> int:
-    # Four worst-case 256 MiB buffers per slot cover response joining, the
-    # retained result and validation scratch, with most memory still available
-    # for other work on ordinary (roughly 10 MiB) compressed images.
+    #four buffers per slot for downloads
     available = available_memory()
     return max(1, min(4, available // GIB)) if available is not None else 1
 
 
 def overlap_downloads(workers: int) -> bool:
-    # One extra completed original lets the caller validate/write it while all
-    # network slots stay occupied. Reserve the same conservative GiB for that
-    # buffer; smaller or unknown memory budgets keep the original pipeline.
+    #extra buffer only with enough memory
     available = available_memory()
     return 1 < workers <= 4 and available is not None and available >= (workers + 1) * GIB
 
 
 def check_import_space(root: Path, frames: int, width: int, height: int, *,
                        downloaded: int, total_bytes: int, written_bytes: int) -> dict:
-    # Actual bytes for received files; a 20% allowance on the measured average
-    # for remaining files. Refine the estimate on every download, not just the
-    # first. Native originals are stored once. Review masks are applied in
-    # memory; EXOTIC uses small placeholders and reads one original at a time.
+    #estimate bytes from actual and average sizes
     estimated_bytes = total_bytes + math.ceil(total_bytes / downloaded * 1.2) * (frames - downloaded)
     working_bytes = 512 * 1024**2 + width * height * 16 + frames * 65536
     additional = estimated_bytes - written_bytes + working_bytes

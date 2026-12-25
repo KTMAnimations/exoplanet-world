@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-/** Elapsed waiting time, never an estimate of scientific work completed. */
+//elapsed waiting time not progress estimate
 export function ActivityElapsed({ label = "Time in this step", startedAt, className = "single-task__note" }: { label?: string; startedAt?: number; className?: string }) {
   const [mountedAt] = useState(() => Date.now());
   const [now, setNow] = useState(mountedAt);

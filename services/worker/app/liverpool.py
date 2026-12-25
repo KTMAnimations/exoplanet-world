@@ -1,8 +1,4 @@
-"""Public, final-calibrated Liverpool imaging sequences; no private credentials.
-
-Archive interface: https://telescope.livjm.ac.uk/archive/searchformhelp.html
-The selected frame list pins membership across downloads and link renewals.
-"""
+"""public final calibrated liverpool sequences"""
 from collections import OrderedDict
 from datetime import date, datetime, timedelta, timezone
 from html.parser import HTMLParser
@@ -21,21 +17,20 @@ from astropy.io import fits
 
 from .executions import check_cancelled
 
-# Use the observatory's public entry point. The old /archive/cgi-bin endpoint
-# can remain reachable while its scratch-directory permissions are broken.
+#use public entry point not old endpoint
 SOURCE = "https://telescope.ljmu.ac.uk"
 SEARCH = SOURCE + "/cgi-bin/lt_search"
 PUBLIC_HOSTS = {"telescope.ljmu.ac.uk", "telescope.livjm.ac.uk"}
 MANIFEST = "liverpool-source.json"
 NAME = re.compile(r"[qh]_e_\d{8}_\d+_\d+_\d+_1\.fits(?:\.gz)?")
-# RISE takes one-second exposures: its longest public nights hold about 18,000 frames (an 8 MB results page, 45 s to list).
+#rise nights hold up to 18000 frames
 MAX_FRAMES = 20_000
 MAX_FILE = 96 * 1024**2
 LOCK = Lock()
 
 
 class ArchiveUnavailable(ValueError):
-    """Temporary provider failure; pause shared indexing, preserve saved rows."""
+    """temporary failure pauses indexing keeps saved rows"""
 
 
 def query(target, night, instrument):
@@ -98,13 +93,12 @@ def parse_listing(html, search, *, limit=MAX_FRAMES):
         raise ArchiveUnavailable("Liverpool search is unavailable. Try again later.")
     parser = Results()
     parser.feed(html)
-    # Private or malformed rows must never turn a partial night into a complete one.
+    #malformed rows must not look complete
     if len(parser.rows) != int(count[1]):
         raise ArchiveUnavailable("Liverpool returned an incomplete frame list. Try again later.")
     frames = []
     for link, line in parser.rows:
-        # Broad indexing also encounters archive engineering quick-look frames.
-        # They are never part of an importable final science sequence.
+        #skip engineering quick look frames
         if not search.get("night") and re.fullmatch(r"/archive/scratch/[0-9]+/[A-Za-z0-9_-]+/Pub/h_q_\d{8}_\d+_\d+_\d+_1\.fits(?:\.gz)?", link):
             continue
         url, proposal, filename = public_url(link)
@@ -135,8 +129,7 @@ def sequence_id(files):
 def group_runs(frames, search, truncated=False):
     groups = {}
     for frame in frames:
-        # Different proposals, filters, integration times and MULTRUNs are not
-        # interchangeable, even when they target the same star on the same night.
+        #different proposals and filters are not interchangeable
         scope = frame["proposal"] + ":" + frame["filename"].split("_")[3]
         key = (frame["target"], frame["night"], frame["camera"], frame["filter"], frame["exposure"], scope)
         groups.setdefault(key, []).append(frame)
@@ -176,7 +169,7 @@ HEADER_BYTES = 256 * 1024
 
 
 def read_header(run):
-    """The FITS header of a sequence's first frame, from the start of the file only."""
+    """first frame header from file start"""
     import zlib
     frame = run["files"][0]
     url, _, _ = public_url(frame["url"])
@@ -195,18 +188,14 @@ def read_header(run):
 
 
 def header_error(run, read=read_header):
-    """Why this sequence cannot be imported, judged from one frame's header.
-
-    Returns (screened, message). Calibration status is recorded only inside the
-    files, so the archive listing alone cannot show it.
-    """
+    """why a sequence cannot be imported"""
     from .liverpool_metadata import validate_header
     try:
         header = read(run)
         if "SIMPLE" not in header or "NAXIS" not in header:
             return False, None
     except Exception:
-        return False, None  # Unread is not a verdict; the import still checks every frame.
+        return False, None  #unread header is not a verdict
     try:
         validate_header(header)
     except ValueError as error:
@@ -217,16 +206,14 @@ def header_error(run, read=read_header):
 class Archive:
     def __init__(self):
         self.cache, self.lock = OrderedDict(), Lock()
-        self.on_listing = None  # The saved index keeps what a live read found.
+        self.on_listing = None  #saved index keeps live read results
 
     def listing(self, target, night, instrument, *, fresh=False, selected=""):
         search = query(target, night, instrument)
         key = tuple(search.values())
         if selected and not re.fullmatch(r"[a-f0-9]{64}", selected):
             raise ValueError("Choose a Liverpool sequence from the results.")
-        # Keep one complete night in memory. A direct import needs only one
-        # header. A later search can screen the remaining filters without
-        # scanning the archive again or publishing a partial night to the index.
+        #keep one complete night in memory
         with self.lock:
             saved = self.cache.get(key)
         if not fresh and saved and time.monotonic() - saved[0] < 120:
@@ -239,7 +226,7 @@ class Archive:
             result = {"runs": group_runs(frames, search, truncated), "truncated": truncated, "query": search,
                       "source_url": SOURCE + "/DataProd/", "fetched_at": datetime.now(timezone.utc).isoformat()}
             fetched, checked = time.monotonic(), set()
-        # Copy on write so other readers cannot see half-checked rows.
+        #copy on write for checked rows
         checked = checked.copy()
         runs = []
         for original in result["runs"]:
@@ -264,7 +251,7 @@ class Archive:
             try:
                 self.on_listing(result)
             except Exception:
-                pass  # The index is a convenience; the listing itself is complete.
+                pass  #index is optional and listing complete
         return result
 
     def scan(self, instrument, start, end, *, target="", targets=None, limit=1000):
@@ -275,8 +262,7 @@ class Archive:
         if targets is not None:
             if target or not isinstance(targets, list) or not 1 <= len(targets) <= 64:
                 raise ValueError("Invalid Liverpool host aliases.")
-            # The archive documents | as OR. Validate each catalog alias with
-            # the same rules as a manual target; never accept query syntax.
+            #archive treats pipe as or
             target = "|".join(query(name, start, instrument)["target"] for name in targets)
         if type(limit) is not int or not 1 <= limit <= MAX_FRAMES:
             raise ValueError("Invalid Liverpool result limit.")
@@ -306,7 +292,7 @@ archive = Archive()
 
 def validate_image(data, expected):
     from .liverpool_metadata import validate_header
-    # Check the gzip expansion before Astropy can allocate the decoded image.
+    #check gzip expansion before decoding
     import gzip
     try:
         if expected["filename"].endswith(".gz"):
@@ -407,7 +393,7 @@ def import_archive(root: Path, progress, cancelled):
             if saved:
                 return saved
             current, renewed, attempt = links, False, 0
-            # One dropped connection in a thousand-frame night must not end the import.
+            #retry dropped connections in long nights
             while True:
                 try:
                     with session.get(current[index], stream=True, timeout=(10, 30), allow_redirects=False) as response:
@@ -441,8 +427,7 @@ def import_archive(root: Path, progress, cancelled):
                     raise ValueError("Liverpool sequence mixes detector configurations. No frames were skipped.")
                 shape, setup = dimensions, signature
                 total += len(data)
-                # Reductions run in the browser by default. A server reduction checks
-                # space for each frame it stages, so the import budgets the download only.
+                #browser reductions only budget the download
                 check_import_space(root, len(files), *shape, downloaded=index + 1,
                                    total_bytes=total, written_bytes=cache.written_bytes)
                 if saved_digest is None:

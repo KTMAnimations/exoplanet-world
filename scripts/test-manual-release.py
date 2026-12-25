@@ -1,4 +1,4 @@
-"""Local release-command checks; no network, services or real keys."""
+"""local release command checks"""
 import argparse
 import importlib.util
 import io
@@ -300,7 +300,7 @@ class ManualReleaseTests(unittest.TestCase):
                     self.assertEqual(bundle.extractfile('./.native/web/public/browser/python.zip').read(), b'compiled science bundle')
         self.assertEqual(len(installs),1)
         self.assertEqual(commands.count(['node','scripts/build-browser-runner.mjs','--science-only']),1)
-        # The outdated local helper is no longer built or offered for download.
+        #outdated local runner is gone
         self.assertNotIn(['node','scripts/build-local-runner.mjs'],commands)
         self.assertEqual(commands.count(['node','node_modules/next/dist/bin/next','build']),2)
         audit = next(i for i, command in enumerate(commands) if command[1:] == ['scripts/audit-lco-instruments.py', '--offline'])

@@ -1,9 +1,4 @@
-"""Optional host batches of the same pinned WASM photometry kernel.
-
-The browser retains the serial kernel. Server workers receive exact float64
-bytes, and a batch with any warning or exception is evaluated serially instead,
-so upstream diagnostics and failures occur in their original call order.
-"""
+"""optional host batches of wasm photometry kernel"""
 import ast
 import importlib.util
 import json
@@ -49,8 +44,7 @@ class HostPhotometry:
         errors = np.geterr()
         if any(mode not in {'ignore', 'warn', 'raise'} for mode in errors.values()):
             return
-        # Use the actual scaled grid and measured centroids, never infer a
-        # grid from an earlier target fit or another frame's reference sigma.
+        #use scaled grid and measured centroids
         if not all(name in local for name in ('psf_data', 'i', 'apers', 'annuli', 'exotic_infoDict')):
             return
         apers, annuli = local['apers'], local['annuli']
@@ -75,12 +69,11 @@ class HostPhotometry:
             returned = host_measure(data, coordinates, pairs, json.dumps({'shape': list(data.shape), 'dtype': data.dtype.str, 'errors': errors}))
             if returned is None:
                 return
-            # JS typed arrays own their result bytes independently of the next batch.
+            #typed arrays own their result bytes
             output = returned.to_py() if hasattr(returned, 'to_py') else returned
             values = np.frombuffer(output, dtype=np.float64)
         except Exception:
-            # An optional transport can fail; the unchanged serial call still
-            # decides whether the scientific operation itself succeeds.
+            #transport failure falls back to serial call
             return
         if values.size != len(positions) * len(pairs) * 2:
             return
@@ -102,7 +95,7 @@ class _Events:
 
 
 def worker_kernel():
-    """Load only the pinned pure photometry bodies; no CLI or network setup."""
+    """load pure photometry bodies only"""
     from photutils.aperture import CircularAperture
     from scipy.stats import mode
     events = _Events()

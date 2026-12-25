@@ -1,4 +1,4 @@
-"""Verify the downloadable distribution rather than relying on the source tree."""
+"""verify the downloadable distribution"""
 from pathlib import Path
 import zipfile
 

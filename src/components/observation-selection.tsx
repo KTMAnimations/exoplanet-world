@@ -25,7 +25,7 @@ import { FramePreviewDiskStorage } from "@/lib/frame-preview-storage";
 import { backgroundTimeout } from "@/lib/background-timer";
 import { KeepRunningAction, useKeepRunning, type KeepRunningActivity } from "@/components/keep-running";
 
-/** Keeps a step that runs ahead of the reviewer in the progress window, so a tab left in the background keeps working. */
+//keeps background step running in progress window
 function BackgroundStep({ activity }: { activity: KeepRunningActivity | null }) {
   useKeepRunning(activity);
   return null;
@@ -58,9 +58,9 @@ type Props = {
   disabled: boolean;
   onConnect: () => void;
   onStart: (selection: ReductionSelection) => Promise<void>;
-  /** Auto mode: the review takes each step itself, the way a person accepting every default would. */
+  //auto review takes each step itself
   auto?: boolean;
-  /** With `auto`: show nothing. The auto queue runs the review this way when its page is not open. */
+  //auto queue runs hidden review
   headless?: boolean;
   onAuto?: (status: AutoReviewStatus) => void;
 };
@@ -93,13 +93,13 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const [planetLookup, setPlanetLookup] = useState<{
     query: string; state: "loading" | "timing" | "saved" | "resolved" | "ambiguous" | "unavailable"; planet?: string; choices?: string[]; timingReason?: string; recommendation?: PlanetRecommendation;
   } | null>(null);
-  // Published transit windows for the selected planet's system, keyed by host and frame times.
+  //published transit windows keyed by host
   const timingMatches = useRef(new Map<string, TransitWindowMatch>());
   const [siblingTiming, setSiblingTiming] = useState<{ revision: string; planet: string; match: TransitWindowMatch } | null>(null);
   const siblingsApplied = useRef("");
-  // The planet and revision whose other-planet transit check has finished, found or not.
+  //sibling transit check finished for planet
   const [siblingsChecked, setSiblingsChecked] = useState("");
-  // Auto mode: how many times it has pressed Start.
+  //times auto mode pressed start
   const [autoStarts, setAutoStarts] = useState(0);
   const [autoSiblings, setAutoSiblings] = useState("");
   const applySiblings = useRef<(timing: { revision: string; planet: string; match: TransitWindowMatch }) => void>(() => {});
@@ -157,7 +157,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const [frameError, setFrameError] = useState("");
   const [display, setDisplay] = useState<FitsDisplaySettings>({ mode: "auto", limits: null, stretch: "linear", inverted: false, zoom: 1 });
   const cache = useRef(new FramePreviewCache());
-  // Keep the full sequence on disk and only a bounded decoded window in memory.
+  //full sequence on disk, window in memory
   const scrubCache = useRef(new FramePreviewCache(96 * 1024 * 1024, new FramePreviewDiskStorage()));
   const frameResolution = step === "frames" ? "preview" : "full";
   const inspectDetail = display.zoom > 1;
@@ -172,21 +172,19 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const preparationRevision = review?.frame_preparation ? review.revision : null;
   const planetName = settings?.planet_name.trim() ?? "";
   const timedFrames = useMemo(() => (review?.frames ?? []).filter(frame => !frame.error && frame.observed_at).map(frame => {
-    // Review timestamps are exposure_midpoint(...).time.utc rendered as ISOT.
+    //review times are utc as isot
     const time = frame.observed_at!;
     return { path: frame.path, time: /(?:Z|[+-]\d\d:\d\d)$/.test(time) ? time : `${time}Z` };
   }), [review?.frames]);
   const planetTimingTimes = useMemo(() => timedFrames.map(frame => frame.time), [timedFrames]);
   const manualParameters = Boolean(settings?.planetary_parameters && !Object.keys(settings.planetary_parameter_sources ?? {}).length);
-  // A published time for this planet's transit inside the retained frames. EXOTIC's search can start there
-  // when the observer chooses; it is never applied without that choice.
+  //published time never applied without choice
   const retainedSpan = useMemo(() => {
     const times = timedFrames.filter(frame => !excluded.includes(frame.path)).map(frame => Date.parse(frame.time) / 86400000 + 2440587.5).filter(Number.isFinite);
     return times.length > 1 ? [Math.min(...times), Math.max(...times)] as const : null;
   }, [timedFrames, excluded]);
   const spanStart = retainedSpan?.[0], spanEnd = retainedSpan?.[1];
-  // `paired`: EXOTIC pairs a period and a transit time from different publications and searches away from the
-  // transit that one publication's own period and time predict. `event` can then carry that publication's period.
+  //exotic pairs values from different papers
   type PairedTransit = { midpoint: number; uncertainty: number | null; inside: boolean; searched: number; period: number; periodUncertainty: number | null;
     reference: string | null; url: string | null; periodReference: string | null; tranmidReference: string | null };
   type PublishedChoice = { midpoint: number; uncertainty: number; source: string; label: string; period?: number; periodUncertainty?: number };
@@ -200,7 +198,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       .then((data: { events?: { midpoint: number; uncertainty: number }[]; source?: string; paired?: PairedTransit | null } | null) => {
         if (abort.signal.aborted) return;
         const paired = data?.paired ?? null;
-        // The worker accepts a chosen time only inside the retained frames and with published uncertainties.
+        //worker needs time inside frames with uncertainties
         const own = paired && paired.midpoint >= spanStart - .01 && paired.midpoint <= spanEnd + .01 && paired.uncertainty && paired.uncertainty <= 1
           && paired.periodUncertainty && paired.periodUncertainty <= 1 ? paired : null;
         const archive = `${own?.reference ?? "One publication"}, NASA Exoplanet Archive`;
@@ -209,7 +207,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           : own ? { midpoint: own.midpoint, uncertainty: own.uncertainty!, period: own.period, periodUncertainty: own.periodUncertainty!,
             source: own.url ?? "https://exoplanetarchive.ipac.caltech.edu/", label: own.url && archive.length + own.url.length < 198 ? `${archive}, ${own.url}` : archive } : null;
         setPublishedTransit({ key: publishedKey, event: found, paired });
-        // Drop a saved time when it no longer matches the planet and retained frames.
+        //drop saved time when it stops matching
         setSettings(current => current?.planet_name.trim() === planetName && current.mid_transit !== undefined && current.mid_transit !== found?.midpoint
           ? { ...current, mid_transit: undefined, mid_transit_uncertainty: undefined, mid_transit_source: undefined, mid_transit_period: undefined, mid_transit_period_uncertainty: undefined } : current);
       }).catch(() => { if (!abort.signal.aborted) setPublishedTransit({ key: publishedKey, event: null, paired: null }); });
@@ -224,8 +222,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   useEffect(() => {
     if (disabled || !review || !lookupName || manualParameters || lookupName.length > 80 || /[\u0000-\u001f\u007f/\\]/.test(lookupName)) return;
     const controller = new AbortController();
-    // A lookup that fails (the site restarting, NASA slow) is asked again, so the planet is still chosen
-    // without the person doing anything. The waits grow; a manual choice ends them.
+    //retry failed lookups with growing waits
     let retry: ReturnType<typeof setTimeout> | undefined, attempt = 0;
     const lookup = () => {
       void (async () => {
@@ -273,11 +270,10 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         }
       })();
     };
-    // Paced from a worker, as the frame checks are: a hidden tab holds a page timer back to the next whole second.
+    //paced from worker so hidden tabs work
     const cancel = backgroundTimeout(() => { setPlanetLookup({ query: lookupName, state: "loading" }); lookup(); }, 250);
     return () => { controller.abort(); cancel(); clearTimeout(retry); };
-    // An automatic prefill must not restart this lookup with its own guess.
-    // Manual edits are fenced by choiceRef before either result is applied.
+    //prefill must not restart the lookup
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetch, job.id, disabled, lookupName, manualParameters, planetTimingTimes, review?.target_metadata, review?.settings.planet_name, choosePlanet]);
 
@@ -298,15 +294,14 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           timingMatches.current.set(key, match);
         }
         if (!controller.signal.aborted) { setSiblingTiming({ revision: reviewRevision, planet: planetName, match }); setSiblingsChecked(`${reviewRevision}\n${planetName}`); }
-      } catch { if (!controller.signal.aborted) setSiblingsChecked(`${reviewRevision}\n${planetName}`); /* Other planets' transit windows are advisory; frames stay as reviewed. */ }
+      } catch { if (!controller.signal.aborted) setSiblingsChecked(`${reviewRevision}\n${planetName}`); /*other planets windows are advisory*/ }
     })(), 500);
     return () => { controller.abort(); cancel(); };
   }, [fetch, disabled, reviewRevision, planetName, planetTimingTimes]);
   const siblings = useMemo(() => siblingTiming && siblingTiming.revision === reviewRevision && planetCatalogKey(siblingTiming.planet) === planetCatalogKey(planetName)
     ? siblingTransits(siblingTiming.match, siblingTiming.planet, timedFrames) : null, [siblingTiming, reviewRevision, planetName, timedFrames]);
   const transitWarnings = useMemo(() => Object.fromEntries(Object.entries(siblings?.frames ?? {}).map(([path, name]) => [path, siblingWarning(name)])), [siblings]);
-  // EXOTIC fits a transit near its linear-ephemeris prediction. Warn before a
-  // run when no predicted midpoint falls within the frames EXOTIC will use.
+  //warn when no midpoint falls in frames
   const ownParameters = settings?.planetary_parameters;
   const ownPeriod = Number(ownParameters?.["Orbital Period (days)"]), ownTranmid = Number(ownParameters?.["Published Mid-Transit Time (BJD-UTC)"]);
   const catalogEphemeris = siblingTiming && planetCatalogKey(siblingTiming.planet) === planetCatalogKey(planetName)
@@ -315,22 +310,21 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     : catalogEphemeris ? { period: catalogEphemeris.period, tranmid: catalogEphemeris.tranmid, duration: catalogEphemeris.duration ?? null } : null,
   [ownPeriod, ownTranmid, catalogEphemeris]);
   const keptTimes = useMemo(() => timedFrames.filter(frame => !excluded.includes(frame.path)).map(frame => frame.time), [timedFrames, excluded]);
-  // A chosen published time replaces the predicted one as the centre of EXOTIC's search, so judge the frames against it.
+  //chosen published time replaces predicted midpoint
   const chosenMidTransit = settings?.mid_transit;
   const chosenPeriod = settings?.mid_transit_period;
   const searchEphemeris = useMemo(() => transitEphemeris && chosenMidTransit ? { ...transitEphemeris, tranmid: chosenMidTransit, period: chosenPeriod ?? transitEphemeris.period } : transitEphemeris,
     [transitEphemeris, chosenMidTransit, chosenPeriod]);
   const transitTiming = useMemo(() => exoticMidpoint(keptTimes, searchEphemeris), [keptTimes, searchEphemeris]);
-  // A few minutes of frames show no transit wherever a predicted midpoint falls, even inside them.
+  //few minutes of frames show no transit
   const tooShort = useMemo(() => sequenceTooShort(keptTimes, searchEphemeris), [keptTimes, searchEphemeris]);
   const shortSpan = tooShort ? tooShort.span * 1440 < 90 ? `${Math.max(1, Math.round(tooShort.span * 1440))} minutes` : `${(tooShort.span * 24).toFixed(1)} hours` : "";
   const gap = (days: number) => days < 2 ? `${(days * 24).toFixed(1)} hours` : `${days.toFixed(1)} days`;
-  // Frames after the predicted midpoint still hold the transit's end, which
-  // EXOTIC fits; the start of a later transit is a full orbit from its fit.
+  //frames after midpoint still hold transit end
   const transitNote = transitTiming?.partial === "egress"
     ? `The predicted mid-transit of ${planetName} is about ${gap(transitTiming.before)} before these frames, so they cover only the end of the transit.` : "";
   const utcTime = (julian: number) => new Date((julian - 2440587.5) * 86400000).toISOString().slice(11, 16);
-  // EXOTIC's search pairs two publications' values and misses the transit one of them predicts.
+  //paired values miss one paper's predicted transit
   const pairing = pairedTransit && !chosenMidTransit && !ownParameters ? pairedTransit : null;
   const pairedSources = pairing ? `the period from ${pairing.periodReference ?? "one publication"} with the transit time from ${pairing.tranmidReference ?? "another"}` : "";
   const transitWarning = tooShort
@@ -343,8 +337,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     : transitTiming.partial === "ingress"
       ? `These frames end about ${gap(transitTiming.next)} before the predicted mid-transit of ${planetName}, so they cover only the start of the transit. EXOTIC fits around the previous predicted transit, a full orbit earlier, so it cannot fit this one; use an observation that includes the mid-transit.`
       : `No predicted mid-transit of ${planetName} falls in these frames; the nearest is about ${gap(transitTiming.distance)} ${transitTiming.after ? "after" : "before"} them. EXOTIC fits a transit near its predicted midpoint, so check the planet and its mid-transit time and period, or use an observation taken during a transit.`;
-  // The same cases as the warning above, as auto mode records them: no choice a person makes gives these frames a
-  // transit to fit, so the queue closes the observation with the reason and moves on.
+  //auto mode closes observations with no transit
   const transitUnusable: { bad: string; note: string } | null = tooShort
     ? { bad: "Too short for a transit", note: `These frames span ${shortSpan}; the transit of ${planetName} lasts about ${tooShort.duration.toFixed(1)} hours.` }
     : !transitWarning || pairing && forecastTransit?.period !== undefined ? null
@@ -354,7 +347,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     : transitTiming.partial === "ingress"
       ? { bad: "Mid-transit not in these frames", note: `They end about ${gap(transitTiming.next)} before the predicted mid-transit of ${planetName}.` }
       : { bad: "No transit in these frames", note: `The nearest predicted mid-transit of ${planetName} is about ${gap(transitTiming.distance)} ${transitTiming.after ? "after" : "before"} them.` };
-  // How far NASA's prediction sits from the published time, stated beside the published-time choice.
+  //offset between nasa prediction and published time
   const forecastOffset = predictionOffsetMinutes(transitEphemeris, forecastTransit?.midpoint);
 
   useLayoutEffect(() => {
@@ -405,8 +398,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         }
       }
       let response: Response | undefined;
-      // A cold full image may hit a temporary worker/gateway failure. Keep the
-      // loading state and retry once instead of requiring a tab round trip.
+      //retry once on gateway failure
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
           response = await fetch(`/api/jobs/${job.id}/frames/${frameIndex}?view=${view}&resolution=${resolution}&pixel_encoding=lossless`, { cache: "no-store", signal, priority: background ? "low" : "auto" });
@@ -438,7 +430,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     });
   }, [fetch, job.id, review, loadAttempt, effectiveFrameView, frameResolution]);
   const advancePlayback = useCallback((frameIndex: number, next: FramePreview | null) => {
-    // A warmed full image must not flash back to its compact preview on replay.
+    //full image must not flash back
     const full = review ? cache.current.get(framePreviewKey(job.id, review.revision, loadAttempt, frameIndex, effectiveFrameView, "full")) : undefined;
     const frame = full ?? next;
     if (frame) { setPreview(frame); setPreviewView(effectiveFrameView); }
@@ -455,15 +447,14 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     const abort = new AbortController();
     const fullKey = framePreviewKey(job.id, review.revision, loadAttempt, index, effectiveFrameView, "full");
     cache.current.retainRequests(step === "frames" && (playbackActive || !inspectDetail) ? [referenceKey] : [fullKey, referenceKey]);
-    // Every retained preview is useful for playback, including distant frames.
-    // Seeking cancels only requests for another view/revision or excluded inputs.
+    //keep every preview for playback
     scrubCache.current.retainRequests((step === "frames" ? [index, ...navigationIndices] : [])
       .map(i => framePreviewKey(job.id, review.revision, loadAttempt, i, effectiveFrameView, "preview")));
     if (currentFrame.error || waitingForCurrentFrame) return;
     const apply = (next: FramePreview) => {
       if (abort.signal.aborted) return;
       setPreview(next); setPreviewView(effectiveFrameView); setFrameError("");
-      // Scientific selection and reference aids always use every source pixel.
+      //selection and reference use every source pixel
       if (next.resolution !== "preview") {
         if (next.file === referencePath && effectiveFrameView === "uploaded") setReferencePreview(next);
         if (next.file === referencePath && next.preview_view === "calibrated") setPreparedReference(next);
@@ -471,8 +462,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     };
     const full = cache.current.get(fullKey);
     let timer: ReturnType<typeof setTimeout>, seekTimer: ReturnType<typeof setTimeout>;
-    // Review stays compact even when paused. Fetch full pixels only for zoomed
-    // inspection or star selection, rather than competing with the timeline.
+    //full pixels only for zoom or selection
     const fetchPreview = () => {
       void loadFrame(index).then(next => {
         if (abort.signal.aborted) return;
@@ -480,7 +470,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         if (step === "frames" && inspectDetail && !playbackActive) {
           const loadDetail = () => {
             void loadFrame(index, "full").then(apply).catch(() => {
-              // The usable preview stays visible; star selection retries full pixels.
+              //keep usable preview, retry full pixels
             });
           };
           if (zoomedIn) loadDetail();
@@ -492,9 +482,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     };
     const buffered = scrubCache.current.get(framePreviewKey(job.id, review.revision, loadAttempt, index, effectiveFrameView, "preview"));
     if (full) apply(full);
-    // Cached seeks render immediately. Coalesce only cold requests while the
-    // pointer crosses frames, so discarded positions do not occupy the worker.
-    // A preloaded frame that left memory is read back from disk without the delay.
+    //coalesce cold seeks while pointer moves
     else if (step === "frames" && displayedSnapshot.current.preview && displayedSnapshot.current.view === effectiveFrameView && !buffered) {
       void scrubCache.current.stored(framePreviewKey(job.id, review.revision, loadAttempt, index, effectiveFrameView, "preview")).then(saved => {
         if (abort.signal.aborted) return;
@@ -511,7 +499,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     let stale = false;
     void loadFrame(referenceIndex, "full", "uploaded", true).then(frame => {
       if (!stale) setReferencePreview(frame);
-    }).catch(() => { /* Opening Select stars retries through the same frame cache. */ });
+    }).catch(() => { /*select stars retries through frame cache*/ });
     return () => { stale = true; };
   }, [step, reviewVisible, referenceIndex, review, loadFrame]);
 
@@ -528,15 +516,14 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       try {
         const response = await fetch(`/api/jobs/${job.id}/review/preparation?${new URLSearchParams({ revision: preparationRevision })}`, {
           method: retry ? "POST" : "GET", cache: "no-store", signal: abort.signal,
-          // A hidden review shows no frames: have Local check them without making playback images.
+          //hidden review skips playback images
           ...(headless && execution === "browser" ? { headers: { "x-frame-playback": "none" } } : {}),
         });
         const next = await readApiResponse<FramePreparation>(response, "Could not check frame preparation");
         if (next.revision !== preparationRevision) throw new Error("The observation changed. Reload its review.");
         if (abort.signal.aborted) return;
         setFramePreparation(next); setPreparationError(""); failures = 0;
-        // Browser preparation runs independently. Poll just for progress, using
-        // a worker timer so a hidden tab does not stall its preload queue.
+        //poll progress from worker timer
         if (["idle", "queued", "preparing"].includes(next.state)) {
           if (execution === "browser") stopTick = backgroundTimeout(() => void poll(), 200);
           else timer = setTimeout(() => void poll(), 1000);
@@ -553,8 +540,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     };
     window.addEventListener("online", reconnect);
     window.addEventListener("focus", reconnect);
-    // On Local the preview and full-sequence checks share a serial worker.
-    // Give the visible preview's cache lookup this turn to enqueue its request.
+    //give preview lookup a turn to enqueue
     if (execution === "browser" && review?.on_demand_calibration && !preparationRetry && document.visibilityState === "visible")
       timer = setTimeout(() => void poll(), 0);
     else void poll(preparationRetry > 0);
@@ -600,7 +586,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       const identity = JSON.stringify([job.id, next.reference_file, next.frame_review_revision,
         next.planet_name, Boolean(next.calibrated), next.started_at]);
       const active = plateSolveActive(next.state);
-      // A new solve opens the chart; finishing leaves it as the observer has it.
+      //new solve opens chart
       if (active && (finderSolve.current?.identity !== identity || !finderSolve.current.active)) {
         setFinderCollapsed(false);
       }
@@ -663,7 +649,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
             setReview((current) => current && saved.calibrations ? { ...current, calibrations: saved.calibrations, calibration_review: saved.calibration_review } : current);
             try {
               if (localStorage.getItem(key) === JSON.stringify(paths)) localStorage.removeItem(key);
-            } catch { /* Backup storage may be unavailable. */ }
+            } catch { /*backup storage may be unavailable*/ }
           }, (message, saving) => {
             if (!controller.signal.aborted) { setExclusionError(message); setExclusionSaving(saving); }
           });
@@ -676,8 +662,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           const savedPlanet = observationPlanet.current?.trim() ?? "";
           const savedHost = catalogHost(savedPlanet);
           choosePlanet(restoredPlanetChoice(savedReview?.planetChoice, savedReview?.settings.planet_name, payload.settings.planet_name));
-          // Carry the observation's selected planet through legacy host-only
-          // review settings. Never replace an explicit user planet or a different host.
+          //carry planet through legacy host only settings
           if (!catalogHost(sourceName) && savedHost && (!sourceName || planetCatalogKey(sourceName) === planetCatalogKey(savedHost))) {
             setSettings({ ...restoredSettings, planet_name: savedPlanet });
             choosePlanet({ name: savedPlanet, source: "manual" });
@@ -757,8 +742,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       if (targetInputs.some(Boolean) || comparisons.length) setError("Star selections cleared for the new reference frame.");
     }
   };
-  // Cut another planet's possible dip once per planet and revision. A saved
-  // decision is not repeated, so frames the user restores stay restored.
+  //cut other planet dip once per revision
   useLayoutEffect(() => {
     applySiblings.current = timing => {
       const key = `${timing.revision}\n${planetCatalogKey(timing.planet)}`;
@@ -768,11 +752,11 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       if (!result) return;
       const storage = `transit-exclusions:${job.id}:${review.revision}`;
       let saved: { planet?: unknown; paths?: unknown } | null = null;
-      try { saved = JSON.parse(localStorage.getItem(storage) ?? "null"); } catch { /* Exclusions are applied again without storage. */ }
+      try { saved = JSON.parse(localStorage.getItem(storage) ?? "null"); } catch { /*exclusions reapply without storage*/ }
       if (typeof saved?.planet === "string" && planetCatalogKey(saved.planet) === planetCatalogKey(timing.planet)) return;
       const previous = Array.isArray(saved?.paths) ? saved.paths : [];
       const cut = result.separable ? Object.keys(result.frames) : [];
-      try { localStorage.setItem(storage, JSON.stringify({ planet: timing.planet, paths: cut })); } catch { /* Exclusions are applied again without storage. */ }
+      try { localStorage.setItem(storage, JSON.stringify({ planet: timing.planet, paths: cut })); } catch { /*exclusions reapply without storage*/ }
       const next = review.frames.map(frame => frame.path).filter(path => cut.includes(path) || excluded.includes(path) && !previous.includes(path));
       if (next.length !== excluded.length || next.some(path => !excluded.includes(path))) changeExclusions(next);
     };
@@ -782,7 +766,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     const timer = setTimeout(() => applySiblings.current(siblingTiming), 0);
     return () => clearTimeout(timer);
   }, [siblingTiming, disabled]);
-  // Auto mode applies the cut as its own step, so a slowed timer in a hidden tab cannot leave it for after the run starts.
+  //auto mode cuts as its own step
   useEffect(() => {
     if (auto && !disabled && siblingTiming && autoSiblings === `${siblingTiming.revision}\n${siblingTiming.planet}`) applySiblings.current(siblingTiming);
   }, [auto, disabled, siblingTiming, autoSiblings]);
@@ -809,7 +793,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const isReference = frame.path === reference?.path;
   const rawPreview = previewView === effectiveFrameView && preview?.file === frame.path && preview.frame_review_revision === review.revision && (step === "frames" || preview.resolution !== "preview") ? preview : null;
   const displayedPreview = step === "stars" && isReference && calibrated && calibrated.file === referencePath && calibrated.frame_review_revision === review.revision ? calibrated : rawPreview;
-  // Preserve the viewer and controls while a cold preview is fetched.
+  //keep viewer while cold preview loads
   const viewerPreview = displayedPreview ?? (preview?.frame_review_revision === review.revision ? preview : null);
   const useSolvedOrientation = viewerPreview && solution?.state === "succeeded" &&
     solution.reference_file === viewerPreview.file && solution.frame_review_revision === viewerPreview.frame_review_revision &&
@@ -961,7 +945,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     try {
       const runSettings = { ...settings }; delete runSettings.candidate_parameter_draft;
       await onStart({ ...runSettings, reference_frame: reference.path, target, comparisons, excluded_frames: excluded, green_channel_confirmed: confirmed && retained.some((frame) => !!frame.bayer_pattern) });
-      // For statistics: whether auto mode or the person made these choices. Sent to the account even when the run is in this browser.
+      //record whether auto mode made choices
       void globalThis.fetch(`/api/jobs/${job.id}/reviewed-by`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ by: reviewerOf(auto) }) }).catch(() => {});
     } catch (reason) { setError(apiErrorMessage(reason, "Could not start EXOTIC")); }
   };
@@ -985,8 +969,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       : solvedReferenceReady || referenceActivity?.blocking === false ? null : referenceActivity : null);
   const frameActivity: ReferenceActivity | null = step === "frames" && preparingFrames && framePreparation
     ? { message: framePreparation.message ?? "Preparing calibrated frames…", completed: framePreparation.completed, total: framePreparation.total, blocking: false } : null;
-  // On the frame step the bar follows whatever is running ahead: frame checks, then plate solving,
-  // then the comparison-star check, so the reviewer sees each one start as the last finishes.
+  //bar follows whatever runs ahead
   const activity = preparation ?? (step === "stars" ? referenceActivity ?? diagnosticActivity : frameActivity ?? referenceActivity ?? diagnosticActivity);
   const activityLabel = preparation ? "Star-selection preparation" : frameActivity ? "Frame preparation"
     : step === "frames" && referenceActivity ? "Reference-frame preparation" : "Comparison-star check";
@@ -1037,18 +1020,14 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const targetCheckProbe = referencePath && <ReferenceTargetCheck jobId={job.id} reference={referencePath} revision={review.revision} target={target} excluded={excluded}
     paused={exclusionSaving} disabled={disabled} onCheck={receiveTargetCheck} />;
 
-  // Auto mode takes the step a person accepting every default would take next: exclude what the checks flagged,
-  // wait for the plate solution, keep the located target and the suggested comparison stars, tick each
-  // confirmation, start EXOTIC. It stops where the page would need a person to supply something.
-  // The page prompts for the published time in two cases: EXOTIC's own search would miss the transit, or
-  // NASA's prediction is at least five minutes from a published forecast.
+  //auto takes default steps until input needed
   const autoPublished = forecastTransit && (forecastTransit.period !== undefined ? Boolean(pairedTransit) : forecastOffset !== null && Math.abs(forecastOffset) >= 5) ? forecastTransit : null;
   type AutoStepName = "siblings" | "exclude" | "stars" | "frames" | "reference" | "published" | "warning" | "confirm" | "start";
   const autoDecision = ((): AutoDecision<AutoStepName> | null => {
     if (!auto) return null;
     const wait = (message: string, patience?: number, giveUp?: string): AutoDecision<AutoStepName> => ({ kind: "wait", message, patience, giveUp });
     const stop = (message: string): AutoDecision<AutoStepName> => ({ kind: "blocked", message });
-    // Frames with no transit cannot give a light curve. Auto mode records that and moves on; nobody is asked to review them.
+    //no transit means record and move on
     const unusable = (bad: string, message: string): AutoDecision<AutoStepName> => ({ kind: "blocked", message, bad });
     if (!connected) return stop("Connect your AAVSO observer code.");
     if (disabled) return wait("Starting EXOTIC", 10 * 60_000, "EXOTIC did not start.");
@@ -1065,15 +1044,12 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       return none?.noTransit ? unusable("No transit in these frames", none.reason.split(" falls in these frames. ")[1] ?? "") : stop("Planet not identified. Enter the full planet designation.");
     }
     if (isCandidate(planetName) && !settings.planetary_parameters) return stop(candidateParametersRequired);
-    // The transit's length comes with the transit-window lookup, and until it has answered a sequence far too short
-    // for a transit looks like any other. Nothing past here waits on it otherwise: a review resumed from a saved
-    // draft, with its plate solve already done, would reach EXOTIC first.
+    //wait for transit lookup before continuing
     const siblingKey = `${review.revision}\n${planetName}`;
     if (!isCandidate(planetName) && planetTimingTimes.length && siblingsChecked !== siblingKey) {
       return wait("Checking for other planets’ transits", 3 * 60_000, "Could not check for other planets’ transits in these frames.");
     }
-    // A sequence far shorter than the transit has nothing to fit whatever the plate solve finds. It is closed here,
-    // before frame checks and plate solving: a solve that fails on it would otherwise leave it for a person.
+    //close too short sequences before frame checks
     if (tooShort && transitUnusable) return unusable(transitUnusable.bad, transitUnusable.note);
     if (step === "frames") {
       if (review.frame_preparation && framePreparation?.state !== "succeeded") {
@@ -1129,7 +1105,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     if (!confirmed) return { kind: "act", step: "confirm", key: `confirm:${autoStarts}:${target.join()}:${comparisons.length}:${settings.mid_transit ?? ""}`, message: "Confirming the selection" };
     return { kind: "act", step: "start", key: `start:${autoStarts}`, message: "Starting EXOTIC" };
   })();
-  // Each step is the control a person would press.
+  //each step matches a button press
   const takeAutoStep = (name: AutoStepName) => {
     if (name === "siblings") setAutoSiblings(`${review.revision}\n${planetName}`);
     else if (name === "exclude") changeExclusions([...excluded, ...retainedWarnings.map(item => item.path)]);
@@ -1146,7 +1122,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const autoDriver = autoDecision && <AutoReview decision={autoDecision} onStep={takeAutoStep} onStatus={onAuto} />;
   if (autoDecision && headless) return <div hidden>{referenceAids}{step === "stars" && targetCheckProbe}{autoDriver}</div>;
 
-  // Plate solving and the comparison-star check start during frame review and show no banner there.
+  //solve and star check start during review
   const aheadActivity = !activity && step === "frames" && (execution === "browser" || localHelper) ? referenceActivity ?? diagnosticActivity : null;
   return <section className="observation-review">
     {autoDriver}

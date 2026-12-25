@@ -1,8 +1,4 @@
-"""Real OPFS byte storage, bounded-memory and abrupt-worker recovery checks.
-
-Uses the production filesystem module and pinned Python, with a test-only
-worker entry point. No production science command can evaluate arbitrary code.
-"""
+"""opfs storage and worker recovery checks"""
 import argparse
 import asyncio
 import http.server
@@ -111,7 +107,7 @@ json.dumps(dict(frames={args.mib // 16}, bytes={args.mib // 16} * 16 * 1024**2))
             print('PASS: real disk writes/reads and bounded memory:', actual, flush=True)
             await page.evaluate('body=>diskRPC(body)', dict(code="with open('/disk/saved.txt','w') as file: file.write('uncommitted')\nTrue"))
             await page.evaluate('diskWorker.terminate();openDisk()')
-            # Termination releases the old worker's exclusive OPFS handles.
+            #terminate frees opfs handles
             for attempt in range(20):
                 try:
                     await page.evaluate('body=>diskRPC(body)', opening)

@@ -10,7 +10,7 @@ export async function GET(request: Request) {
     const name = new URL(request.url).searchParams.get("name")?.trim() ?? "";
     if (name.length > 80 || !isCandidate(name)) return NextResponse.json({ error: "Enter a complete TOI, KOI or EPIC candidate designation." }, { status: 422 });
     const catalog = await candidateCatalogParameters(name);
-    // Public catalog metadata, shared by the web and desktop review forms.
+    //public catalog metadata for review forms
     const retryable = catalog.warnings.some(warning => warning.includes("could not be checked"));
     return NextResponse.json(catalog, { headers: { "Cache-Control": retryable ? "no-store" : "public, max-age=300" } });
   } catch (error) {

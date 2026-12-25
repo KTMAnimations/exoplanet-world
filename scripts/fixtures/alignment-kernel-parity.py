@@ -1,4 +1,4 @@
-"""Independent NumPy oracle for the actual optional host/interpreter boundary."""
+"""numpy check for the host boundary"""
 def verify_alignment_kernel():
     import hashlib
     import json
@@ -56,7 +56,7 @@ def verify_alignment_kernel():
         assert image.tobytes() == before
     assert int(host.statistics.calls) - before_calls == calls
     assert pickle.dumps((np.random.get_state(), random.getstate())) == rng_state
-    # Missing optional acceleration still computes the same scientific value.
+    #missing acceleration gives same result
     exotic_alignment.host_median = None
     try:
         image = cases[0]

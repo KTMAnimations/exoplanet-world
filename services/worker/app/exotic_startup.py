@@ -1,4 +1,4 @@
-"""Report the pinned startup's existing work without changing its results."""
+"""report startup work without changing results"""
 from contextlib import contextmanager
 from functools import wraps
 
@@ -10,11 +10,11 @@ def report(percent, message):
     try:
         print(f"{PREFIX}{percent}\t{message}", flush=True)
     except OSError:
-        pass  # Progress output must not interrupt a scientific calculation.
+        pass  #progress output must not interrupt calculation
 
 
 def registration_frames(files):
-    """The CLI asks for its next filename only after the current frame's photometry."""
+    """cli asks next filename after photometry"""
     total = len(files)
     if total:
         report(30, f"Registered 0 of {total} frames")

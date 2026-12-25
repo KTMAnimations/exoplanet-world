@@ -16,19 +16,19 @@ import { ARCHIVE_PAGE, AutoPickAll, AutoPickNote, autoPickAction, autoPickAddabl
 import type { LcoQuery, LcoRecentListing } from "@/lib/lco";
 
 export function LcoRecentTargets({ query = "", controls, queueing = false, picks, imported, onChoose, onImport, onQueue, onFlag, importing, importError, flagging, disabled, range, onRangeChange, preloads, active = true }: {
-  /** The browser's one search box: what is typed there filters this index by host, night or telescope. */
+  //the browser search filters this index
   query?: string;
-  /** Where this index's sort and filter controls are shown: the browser's one filter row. Left out, they are shown here. */
+  //where sort and filter controls are shown
   controls?: HTMLElement | null;
   range: ArchiveFrameRange; onRangeChange: (value: ArchiveFrameRange) => void;
   importError?: { id: string; message: string } | null;
   onChoose: (query: LcoQuery) => void;
   onImport: (run: ArchiveRun) => void;
-  /** Auto mode: puts these datasets in the queue. */
+  //auto mode queues these datasets
   onQueue?: (runs: ArchiveRun[]) => void;
   queueing?: boolean;
   picks?: AutoPicks;
-  /** Runs imported on this visit, by the observation each became. */
+  //runs imported this visit by observation
   imported?: Record<string, string>;
   onFlag: (run: ArchiveRun) => Promise<boolean | undefined>;
   importing: string | null; flagging: string | null; disabled: boolean;
@@ -38,7 +38,7 @@ export function LcoRecentTargets({ query = "", controls, queueing = false, picks
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const filter = query.trim();
-  // A new search starts from the first page again.
+  //new search restarts from first page
   const [paging, setPaging] = useState({ filter, count: 12 });
   const count = paging.filter === filter ? paging.count : 12;
   const setCount = (next: number | ((value: number) => number)) => setPaging({ filter, count: typeof next === "function" ? next(count) : next });
@@ -50,7 +50,7 @@ export function LcoRecentTargets({ query = "", controls, queueing = false, picks
   const [history, setHistory] = useState<Record<string, Pick<ArchiveRun, "history" | "submissions">>>({});
   const [historyFailure, setHistoryFailure] = useState<{ ids: string[]; message: string } | null>(null);
   const [submissionError, setSubmissionError] = useState("");
-  // The request the list on screen answered, so a change of page is acted on once its rows have arrived.
+  //request the on screen list answered
   const [loadedQuery, setLoadedQuery] = useState("");
   const checking = useRef(new Set<string>());
   const generation = useRef(0);
@@ -75,7 +75,7 @@ export function LcoRecentTargets({ query = "", controls, queueing = false, picks
         loaded.current = true;
         setListing(payload);
         setLoadedQuery(requestQuery);
-        setHistoryFailure(null);  // a failed history check is tried again with each new index
+        setHistoryFailure(null);  //retry failed history check each index
         setError("");
         const interval = payload.refreshing ? 5000 : 300000;
         lastListing.current = { query: requestQuery, nextRefresh: Date.now() + interval };
@@ -124,9 +124,7 @@ export function LcoRecentTargets({ query = "", controls, queueing = false, picks
   const historyError = (historyFailure && unchecked.some(id => historyFailure.ids.includes(id)) ? historyFailure.message : "") || (!unchecked.length ? submissionError : "");
   const checkingHistory = unchecked.length > 0 && !historyError;
   useEffect(() => {
-    // While LCO is being checked the index reloads every few seconds and new datasets shift the
-    // visible ones. A check already under way is kept, not restarted: restarting it on each reload
-    // meant a slow check after Show more never finished, so "Submitted by you" never appeared.
+    //keep running history check across reloads
     const failed = new Set(historyFailure?.ids);
     const ids = uncheckedIds ? uncheckedIds.split(",").filter(id => !checking.current.has(id) && !failed.has(id)) : [];
     if (!active || !ids.length) return;
@@ -138,7 +136,7 @@ export function LcoRecentTargets({ query = "", controls, queueing = false, picks
         .then(response => readApiResponse<{ runs: (Pick<ArchiveRun, "id" | "history" | "submissions">)[]; submissionCheckError?: string }>(response, "Could not check previous observations"))
         .then(result => {
           if (current !== generation.current) return;
-          // A dataset the server's index no longer lists counts as checked, so it is not asked again.
+          //missing datasets count as checked
           const found = new Map(result.runs.map(run => [run.id, run]));
           setHistory(saved => ({ ...saved, ...Object.fromEntries(batch.map(id => [id, found.get(id) ?? { history: [], submissions: [] }])) }));
           setSubmissionError(result.submissionCheckError ?? "");
@@ -161,11 +159,9 @@ export function LcoRecentTargets({ query = "", controls, queueing = false, picks
   const onScreen = view === "sessions" && onQueue ? sessions.slice(0, count).flatMap(group => expanded.has(group.key) ? group.runs : [group.runs[0]]) : [];
   const queueable = onScreen.filter(run => autoPickAddable(picks, "lco", run, past(run), Boolean(history[run.id]?.submissions?.length)));
   const addable = queueable.slice(0, ARCHIVE_PAGE);
-  // A row joins the queue only in auto mode; with it off, rows import as usual and only "Add N to queue" queues.
+  //rows queue only in auto mode
   const rowPicks = queueing ? picks : undefined;
-  // "Add N to queue" works down the list, and the list holds only the sessions on screen. When none of them is
-  // left to add and some are queued or in the workspace, the next page is shown without a press. It stops at a
-  // page of nights with nothing to import, which is where a list sorted by transit coverage ends.
+  //show next page when nothing to add
   const spent = onScreen.slice(-ARCHIVE_PAGE).some(run => !run.badData && !run.import_error && (run.timing?.rank ?? 0) < 4
     && autoPickAction(picks, "lco", run.id, past(run), Boolean(history[run.id]?.submissions?.length)) !== "add");
   const advance = queueing && spent && !queueable.length && !loading && loadedQuery === requestQuery && sessionTotal > count;

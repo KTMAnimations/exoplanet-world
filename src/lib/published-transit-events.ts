@@ -2,11 +2,7 @@ import table from "@/data/published-transit-events.json";
 import { observationWindows } from "./transit-window.ts";
 import type { TransitEvent } from "./planet-recommendation";
 
-/** Published individual events, not a linear extrapolation of a TTV orbit.
- * This adapter is system-independent; new sources extend the data table.
- * Only usable inside each planet's published interval. Never used for fits
- * or automatic exclusions, which retain their stricter independent checks.
- */
+//published events only within their interval
 export function publishedTransitEvents(names: string[], times: string[]): TransitEvent[] {
   const windows = observationWindows(times);
   if (!windows.length) return [];

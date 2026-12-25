@@ -15,7 +15,7 @@ import { supportUrl } from "@/lib/support";
 const observationPath = (id: string) => `/observations/${encodeURIComponent(id)}`;
 
 type Outcome = { state: "waiting" | "submitting" | "submitted" | "failed" | "uncertain"; message?: string;
-  /** The steps AAVSO's upload finished before it stopped, shown with a failure. */
+  //steps aavso finished before it stopped
   steps?: string[] };
 
 function detail(job: JobRecord) {
@@ -27,28 +27,25 @@ function detail(job: JobRecord) {
 }
 
 const pause = (milliseconds: number) => new Promise(resolve => setTimeout(resolve, milliseconds));
-/** How long a pressed trash stays red waiting for the second press that deletes. */
+//how long trash stays red
 export const DELETE_ARMED_MS = 3000;
 
-/** The page's single-submission pipeline: the same connection check, upload, progress and outcome handling
- * as pressing Submit on one observation. Submit all only chains it, and only for the runs ticked in its review list:
- * nothing is sent when the button is pressed, and a run whose plots are not on screen cannot be ticked. */
+//single submission pipeline shared with submit all
 export type SubmissionPipeline = {
   submit: (job: JobRecord) => Promise<void>;
-  /** A submission or its connection check is under way. */
+  //submission or connection check under way
   busy: boolean;
   progress: SubmissionServiceProgress | null;
   error: string;
-  /** The sign-in window is open: the saved login could not reconnect by itself. */
+  //sign in window open
   connectOpen: boolean;
 };
 
 export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete, slot }: {
   jobs: readonly JobRecord[]; observerCode: string; onUpdated: (job: JobRecord) => void; pipeline: SubmissionPipeline;
-  /** Deletes a run left unticked in the review list. An archive import's dataset is marked as bad as well. */
+  //delete unticked run, mark archive data bad
   onDelete?: (job: JobRecord) => void;
-  /** Where the button goes when the queue is mounted with the dashboard: the Observations page head, or null
-   *  while another page is open. The queue keeps sending either way. Left out, the button is drawn in place. */
+  //where the button goes in dashboard
   slot?: HTMLElement | null;
 }) {
   const candidates = submittable(jobs);
@@ -62,13 +59,13 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete, s
   const [sending, setSending] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [stopped, setStopped] = useState(false);
-  /** The unticked run whose deletion is waiting for a second press. Its results cannot be brought back. */
+  //unticked run awaiting second press to delete
   const [deleting, setDeleting] = useState<string | null>(null);
-  // Leaving Observations hides the list, as closing it does. Sending carries on.
+  //leaving observations hides list, sending continues
   const [shownIn, setShownIn] = useState(slot);
   if (shownIn !== slot) { setShownIn(slot); if (slot === null) setOpen(false); }
   const stopping = useRef(false);
-  // The queue outlives many renders. It reads the page's current jobs and pipeline, never a stale copy.
+  //queue reads current jobs, never stale copy
   const live = useRef({ jobs, pipeline });
   const receiptChanged = useRef<(() => void) | null>(null);
   useEffect(() => {
@@ -76,13 +73,13 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete, s
     receiptChanged.current?.();
   }, [jobs, pipeline]);
   useEffect(() => () => { stopping.current = true; receiptChanged.current = null; }, []);
-  // A trash pressed once goes back to grey if the second press does not follow.
+  //trash goes grey without second press
   useEffect(() => {
     if (!deleting) return;
     const timer = setTimeout(() => setDeleting(null), DELETE_ARMED_MS);
     return () => clearTimeout(timer);
   }, [deleting]);
-  // Runs still saving to the account when the list opened. This browser saves them by itself; each is ticked once it lands.
+  //runs still saving to account get ticked
   const saving = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (!open || Object.keys(outcomes).length || !saving.current.size) return;
@@ -95,10 +92,10 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete, s
   const dialog = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (!open) return;
-    // Keyboard focus moves into the list and returns to the button that opened it.
+    //focus moves into list and returns
     const opener = document.activeElement as HTMLElement | null;
     dialog.current?.focus();
-    // A focused control can leave the page (Submit, Retry plot). The next key still belongs to this dialog.
+    //keep keys with dialog after focus loss
     const recover = (event: KeyboardEvent) => {
       if (document.activeElement && document.activeElement !== document.body) return;
       if (event.key === "Escape") setOpen(false); else dialog.current?.focus();
@@ -122,12 +119,12 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete, s
     if (!rest.length) setOpen(false);
   };
   const plotStatus = (key: string, status: PlotStatus) => setPlots(current => current[key] === status ? current : { ...current, [key]: status });
-  /** Ticked, saved to the account, and both plots on screen. Only these are sent. */
+  //ticked, saved and both plots shown
   const selectable = (job: JobRecord) => !resultsUnsaved(job) && plotsShown(job, plots) === "ready";
-  // Rows show each run as the page has it now, so a save that lands while the list is open shows at once.
+  //rows show runs as page has them
   const rows = queue.map(job => jobs.find(item => item.id === job.id) ?? job);
   const selected = rows.filter(job => chosen.has(job.id) && selectable(job));
-  /** A run can be ticked or unticked unless it cannot be sent at all. Its tick shows while its plots load. */
+  //tickable unless it cannot be sent
   const choosable = (job: JobRecord) => !resultsUnsaved(job) && plotsShown(job, plots) !== "unavailable";
   const loadingPlots = rows.some(job => chosen.has(job.id) && choosable(job) && !selectable(job));
   const idle = async (limit: number) => {
@@ -152,7 +149,7 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete, s
       return { state: "failed", review: true, message: "The observation changed. Review it before submitting." };
     }
     await live.current.pipeline.submit(candidate);
-    // Receipts and confirmed search outages both settle this queue item.
+    //receipts and outages both settle queue item
     const settled = () => {
       const result = latest()?.submission;
       return result && (result.attemptedAt ?? "") !== before
@@ -187,7 +184,7 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete, s
   };
   const progress = sending ? pipeline.progress : null;
   const attemptId = sending ? jobs.find(job => job.id === sending)?.submission?.attemptId : undefined;
-  // Cancel stops the queue. The run being sent is cancelled too while AAVSO has not received it; after that it finishes.
+  //cancel stops queue and unsent run
   const cancellable = Boolean(progress?.cancellable && attemptId && progress.attempt_id === attemptId);
   const cancel = async () => {
     stopping.current = true; setStopped(true);
@@ -219,18 +216,18 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete, s
       }
       if (outcome.review) { setNotice("An observation changed. The remaining observations were not sent."); break; }
       if (outcome.reconnect) { setNotice("AAVSO needs you to sign in again. The remaining observations were not sent."); break; }
-      // An unconfirmed upload must be checked before anything else is sent under the same account.
+      //check unconfirmed upload before sending more
       if (outcome.state === "uncertain") { setNotice("Stopped: one outcome is unconfirmed. Check it on AAVSO before sending the rest."); break; }
-      // Ordinary failures already passed two idle checks inside submitOne.
+      //ordinary failures passed two idle checks
     }
     setSending(null); setRunning(false);
   };
-  // Closing only hides the window; the queue keeps sending and the button reopens it.
+  //closing hides window, queue keeps sending
   const close = () => setOpen(false);
   const keys = (event: React.KeyboardEvent<HTMLElement>) => {
     if (event.key === "Escape") { event.stopPropagation(); close(); return; }
     if (event.key !== "Tab") return;
-    // Tab stays inside the dialog.
+    //tab stays inside dialog
     const stops = Array.from(event.currentTarget.querySelectorAll<HTMLElement>("a[href], button:not(:disabled), input:not(:disabled)"))
       .filter(stop => stop.getClientRects().length);
     const first = stops[0], last = stops.at(-1), active = document.activeElement;
@@ -256,10 +253,10 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete, s
           const problem = outcome?.state === "failed" || outcome?.state === "uncertain";
           const step = outcome?.state === "submitting" && sending === job.id ? progress : null;
           const name = job.target ?? job.sourceName;
-          // The plots are for choosing. Once sending starts the rows show progress only.
+          //plots are for choosing before sending
           const review = !started && !resultsUnsaved(job);
           const archive = isArchiveSource(job.sourceName);
-          // A run the person has unticked can be deleted from here. Deleting takes a second press.
+          //unticked runs deletable with second press
           const removable = review && !running && Boolean(onDelete) && !(chosen.has(job.id) && choosable(job));
           return <li key={job.id}>
             <label><input type="checkbox" checked={chosen.has(job.id) && choosable(job)} disabled={running || started || !choosable(job)}

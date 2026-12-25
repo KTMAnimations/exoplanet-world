@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } fr
 import { LoaderCircle, ShieldCheck } from "lucide-react";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 
-/** `account`: a new member's own steps (the emailed link, then AAVSO's form), not a security check. */
+//account is new member steps only
 export function AavsoVerification({ endpoint, account = false }: { endpoint: string; account?: boolean }) {
   const [link, setLink] = useState("");
   const [frame, setFrame] = useState("");
@@ -49,7 +49,7 @@ export function AavsoVerification({ endpoint, account = false }: { endpoint: str
       loading = false;
       if (active) schedule(changed ? 80 : 900);
     };
-    // Coalesce a burst of edits and never race a newer frame with an older one.
+    //coalesce edits and avoid frame races
     refreshAfterInput.current = () => {
       changed = true;
       if (!loading) schedule(80);

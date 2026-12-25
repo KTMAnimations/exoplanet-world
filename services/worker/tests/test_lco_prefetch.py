@@ -44,7 +44,7 @@ class PrefetchTests(unittest.TestCase):
                 self.active += 1; self.peak = max(self.peak, self.active)
             if 1 <= index <= 4:
                 gate.wait(timeout=5)
-            time.sleep(.002 * (10 - index))  # Complete out of order.
+            time.sleep(.002 * (10 - index))  #complete out of order
             with self.lock:
                 self.active -= 1; sessions.remove(id(session)); self.downloaded.append(index)
             return self.data[url]
@@ -106,8 +106,7 @@ class PrefetchTests(unittest.TestCase):
         for frame, row in zip(self.frames, self.raw):
             data = self.data[row['url']]
             self.cache.write(frame, data, hashlib.sha256(data).hexdigest())
-        # A retry starts a fresh cache object and must hash every saved file;
-        # the in-memory receipts from writes cannot bypass that verification.
+        #retry hashes every saved file
         self.cache = DownloadCache(self.root, self.manifest)
         original_sha256 = hashlib.sha256
         with patch('app.lco_resources.download_workers', return_value=4), \

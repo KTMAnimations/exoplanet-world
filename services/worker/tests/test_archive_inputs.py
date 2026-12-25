@@ -1,4 +1,4 @@
-"""Archive directories with calibration role folders (ESO, NOIRLab) and the unchanged LCO/Liverpool transport."""
+"""archive folders with calibration roles"""
 import hashlib
 import io
 import json
@@ -19,7 +19,7 @@ from app.lco_downloads import DownloadCache
 
 SIZE = 16
 BIAS, DARK_RATE = 300, 3
-# A flat-field pattern; science frames record it times a constant signal.
+#flat pattern scaled by constant signal
 PATTERN = (900 + 10 * ((np.arange(SIZE)[:, None] + 2 * np.arange(SIZE)[None, :]) % 20)).astype(np.int32)
 
 
@@ -37,7 +37,7 @@ def frame_bytes(kind, exposure, pixels, second):
 
 
 def eso_frames():
-    """Two biases, two darks, two flats and three science frames: science = bias + dark + flat x signal."""
+    """bias dark flat and science frames"""
     frames = []
     for index in range(2):
         frames.append(("bias", eso_name(index), frame_bytes("BIAS", 0, np.full((SIZE, SIZE), BIAS), index)))
@@ -51,7 +51,7 @@ def eso_frames():
 
 
 def import_eso(root, frames=None):
-    """Stage and publish a selection the way a provider module does."""
+    """stage and publish like providers do"""
     frames = frames or eso_frames()
     manifest = {"id": "e" * 64, "provider": "eso", "target": "WASP-18 b",
                 "files": [{"id": f"ADP.{index}", "filename": name, "role": role} for index, (role, name, _) in enumerate(frames)]}
@@ -67,7 +67,7 @@ def import_eso(root, frames=None):
 
 
 def legacy_fixture(root, provider, names):
-    """The fixture whose descriptors were recorded before calibration folders existed."""
+    """fixture from before calibration folders"""
     dataset = root / "dataset"
     (dataset / "science").mkdir(parents=True)
     selected, files = [], []
@@ -82,7 +82,7 @@ def legacy_fixture(root, provider, names):
 
 
 class ExistingDescriptorTests(unittest.TestCase):
-    # Recorded with the transport as it was before role folders were added.
+    #recorded before role folders existed
     EXPECTED = {
         "lco": ("lco-directory", "d02a54c6b6eebd730389b9672efc529ed57170b82ee968dbb8662ba25f65936e", 78,
                 [f"elp0m414-sq31-20241023-{index:04d}-e91.fits.fz" for index in range(3)]),
@@ -156,7 +156,7 @@ class CalibrationDirectoryTests(unittest.TestCase):
         ]:
             with self.subTest(files=files), self.assertRaisesRegex(ValueError, message):
                 DownloadCache(self.root, {**manifest, "files": files}, provider="eso")
-        # Roles are per provider: calibrated archives carry science frames only.
+        #calibrated archives carry science only
         with self.assertRaisesRegex(ValueError, "role"):
             DownloadCache(self.root, {"id": "a" * 64, "files": [{"id": 1, "filename": "elp0m414-sq31-20241023-0001-e91.fits.fz", "role": "bias"}]})
         DownloadCache(self.root, manifest, provider="eso")
@@ -281,7 +281,7 @@ class CalibrationDirectoryTests(unittest.TestCase):
         reference = {"reference_file": science, "revision": "test"}
         from app.calibration import CalibrationSession, calibration_inventory
         from app.inspector import _calibration_files
-        # Science headers are never reopened to look for calibrations.
+        #never reopen science headers for calibrations
         with patch("app.calibration._header_kind", side_effect=AssertionError("science header scanned")):
             inventory = calibration_inventory(dataset, reference)
             session = CalibrationSession(dataset)
@@ -292,7 +292,7 @@ class CalibrationDirectoryTests(unittest.TestCase):
         self.assertEqual(report["applied"], ["bias", "dark", "flat"])
         self.assertTrue(report["full_calibration"])
         self.assertEqual(set(masters), {"bias", "dark-1s", "flat-normalized"})
-        # (bias + dark + 2 x flat - bias - dark) / (flat / mean(flat)) = 2 x mean(flat)
+        #expected value is twice mean flat
         np.testing.assert_allclose(calibrated, 2 * PATTERN.mean(), rtol=1e-9)
 
     def test_each_frame_reuses_the_nights_masters_with_identical_results(self):
@@ -313,7 +313,7 @@ class CalibrationDirectoryTests(unittest.TestCase):
             self.assertEqual(set(masters), set(fresh_masters))
             for name in masters:
                 np.testing.assert_array_equal(masters[name].data, fresh_masters[name].data)
-        # A calibration file whose bytes changed is a different group: its masters are rebuilt.
+        #changed calibration bytes rebuild masters
         bias = sorted((dataset / "bias").iterdir())[0]
         digest = shared.digest
         with (patch.object(calibration, "_build_masters", side_effect=lambda *args: built.append(1) or original(*args)),

@@ -13,7 +13,7 @@ def night(root: Path, saturated_frames: int, total=6, target=(60, 40)):
     files = {}
     for index in range(total):
         mask = np.zeros((100, 120), dtype=np.uint8)
-        mask[5, 5] = 2  # A saturated star elsewhere in the field is not the target.
+        mask[5, 5] = 2  #saturated star elsewhere is not target
         if index < saturated_frames:
             mask[target[1] + 2, target[0] - 3] = 2
         fits.HDUList([fits.PrimaryHDU(), fits.ImageHDU(np.ones((100, 120), dtype=np.float32), name="SCI"),

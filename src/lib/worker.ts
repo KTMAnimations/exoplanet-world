@@ -65,8 +65,7 @@ async function workerPayload<T = Record<string, unknown> & { detail?: string }>(
   }
   try { return await readApiPayload<T>(response, context); }
   catch (error) {
-    // An invalid successful reply is a gateway failure, never a successful
-    // empty observation. Keep HTTP failures out of downstream JSON consumers.
+    //invalid success reply is gateway failure
     throw new Response(apiErrorMessage(error, context), { status: response.ok || response.status >= 500 ? 502 : response.status });
   }
 }
@@ -76,7 +75,7 @@ export async function releaseSubmittedInputs(jobId: string, receiptUrl: string) 
     method: "POST", headers: headers(), cache: "no-store",
     body: JSON.stringify({ receipt_url: receiptUrl }),
   });
-  // A browser-run observation never had server inputs: nothing to release, so it is done.
+  //browser runs have no server inputs
   if (response.status === 404) return;
   if (!response.ok) throw new Error(`Submitted-input cleanup returned ${response.status}.`);
 }
@@ -90,7 +89,7 @@ export async function observationInputs(jobId: string, action?: "touch"): Promis
   return result;
 }
 
-/** `account`: the site account asking. The worker runs each account's downloads one at a time. */
+//asking account, downloads run one by one
 export async function restoreObservationInputs(jobId: string, observerCode: string | null, account: string): Promise<WorkerStatus> {
   const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/inputs/restore`, {
     method: "POST", headers: headers(), body: JSON.stringify({ observer_code: observerCode, account }), cache: "no-store",
@@ -110,17 +109,17 @@ export async function observationInputStatuses(jobIds: string[]): Promise<Record
   if (!jobIds.length) return {};
   const response = await workerFetch("/storage/input-status", {
     method: "POST", headers: headers(), cache: "no-store", body: JSON.stringify(jobIds),
-  }, 2); // Read-only despite POST: retry a transient restart without touching activity.
+  }, 2); //read only despite post, retry restarts
   if (!response.ok) throw new Error("Could not check observation expiry.");
   return (await workerPayload<{ items: Record<string, ObservationInputs> }>(response, "Could not check observation expiry")).items;
 }
 
-/** Source bytes these observations hold on the server now. */
+//source bytes held on server now
 export async function sourceUsage(jobIds: string[]): Promise<number> {
   if (!jobIds.length) return 0;
   const response = await workerFetch("/storage/input-usage", {
     method: "POST", headers: headers(), cache: "no-store", body: JSON.stringify(jobIds),
-  }, 2); // Read-only despite POST.
+  }, 2); //read only despite post
   if (!response.ok) throw new Error("Could not check source storage.");
   const { bytes } = await workerPayload<{ bytes: number }>(response, "Could not check source storage");
   if (typeof bytes !== "number" || !Number.isFinite(bytes)) throw new Error("Could not check source storage.");
@@ -152,7 +151,7 @@ export async function getWorkerBrowserPrefetch(jobId: string, params: URLSearchP
   return response;
 }
 
-/** Explicit single-frame assistance; never starts an observation reduction. */
+//single frame help, never starts reduction
 export async function browserPlateSolve(jobId: string, context: Record<string, unknown>, method: string, image?: Uint8Array) {
   const response = await workerFetch(`/browser/jobs/${encodeURIComponent(jobId)}/solve?${new URLSearchParams({ context: JSON.stringify(context) })}`, {
     method, headers: { ...headers(), "Content-Type": "application/fits" }, cache: "no-store",
@@ -167,7 +166,7 @@ export async function createWorkerJob(input: {
   jobId: string;
   archivePath: string;
   observerCode: string | null;
-  /** The site account asking. The worker runs each account's downloads one at a time. */
+  //asking account, downloads run one by one
   account: string;
   inspectOnly?: boolean;
   microObservatoryRun?: string;
@@ -212,8 +211,7 @@ export async function browseMicroObservatory() {
   return payload as import("@/lib/microobservatory").ArchiveListing;
 }
 
-// Public catalog data only: a finder chart drawn from the planet's AAVSO
-// comparison sequence over a DSS2 sky image.
+//public catalog data only for finder chart
 export async function finderChartImage(planetName: string, orientation: string | null = null, field: string | null = null): Promise<Uint8Array<ArrayBuffer>> {
   const params = new URLSearchParams({ planet_name: planetName });
   if (orientation !== null) params.set("orientation", orientation);
@@ -225,7 +223,7 @@ export async function finderChartImage(planetName: string, orientation: string |
   throw new Response(payload.detail ?? "Finder chart unavailable. Try again.", { status: response.status === 422 ? 422 : 502 });
 }
 
-// NASA's saved PS table, read by browser reductions only while NASA is offline.
+//saved ps table used while nasa offline
 export async function savedNasaCatalog(): Promise<Response> {
   const response = await workerFetch("/nasa-ps", { headers: headers(), cache: "no-store" }, 1, 60_000);
   const retrieved = response.headers.get("x-exoplanet-world-retrieved-at"), checksum = response.headers.get("x-exoplanet-world-sha256");
@@ -276,7 +274,7 @@ export async function getWorkerReview(jobId: string, prepare = true): Promise<Ob
   return workerPayload<ObservationReview>(response, "Could not load observation images");
 }
 
-/** One original frame of an archive import, by its place in the copy to the browser (512 px). */
+//one original frame at 512 px
 export async function getWorkerImportPreview(jobId: string, frame: number) {
   return workerFetch(`/jobs/${encodeURIComponent(jobId)}/import-preview?frame=${frame}`, { headers: headers(), cache: "no-store" }, 1, 30_000);
 }
@@ -351,7 +349,7 @@ export async function cancelWorkerJob(jobId: string, edit = false) {
 }
 
 export async function removeWorkerUpload(jobId: string) {
-  // Deleting twice is harmless, and a busy worker refuses within the timeout without deleting, so a refusal is tried again.
+  //repeat delete is safe, retry busy refusals
   const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}`, {
     method: "DELETE", headers: headers(), cache: "no-store",
   }, 3);
@@ -436,7 +434,7 @@ export async function browseRecentRawArchive(provider: import("@/lib/raw-archive
 
 export type AavsoRecordCount = { first: number; through: number; records: number; excluded: number[]; checked: number | null };
 
-/** Records in AAVSO's exoplanet database since Exoplanet World's first submission. */
+//aavso exoplanet records since first submission
 export async function aavsoRecordCount(seen?: number): Promise<AavsoRecordCount> {
   const response = await workerFetch(`/aavso/record-count${seen ? `?seen=${seen}` : ""}`, { headers: headers(), cache: "no-store" }, 1, 10_000);
   const payload = await workerPayload(response, "Could not read the AAVSO record count.");

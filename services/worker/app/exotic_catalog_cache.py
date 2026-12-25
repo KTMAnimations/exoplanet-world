@@ -1,4 +1,4 @@
-"""Keep EXOTIC's selected NASA parameters for retries of the same observation."""
+"""keep nasa parameters for retries"""
 from datetime import datetime, timezone
 from functools import wraps
 import json
@@ -32,8 +32,7 @@ def read_json(path):
 
 
 def valid_rows(rows, identity):
-    # eaConf is EXOTIC's final publication selection, including its normal
-    # missing-column filling. It is not an original PS row or composite table.
+    #eaconf is exotic final selection
     if not identity or not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
         return False
     row = rows[0]
@@ -76,9 +75,7 @@ def load_snapshot(root, filename, identity, now):
                 or saved.get("source") != SOURCE or saved.get("selection") != SELECTION):
             return None
     else:
-        # Existing jobs already have a private, EXOTIC-generated eaConf file.
-        # Adopt only a complete selection matching this job's verified identity;
-        # retain its original retrieval time, never the time of this retry.
+        #adopt matching legacy eaconf, keep retrieval time
         saved = {"version": 1, "source": SOURCE, "selection": SELECTION,
                  "retrieved_at": filename.stat().st_mtime, "rows": read_json(filename)}
     retrieved = saved.get("retrieved_at")
@@ -90,7 +87,7 @@ def load_snapshot(root, filename, identity, now):
 
 
 def cached_catalog_scrape(original, catalog_error, saved_identity):
-    """Wrap the pinned selection boundary; leave _get_params and fitting intact."""
+    """wrap selection boundary only"""
     if getattr(original, "_exoplanet_world_cache", False) is True:
         return original
 
@@ -99,7 +96,7 @@ def cached_catalog_scrape(original, catalog_error, saved_identity):
         root = os.environ.get("EXOPLANET_WORLD_JOB_ROOT", os.environ.get("EXORELAY_JOB_ROOT"))
         root = Path(root).resolve() if root else None
         path = Path(filename).absolute()
-        # This cache belongs to one private job, never a user-supplied file.
+        #cache belongs to one private job
         if root is None or path != root / "eaConf.json" or path.is_symlink():
             return original(self, filename=filename)
         snapshot = None
@@ -110,8 +107,7 @@ def cached_catalog_scrape(original, catalog_error, saved_identity):
 
         def reuse():
             rows = snapshot["rows"]
-            # Preserve an unchanged legacy file's mtime even if cache storage
-            # fails. A retry must never make an old snapshot appear fresh.
+            #keep legacy mtime even if storage fails
             try:
                 unchanged = read_json(path) == rows
             except (OSError, ValueError, TypeError):
@@ -140,14 +136,13 @@ def cached_catalog_scrape(original, catalog_error, saved_identity):
             try:
                 rows = read_json(path)
                 if valid_rows(rows, saved_identity(self.planet)):
-                    # A saved NASA table keeps its own retrieval time, so a retry
-                    # asks NASA again instead of treating old rows as fresh.
+                    #saved nasa table keeps retrieval time
                     retrieved = getattr(getattr(self, "_archive_download", None), "retrieved_at", None) or time.time()
                     atomic_json(root / "nasa-parameters.json", {
                         "version": 1, "source": SOURCE, "selection": SELECTION,
                         "retrieved_at": retrieved, "rows": rows})
             except (OSError, ValueError, TypeError, KeyError):
-                pass  # Optional cache storage cannot fail a successful lookup.
+                pass  #cache failure cannot fail lookup
         return result
 
     scrape._exoplanet_world_cache = True

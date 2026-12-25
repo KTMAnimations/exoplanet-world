@@ -1,4 +1,4 @@
-"""Synthetic challenges only; all external requests are intercepted."""
+"""synthetic challenges with intercepted requests"""
 import asyncio
 import unittest
 from uuid import uuid4
@@ -51,8 +51,7 @@ class VerificationTests(unittest.IsolatedAsyncioTestCase):
         await route.fulfill(content_type="text/html", body=body)
 
     async def paused(self, task):
-        # Login crosses several browser navigations before exposing the gate.
-        # Shared CI runners can take more than two seconds to complete them.
+        #login needs time to reach gate
         loop = asyncio.get_running_loop()
         deadline = loop.time() + 15
         while loop.time() < deadline:
@@ -74,7 +73,7 @@ class VerificationTests(unittest.IsolatedAsyncioTestCase):
                 await self.gate.act(VerificationAction(action="open", url=url))
         await self.gate.act(VerificationAction(action="open", url="https://auth.aavso.org/u/email-verification?ticket=abc"))
         self.assertEqual(self.page.url, "https://auth.aavso.org/u/email-verification?ticket=abc")
-        # AAVSO's own form has no security check on it; its owner can still type into it.
+        #own form has no security check
         await self.page.locator("#username").focus()
         await self.gate.act(VerificationAction(action="text", text="Jane"))
         self.assertEqual(await self.page.locator("#username").input_value(), "Jane")
@@ -107,7 +106,7 @@ class VerificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.page.locator('#otp').input_value(), "123456")
         await self.gate.act(VerificationAction(action="key", key="Enter"))
         await self.page.wait_for_url(AAVSO_SETTINGS_URL)
-        # After the challenge clears, no clicking of unrelated AAVSO controls.
+        #no unrelated clicks after challenge
         with self.assertRaises(SubmissionError):
             await self.gate.act(VerificationAction(action="click", x=10, y=10))
         await self.gate.act(VerificationAction(action="continue"))

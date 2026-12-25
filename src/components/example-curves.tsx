@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { ArrowRight, ArrowUpRight } from "lucide-react";
 import styles from "@/app/home.module.css";
 
-// Original EXOTIC plots from submitted observations; see public/contributions/README.md.
+//original exotic plots from submitted observations
 const CURVES = [
   { planet: "WASP-39 b", date: "7 June 2024", measurements: 558, record: 18957, file: "exotic-wasp-39b-2024-06-07-submitted.png", width: 611 },
   { planet: "WASP-10 b", date: "14 October 2010", measurements: 1188, record: 20134, file: "exotic-wasp-10b-2010-10-14-submitted.png", width: 619 },
@@ -14,13 +14,13 @@ const CURVES = [
   { planet: "TOI-3486 b", date: "6 July 2026", measurements: 105, record: 19073, file: "exotic-toi-3486b-2026-07-06-submitted.png", width: 624 },
 ];
 
-/** Homepage example: submitted light curves in turn, with the name and counts following the plot. */
+//homepage example cycling submitted light curves
 export function ExampleCurves({ headingId }: { headingId: string }) {
   const [active, setActive] = useState(0);
   const [paused, setPaused] = useState(false);
   useEffect(() => {
     if (paused || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-    // Restarts from the plot now showing, so choosing one gives it a full turn.
+    //restart timer from the plot shown
     const timer = setTimeout(() => setActive((active + 1) % CURVES.length), 4500);
     return () => clearTimeout(timer);
   }, [active, paused]);

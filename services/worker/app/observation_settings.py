@@ -1,4 +1,4 @@
-"""Conservative FITS autofill with explicit provenance for every setting."""
+"""conservative fits autofill with provenance"""
 import math
 import re
 from .catalog_targets import planet_host
@@ -35,25 +35,25 @@ def settings_from_header(header):
     telescope = str(telescope or "").lower()
     observatory = str(observatory or "").lower()
     micro = "microobservatory" in str(creator or "").lower() or "microobservatory" in telescope or telescope in {"cecilia", "donald", "ben", "ed", "annie"}
-    # An observatory name alone does not identify a camera or its binning/filter.
+    #observatory name alone does not identify camera
     luke = telescope == "luke"
-    # Do not apply Arizona defaults to other MicroObservatory locations.
+    #no arizona defaults for other sites
     whipple = micro and ("whipple" in observatory or (telescope == "cecilia" and not observatory))
     profile = (31.68, -110.88, 1268) if whipple else (34.38, -117.68, 2292) if luke and ("table mountain" in observatory or not observatory) else None
 
     key, value = read(("OBJECT", "OBJNAME", "TARGET", "TARGNAME"))
     from . import noirlab_metadata
-    # NOIRLab imports record the catalogue host the telescope pointed at; many labels do not name it.
+    #noirlab records catalog host pointed at
     pointed = str(header.get("NLHOST", "")).strip() if noirlab_metadata.is_noirlab(header) else ""
     if value is not None or pointed:
         name = str(value if value is not None else "").strip()
         from . import eso_metadata
         if eso_metadata.is_speculoos(header):
-            # SPECULOOS labels prefix the target, e.g. "Ch_Wasp-163" or "CH_HATS-24B".
+            #speculoos labels prefix the target
             name = re.sub(r"^ch[_\s]+", "", name, flags=re.I)
             name = re.sub(r"(?<=\d)([B-Z])$", lambda letter: letter[1].lower(), name)
         name = re.sub(r"[_\s]+", " ", name)
-        # Archive labels such as "WASP-3_field_center" name an offset pointing at the same host.
+        #field center labels mean offset pointing
         name = re.sub(r" (?:field cent(?:er|re)|fld\d+)$", "", name, flags=re.I)
         name = re.sub(r"(?<=\d)([b-z])$", r" \1", name)
         label = f"FITS {key}: {value}" if key is not None else "No FITS OBJECT"
@@ -160,7 +160,7 @@ def settings_from_header(header):
 
 
 def target_metadata(headers):
-    """Keep target/group evidence separate from the user's chosen planet."""
+    """keep target evidence apart from chosen planet"""
     from collections import Counter
     values = Counter()
     for header in headers:

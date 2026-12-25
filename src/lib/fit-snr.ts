@@ -1,5 +1,4 @@
-// Fit-parameter SNR, matching EXOTIC/TransitLab's Rp/R* convention.
-// FinalParams values are rounded; this is not a transit-detection significance.
+//fit snr follows exotic rp convention
 export function fitSnr(quality: { radiusRatio?: number | null; radiusRatioUncertainty?: number | null } | null | undefined) {
   const value = quality?.radiusRatio, uncertainty = quality?.radiusRatioUncertainty;
   if (typeof value !== "number" || !Number.isFinite(value) || typeof uncertainty !== "number"

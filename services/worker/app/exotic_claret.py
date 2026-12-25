@@ -1,4 +1,4 @@
-"""Optional fused PyLightcurve 4.0.4 flux calculation for the pinned WASM runtime."""
+"""optional fused flux calculation for wasm"""
 import base64
 import hashlib
 import sys
@@ -8,7 +8,7 @@ import numpy as np
 
 
 def claret_kernel():
-    """Create one isolated instance, using the same libm and Gauss table as NumPy."""
+    """isolated instance using numpy libm table"""
     import js
     from pyodide.ffi import to_js
     from pyodide_js import _module
@@ -22,7 +22,7 @@ def claret_kernel():
     imports.env = js.Object.new()
     for name in ("acos", "asin", "sin", "cos"):
         symbol = "_" + name
-        getattr(_module, symbol)(0.)  # Resolve Emscripten's lazy binding once.
+        getattr(_module, symbol)(0.)  #resolve lazy binding once
         setattr(imports.env, name, getattr(_module, symbol))
     module = js.WebAssembly.Module.new(to_js(binary))
     exports = js.WebAssembly.Instance.new(module, imports).exports
@@ -55,7 +55,7 @@ def with_globals(function, **overrides):
 
 
 def accelerated_lm(fit_lm):
-    """Bind the kernel only to the preliminary LM method. No global patches."""
+    """bind kernel to preliminary lm only"""
     if sys.platform != "emscripten":
         return fit_lm
     try:
@@ -64,7 +64,7 @@ def accelerated_lm(fit_lm):
         pytransit = transit.__globals__["pytransit"]
         original = pytransit.__globals__["transit_flux_drop"]
         kernel = claret_kernel()
-        # Verify the running interpreter, including its math bindings and sum order.
+        #verify interpreter math bindings and sum order
         z = np.linspace(0., 1.2, 137)
         u = [.4, -.15, .35, -.1]
         if kernel(u, .13, z).tobytes() != original(u, .13, z).tobytes():

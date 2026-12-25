@@ -1,5 +1,4 @@
--- Operator-reviewed, additive migration. Apply before enabling local execution.
--- This migration deliberately does not run from application startup.
+--additive migration run before local mode
 BEGIN;
 CREATE TABLE IF NOT EXISTS local_devices (
   id uuid PRIMARY KEY,

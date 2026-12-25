@@ -1,4 +1,4 @@
-"""Background NOIRLab index: host order, request budget, persistence and listing (no network)."""
+"""noirlab index order budget and persistence"""
 import copy
 import json
 from pathlib import Path
@@ -10,7 +10,7 @@ from app import noirlab, noirlab_recent
 from app.noirlab_recent import RecentTargets
 
 FIXTURES = Path(__file__).parent / "fixtures" / "noirlab"
-NOW = 1_797_000_000.0  # 2026-12-11
+NOW = 1_797_000_000.0  #date of the index run
 HOSTS = {
     "wasp19": {"name": "WASP-19", "status": "confirmed"},
     "wasp4": {"name": "WASP-4", "status": "confirmed"},
@@ -83,7 +83,7 @@ class RecentTests(unittest.TestCase):
     previous = None
 
     def assert_reserved(self):
-        """Every request is counted and saved before it is sent."""
+        """requests counted and saved before sending"""
         saved = json.loads(self.path.read_text())["requests"]
         self.assertTrue(saved)
         self.assertNotEqual(saved, self.previous)
@@ -103,7 +103,7 @@ class RecentTests(unittest.TestCase):
         self.drain()
         self.assertEqual([call[1] for call in self.client.calls],
                          ["hatp1", "wasp19", "wasp4", "gj1214", "toi1000", "toi999"])
-        # Kepler-10 is at +50 deg, WASP-1000 has no NASA position.
+        #kepler-10 too far north wasp-1000 no position
         listing = self.listing()
         self.assertEqual((listing["catalogue_hosts"], listing["searched_hosts"]), (6, 6))
         self.assertFalse(listing["updating"])
@@ -114,7 +114,7 @@ class RecentTests(unittest.TestCase):
         self.client.found["wasp19"] = position_rows(self.client.nights[("ct09m", "ccd_imager", "2018-01-06")])
         self.drain()
         self.assertIn(("night", "ct09m", "ccd_imager", "2018-01-06"), self.client.calls)
-        # The night is listed straight after the host search that found it.
+        #night listed right after host search
         self.assertEqual(self.client.calls[2], ("night", "ct09m", "ccd_imager", "2018-01-06"))
         runs = self.listing()["runs"]
         self.assertEqual(len(runs), 1)
@@ -129,10 +129,10 @@ class RecentTests(unittest.TestCase):
 
     def test_soi_sequences_get_their_layout_from_one_header(self):
         self.client.found["wasp4"] = position_rows(self.client.nights[("soar", "soi", "2008-08-22")])
-        self.index.step(NOW)  # HAT-P-1
-        self.index.step(NOW)  # WASP-19
-        self.index.step(NOW)  # WASP-4
-        self.index.step(NOW)  # The SOI night
+        self.index.step(NOW)  #hat-p-1 test host
+        self.index.step(NOW)  #wasp-19 test host
+        self.index.step(NOW)  #wasp-4 test host
+        self.index.step(NOW)  #the soi night
         run = self.listing()["runs"][0]
         self.assertEqual((run["host"], run["layout"], run["screened"]), ("WASP-4", "", False))
         self.index.step(NOW)
@@ -162,7 +162,7 @@ class RecentTests(unittest.TestCase):
             self.assertEqual(listing["next_search_at"], NOW + 86400)
             self.assertEqual(listing["searched_hosts"], 2)
             restarted = self.make()
-            self.assertFalse(restarted.step(NOW + 3))  # The saved budget survives a restart.
+            self.assertFalse(restarted.step(NOW + 3))  #saved budget survives restart
             self.assertTrue(restarted.step(NOW + 86401))
 
     def test_archive_outages_pause_the_index(self):

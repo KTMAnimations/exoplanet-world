@@ -1,4 +1,4 @@
-"""Generate or verify the exact 25-sample median kernel (LLVM clang + wasm-ld)."""
+"""builds or checks the median kernel"""
 from pathlib import Path
 import random
 import argparse
@@ -20,7 +20,7 @@ while k <= 32:
         j //= 2
     k *= 2
 
-# Keep every dependency of the middle output; the other seven inputs are +inf.
+#keep inputs the middle output needs
 needed = {12}
 selected = []
 for a, b, ascending in reversed(network):

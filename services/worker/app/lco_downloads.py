@@ -1,4 +1,4 @@
-"""Keep verified originals across retries; publish only a complete archive dataset."""
+"""keep verified originals across retries"""
 import hashlib
 import json
 import os
@@ -18,18 +18,12 @@ def regular_file(path, label="LCO"):
 
 
 def checksum_name(relative):
-    """The sidecar name of a frame's checksum. Science frames keep their original layout."""
+    """checksum sidecar name for a frame"""
     return relative.removeprefix(ROLE_FOLDERS["science"] + "/").replace("/", "~")
 
 
 class DownloadCache:
-    """Staged originals of one archive selection, keyed by dataset-relative path.
-
-    Every manifest ``files`` entry has a ``filename`` and, for providers that
-    carry calibrations, a ``role`` (science, bias, dark or flat). Each frame
-    is stored at ``<role folder>/<filename>``; publication renames the staging
-    folder to ``<job>/dataset``.
-    """
+    """staged originals of one archive selection"""
     def __init__(self, root: Path, manifest: dict, *, provider="lco"):
         spec = provider_spec(provider)
         self.provider = provider
@@ -85,12 +79,7 @@ class DownloadCache:
         return image, checksum
 
     def read_verified(self, frame, limit):
-        """Return immutable bytes with the digest verified during this read.
-
-        The sidecar alone is never trusted: every saved read still hashes all
-        bytes and checks the open file's identity before and after reading.
-        Keeping the verified pair together avoids hashing those bytes twice.
-        """
+        """return verified bytes hashed during read"""
         image, checksum = self.paths(frame)
         if (not image.is_file() or not checksum.is_file() or image.stat().st_size > limit
                 or checksum.stat().st_size != 64):
@@ -116,9 +105,7 @@ class DownloadCache:
         previous = image.stat().st_size if image.exists() else 0
         temporary = self.checksums / (checksum_name(relative) + ".part")
         regular_file(temporary, self.label)
-        # The importer computed this digest from these exact downloaded bytes.
-        # Retain the descriptor through publication so its receipt identifies
-        # the completed private write, including the rename's change time.
+        #keep descriptor until publish for receipt
         with temporary.open('wb') as output:
             output.write(data)
             output.flush()
@@ -145,8 +132,7 @@ class DownloadCache:
         receipts = VerifiedInputs(self.root)
         for relative, (verified_identity, checksum) in self.verified.items():
             image = self.root / 'dataset' / relative
-            # A changed file gets no receipt and must undergo ordinary full
-            # verification. Renaming the parent directory preserves file data.
+            #changed files get full verification again
             if not image.is_symlink() and identity(image.stat()) == verified_identity:
                 receipts.remember(verified_identity, checksum)
         receipts.flush()

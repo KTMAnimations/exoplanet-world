@@ -70,10 +70,10 @@ async def lifespan(_app):
     catalog_stopping = Event()
     if os.environ.get('EXOPLANET_WORLD_LOCAL_HELPER') != '1':
         from . import nasa_snapshot
-        # Reductions fall back to this copy only while NASA is offline.
+        #fallback copy only while nasa offline
         Thread(target=nasa_snapshot.maintain, args=(nasa_snapshot.folder(store.path.parent), catalog_stopping),
                name="nasa-catalog-copy", daemon=True).start()
-    # Folders of observations deleted just before the last restart.
+    #folders deleted before last restart
     removal.sweep(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve())
     task = asyncio.create_task(maintain())
     try:
@@ -99,8 +99,7 @@ app = FastAPI(
 
 @app.exception_handler(sqlite3.OperationalError)
 async def busy_database(request: Request, exc: sqlite3.OperationalError):
-    # A ledger writer can hold its lock past the 15 s busy timeout. The request
-    # rolled back and is safe to repeat, so answer as temporarily unavailable.
+    #locked database is safe to retry
     if "locked" not in str(exc):
         raise exc
     logging.warning("Database busy for %s %s", request.method, request.url.path)
@@ -112,12 +111,11 @@ executor = ThreadPoolExecutor(
     thread_name_prefix="exotic",
 )
 executions = JobExecutions(executor)
-# Imports and uploaded-file inspection must not wait for EXOTIC reductions.
+#imports must not wait for reductions
 import_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="archive-import")
 job_lock = Lock()
 preview_lock = Lock()
-# Both import threads can be held by one account's downloads, one running and one waiting for the LCO
-# download before it. One at a time per account leaves the other thread to everyone else.
+#one download per account at a time
 ACCOUNT_DOWNLOADS = 1
 ACCOUNT = re.compile(r"[a-fA-F0-9-]{0,64}")
 
@@ -128,7 +126,7 @@ def require_download_turn(account: str) -> None:
 
 
 def submit_job(job_id, operation, request, *, executor=None, previous=None, owner=""):
-    """A rejected executor submission must not leave a permanently queued job."""
+    """rejected submission must not stay queued"""
     try:
         executions.submit(job_id, operation, request, executor=executor, owner=owner)
     except Exception as exc:
@@ -144,12 +142,7 @@ def submit_job(job_id, operation, request, *, executor=None, previous=None, owne
 
 @contextmanager
 def storage_turn(*, idle_only: bool = False):
-    """Every worker lock, taken without waiting, for one observation's share of a storage pass.
-
-    A pass used to hold these for its whole scan of the work folder, minutes after a restart, and every import,
-    deletion and review waited behind it. Holding them per observation keeps the same exclusion for the files being
-    changed while the rest of the worker carries on between observations. Yields False when any lock is busy, and with
-    idle_only also while any reduction, preparation or image aid is running."""
+    """take worker locks per observation"""
     with ExitStack() as held:
         for lock in (job_lock, preview_lock, executions.lock, frame_preparation.lock,
                      plate_solver.lock, comparison_suggester.lock, diagnostics.lock):
@@ -162,14 +155,13 @@ def storage_turn(*, idle_only: bool = False):
 
 
 class _LiveStates:
-    """An observation's state read when its turn comes, not from a list taken before the pass."""
+    """read state when turn comes"""
     def get(self, job: str, default=None):
         return job_states([job]).get(job, default)
 
 
 def cleanup_storage() -> dict:
-    # The locks exclude every producer/reader of cached pixels. While any reduction, preparation or image aid is
-    # busy the pass stops, and the next one starts over.
+    #pass stops while anything is busy
     with storage_turn(idle_only=True) as free:
         if not free:
             return {"skipped": "busy"}
@@ -184,8 +176,7 @@ def cleanup_inactive_inputs(job_id: str | None = None) -> dict:
     removed, count, busy = 0, 0, 0
     for job, listed in job_states(None if job_id is None else [job_id]).items():
         root = store.path.parent / job
-        # A first look without locks: most observations are in use, not idle yet, or hold no source bytes any more.
-        # Only the rest take the locks, one observation at a time.
+        #cheap unlocked look before taking locks
         if listed not in EXPIRABLE or root.is_symlink() or not root.is_dir():
             continue
         try:
@@ -195,7 +186,7 @@ def cleanup_inactive_inputs(job_id: str | None = None) -> dict:
             if saved.get("expired_at") and next(input_retention.sources(root), None) is None:
                 continue
         except (OSError, ValueError, KeyError, TypeError):
-            pass  # Looked at again under the locks, where a failure is logged.
+            pass  #rechecked under locks where failures log
         with storage_turn() as free:
             if not free:
                 busy += 1
@@ -237,7 +228,7 @@ def require_capacity(additional: int = 0) -> None:
 
 
 def require_open() -> None:
-    """Refuses work that a restart would cut off while a deployment waits for the worker to finish what it has."""
+    """refuse work a restart would cut"""
     if drain.draining(store.path.parent):
         raise HTTPException(status_code=409, detail=drain.MESSAGE)
 
@@ -278,20 +269,20 @@ def observation_input_status(job_id: UUID, _: Auth):
 
 @app.post("/storage/input-status")
 def observation_input_statuses(job_ids: Annotated[list[UUID], Body(max_length=100)], _: Auth):
-    # Read only: an observation list must never extend source retention.
+    #read only so lists never extend retention
     states = job_states([str(job) for job in job_ids])
     return {"items": {str(job): input_retention.status(store.path.parent / str(job), input_retention.idle_seconds(states.get(str(job)), store.path.parent / str(job))) for job in job_ids}}
 
 
 @app.post("/storage/input-usage")
 def observation_input_usage(job_ids: Annotated[list[UUID], Body(max_length=500)], _: Auth):
-    """Source bytes these observations hold now. Read only: it never extends retention."""
+    """source bytes held now read only"""
     total = 0
     for job in {str(job) for job in job_ids}:
         try:
             total += input_retention.held_bytes(store.path.parent / job)
         except OSError:
-            pass  # Files being removed or written as they are counted.
+            pass  #files may change while counting
     return {"bytes": total}
 
 
@@ -329,7 +320,7 @@ def queue_input_restore(job: str, observer_code: str | None, workspace=None, acc
         source = next((name for name in ("input.zip", "input.txt") if (data / name).is_file()), None)
         if not archive and not source:
             raise HTTPException(status_code=410, detail="Upload the original ZIP or report to restore this observation.")
-        input_retention.expire(root)  # Remove any interrupted previous restore's pixels.
+        input_retention.expire(root)  #remove pixels from interrupted restore
         saved = input_retention.record(root)
         saved["last_used_at"] = time.time()
         input_retention.write(root / input_retention.MARKER, saved)
@@ -392,11 +383,7 @@ async def prefetch_browser_source(job_id: UUID, request: Request, _auth: Auth, f
 
 @app.get("/jobs/{job_id}/import-preview")
 async def import_frame_preview(job_id: UUID, _auth: Auth, frame: int):
-    """A 512-pixel view of one original frame of an archive import, by its place in the copy to the browser.
-
-    Lets the page show the newest frame while the browser is still downloading the night. It reads one
-    original and writes nothing, so it needs no observation lock and no review.
-    """
+    """512 pixel preview of one original frame"""
     job = store.get(str(job_id))
     if job is None:
         raise HTTPException(status_code=404, detail="Observation not found")
@@ -441,8 +428,7 @@ def export_browser_source(job_id: UUID, _auth: Auth, disk: bool = False, frame: 
         raise HTTPException(status_code=409, detail="Wait for inspection to finish before opening browser execution.")
     if input_retention.status(root)["expired"]:
         raise HTTPException(status_code=410, detail="Restore this observation's inputs before opening browser execution.")
-    # Preparation reads immutable originals and writes only disposable caches;
-    # exporting those originals does not need to wait for the sequence scan.
+    #preparation only touches disposable caches
     for manager in (plate_solver, comparison_suggester, diagnostics):
         with manager.lock:
             paths = [*manager.tasks, *getattr(manager, "catalog_tasks", {})]
@@ -612,8 +598,7 @@ def accept_workspace(job_id: UUID, _: Auth, payload: dict = Body(...)):
     job = str(job_id)
     root = store.path.parent / job
     if input_retention.status(root)['expired'] and input_retention.status(root)['restore'] == 'archive':
-        # Restoring originals is inspection, not a reduction. Keep the browser's
-        # latest review pending until all restored file hashes are verified.
+        #restore is inspection not reduction
         account = payload.get('account')
         status = queue_input_restore(job, payload.get('observer_code'), payload.get('workspace'),
                                      account=account if isinstance(account, str) and ACCOUNT.fullmatch(account) else "")
@@ -654,7 +639,7 @@ def accept_workspace(job_id: UUID, _: Auth, payload: dict = Body(...)):
 
 @app.post("/jobs/{job_id}/reopen", response_model=ReductionStatus)
 def reopen_job(job_id: UUID, _: Auth) -> ReductionStatus:
-    """Open a finished observation for another run with its saved frames, settings and stars."""
+    """reopen finished observation with saved settings"""
     require_open()
     job = str(job_id)
     root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve(), job)
@@ -692,7 +677,7 @@ def get_review(job_id: UUID, _: Auth, prepare: bool = True) -> dict:
     review["calibrations"] = {kind: count > 0 for kind, count in review["calibration_review"]["counts"].items()}
     review["minimum_fit_frames"] = MINIMUM_FIT_FRAMES
     review["revision"] = revision
-    # The choices of this observation's last run, offered when the browser holds no newer draft.
+    #offer last run choices when no draft
     try:
         previous = json.loads((root / "reduction-selection.json").read_text())
         if isinstance(previous, dict):
@@ -1086,7 +1071,7 @@ def expire_submitted_inputs(job_id: UUID, receipt_url: Annotated[str, Body(embed
                 return {"status": "already requested"}
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-    # Busy workers defer the deletion to the regular idle-only maintenance pass.
+    #busy workers defer deletion to maintenance
     return cleanup_storage()
 
 
@@ -1100,8 +1085,7 @@ def browse_microobservatory(_: Auth):
     try:
         return microobservatory.listing()
     except ValueError as exc:
-        # A successful availability check is distinct from an empty directory.
-        # Keep upstream outages out of gateway error pages at the public proxy.
+        #keep upstream outages out of gateway errors
         from .microobservatory import DIRECTORY
         return {"available": False, "runs": [], "fetched_at": None,
                 "source_url": DIRECTORY, "unavailable_reason": str(exc)}
@@ -1231,8 +1215,7 @@ def prepare_observing_setup(job_id: UUID, _: Auth):
 
 @app.post("/transit-model")
 def published_transit_model(request: PublishedTransitRequest, _: Auth):
-    # The web tier verifies publication and selects the original target files.
-    # Parse only scientific values; this never starts a fit or reads a private job.
+    #parse scientific values only no fit
     result = report_result(request.report, request.params, request.planet_name,
                            curve_from_text(request.curve, request.planet_name))
     nasa, error = nasa_parameters(request.planet_name, request.refresh) if request.catalog else (None, None)
@@ -1248,7 +1231,7 @@ def transit_model(job_id: UUID, _: Auth, planet_name: PlanetName, refresh: bool 
     with job_lock:
         result = saved_result(root, planet_name) if status.state == JobState.SUCCEEDED else None
     nasa, error = nasa_parameters(planet_name, refresh) if catalog else (None, None)
-    # Retain the original geometry fields for tabs opened before deployment.
+    #keep old geometry fields for open tabs
     geometry = {key: nasa["parameters"].get(key) if nasa else None for key in ("radiusRatio", "scaledAxis", "inclination")}
     return {**{key: value["value"] if value else None for key, value in geometry.items()},
             "nasa": nasa, "result": result, "nasaError": error}
@@ -1358,7 +1341,7 @@ def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
     selected = (request.microobservatory_run is not None or request.lco_run is not None or request.liverpool_run is not None
                 or request.archive_run is not None)
     known = store.get(request.job_id)
-    # An earlier attempt that never received its selection left a failed job with no manifest: this one supplies it.
+    #supply manifest for failed unstarted job
     unstarted = (selected and known is not None and known.state == JobState.FAILED
                  and not any((store.path.parent / request.job_id / name).is_file() for name in input_retention.MANIFESTS))
     if selected and (known is None or unstarted):
@@ -1367,7 +1350,7 @@ def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
         require_download_turn(request.account)
         if executions.count() >= 5:
             raise HTTPException(status_code=409, detail="The worker queue is full. Try importing in a moment.")
-        # Directory I/O must not hold the lock used by reduction/cancel controls.
+        #directory io must not hold control lock
         try:
             manifest = raw_archives.select(request.archive_provider, request.archive_run, request.archive_query) if request.archive_run else liverpool.select(request.liverpool_run, request.liverpool_query) if request.liverpool_run else lco.select(request.lco_run, request.lco_query) if request.lco_run else microobservatory.select(request.microobservatory_run)
         except ValueError as exc:
@@ -1391,8 +1374,7 @@ def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
                 if request.inspect_only and existing.state == JobState.FAILED:
                     if executions.active(request.job_id):
                         raise HTTPException(status_code=409, detail="This job is still stopping. Try again shortly.")
-                    # Inspection is a new attempt too. Retire its old reduction
-                    # output before RUNNING can infer progress from that log.
+                    #retire old reduction output before rerun
                     archive_reduction_log(root)
                     queued = store.update(
                         request.job_id,
@@ -1481,7 +1463,7 @@ def cancel_job(job_id: UUID, _: Auth) -> ReductionStatus:
 def stop_and_edit_job(job_id: UUID, _: Auth) -> ReductionStatus:
     job = str(job_id)
     cancel_job(job_id, _)
-    # Keep cancellation durable until the old execution has fully exited.
+    #keep cancel until old execution exits
     if not executions.cancel(job):
         raise HTTPException(status_code=409, detail="EXOTIC is still stopping. Try again shortly.")
     with job_lock:
@@ -1490,8 +1472,7 @@ def stop_and_edit_job(job_id: UUID, _: Auth) -> ReductionStatus:
         return store.return_to_review(job)
 
 
-# The site stops waiting for a deletion after 15 seconds and keeps the observation. The two waits below add up to less,
-# so a deletion the site has given up on is refused here and never carried out later behind its back.
+#waits total less than site timeout
 DELETE_WAITS = (8, 3)
 DELETE_BUSY = "The server is busy. Try deleting it again in a moment."
 
@@ -1515,7 +1496,7 @@ def delete_upload(job_id: UUID, _: Auth) -> None:
             plate_solver.cancel_all(job_path / "dataset")
             comparison_suggester.cancel_all(job_path / "dataset")
             diagnostics.cancel_all(job_path / "dataset")
-            # Out of its place at once; its files are removed after the locks are released.
+            #moved out now files removed after locks
             removal.remove(job_path)
         store.delete_upload(job)
 
@@ -1541,7 +1522,7 @@ def prepare_result_files(job_id: UUID, *, create_zip: bool, for_submission: bool
         root = _safe_child(store.path.parent.resolve(), job)
         from .runner import _create_submission_package, _validate_exotic_output, _artifacts
         try:
-            _validate_exotic_output(root / "output", for_submission=for_submission)  # Also restores archived results.
+            _validate_exotic_output(root / "output", for_submission=for_submission)  #also restores archived results
             if not create_zip:
                 return {"ready": True}
             _create_submission_package(root / "output")

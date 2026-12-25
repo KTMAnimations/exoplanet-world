@@ -99,7 +99,7 @@ class LcoCredentialTests(unittest.TestCase):
         clock = [0.]
 
         def listing(**kwargs):
-            clock[0] += 1.1  # A 100-frame scan exceeds the 30-second limit.
+            clock[0] += 1.1  #100 frame scan exceeds the limit
             params = kwargs['params']
             return {'results': rows[params['offset']:params['offset'] + params['limit']], 'next': None}
 

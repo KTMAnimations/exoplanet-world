@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Root-owned restricted SSH receiver: CI-built frontend + native systemd services."""
+"""restricted ssh receiver for releases"""
 from __future__ import annotations
 
 import fcntl
@@ -27,7 +27,7 @@ SERVICES = ('worker', 'submission', 'web')
 MAX_ARCHIVE = 100 * 1024**2
 MAX_EXTRACTED = 250 * 1024**2
 KEEP_RELEASES = 3
-# While this file names a time still ahead, the worker and the site take no new imports, uploads or runs.
+#drain file pauses new work
 DRAIN = APP / 'runtime/work/.draining'
 
 
@@ -52,7 +52,7 @@ def validate_archive(archive: Path) -> None:
             path = PurePosixPath(item.name)
             if path.is_absolute() or '..' in path.parts or not (item.isfile() or item.isdir()):
                 raise ValueError('Release contains an unsafe path or link.')
-            if not path.parts:  # tar's root directory entry
+            if not path.parts:  #skip tar root entry
                 continue
             if path.parts[0] in {'runtime', 'data', 'work', '.git', 'node_modules', '.next'}:
                 raise ValueError('Private data or build output must not be included in a release.')
@@ -79,14 +79,12 @@ def active_plate_solves(root: Path) -> int:
             identity = json.dumps([payload.get('reference_file'), payload.get('frame_review_revision')]).encode()
             replacement = file.parent / f'plate-solve-{hashlib.sha256(identity).hexdigest()}.json'
             if replacement.exists():
-                continue  # per-frame record supersedes the legacy single-frame snapshot
+                continue  #per frame record replaces legacy snapshot
         count += payload.get('state') in {'queued', 'uploading', 'solving'}
     return count
 
 
-# A reduction running in someone's browser needs nothing from the server while EXOTIC computes, and it reports its
-# progress again after a restart, so it is not waited for. One that has not checked in for two minutes has no
-# browser running it. A browser run that is saving its results is still waited for.
+#browser runs survive a server restart
 BROWSER_RUN_UNAFFECTED = ("COALESCE(execution->>'kind' = 'local' AND (execution->>'phase' = 'computing' OR CASE "
     "WHEN execution->>'lastSeenAt' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$' "
     "THEN (execution->>'lastSeenAt')::timestamptz < now() - interval '2 minutes' ELSE false END), false)")
@@ -103,7 +101,7 @@ def active_jobs(services=SERVICES) -> int:
     elif 'web' in services:
         clauses.append("state = 'uploading'")
     if services & {'web', 'submission'}:
-        # Web requests await the submitter and finalize the database receipt.
+        #web requests wait for submitter
         clauses.append("submission->>'state' = 'submitting'")
     if not clauses:
         return 0
@@ -116,17 +114,15 @@ def active_jobs(services=SERVICES) -> int:
             with sqlite3.connect(f'file:{database}?mode=ro', uri=True, timeout=30) as connection:
                 count += connection.execute("SELECT count(*) FROM jobs WHERE state IN ('queued','running')").fetchone()[0]
         except sqlite3.OperationalError:
-            count += 1  # The worker holds its job database: it is busy.
-    # Solves live in the worker; a frontend restart only reconnects their polling.
+            count += 1  #busy worker counts as active
+    #solves keep running through frontend restart
     if 'worker' in services:
         count += active_plate_solves(APP / 'runtime/work')
     return count
 
 
 def hold_new_work(services, seconds: int) -> None:
-    """Ask the worker and the site to finish what they have and take nothing new for `seconds`.
-
-    The time is renewed while the deployment waits, so a receiver that stops also stops asking."""
+    """asks services to stop taking new work"""
     if not set(services) & {'worker', 'web'}:
         return
     try:
@@ -135,7 +131,7 @@ def hold_new_work(services, seconds: int) -> None:
         pending.chmod(0o644)
         pending.replace(DRAIN)
     except OSError:
-        pass  # Without the request the deployment still waits for an idle moment.
+        pass  #deploy waits for idle anyway
 
 
 def accept_new_work() -> None:
@@ -205,7 +201,7 @@ def prepare_release(directory: Path, sha: str) -> dict:
             run(uv, 'pip', 'install', '--python', str(venv / 'bin/python'), '-r', str(requirements), env=environment)
             run(uv, 'pip', 'check', '--python', str(venv / 'bin/python'), env=environment)
             if service == 'submission':
-                # One Chromium/headless-shell version; no Firefox/WebKit or browser image.
+                #single chromium version only
                 browsers = NATIVE / 'browsers' / key
                 run(str(venv / 'bin/python'), '-m', 'playwright', 'install', '--with-deps', '--only-shell', 'chromium',
                     env={**environment, 'PLAYWRIGHT_BROWSERS_PATH': str(browsers), 'DEBIAN_FRONTEND': 'noninteractive'})
@@ -216,7 +212,7 @@ def prepare_release(directory: Path, sha: str) -> dict:
     if not cache.exists() and not cache.is_symlink():
         cache.symlink_to(APP / 'runtime/web-cache', target_is_directory=True)
     (directory / 'native-runtime.json').write_text(json.dumps(runtime))
-    # Releases are immutable root-owned source, readable by the service accounts.
+    #releases are read only for services
     for parent, dirs, files in os.walk(directory, followlinks=False):
         Path(parent).chmod(0o755)
         for name in files:
@@ -271,7 +267,7 @@ def deploy(directory: Path, sha: str) -> None:
     if changed:
         try:
             wait_until_idle(changed)
-            hold_new_work(changed, 600)  # through the restart and its health check
+            hold_new_work(changed, 600)  #held through restart and health check
             for service in changed:
                 configure_service(directory, service, runtime)
             run('systemctl', 'daemon-reload')
@@ -298,7 +294,7 @@ def deploy(directory: Path, sha: str) -> None:
 
 
 def prune_releases() -> None:
-    # Only validated release directories; never follow runtime/cache symlinks.
+    #prune only validated release folders
     candidates = [path.resolve() for path in RELEASES.iterdir() if re.fullmatch('[a-f0-9]{40}', path.name)
                   and path.is_dir() and not path.is_symlink()]
     protected = {(RELEASES / name).resolve() for name in ('current', 'previous') if (RELEASES / name).is_symlink()}
@@ -329,7 +325,7 @@ def prune_releases() -> None:
             for path in root.iterdir():
                 if re.fullmatch(pattern, path.name) and path.name not in names and path.is_dir() and not path.is_symlink():
                     shutil.rmtree(path)
-    # Bound stale incoming archives left by a terminated SSH/build process.
+    #clear stale incoming archives
     for path in RELEASES.glob('incoming-*'):
         if re.fullmatch(r'incoming-[a-f0-9]{40}-[a-zA-Z0-9_-]+', path.name) and not path.is_symlink() and path.is_dir() and time.time() - path.stat().st_mtime > 86400:
             shutil.rmtree(path)

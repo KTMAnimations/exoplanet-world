@@ -25,12 +25,11 @@ function conditions(run: RawArchiveRun) {
   return parts.join(" · ");
 }
 
-/** Indexed observations from an archive that serves raw frames with their calibration frames. */
+//raw frame archive with calibration frames
 export function RawArchiveBrowser({ provider, onImported, queueing = false, picks, preloads, active = true }: { provider: RawArchiveProvider; onImported: (job: JobRecord) => void; queueing?: boolean; picks?: AutoPicks; active?: boolean; preloads?: ListingPreloads }) {
   const profile = RAW_ARCHIVES[provider];
   const endpoint = `/api/${provider}`;
-  // Auto mode: the queue imports a picked dataset when its turn comes, so picking never waits on the server.
-  // A row joins the queue only in auto mode; with it off, rows import as usual and only "Add N to queue" queues.
+  //auto queue imports picked datasets in turn
   const rowPicks = queueing ? picks : undefined;
   const queue = (run: RawArchiveRun) => picks?.add(provider, { runId: run.id, name: run.host ?? run.target, query: run.query, night: run.night, frames: run.frames });
   const press = (run: RawArchiveRun) => {
@@ -123,7 +122,7 @@ export function RawArchiveBrowser({ provider, onImported, queueing = false, pick
       }
       if (response.status === 422) {
         track("archive_error");
-        // The archive refused this sequence: say why on its own row, where Import is.
+        //show archive refusal on its own row
         const result = await response.json().catch(() => null);
         const message = typeof result?.error === "string" ? result.error : "This sequence cannot be imported.";
         setListing(previous => previous && { ...previous, runs: previous.runs.map(item => item.id === run.id ? { ...item, import_error: message } : item) });
@@ -153,12 +152,12 @@ export function RawArchiveBrowser({ provider, onImported, queueing = false, pick
   }
   const { minimum, maximum } = frameBounds(range);
   const hostFilter = target.trim().toLowerCase();
-  // The list suggests nights to reduce, so it leaves out nights it finds no usable transit in.
+  //hide nights with no usable transit
   const runs = (listing?.runs ?? []).filter(run => run.frames >= minimum && run.frames <= maximum
     && (!instrument || run.camera === instrument) && (!systems || run.host_status === systems)
     && `${run.host ?? ""} ${run.target}`.toLowerCase().includes(hostFilter) && !archiveNoTransit(run))
     .sort((a, b) => compareRawArchiveRuns(a, b, sort));
-  // "Add N to queue" works down the whole list, a page at a time, whether or not those rows are on screen yet.
+  //add to queue works down whole list
   const takes = (run: RawArchiveRun) => autoPickAddable(picks, provider, run, run.history, Boolean(run.submissions?.length));
   const addable = runs.filter(takes).slice(0, ARCHIVE_PAGE);
   const shown = autoPickShown(limit, rowPicks ? runs.findIndex(takes) : -1);

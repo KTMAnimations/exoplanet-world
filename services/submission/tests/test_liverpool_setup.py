@@ -10,8 +10,7 @@ from app.automation import SubmissionError
 
 class LiverpoolSubmissionTests(unittest.TestCase):
     def setUp(self):
-        # The original sample header is shared with worker tests without importing
-        # the worker's app package or starting any services.
+        #sample header shared with worker tests
         import ast
         source = Path(__file__).resolve().parents[2] / "worker/tests/test_liverpool.py"
         node = next(node for node in ast.parse(source.read_text()).body if isinstance(node, ast.Assign)

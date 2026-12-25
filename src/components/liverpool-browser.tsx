@@ -19,8 +19,7 @@ import type { JobRecord } from "@/lib/jobs";
 import { useArchiveTransitTiming } from "@/components/archive-transit-timing";
 
 export function LiverpoolBrowser({ onImported, queueing = false, picks, preloads, active = true }: { onImported: (job: JobRecord) => void; queueing?: boolean; picks?: AutoPicks; active?: boolean; preloads?: ListingPreloads }) {
-  // Auto mode: the queue imports a picked dataset when its turn comes, so picking never waits on the server.
-  // A row joins the queue only in auto mode; with it off, rows import as usual and only "Add N to queue" queues.
+  //auto queue imports picked datasets in turn
   const rowPicks = queueing ? picks : undefined;
   const queue = (run: LiverpoolRun) => picks?.add("liverpool", { runId: run.id, name: run.host ?? run.target, query: run.query, night: run.night, frames: run.frames });
   const press = (run: LiverpoolRun) => {
@@ -132,20 +131,20 @@ export function LiverpoolBrowser({ onImported, queueing = false, picks, preloads
       }
       if (response.status === 422) {
         track("archive_error");
-        // The archive refused this sequence: say why on its own row, where Import is.
+        //show archive refusal on its own row
         const result = await response.json().catch(() => null);
         const message = typeof result?.error === "string" ? result.error : "This sequence cannot be imported.";
         setListing(previous => previous && { ...previous, runs: previous.runs.map(item => item.id === run.id ? { ...item, import_error: message } : item) });
         return;
       }
       const result = await readApiResponse<{ job: JobRecord }>(response, "Could not import Liverpool data.");
-      // The run is in the workspace now, whether its page opens or it joins the auto queue.
+      //run is in workspace now
       setListing(previous => previous && { ...previous, runs: previous.runs.map(item => item.id === run.id && !item.history?.some(entry => entry.id === result.job.id)
         ? { ...item, history: [...(item.history ?? []), { id: result.job.id, submitted: false, overlap: 1, sameFrames: true }] } : item) });
       setConfirmation(null); onImported(result.job);
     } catch (error) {
       if (!abort.signal.aborted) track("archive_error");
-      // Say it beside the Import button that was pressed, not at the top of a long list.
+      //show error beside the pressed import
       if (!abort.signal.aborted) setRowError({ id: run.id, message: apiErrorMessage(error, "Could not start the import. Check your workspace before retrying.") });
     }
     finally { if (!abort.signal.aborted) setBusy(""); }
@@ -169,11 +168,10 @@ export function LiverpoolBrowser({ onImported, queueing = false, picks, preloads
     return mode === "manual" || ((!instrument || run.camera === instrument) && (!systems || run.host_status === systems)
       && `${run.host ?? ""} ${run.target}`.toLowerCase().includes(hostFilter));
   });
-  // The cached list suggests nights to reduce, so it leaves out nights it finds no usable transit in.
-  // A night someone searched for by name and date is always shown.
+  //recent list hides nights with no transit
   const runs = (mode === "recent" ? matching.filter(run => !archiveNoTransit(run)) : matching)
     .sort((a, b) => compareLiverpoolRuns(a, b, mode === "recent" ? sort : "coverage"));
-  // "Add N to queue" works down the whole list, a page at a time, whether or not those rows are on screen yet.
+  //add to queue works down whole list
   const takes = (run: LiverpoolRun) => autoPickAddable(picks, "liverpool", run, run.history, Boolean(run.submissions?.length));
   const addable = runs.filter(takes).slice(0, ARCHIVE_PAGE);
   const shown = autoPickShown(limit, rowPicks ? runs.findIndex(takes) : -1);

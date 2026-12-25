@@ -1,4 +1,4 @@
-"""Compile or verify the optional PyLightcurve 4.0.4 flux kernel (LLVM clang + wasm-ld)."""
+"""builds or checks the flux kernel"""
 import argparse
 import base64
 import hashlib

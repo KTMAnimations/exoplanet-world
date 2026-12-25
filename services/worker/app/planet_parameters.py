@@ -1,4 +1,4 @@
-"""Validated observer-supplied EXOTIC priors; never manufacture missing values."""
+"""validated observer priors never invent values"""
 import json
 import math
 from pathlib import Path
@@ -74,7 +74,7 @@ def catalog_mode(initialization, *, refit=False):
     try:
         data = json.loads(Path(initialization).read_text())
     except FileNotFoundError:
-        return "-nea"  # The CLI retains the existing missing-input diagnostic.
+        return "-nea"  #cli keeps existing missing input diagnostic
     if data.get("exoplanet_world_parameter_source") == "observer":
         validate_parameters(data.get("planetary_parameters"), data.get("planetary_parameters", {}).get("Planet Name", ""))
         return "-ov"

@@ -1,4 +1,4 @@
-"""Bundle hash-pinned upstream sources and our browser adapter, never user data."""
+"""bundles pinned sources and browser adapter"""
 import hashlib
 import io
 import json
@@ -37,46 +37,36 @@ for record in json.loads((SOURCE / "dependencies.lock.json").read_text()):
                     elif relative.endswith(".py") or relative.startswith("pylightcurve/"):
                         files[relative] = archive.extractfile(member).read()
 
-# pylightcurve's top-level import eagerly downloads unrelated catalogues and
-# pickle databases. EXOTIC only uses its analytic transit/integration functions.
-# Preserve those upstream bodies verbatim; don't initialize unused catalogues.
+#skip pylightcurve eager downloads
 files["pylightcurve/__init__.py"] = b'__version__ = "4.0.4"\n'
 name = "pylightcurve/models/exoplanet_lc.py"
 files[name] = files[name].replace(b"from pylightcurve.__databases__ import plc_data", b"# Browser: analytic transit functions do not use catalogue databases.")
-# Barycorrpy's normal __init__ imports its networked sample scripts and tests.
+#trim barycorrpy init imports
 files["barycorrpy/__init__.py"] = b'__version__ = "0.4.4"\n'
-# Ship the original LightCurve/flatten implementation, without the
-# package initializer importing its unrelated S3, notebook and search clients.
-# The class and numerical method bodies remain the hash-pinned upstream source.
+#ship original lightkurve flatten code
 files["lightkurve/__init__.py"] = b'''import os
 __version__ = "2.5.1"
 PACKAGEDIR = os.path.dirname(__file__)
 MPLSTYLE = os.path.join(PACKAGEDIR, "data", "lightkurve.mplstyle")
 from .lightcurve import LightCurve, TessLightCurve, KeplerLightCurve, FoldedLightCurve
 '''
-# Barycorrpy bypasses Astropy's auto_download=False during import. Use the
-# version-pinned table already shipped in this bundle on BOTH execution hosts.
-# Check the upstream statements so a dependency update cannot silently restore
-# the network request or its conflicting age policy.
+#use the pinned iers table
 name = "barycorrpy/PINT_erfautils.py"
 for before, after in (
     (b"iers_b_file = download_file(IERS_B_URL, cache=True)",
      b"from astropy.utils.iers import IERS_B_FILE\niers_b_file = IERS_B_FILE"),
     (b"conf.auto_max_age=15", b"conf.auto_max_age=None"),
-    # Barycorrpy only needs its own IERS-B interpolation table; keep Astropy's
-    # global cache independent of that private historical interpolation table.
+    #keep astropy cache separate from barycorrpy
     (b"IERS.iers_table = iers_b", b"# Keep Astropy's default combined IERS-A/B table for UT1."),
     (b"iers_tab = IERS.iers_table", b"iers_tab = iers_b"),
 ):
     if files[name].count(before) != 1:
         raise ValueError("Review Barycorrpy's bundled IERS table adapter")
     files[name] = files[name].replace(before, after)
-# Suppress Gaia's unrelated startup notification request, which uses native
-# sockets. Comparison catalogue queries use the shared bounded requests client.
+#silence gaia startup notification
 name = "astroquery/gaia/core.py"
 files[name] = files[name].replace(b"Gaia = GaiaClass()", b"Gaia = GaiaClass(show_server_messages=False)")
-# Evaluate LDTk's original NumPy functions directly. Numba only accelerates these
-# bodies, and cannot compile native machine code in a browser.
+#run ldtk numpy code without numba
 for name in list(files):
     if name.startswith("ldtk/") and name.endswith(".py"):
         files[name] = files[name].replace(b"from numba import njit", b"from browser_support import njit")
@@ -102,7 +92,7 @@ for record in wheel_lock["wheels"]:
             if name.endswith(".so") and data[:4] != b"\0asm":
                 raise ValueError("A browser extension contains native machine code")
             files[name] = data
-    # Include upstream source licensing even when a wheel omits its license file.
+    #include upstream licenses always
     source = CACHE / record["sourceUrl"].rsplit("/", 1)[-1]
     if not source.is_file():
         with urlopen(record["sourceUrl"], timeout=90) as response:
@@ -121,9 +111,7 @@ for path in sorted([*(ROOT / "services/worker/app").glob("*.py"), *(ROOT / "serv
                     *(ROOT / "services/worker/app" / name for name in ("lco-instruments.json", "lco-filters.json", "planet-parameter-fields.json"))]):
     worker_digest.update(path.name.encode() + b"\0" + path.read_bytes())
 
-# Upstream wheels include large test FITS files and example notebooks. These
-# aren't runtime resources; omit them while preserving scientific reference data
-# (including barycorrpy's Hipparcos catalogue) and all collected license notices.
+#omit test fits and notebooks
 for name in list(files):
     if not name.startswith("licenses/") and set(name.split("/")) & {"test", "tests", "examples", "docs"}:
         del files[name]
@@ -138,8 +126,7 @@ def write_bundle(path, members):
                 raise ValueError("Unsafe runtime member")
             entry = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
             entry.compress_type = zipfile.ZIP_DEFLATED
-            # Stronger lossless compression keeps the native release within
-            # its reviewed upload limit; every unpacked scientific byte stays identical.
+            #stronger compression for the upload limit
             archive.writestr(entry, data, compresslevel=9)
 
 write_bundle(destination, files)

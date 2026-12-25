@@ -1,1 +1,1 @@
-"""Exoplanet World EXOTIC worker."""
+"""exoplanet world exotic worker"""

@@ -1,14 +1,4 @@
-"""Public archives whose imports keep original FITS in a verified directory.
-
-Each import writes ``<job>/<provider>-source.json`` (the selected run) and then
-publishes ``<job>/dataset/`` with the frames in role folders and
-``<provider>-provenance.json``. LCO and Liverpool serve pipeline-calibrated
-science frames only. ESO and NOIRLab serve raw frames, so their imports also
-carry the bias, dark and flat frames that the shared CCDProc calibration
-applies; calibration.py recognises those folder names.
-
-src/lib/archive-providers.ts mirrors this table for the browser.
-"""
+"""archives keeping original fits verified"""
 from __future__ import annotations
 
 from pathlib import Path
@@ -20,10 +10,10 @@ PROVIDERS = {
     "lco": dict(
         label="LCO", manifest="lco-source.json", provenance="lco-provenance.json", kind="lco-directory",
         name=r"[A-Za-z0-9-]+-e91\.fits\.fz", ignore_case=True,
-        # The importer accepts only LCO's own frame names; readers accept the wider form above.
+        #importer accepts only lco frame names
         download_name=r"[a-z0-9]+-[a-z0-9]+-\d{8}-\d+-e91\.fits\.fz",
         roles=("science",), calibrated=True, checksum_prefix=b"exoplanet-lco-directory-v1\n",
-        # Older LCO imports published a ZIP beside the manifest instead of a directory.
+        #old imports published a zip
         legacy_archive="lco.zip"),
     "liverpool": dict(
         label="Liverpool", manifest="liverpool-source.json", provenance="liverpool-provenance.json",
@@ -59,13 +49,13 @@ def provider_for_kind(kind: str) -> str:
 
 
 def filename_pattern(provider: str) -> re.Pattern:
-    """The original frame names a published directory may contain."""
+    """frame names a directory may hold"""
     spec = provider_spec(provider)
     return re.compile(spec["name"], re.I if spec["ignore_case"] else 0)
 
 
 def download_pattern(provider: str) -> re.Pattern:
-    """The frame names an import may download and stage."""
+    """frame names an import may stage"""
     spec = provider_spec(provider)
     return re.compile(spec.get("download_name", spec["name"]), re.I if spec["ignore_case"] else 0)
 
@@ -75,7 +65,7 @@ def role_folders(provider: str) -> tuple[str, ...]:
 
 
 def frame_role(provider: str, frame: dict) -> str:
-    """A selected frame's role. Frames without one are science frames."""
+    """role of a selected frame"""
     role = frame.get("role", "science")
     if not isinstance(role, str) or role not in provider_spec(provider)["roles"]:
         raise ValueError("Invalid archive frame role.")
@@ -83,15 +73,12 @@ def frame_role(provider: str, frame: dict) -> str:
 
 
 def frame_path(provider: str, frame: dict) -> str:
-    """A selected frame's dataset-relative path: ``<role folder>/<filename>``."""
+    """relative path of selected frame"""
     return f"{ROLE_FOLDERS[frame_role(provider, frame)]}/{frame['filename']}"
 
 
 def provider_for_root(root: Path) -> str | None:
-    """The provider whose selection this job folder holds, if any.
-
-    The worker writes exactly one selection per job; more than one fails closed.
-    """
+    """provider whose selection this job holds"""
     found = [provider for provider, spec in PROVIDERS.items()
              if (root / spec["manifest"]).is_file() and not (root / spec["manifest"]).is_symlink()]
     if len(found) > 1:
@@ -100,10 +87,7 @@ def provider_for_root(root: Path) -> str | None:
 
 
 def archive_dataset(dataset: Path) -> str | None:
-    """The provider of an importer-published ``<job>/dataset``, or None.
-
-    Uploaded ZIP contents cannot create the selection beside the dataset.
-    """
+    """provider of published dataset or none"""
     if dataset.name != "dataset" or dataset.is_symlink():
         return None
     provider = provider_for_root(dataset.parent)
@@ -117,18 +101,13 @@ def archive_dataset(dataset: Path) -> str | None:
 
 
 def calibrated_dataset(dataset: Path) -> bool:
-    """An archive dataset of pipeline-calibrated science frames only, with no raw calibrations to search."""
+    """archive of calibrated science frames only"""
     provider = archive_dataset(dataset)
     return bool(provider and PROVIDERS[provider]["calibrated"])
 
 
 def calibration_files(dataset: Path) -> list[Path] | None:
-    """The frames an archive dataset holds in its bias/, darks/ and flats/ folders.
-
-    None for an uploaded dataset, which must be searched by folder and header.
-    Archive science frames are known to be science frames, so their headers are
-    never reopened to look for calibrations.
-    """
+    """frames in bias darks flats folders"""
     provider = archive_dataset(dataset)
     if provider is None:
         return None
@@ -141,7 +120,7 @@ def calibration_files(dataset: Path) -> list[Path] | None:
 
 
 def import_archive(root: Path) -> Path | None:
-    """The archive path inspection verifies for this job's archive import, if it has one."""
+    """archive path inspection verifies"""
     provider = provider_for_root(root)
     if provider is None:
         return None
@@ -153,6 +132,6 @@ def import_archive(root: Path) -> Path | None:
 
 
 def staging_directory(name: str) -> bool:
-    """A server-named import scratch folder: ``.<provider>-(downloading|checksums)-<id>``."""
+    """server named import scratch folder"""
     providers = "|".join(map(re.escape, PROVIDERS))
     return re.fullmatch(rf"\.(?:{providers})-(?:downloading|checksums)-(?:[a-f0-9]{{64}}|[a-z0-9_]{{8}})", name) is not None

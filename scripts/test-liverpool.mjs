@@ -83,11 +83,11 @@ test("Liverpool history is account-specific and submissions require that exact d
 
 test("the recent Liverpool list shows the last completed AAVSO check until a live list arrives", async () => {
   const known = new Map([[archiveDatasetKey(run), [{ id: "42" }]]]);
-  // No live AAVSO list has been read on this visit: the saved check is shown at once.
+  //no live list so show saved check
   const first = routes({ history: [{ id: "mine", receiptId: "42" }], submissions: [{ id: "42" }], known });
   assert.deepEqual((await first.get(true)).body.runs[0].submissions, [{ id: "42" }]);
   assert.equal(first.calls.some(c => c.observer), false, "the first list does not wait for AAVSO");
-  // A search reads AAVSO live; the live list decides even when the saved check disagrees.
+  //search reads aavso live and it wins
   const withdrawn = routes({ history: [{ id: "mine", receiptId: "42" }], submissions: [], known });
   assert.deepEqual((await withdrawn.get()).body.runs[0].submissions, []);
 });
@@ -108,7 +108,7 @@ test("an account holding more unreduced data than its allowance cannot import un
   assert.deepEqual({ ...refused.body }, { error: message, storageLimit: true });
   assert.deepEqual(api.calls.find(call => call.allowance), { allowance: "owner" });
   assert.ok(!api.calls.some(call => call.browse || call.worker || call.receipt || /INSERT/.test(call.sql ?? "")), "Nothing is searched, saved or queued");
-  // Browsing is not getting data.
+  //browsing is not getting data
   assert.equal((await api.get()).status, 200);
 });
 
@@ -237,7 +237,7 @@ test("LT observing-field aliases use the right planet before sorting, without re
 test("the cached list leaves out nights with no transit to measure, and keeps submitted and flagged ones", async () => {
   const { archiveNoTransit } = await import("../src/lib/microobservatory.ts");
   const { liverpoolTiming } = await import("../src/lib/archive-candidates.ts");
-  // One of the two-minute sequences Liverpool took on HAT-P-1 every night in spring 2012.
+  //two minute liverpool sequence on hatp1
   const brief = { ...run, id: "brief", target: "HAT-P-1", host: "HAT-P-1", start: "2012-05-30T05:08:45Z", end: "2012-05-30T05:10:43Z", frames: 40 };
   const timing = liverpoolTiming(brief);
   assert.equal(timing.rank, 5);
@@ -245,9 +245,9 @@ test("the cached list leaves out nights with no transit to measure, and keeps su
   assert.equal(archiveNoTransit({ ...brief, timing }), true);
   for (const rank of [0, 0.5, 1, 2.5, 3, 3.5]) assert.equal(archiveNoTransit({ ...brief, timing: { rank, label: "" } }), false, String(rank));
   for (const rank of [4, 5, 6]) assert.equal(archiveNoTransit({ ...brief, timing: { rank, label: "" } }), true, String(rank));
-  // Unknown timing is not a verdict.
+  //unknown timing is not a verdict
   assert.equal(archiveNoTransit({ ...brief, timing: undefined }), false);
-  // A night the person flagged or already submitted stays listed, at the bottom, with its mark.
+  //flagged or submitted nights stay at bottom
   assert.equal(archiveNoTransit({ ...brief, timing, badData: true }), false);
   assert.equal(archiveNoTransit({ ...brief, timing, submissions: [{ id: "1" }] }), false);
   assert.equal(archiveNoTransit({ ...brief, timing, import_error: "Unknown filter" }), false);
@@ -269,34 +269,34 @@ test("LT uses the LCO session sort order for coverage, date, and host name", () 
 
 test("a sequence far shorter than the transit ranks below every night that could give a light curve", () => {
   const at = (start, end, frames = 80) => archiveTiming({ target: "HAT-P-12 b", start, end, frames });
-  // Two real Liverpool RISE sequences: minutes of data against a transit of about 2.3 hours.
+  //real liverpool sequences are only minutes
   const inside = at("2012-06-01T21:11:15Z", "2012-06-01T21:13:48Z", 39), away = at("2013-05-08T02:40:03Z", "2013-05-08T02:45:22Z");
   for (const short of [inside, away]) {
     assert.equal(short.rank, 5);
     assert.match(short.label, /^HAT-P-12 b · only \d+ min of data; the transit lasts 2\.\d h$/);
   }
-  // A night-long window keeps its ordinary verdict, whether or not a transit falls in it.
+  //night long window keeps ordinary verdict
   const night = at("2012-06-01T20:00:00Z", "2012-06-02T02:00:00Z", 3000);
   assert.ok(night.rank < 5, String(night.rank));
   assert.doesNotMatch(night.label, /only .* of data/);
-  // Just over half the transit is still judged by where the transit falls.
+  //over half the transit judged by midpoint
   assert.doesNotMatch(at("2012-06-01T20:00:00Z", "2012-06-01T21:15:00Z", 900).label, /only .* of data/);
-  // Too few frames stays the stronger reason.
+  //too few frames stays stronger reason
   assert.equal(at("2012-06-01T21:11:15Z", "2012-06-01T21:11:30Z", 3).rank, 8);
 });
 
 test("an eclipsing binary host with no predicted planet transit ranks below every night that could give a planet's light curve", () => {
-  // Liverpool RISE proposal PL25A11 observed these hosts' stellar eclipses in 2025.
+  //liverpool observed these eclipses in 2025
   const primary = liverpoolTiming({ target: "Kepler47", host: "Kepler-47", start: "2025-08-12T00:13:51Z", end: "2025-08-12T02:41:28Z", frames: 178 });
   assert.deepEqual(primary, { rank: 6, label: "Kepler-47 · eclipsing binary host · stellar eclipse predicted ≈ 2025-08-12 02:30 UTC · no predicted planet transit" });
   const ingress = liverpoolTiming({ target: "Kepler1647", host: "Kepler-1647", start: "2025-07-21T22:57:59Z", end: "2025-07-22T01:04:32Z", frames: 380 });
   assert.deepEqual(ingress, { rank: 6, label: "Kepler-1647 · eclipsing binary host · stellar eclipse predicted ≈ 2025-07-22 02:50 UTC · no predicted planet transit" });
-  // The other eclipse of the orbit, which the index does not time, and a planet whose own timing is unpublished.
+  //secondary eclipse untimed and planet timing unpublished
   const secondary = liverpoolTiming({ target: "Kepler1647", host: "Kepler-1647", start: "2025-07-17T00:14:18Z", end: "2025-07-17T03:24:38Z", frames: 571 });
   assert.deepEqual(secondary, { rank: 6, label: "Kepler-1647 · eclipsing binary host · no predicted planet transit" });
   assert.deepEqual(archiveTiming({ target: "Kepler-453", start: "2025-08-16T18:00:00Z", end: "2025-08-16T23:00:00Z", frames: 300 }),
     { rank: 6, label: "Kepler-453 · eclipsing binary host · no predicted planet transit" });
-  // A prediction three days away with a ±150 h uncertainty is not a reason to list a stellar eclipse above clear misses.
+  //distant uncertain prediction does not outrank misses
   assert.equal(liverpoolTiming({ target: "Kepler-1661", host: "Kepler-1661", start: "2025-08-18T22:20:43Z", end: "2025-08-19T03:13:04Z", frames: 585 }).rank, 6);
   const run = { id: "run", provider: "liverpool", frames: 100, start: "2025-08-12T00:13:51Z", end: "2025-08-12T02:41:28Z" };
   const order = [{ ...run, id: "submitted", timing: { rank: 0 }, history: [{ submitted: true }] }, { ...run, id: "eclipse", timing: primary },
@@ -308,30 +308,29 @@ test("a planet transit predicted for an eclipsing binary host keeps its verdict 
   const planet = archiveTiming({ target: "Kepler-47", start: "2025-08-16T18:00:00Z", end: "2025-08-16T23:00:00Z", frames: 300 });
   assert.equal(planet.rank, 1.5);
   assert.match(planet.label, /^Kepler-47 b · predicted midpoint ≈ 2025-08-16 20:36 UTC · midpoint in window, duration unknown · .* · eclipsing binary host$/);
-  // Too few frames and too short a sequence stay the stronger reasons.
+  //too few frames stays stronger reason
   assert.equal(archiveTiming({ target: "Kepler-47", start: "2025-08-16T18:00:00Z", end: "2025-08-16T18:00:40Z", frames: 3 }).rank, 8);
   assert.match(archiveTiming({ target: "TOI-1338 A", start: "2025-08-16T18:00:00Z", end: "2025-08-16T23:00:00Z", frames: 300 }).label, /only 5\.0 h of data/);
-  // An ordinary host is untouched.
+  //ordinary host is untouched
   assert.deepEqual(archiveTiming({ target: "WASP-12", start: "2017-02-25T22:00:00Z", end: "2017-02-26T03:00:00Z", frames: 300 }),
     { rank: 0, label: "WASP-12 b · predicted midpoint ≈ 2017-02-26 00:31 UTC · full transit in window" });
 });
 
 test("a night EXOTIC would search at the wrong time is ranked by the publication's own transit", () => {
-  // L 98-59 b from LCO, 2025-01-24: NASA's newest row gives only a period rounded to 2.25 d, which EXOTIC pairs with
-  // Schwarz et al.'s transit time and so searches a day before the transit in these frames.
+  //rounded period pairs with other transit time
   const night = archiveTiming({ target: "L 98-59 b", start: "2025-01-24T20:03:00Z", end: "2025-01-24T22:43:00Z", frames: 189 });
   assert.deepEqual(night, { rank: .5, label: "L 98-59 b · published midpoint ≈ 2025-01-24 21:31 UTC (Schwarz et al. 2026) · full transit in window · EXOTIC searches 23.8 h earlier unless the published time is chosen at review" });
-  // The night before holds EXOTIC's predicted time but no published transit: it ranks with the nights that have none.
+  //night before has no published transit
   const before = archiveTiming({ target: "L 98-59 b", start: "2025-01-23T20:03:00Z", end: "2025-01-23T22:43:00Z", frames: 189 });
   assert.equal(before.rank, 4);
   assert.match(before.label, /^L 98-59 b · published midpoint ≈ 2025-01-24 21:31 UTC \(Schwarz et al\. 2026\) · no predicted transit · EXOTIC pairs this time with Weisserman et al\. 2026’s period and searches 23\.8 h earlier$/);
-  // Only part of the published transit in the frames: the review cannot offer its midpoint, so EXOTIC cannot fit it.
+  //partial transit means exotic cannot fit midpoint
   const partial = archiveTiming({ target: "L 98-59 b", start: "2025-01-24T22:10:00Z", end: "2025-01-25T01:00:00Z", frames: 189 });
   assert.equal(partial.rank, 4); assert.match(partial.label, /transit end only · EXOTIC pairs this time/);
 });
 
 test("a published forecast of individual transits decides the verdict inside the dates it covers", () => {
-  // Three Liverpool IO:O windows on TRAPPIST-1. NASA's linear prediction puts no transit in the first two and one in the third.
+  //three liverpool windows on trappist 1
   const at = (start, end) => liverpoolTiming({ target: "TRAPPIST-1", host: "TRAPPIST-1", start, end, frames: 80 });
   assert.deepEqual(at("2020-10-29T21:49:13Z", "2020-10-29T23:15:00Z"),
     { rank: 0, label: "TRAPPIST-1 c · published midpoint ≈ 2020-10-29 22:33 UTC · full transit in window" });
@@ -340,11 +339,11 @@ test("a published forecast of individual transits decides the verdict inside the
   const none = at("2018-07-22T02:02:20Z", "2018-07-22T04:58:35Z");
   assert.equal(none.rank, 4);
   assert.match(none.label, /^TRAPPIST-1 [b-h] · published midpoint ≈ 2018-07-2\d \d\d:\d\d UTC · no predicted transit$/);
-  // A transit cut off by the end of the frames, and a sequence shorter than any transit.
+  //cut off transit and too short sequence
   assert.deepEqual(at("2018-06-16T03:28:00Z", "2018-06-16T04:10:00Z"),
     { rank: 2, label: "TRAPPIST-1 d · published midpoint ≈ 2018-06-16 04:50 UTC · transit start only" });
   assert.equal(at("2016-09-19T21:33:00Z", "2016-09-19T21:43:00Z").rank, 5);
-  // Past the forecast's last date the linear prediction and its caveats return.
+  //past forecast end linear prediction returns
   const later = at("2030-06-02T00:00:00Z", "2030-06-02T06:00:00Z");
   assert.match(later.label, /predicted midpoint ≈ .* · transit times vary/);
   assert.equal(later.rank % 1, .5);

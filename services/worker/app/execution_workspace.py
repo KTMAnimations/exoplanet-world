@@ -1,4 +1,4 @@
-"""Portable review and WCS state, validated against the original FITS sequence."""
+"""portable review and wcs state, validated"""
 import hashlib
 import json
 from pathlib import Path
@@ -141,7 +141,7 @@ def import_workspace(root, transfer, *, browser=False):
         safe.update(state='succeeded', reference_file=path, frame_review_revision=revision, planet_name=planet,
                     calibrated=calibrated, geometry_preserved=True, markers=[], chart_projection_version=0, catalog_state='pending',
                     message='Plate solution restored. Loading catalog positions…')
-        # Identification guides are regenerated from the validated WCS, not accepted as uploaded scientific identifications.
+        #regenerate guides from validated wcs
         prepared.append((safe, header))
     save_exclusions(root, review, revision, excluded)
     for safe, header in prepared:
@@ -160,7 +160,7 @@ def import_workspace(root, transfer, *, browser=False):
                 temporary.unlink(missing_ok=True)
         write_json(path, safe)
         if browser:
-            # Raw and calibrated identification images retain identical geometry.
+            #raw and calibrated guides share geometry
             identity = [safe['reference_file'], revision, not safe['calibrated']]
             other = root / f'browser-wcs-{hashlib.sha256(json.dumps(identity).encode()).hexdigest()}.json'
             write_json(other, {**safe, 'calibrated': not safe['calibrated']})

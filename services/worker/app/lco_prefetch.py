@@ -1,4 +1,4 @@
-"""Bounded original-file prefetch; the importer validates/publishes in order."""
+"""bounded prefetch with ordered publishing"""
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
@@ -27,7 +27,7 @@ class _Cancellation:
 
 @contextmanager
 def prefetch_images(files, raw_by_id, cache, root, cancelled, progress):
-    """Yield bytes and their verified saved digest, or None for new downloads."""
+    """yield bytes with verified digest"""
     from .lco import MAX_FILE, download_image, requests, safe_download
     from .lco_resources import download_limit, download_workers, overlap_downloads
 
@@ -63,8 +63,7 @@ def prefetch_images(files, raw_by_id, cache, root, cancelled, progress):
 
         def items():
             nonlocal completed, pool
-            # Establish the real camera size, memory/storage admission and a
-            # recoverable first file before starting concurrent downloads.
+            #check first file before concurrent downloads
             yield fetch(0, first_session)
             completed = 1
             update(0, "Downloading")
@@ -92,9 +91,7 @@ def prefetch_images(files, raw_by_id, cache, root, cancelled, progress):
                 result = future.result()
                 del future
                 check_cancelled(stopped)
-                # The completed Session has no caller. With an admitted extra
-                # buffer, refill it while the consumer validates this result.
-                # Retirement/publication remains ordered in either mode.
+                #refill buffer while consumer validates
                 if overlap:
                     submit_next()
                 yield result

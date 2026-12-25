@@ -8,7 +8,7 @@ export type TransitEvent = { name: string; midpoint: number; uncertainty: number
 export type PlanetRecommendation = {
   name: string; confidence: "high" | "medium" | "low"; reason: string;
   alternatives: string[];
-  /** Published times for every planet of the system put no transit in these frames: nothing is suggested. */
+  //no published transit in these frames
   noTransit?: boolean;
 };
 export const targetMetadataKeys = new Set(["OBJECT", "OBJNAME", "TARGET", "TARGNAME", "GROUPID", "OBSID", "REQNAME"]);
@@ -17,8 +17,7 @@ const finite = (value: unknown): value is number => typeof value === "number" &&
 const positive = (value: unknown): value is number => finite(value) && value > 0;
 const timeSystem = /^(?:(?:BJD|HJD)(?:[ _/-]?(?:TDB|TBD|TT|TCB|UTC))?|UTC-BJD)$/i;
 const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-// Delimiters may vary, but component letters, coordinate signs and planet
-// suffixes cannot be dropped. Lowercase planet b is distinct from stellar B.
+//never drop letters, signs or suffixes
 function containsAlias(value: string, alias: string): boolean {
   const pattern = alias.split(/[\s_-]+/).map(escape).join("[\\s_-]*");
   const matches = value.matchAll(new RegExp(`(?:^|[^a-zA-Z0-9.])(${pattern})(?=$|[^a-zA-Z0-9.])`, "gi"));
@@ -31,7 +30,7 @@ function abbreviatedAliases(planet: PlanetIdentity): string[] {
     const parts = /^(.*?) ([b-z])$/.exec(alias);
     if (!parts) continue;
     const host = parts[1], suffix = parts[2];
-    // Derive short forms from the verified host, never from a system-specific map.
+    //derive short forms from verified host
     const pieces = /^([A-Za-z]+(?:[- ]+[A-Za-z]+)*)[- ]*(\d+(?:[- ]+\d+)*)(?: ([A-Z]))?$/.exec(host);
     if (!pieces) continue;
     const words = pieces[1].split(/[- ]+/), digits = pieces[2].replace(/[- ]/g, ""), component = pieces[3] ?? "";
@@ -63,7 +62,7 @@ function timingEvidence(name: string, rows: TransitRow[], windows: [number, numb
     const gap = distance(forecast.midpoint, windows);
     return { distance: gap, overlaps: positive(duration) && gap <= duration / 48 + 3 * forecast.uncertainty + CLOCK_ALLOWANCE_DAYS,
       ttv, nontransiting, forecast: true, durationKnown: positive(duration), informative: true, source: forecast.source, midpoint: forecast.midpoint,
-      // Time between the mid-transit and the nearer end of the frames: the baseline a fit gets on its short side.
+      //baseline on the short side of fit
       margin: Math.max(...windows.map(([a, b]) => Math.min(forecast.midpoint - a, b - forecast.midpoint))) };
   }
   const midpoint = (windows[0][0] + windows.at(-1)![1]) / 2;
@@ -81,18 +80,17 @@ function timingEvidence(name: string, rows: TransitRow[], windows: [number, numb
     }));
     return [{ gap, age: Math.abs(midpoint - epoch), uncertainty, published: String(row.pl_pubdate ?? ""), duration: row.pl_trandur }];
   });
-  // Select a publication by its validity/precision, not whichever happens to
-  // predict a desired transit. TTVs favour a nearby reference epoch.
+  //pick publication by validity and precision
   estimates.sort((a, b) => ttv ? a.age - b.age || a.uncertainty - b.uncertainty : a.uncertainty - b.uncertainty || a.age - b.age);
   const best = estimates[0];
   return { distance: best?.gap ?? Infinity, overlaps: !!best && positive(best.duration) && best.gap <= best.duration / 48 + CLOCK_ALLOWANCE_DAYS,
     ttv, nontransiting, forecast: false, durationKnown: positive(best?.duration), informative: !!best };
 }
 
-// A barycentric mid-transit differs from UTC by minutes at most; the label says "about".
+//barycentric time differs from utc by minutes
 const about = (midpoint: number | undefined) => positive(midpoint)
   ? `, about ${new Date((midpoint - 2440587.5) * 86400000).toISOString().slice(11, 16)} UT` : "";
-/** A recommendation is an identity aid, never a transit detection or fit prior. */
+//recommendation aids identity, never detects transit
 export function recommendPlanet(planets: PlanetIdentity[], metadata: TargetMetadata[], rows: TransitRow[], times: string[], strict?: TransitWindowMatch, events: TransitEvent[] = []): PlanetRecommendation | null {
   if (!planets.length) return null;
   const windows = observationWindows(times);
@@ -102,14 +100,14 @@ export function recommendPlanet(planets: PlanetIdentity[], metadata: TargetMetad
     const certain = strict?.planet === planet.name && strictMatch?.status === "overlap";
     const timingScore = timing.nontransiting ? -100 : certain ? 50 : timing.overlaps ? timing.forecast ? 50 : 25 : timing.informative ? 10 / (1 + timing.distance * 24) : 0;
     return { planet, identity, timing, strictMatch, certain, score: identity.score * 10 + timingScore };
-  // Equal evidence: prefer the transit the frames cover best, then the name for a stable order.
+  //tie goes to best covered transit
   }).sort((a, b) => b.score - a.score || (b.timing.margin ?? -Infinity) - (a.timing.margin ?? -Infinity) || a.planet.name.localeCompare(b.planet.name));
   const best = ranked[0], second = ranked[1];
   const tied = !!second && Math.abs(best.score - second.score) < 1e-6;
   const conflictingMetadata = ranked.some(other => other !== best && other.identity.score > 0);
   const competitors = ranked.filter(other => other !== best && (other.timing.overlaps || other.certain));
   const competingTiming = competitors.length > 0;
-  // One fit models one planet, so the reviewer needs to know whose dips share the frames and when.
+  //one fit models one planet
   const shared = `${competitors.map(other => `${other.planet.name}${about(other.timing.midpoint)}`).join("; ")}`;
   const sharedNote = `${positive(best.timing.midpoint) ? ` Mid-transit${about(best.timing.midpoint).slice(1)}.` : ""} Also in these frames: ${shared}.`;
   const allForecast = ranked.every(other => other.timing.forecast || other.timing.nontransiting);
@@ -143,8 +141,7 @@ export function recommendPlanet(planets: PlanetIdentity[], metadata: TargetMetad
   }
   if (tied) confidence = "low";
   const alternatives = ranked.slice(1).map(entry => entry.planet.name);
-  // A published time exists for every planet and none reaches these frames, and nothing in the file names a
-  // planet. Naming the nearest one would read as a suggestion to reduce a transit that is not there.
+  //suggest nothing when no planet reaches frames
   if (planets.length > 1 && !best.identity.score && ranked.every(other => other.timing.nontransiting
       || other.timing.forecast && other.timing.durationKnown && !other.timing.overlaps)) {
     const nearest = finite(best.timing.distance) ? ` The nearest is ${best.planet.name}${about(best.timing.midpoint)}, about ${(best.timing.distance * 24).toFixed(1)} h outside them.` : "";
@@ -159,7 +156,7 @@ export function mayPrefillPlanet(choice: PlanetChoice | undefined, current: stri
 }
 export function restoredPlanetChoice(saved: PlanetChoice | undefined, savedName: string | undefined, initial: string): PlanetChoice | undefined {
   if (saved && saved.name === savedName && ["manual", "confirmed", "suggested"].includes(saved.source)) return saved;
-  // An older draft that differs from the original header may be a manual edit.
+  //differing older draft may be manual edit
   if (savedName !== undefined && planetCatalogKey(savedName) !== planetCatalogKey(initial)) return { name: savedName, source: "manual" };
   return undefined;
 }

@@ -92,22 +92,21 @@ const PlanetOrbit = dynamic(() => import("./planet-orbit").then(module => module
 const ObservationSelection = dynamic(() => import("./observation-selection").then(module => module.ObservationSelection), { loading: () => <p role="status">Opening frame review…</p> });
 
 type View = "observations" | "workbench" | "gallery" | "settings";
-// Route pages consume their screen from the persistent layout so account,
-// uploads, and submission polling survive client-side navigation.
+//pages read screen from persistent layout
 const DashboardPages = createContext<{ pages: Record<View, React.ReactNode>; view: View } | null>(null);
 
-/** A planet page's planet. Its key and name are missing when the server could not read the gallery. */
+//planet page planet ref
 export type GalleryPlanetRef = { slug: string; key?: string; name?: string };
-/** Catalog data for planet cards, keyed by the gallery's planet key. */
+//catalog data keyed by planet key
 export type GalleryCatalog = Record<string, PlanetCatalogEntry>;
 type GalleryServerProps = { initial?: GalleryCard[]; complete?: boolean; planets?: boolean; planet?: GalleryPlanetRef; catalog?: GalleryCatalog };
 
 export function DashboardPage({ view, gallery, complete, planets, planet, catalog }: { view: View; gallery?: GalleryCard[]; complete?: boolean; planets?: boolean; planet?: GalleryPlanetRef; catalog?: GalleryCatalog }) {
   const dashboard = useContext(DashboardPages);
   if (!dashboard) throw new Error("DashboardPage requires the dashboard layout.");
-  // The view follows the address, which moves in place between the dashboard's own views (navigateInPlace).
+  //view follows address
   const current = dashboard.view;
-  // The gallery page passes the cards it rendered on the server, so they are in the first HTML.
+  //server rendered cards land in first html
   if (current === "gallery" && view === "gallery" && (gallery || planets || planet)) return cloneElement(dashboard.pages.gallery as React.ReactElement<GalleryServerProps>, { initial: gallery, complete, planets, planet, catalog });
   return dashboard.pages[current];
 }
@@ -123,8 +122,7 @@ type User = {
 
 const NASA_CHECKOUT_URL = "https://epw.ipac.caltech.edu/checkout/";
 
-// NASA checkout opens in a small window beside the workspace. A modified click, or a browser that blocks
-// the window, follows the link itself and opens a tab.
+//nasa checkout opens in small window
 function openNasaCheckout(event: React.MouseEvent<HTMLAnchorElement>) {
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
   const width = Math.min(560, window.screen.availWidth);
@@ -149,8 +147,7 @@ const NO_JOBS: ReadonlySet<string> = new Set();
 
 export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  // From the address, which navigateInPlace changes without a new route from the server.
-  // The same rule as the /observations/[id] route: one segment, other than the "new" pages.
+  //read job id from address
   const routeSegment = /^\/observations\/([^/]+)\/?$/.exec(pathname)?.[1];
   const routeJobId = routeSegment && routeSegment !== "new" ? decodeURIComponent(routeSegment) : undefined;
   const view: View = pathname === "/settings" ? "settings" : pathname === "/gallery" || pathname.startsWith("/gallery/") ? "gallery" : pathname.startsWith("/observations/") ? "workbench" : "observations";
@@ -165,7 +162,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const [galleryError, setGalleryError] = useState("");
   const [galleryLoading, setGalleryLoading] = useState(true);
   const browser = useBrowserWorkspace(user);
-  // Auto mode: a dataset added while it is on joins a queue and is not opened for review.
+  //auto mode queues added datasets
   const queueing = useAutoMode().enabled;
   const { items: queueItems, change: changeQueue } = useAutoQueue(user?.id);
   const picks = useAutoPicks(user?.id);
@@ -174,15 +171,13 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     changeQueue(list => { const next = enqueueAuto(list, { id, name, execution }); added = next !== list; return next; });
     return added;
   };
-  // Where an observation already in the list runs when the queue takes it: its copy in this browser, else the
-  // location chosen for it, else the usual one for its kind.
+  //where queued observation runs
   const queueExecution = (job: JobRecord): ReductionExecution => browser.jobs.some(item => item.id === job.id && !item.serverMode) ? "browser"
     : (user && storedExecutionChoice(user.id, job.id)) || defaultAccountExecution(job);
-  // Deletions under way, by observation. Each one leaves the page at once and finishes by itself, so a slow
-  // one never holds up the next. One that fails shows its observation again.
+  //deletions finish on their own
   const removingJobs = useRef(new Set<string>());
   const [hiddenJobs, setHiddenJobs] = useState<ReadonlySet<string>>(NO_JOBS);
-  // Observations being deleted are left out everywhere a person or the auto queue would see them.
+  //hide observations being deleted
   const listedJobs = useMemo(() => hiddenJobs.size ? jobs.filter(job => !hiddenJobs.has(job.id)) : jobs, [jobs, hiddenJobs]);
   const listedBrowserJobs = useMemo(() => hiddenJobs.size ? browser.jobs.filter(job => !hiddenJobs.has(job.id)) : browser.jobs, [browser.jobs, hiddenJobs]);
   const visibleJobs = useMemo(() => {
@@ -207,7 +202,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const [executionChoices, setExecutionChoices] = useState<Record<string, ReductionExecution>>({});
   const accountJob = jobs.find(job => job.id === routeJobId);
   const serverActive = Boolean(accountJob && !accountJob.execution && ["uploading", "queued", "running", "deleting"].includes(accountJob.state));
-  // An observation the auto queue will run in this browser opens here, without asking where to run it.
+  //queued local run opens without asking
   const queuedLocal = queueing && queueItems.some(item => item.id === routeJobId && item.execution === "browser" && (item.state === "waiting" || item.state === "working"));
   const preferredExecution = activeJob ? executionChoices[activeJob.id]
     ?? (queuedLocal || browserJob || activeJob.execution?.runtime === "browser" ? "browser" : accountJob ? defaultAccountExecution(activeJob) : DEFAULT_REDUCTION_EXECUTION) : execution;
@@ -234,7 +229,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const [authOpen, setAuthOpen] = useState(false);
 
   const [connectOpen, setConnectOpen] = useState(false);
-  // The Observations page head, where Submit all shows its button; null on every other page.
+  //page head slot for submit all
   const [submitSlot, setSubmitSlot] = useState<HTMLElement | null>(null);
   const [submissionOpen, setSubmissionOpen] = useState<string | null>(null);
   const pendingConnectedSubmission = useRef<{ job: JobRecord; retryOf?: string } | null>(null);
@@ -267,7 +262,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!connectionKey) return;
     const controller = new AbortController();
-    // Only restore an existing session. Opening results must never initiate a login or submission.
+    //restore existing session only
     const result = fetch("/api/aavso/connection?preload=1", { cache: "no-store",
       signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]) })
       .then(async response => response.ok && (await response.json()).connected === true).catch(() => false);
@@ -340,7 +335,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       setJobs(jobsPayload.jobs);
       if (restoredAccount.current !== payload.user.id) {
         restoredAccount.current = payload.user.id;
-        // Snapshot once per account load; a negative check must not requeue itself.
+        //snapshot once per account load
         reloadRechecks.current = new Set(jobsPayload.jobs.filter(job => job.state === "succeeded" && job.submission?.state === "uncertain").map(job => job.id));
       }
       return { user: payload.user, jobs: jobsPayload.jobs };
@@ -368,7 +363,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
           if (!complete && request === galleryRequest.current) {
             setContributions(current => current.length ? current : data.contributions);
           }
-        }).catch(() => {}); // The complete index can open independently.
+        }).catch(() => {}); //complete index can open independently
     }
     try {
       const response = await fetch("/api/gallery?view=cards", {cache:"no-store"});
@@ -423,15 +418,12 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const userId = user?.id;
   const storageFacts = jobs.map(job => `${job.id}:${job.state}:${job.execution?.kind ?? ""}`).join("|");
   useEffect(() => {
-    // A finished result the account holds needs no copy in this browser, and neither do deleted observations.
-    // The list is refreshed every few seconds. The clean-up reads this browser's storage, so it runs
-    // only when a run appears, leaves, finishes or changes hands, not on every refresh.
+    //drop copies of finished or deleted runs
     if (userId) void releaseSubmittedOriginals(userId, latestJobs.current).catch(() => {}).then(() => removeUnreferencedStorage()).catch(() => {});
   }, [userId, storageFacts]);
   const hasSubmittedJobs = jobs.some(job => job.submission?.state === "submitted");
   const lastListing = useRef<{ text: string; at: number; jobs: JobRecord[] | null }>({ text: "", at: 0, jobs: null });
-  // A browser result may not have registered with the account yet. Keep
-  // checking while another tab owns it so its uploaded copy can open here.
+  //keep checking while another tab owns it
   const hasLocalJobs = jobs.some(job => job.execution?.kind === "local" && (
     ["queued", "running", "uploading"].includes(job.state) || job.execution.phase === "syncing" ||
     job.id === routeJobId && job.state === "ready"
@@ -443,7 +435,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     let checking = false;
     const refresh = async () => {
       if (checking || !hasLocalJobs && window.document?.hidden) return;
-      // A tab nobody is looking at keeps its list current, but six times less often.
+      //hidden tabs refresh six times less
       if (window.document?.hidden && Date.now() - lastListing.current.at < 30_000) return;
       checking = true;
       const snapshot = latestJobs.current;
@@ -452,7 +444,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         if (!response.ok) { await readApiResponse(response, "Could not check AAVSO submissions"); return; }
         const text = await response.text();
         if (controller.signal.aborted) return;
-        // Most refreshes return a list the page has already applied and not changed since. Leave the page alone then.
+        //skip updates for unchanged list
         const applied = text === lastListing.current.text && snapshot === lastListing.current.jobs;
         lastListing.current = { ...lastListing.current, text, at: Date.now() };
         if (applied) return;
@@ -469,7 +461,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
           return next;
         });
         if (payload.jobs.some(job => job.submission?.state === "removed" && previous.get(job.id)?.submission?.state === "submitted")) void loadGallery();
-      } catch { /* Keep the saved status until AAVSO can be checked. */ }
+      } catch { /*keep saved status until aavso checked*/ }
       finally { checking = false; }
     };
     void refresh();
@@ -486,7 +478,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     if (!routeJobId || loading || !userId) return;
     const controller = new AbortController();
     const snapshot = latestJobs.current.find(job => job.id === routeJobId);
-    // The pending-job poll already reads this endpoint immediately on import.
+    //pending poll already reads this endpoint
     if (snapshot && ["queued", "running", "uploading"].includes(snapshot.state)) return;
     const load = async () => {
       await Promise.resolve();
@@ -498,8 +490,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         if (response.status === 404) setJobs(current => current.find(job => job.id === routeJobId) === snapshot ? current.filter(job => job.id !== routeJobId) : current);
         const payload = await readApiResponse<{ job: JobRecord }>(response, "Could not load this observation");
         if (controller.signal.aborted) return;
-        // A submission poll or action may have updated this job while the
-        // route request was in flight. Keep that newer local record.
+        //keep newer local record
         setJobs(current => current.find(job => job.id === routeJobId) === snapshot ? [payload.job, ...current.filter(job => job.id !== payload.job.id)] : current);
       } catch (error) {
         if (!controller.signal.aborted) setObservationError({ id: routeJobId, message: apiErrorMessage(error, "Could not load this observation") });
@@ -515,7 +506,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     return () => window.clearTimeout(timeout);
   }, [toast]);
 
-  // Poll every pending run so a queued import cannot block the other pills.
+  //poll every pending run
   const pollingJobIds = JSON.stringify(jobs.filter(job => ["queued", "running", "uploading"].includes(job.state)).map(job => job.id).sort());
   const openingId = activeJob && activeJob.progress < 19 && ["queued", "running", "uploading"].includes(activeJob.state)
     ? activeJob.id : null;
@@ -546,13 +537,12 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         if (!payload.job || controller.signal.aborted || mutatingJob.current === id || removingJobs.current.has(id)) return;
         setJobs(current => current.map(job => job.id === id && job === snapshot ? payload.job : job));
       } catch {
-        // Keep the last durable status and poll again.
+        //keep last durable status and poll again
       } finally {
         polling.delete(id);
       }
     };
-    // Report the first download promptly. Keep the usual cadence for
-    // reductions, hidden tabs and all other jobs in this account.
+    //report first download promptly
     const poll = () => {
       for (const id of ids) if (id !== foregroundImport.current || window.document?.hidden) void pollJob(id);
     };
@@ -581,7 +571,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       polling = true;
       const run = submissionRun.current;
       try {
-        // An account refresh can deliver the verified receipt before the progress poll.
+        //account refresh may deliver receipt before poll
         let payload: { job?: JobRecord; progress?: SubmissionProgress; reconnect?: boolean; progressUnavailable?: boolean };
         if (confirmedSubmission) payload = { job: confirmedSubmission };
         else {
@@ -680,12 +670,12 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const signedInAavso = useCallback(async () => {
     const account = await loadAccount();
     setAuthOpen(false);
-    // An account without a name is asked for one before anything else.
+    //ask unnamed accounts for a name first
     if (account.user?.displayName) setToast("Signed in with AAVSO.");
   }, [loadAccount, setAuthOpen, setToast]);
   const savedName = useCallback((name: string) => setUser(current => current ? { ...current, displayName: name } : current), []);
 
-  // The auto queue started importing a dataset it was holding. It runs in this browser, like any queued import.
+  //queued import runs in this browser
   const adoptQueuedImport = (job: JobRecord) => {
     if (user) saveExecutionChoice(user.id, job.id, DEFAULT_REDUCTION_EXECUTION);
     setExecutionChoices(current => ({ ...current, [job.id]: DEFAULT_REDUCTION_EXECUTION }));
@@ -710,9 +700,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
 
   const openImportedObservation = (job: JobRecord) => {
     followJob(job.id, "input");
-    // Server import ownership is temporary; preserve the intended reduction host
-    // through navigation/reload, then browserView opens Local once import is ready.
-    // A previous observation's Server choice must not become this import's default.
+    //keep intended reduction host through reload
     const importedExecution = isNewObservationPath(window.location.pathname)
       ? requestedExecution(window.location.search) : DEFAULT_REDUCTION_EXECUTION;
     if (user) saveExecutionChoice(user.id, job.id, importedExecution);
@@ -737,10 +725,10 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       setToast(apiErrorMessage(error, "Could not inspect the ZIP metadata. Try again or choose Server."));
       return;
     }
-    // A report is refit on its own page; only frames are queued.
+    //only frames get queued, reports refit separately
     const queue = queueing && /\.zip$/i.test(file.name);
     if (archive !== "fits") {
-      // Queued files are each checked on their own, so one large ZIP does not send the next to the server.
+      //check queued files separately
       if (!queue) setExecution("server");
       setToast(archive === "too-large"
         ? "This ZIP expands beyond the browser's 768 MiB limit. Uploading it for server inspection."
@@ -772,7 +760,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       setUploadProgress(null);
       finished();
       let payload: { job?: JobRecord; error?: string } = {};
-      try { payload = JSON.parse(request.responseText) as typeof payload; } catch { /* handled below */ }
+      try { payload = JSON.parse(request.responseText) as typeof payload; } catch { /*handled below anyway*/ }
       if (request.status < 200 || request.status >= 300 || !payload.job) {
         track("upload_error");
         setToast(payload.error ?? "Upload failed.");
@@ -783,8 +771,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       setExecutionChoices(current => ({ ...current, [payload.job!.id]: "server" }));
       if (user) saveExecutionChoice(user.id, payload.job.id, "server");
       if (queue && addToQueue(payload.job.id, file.name, "server")) { setToast("Added to the auto queue."); return; }
-      // Completing an upload advances that screen without pulling the user
-      // away from another route they opened while it was uploading.
+      //upload finish keeps user on other route
       if (isNewObservationPath(window.location.pathname)) replaceInPlace(`${observationPath(payload.job.id)}?execution=server`);
     };
     request.onerror = () => {
@@ -814,8 +801,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     pushInPlace("/observations/new");
   };
 
-  // A run deleted from the account in another tab or browser can leave its saved copy here.
-  // Ask the account which of this browser's unlisted copies it deleted, and remove those.
+  //remove copies deleted from account elsewhere
   const deletedCopiesChecked = useRef(new Set<string>());
   const browserDiscard = browser.discard;
   const unlistedCopies = loading || !user ? "" : browser.jobs.filter(local => !local.serverMode && !jobs.some(job => job.id === local.id))
@@ -844,11 +830,9 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const requestDeletion = (job: JobRecord) => setDeleteCandidate(job);
 
   const stopObservation = async (job: JobRecord, remove: boolean, markBadData = false) => {
-    // A deletion waits for nothing but the same observation; stopping a run is still one action at a time.
+    //deletion waits only on same observation
     if (removingJobs.current.has(job.id) || (remove ? mutatingJob.current === job.id : jobActionBusy)) return;
-    // The worker refuses a deletion it cannot start within seconds, and it can start none for minutes while its
-    // storage upkeep runs after a restart. Such a refusal deletes nothing, so the account is asked again after a
-    // pause, about five minutes in all, while the row stays out of the list.
+    //retry refused deletions for about five minutes
     const deleteOnAccount = async (id: string, badData: boolean): Promise<Response> => {
       for (let attempt = 0; ; attempt += 1) {
         const response = await fetch(`/api/jobs/${encodeURIComponent(id)}${badData ? "?badData=true" : ""}`, { method: "DELETE", signal: AbortSignal.timeout(60_000) });
@@ -859,7 +843,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     };
     const leavePage = () => {
       if (window.location.pathname !== observationPath(job.id)) return;
-      // The source picker and the upload form share /observations/new.
+      //picker and upload form share new route
       setCheckoutOpened(false);
       replaceInPlace(job.progress >= 19 ? "/observations" : "/observations/new");
     };
@@ -870,7 +854,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       setJobs(current => current.filter(item => item.id !== job.id));
     };
     if (remove) {
-      // Gone from the page now. The account and this browser finish removing it in the background.
+      //hidden now, removal finishes in background
       removingJobs.current.add(job.id);
       setHiddenJobs(current => new Set(current).add(job.id));
       setDeleteCandidate(current => current?.id === job.id ? null : current);
@@ -887,8 +871,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       const runningOnServer = Boolean(serverJob && !serverJob.execution && ["uploading", "queued", "running", "deleting"].includes(serverJob.state));
       if (remove && !runningOnServer && ["succeeded", "failed", "cancelled"].includes(job.state) && !workspace?.isBusy(job.id)
           && (local || job.execution?.runtime === "browser")) {
-        // Computation can finish locally while its server snapshot still says
-        // running during result sync. Stop that outstanding sync before deletion.
+        //stop outstanding sync before deletion
         if (serverJob && ["queued", "running", "uploading"].includes(serverJob.state)) {
           const stopped = await browser.stop(job.id);
           if (!stopped) throw new Error("The run was stopped in its other tab. Delete it from that tab.");
@@ -898,8 +881,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
           if (response.status === 404) await response.body?.cancel();
           else if (!(await readApiResponse<{ removed?: boolean }>(response, "Could not delete this observation"))?.removed) throw new Error("The worker did not confirm this action.");
         }
-        // The account has already deleted the run. Removing this browser's copy can queue behind other
-        // tabs' storage work, so it finishes in the background instead of holding this dialog open.
+        //remove browser copy in background
         const discarding = local ? browser.discard(job.id) : Promise.resolve(true);
         discarding.catch(() => {});
         const localRemoved = await Promise.race([discarding, new Promise<"pending">(resolve => setTimeout(() => resolve("pending"), 15_000))]).catch(() => false);
@@ -938,22 +920,21 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       }
     } catch (error) {
       const message = apiErrorMessage(error, remove ? "Could not delete this observation" : "Could not stop this observation");
-      // Several deletions can be under way, so a failed one is named.
+      //name the failed deletion
       setToast(remove ? `${job.target ?? job.sourceName}: ${message}` : message);
     } finally {
       if (!remove) {
         mutatingJob.current = null;
         setJobAction(null);
       } else if (!removed) {
-        // Not deleted: it is shown again as it was. A deleted one stays out, whatever a list read in the meantime says.
+        //restore row if not deleted
         removingJobs.current.delete(job.id);
         setHiddenJobs(current => { const next = new Set(current); next.delete(job.id); return next; });
       }
     }
   };
 
-  // A finished, unsubmitted run returns to its review at the same address. The account record becomes the
-  // only copy: this browser drops its finished copy, and the frames come back from the account if it runs here.
+  //account record becomes the only copy
   const reopenObservation = async (job: JobRecord) => {
     if (jobActionBusy) return;
     setJobAction("retrying");
@@ -978,7 +959,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   };
 
   const archiveImport = (job: JobRecord) => isArchiveSource(job.sourceName);
-  /** Deletes several observations: all leave the list now, and the account is asked for four at a time. */
+  //delete several observations four at a time
   const deleteObservations = (targets: JobRecord[]) => {
     const waiting = targets.filter(job => !removingJobs.current.has(job.id) && mutatingJob.current !== job.id);
     if (!waiting.length) return;
@@ -1248,7 +1229,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       });
       const payload = await readApiPayload<{ job?: JobRecord; error?: string; reconnect?: boolean; reviewRequired?: boolean }>(response, "Could not check submission status");
       if (run !== submissionRun.current) return;
-      // A slow admission response can arrive after another read confirmed this attempt.
+      //slow admission response can arrive late
       const saved = latestJobs.current.find(item => item.id === jobId)?.submission;
       if (payload.job?.submission?.state === "submitting" && saved?.state === "submitted"
         && saved.attemptId && saved.attemptId === payload.job.submission.attemptId) {
@@ -1418,15 +1399,15 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   );
 }
 
-// A pinned item stays in the header when the rest of the navigation folds into the menu.
-/** `repeated`: a page a header button also opens (the + button, the account button). It leaves the bar first when space runs out. */
-/** `inPlace`: a view this page already holds, opened without asking the server (navigateInPlace). */
+//pinned item stays in header
+//repeated pages leave bar first
+//view already held, opens without server
 function NavItem({ children, active, href, pinned = false, repeated = false, inPlace = false, onNavigate, onIntent }: { children: React.ReactNode; active: boolean; href: string; pinned?: boolean; repeated?: boolean; inPlace?: boolean; onNavigate?: () => void; onIntent?: () => void }) {
   return <Link className={`nav-item${active ? " nav-item--active" : ""}${pinned ? " nav-item--pinned" : ""}${repeated ? " nav-item--repeated" : ""}`} href={href} onFocus={onIntent} onPointerEnter={onIntent} aria-current={active ? "page" : undefined} onNavigate={onNavigate}
     onClick={inPlace ? event => { if (navigateInPlace(event, href)) onNavigate?.(); } : undefined}>{children}<NavigationProgress /></Link>;
 }
 
-/** Submit all offers only runs the account holds, not a copy left in this browser. */
+//submit all offers account runs only
 export function submitAllJobs(visible: readonly JobRecord[], account: readonly JobRecord[]) {
   const held = new Set(account.map(job => job.id));
   return visible.filter(job => held.has(job.id));
@@ -1434,30 +1415,30 @@ export function submitAllJobs(visible: readonly JobRecord[], account: readonly J
 
 function ObservationsIndex({ loading, user, jobs, browserJobIds = [], onDelete, onDeleteAll, onNew, onSignIn, submitSlot }: { loading: boolean; user: User | null; jobs: JobRecord[]; browserJobIds?: string[]; onNew: () => void; onSignIn: () => void;
   onReconnect: () => void; onDelete?: (job: JobRecord) => void;
-  /** Where Submit all puts its button. The queue itself lives with the dashboard, so it keeps sending on other pages. */
+  //where submit all puts its button
   submitSlot?: (node: HTMLElement | null) => void;
-  /** Deletes every observation given. An archive import's dataset is marked as bad as well. */
+  //deletes every given observation
   onDeleteAll?: (jobs: JobRecord[]) => void }) {
   const [section, setSection] = useState<"archive" | "activity">("activity");
   const [expiryNow, setExpiryNow] = useState(() => Date.now());
-  // Auto mode: queued datasets not imported yet are listed with the observations.
+  //list queued datasets not imported yet
   const picked = useAutoPickCount(user?.id);
-  // A failed observation the queue is about to run again is no longer shown as failed.
+  //hide failed status when queue retries
   const retrying = useAutoRetrying(user?.id);
-  // The account still says ready while auto mode opens and checks an observation in this tab. Its pill shows it running.
+  //account says ready while auto mode checks
   const opening = useAutoOpening();
-  // Data the queue found unusable is labelled as such and can be deleted from its row.
+  //label unusable data and allow deletion
   const queueBad = useAutoBad(user?.id);
   useEffect(() => {
     const timer = window.setInterval(() => setExpiryNow(Date.now()), 60_000);
     return () => window.clearInterval(timer);
   }, []);
-  // Oldest first, as the queue runs them, with the runs in progress above the rest.
+  //oldest first with active runs above
   const active = (job: JobRecord) => ["queued", "running", "uploading"].includes(job.state) || opening.has(job.id);
   const visible = jobs.filter((job) => job.submission?.state !== "submitted")
     .sort((left, right) => Number(active(right)) - Number(active(left))
       || Date.parse(left.createdAt) - Date.parse(right.createdAt) || left.id.localeCompare(right.id));
-  // Why a row's data is unusable: its own failure, or what the auto queue found while reviewing it.
+  //reason a row data is unusable
   const badData = (job: JobRecord) => badDataReason(job) ?? (["ready", "failed", "cancelled"].includes(job.state) ? queueBad.get(job.id) : undefined) ?? null;
   const badRows = visible.filter(job => badData(job));
   return <div className="product-page page-enter">
@@ -1472,7 +1453,7 @@ function ObservationsIndex({ loading, user, jobs, browserJobIds = [], onDelete, 
         const expiry = inputExpiryLabel(job, expiryNow, browserJobIds.includes(job.id));
         const warmReview = () => { if (job.state === "ready" && allowListingPreload()) void import("./observation-selection").catch(() => {}); };
         const bad = badData(job);
-        // A download, inspection or run on the server: its current step, with a bar when the step counts frames.
+        //current server step with frame bar
         const serverStep = ["queued", "running", "uploading"].includes(job.state) && job.execution?.kind !== "local" && !browserJobIds.includes(job.id) ? job.message : "";
         const serverProgress = serverStep ? reductionProgress(serverStep) : null;
         return <Link key={job.id} onFocus={warmReview} onPointerEnter={warmReview} className="observation-row" href={observationPath(job.id)} onClick={event => navigateInPlace(event, observationPath(job.id))}>{opening.has(job.id) && ["ready", "failed", "cancelled"].includes(job.state) ? <span className="job-state job-state--running">running</span>
@@ -1485,7 +1466,7 @@ function ObservationsIndex({ loading, user, jobs, browserJobIds = [], onDelete, 
   </div>;
 }
 
-/** Above the list: deletes every row labelled bad data. A second press confirms, because nothing deleted comes back. */
+//delete all bad data after second press
 function DeleteBadData({ jobs, onDelete }: { jobs: JobRecord[]; onDelete: (jobs: JobRecord[]) => void }) {
   const [confirming, setConfirming] = useState(false);
   if (!jobs.length) return null;
@@ -1516,7 +1497,7 @@ function Workbench({ awaitingExecutionChoice = false, inputRecovery, displayedEx
     ? <ExecutionChoice value={displayedExecution ?? execution} onChange={onExecution} disabled={jobActionBusy || operationBusy || ["queued", "running", "uploading", "deleting"].includes(job.state) || job.submission?.state === "submitting"} />
     : null;
   if (inputRecovery) return <div className="product-page task-page page-enter"><header className="task-head"><h1>{job?.target ?? "Observation"}</h1></header>{inputRecovery}<div className="task-controls"><button className="text-button run-delete" disabled={jobActionBusy} onClick={() => job && onDelete(job)}><Trash2 />Remove observation</button></div></div>;
-  // Older observations started outside this site: show their status only.
+  //show status only for older observations
   if (job?.execution?.kind === "local" && job.execution.runtime !== "browser" && job.state !== "succeeded") return <div className="product-page task-page page-enter">{executionControl}
     <section className="single-task"><h2>{job.target || job.sourceName}</h2><p>{job.message}</p>
       {job.error && <p className="star-error" role="alert">{apiErrorMessage(new Error(job.error), "This run did not finish")}</p>}</section></div>;
@@ -1537,7 +1518,7 @@ function Workbench({ awaitingExecutionChoice = false, inputRecovery, displayedEx
 }
 
 
-// A NASA request is filled by hand and arrives later, so auto mode, which queues data that is ready now, does not offer it.
+//nasa requests are manual so auto skips
 function RequestStep({ queueing = false, onCheckout, onHaveData, onBrowse }: { queueing?: boolean; onCheckout: () => void; onHaveData: () => void; onBrowse: () => void }) {
   const preloads = useContext(ListingPreloadsContext);
   const warm = useCallback(() => preloads?.warmArchives(), [preloads]);
@@ -1554,7 +1535,7 @@ function RequestStep({ queueing = false, onCheckout, onHaveData, onBrowse }: { q
 
 function UploadStep({ execution, progress, queueing = false, onUpload, onCheckout, onBrowse }: { execution: ReductionExecution; progress: number | null; queueing?: boolean; onUpload: (file: File) => void | Promise<void>; onCheckout: () => void; onBrowse: () => void }) {
   const [dragging, setDragging] = useState(false);
-  // Auto mode takes several files and queues them in order. Otherwise the first file opens.
+  //auto mode queues several files
   const take = (list: FileList | null | undefined) => {
     const files = Array.from(list ?? []).slice(0, queueing ? undefined : 1);
     void (async () => { for (const file of files) await onUpload(file); })();
@@ -1589,9 +1570,9 @@ function ObservationStage({ local, job, userId, observerCode, disabled, onConnec
 }) {
   const autoLane = useAutoLane(job.id);
   const reviewable = job.state === "ready" && !job.sourceName.toLowerCase().endsWith(".txt");
-  // Auto mode takes this review's steps on the page itself while it is open, so they can be watched.
+  //auto mode drives review on page
   const driving = useAutoDriving(job.id);
-  // A failed observation back in the auto queue is waiting to run again; its page says so, like its row.
+  //failed run waits in auto queue
   const queued = useAutoRetrying(userId).has(job.id);
   const start = async (selection: ReductionSelection | RefitSelection) => {
     track(local ? "run_local" : "run_server");
@@ -1599,9 +1580,7 @@ function ObservationStage({ local, job, userId, observerCode, disabled, onConnec
     try { await onStart(selection); }
     catch (error) { stopFollowing(job.id); track("start_error"); throw error; }
   };
-  // The queue's hidden copy of this review hands over to the page within a render. Until it has, the page
-  // must not offer the same steps, or they would be taken twice.
-  // `AutoHost` keeps its place in both branches, so the hand-over does not announce the page a second time.
+  //avoid taking same steps twice
   if (reviewable) return <><AutoHost id={job.id} />
     {autoLane?.reviewing && autoLane.headless
       ? <section className="single-task"><span className="single-task__icon"><LoaderCircle className="spin" /></span><h2>Opening review</h2><p role="status">{autoLane.message}</p></section>
@@ -1637,7 +1616,7 @@ function RunStep({ job }: { job: JobRecord }) {
 }
 
 
-function FailureStep({ job, disabled = false, queued = false, onRetry, onReset }: { job: JobRecord; disabled?: boolean; /** Auto mode holds it in its queue to run again. */ queued?: boolean; onRetry: () => void; onReset: () => void }) {
+function FailureStep({ job, disabled = false, queued = false, onRetry, onReset }: { job: JobRecord; disabled?: boolean; /*auto mode holds it to run again*/ queued?: boolean; onRetry: () => void; onReset: () => void }) {
   if (job.execution?.kind === "local" && job.execution.phase === "syncing" && job.execution.syncError) {
     return <section className="single-task single-task--failure"><span className="micro-label">ACCOUNT SAVE FAILED</span>
       <h2>Results need saving</h2><p>{job.execution.syncError}</p>
@@ -1645,9 +1624,9 @@ function FailureStep({ job, disabled = false, queued = false, onRetry, onReset }
       <SupportLink jobId={job.id} stage="reduction" /></section>;
   }
   const failure = reductionFailure(job);
-  // EXOTIC's preliminary fit finished before its final fit stopped: show it.
+  //show preliminary fit if final fit stopped
   const preliminary = Boolean(job.error?.includes("predicted mid-transit is outside these frames"));
-  // Nothing has stopped for good: the queue runs it again in turn. What only a person can do (another upload, a reload) is still asked for below.
+  //queue reruns unless person must act
   if (queued && !failure.needsUpload && !failure.needsReload) return <section className="single-task"><span className="single-task__icon"><RefreshCw /></span><span className="micro-label">AUTO QUEUE</span>
     <h2>Waiting to run again</h2><p>Auto mode runs this observation again when its turn comes.</p><p>Last attempt: {failure.message}</p>
     <button className="secondary-button single-task__action" disabled={disabled} onClick={onRetry}><RefreshCw /> Run it now</button>
@@ -1698,18 +1677,17 @@ function ArtifactList({ job }: { job: JobRecord }) {
   return <div className="artifact-strip">{visible.map((artifact) => <a key={artifact.path} href={resolveArtifact?.(job.id, artifact.path) ?? artifactUrl(job, artifact)} target={artifact.kind === "package" ? undefined : "_blank"} rel="noreferrer"><FileArchive /><span><strong>{artifact.name}</strong><small>{formatBytes(artifact.size)}</small></span><Download /></a>)}</div>;
 }
 
-/** Light curves shown at first, newest first, and added by each press of Show more, as in the archive lists. */
+//light curves shown per page, newest first
 const GALLERY_PAGE = 12;
 
 function Gallery({ open, complete, contributions: loaded, initial, planets: planetIndex, planet, catalog, loading, error, onRetry, ownCode, autoStatus }: { open: (navigation: boolean, serverCards?: GalleryCard[]) => void; ownCode?: string | null;
-  /** The auto queue's banner, so a queue running in the background stays in view while browsing. */ autoStatus?: React.ReactNode; contributions: GalleryCard[]; initial?: GalleryCard[]; complete?: boolean; planets?: boolean; planet?: GalleryPlanetRef; catalog?: GalleryCatalog; loading: boolean; error: string; onRetry: () => void }) {
+  /*auto queue banner stays in view*/ autoStatus?: React.ReactNode; contributions: GalleryCard[]; initial?: GalleryCard[]; complete?: boolean; planets?: boolean; planet?: GalleryPlanetRef; catalog?: GalleryCatalog; loading: boolean; error: string; onRetry: () => void }) {
   useEffect(() => {
-    // Only the index routes supply the complete set. A single planet has a subset.
+    //only index routes supply complete set
     const timer = window.setTimeout(() => open(true, complete && !planet ? initial : undefined), 0);
     return () => window.clearTimeout(timer);
   }, [open, initial, complete, planet]);
-  // Keep the server's cards on screen until the complete list replaces them. A planet
-  // page is sent only its own light curves, so a partial list never replaces them.
+  //keep server cards until full list loads
   const contributions = initial?.length && (!loaded.length || (planet ? loading || Boolean(error) : loading && loaded.length < initial.length)) ? initial : loaded;
   const [search,setSearch]=useState("");
   const [resolvedSearch, setResolvedSearch] = useState<{ search: string; aliases: string[] } | null>(null);
@@ -1722,7 +1700,7 @@ function Gallery({ open, complete, contributions: loaded, initial, planets: plan
         if (!response.ok) return;
         const payload = await response.json() as { planets: { aliases: string[] }[] };
         if (!controller.signal.aborted) setResolvedSearch({ search, aliases: payload.planets.flatMap(planet => planet.aliases) });
-      }).catch(() => { /* Text search remains available during catalog outages. */ });
+      }).catch(() => { /*text search works during catalog outages*/ });
     }, 400);
     return () => { controller.abort(); window.clearTimeout(timer); };
   }, [search]);
@@ -1733,10 +1711,10 @@ function Gallery({ open, complete, contributions: loaded, initial, planets: plan
   const shown = planet && (planet.key ? groups.find(group => group.key === planet.key) : planetBySlug(groups, planet.slug));
   const filtered = useMemo(() => planet ? shown?.cards ?? [] : search ? contributions.filter(matches) : contributions,
     [planet, shown, search, contributions, matches]);
-  // A search by observer lists the planets they observed, each with all of its light curves.
+  //observer search lists planets with all curves
   const listed = useMemo(() => planetIndex ? search ? groups.filter(group => group.cards.some(matches)) : groups : [],
     [planetIndex, search, groups, matches]);
-  // A new search or another planet starts again from the newest 12.
+  //new search restarts at newest 12
   const pageKey = `${planet?.slug ?? planet?.key ?? ""}\n${search}`;
   const [paging, setPaging] = useState({ key: pageKey, count: GALLERY_PAGE });
   const count = paging.key === pageKey ? paging.count : GALLERY_PAGE;
@@ -1744,7 +1722,7 @@ function Gallery({ open, complete, contributions: loaded, initial, planets: plan
         planetHref={planet || !slugs.has(planetKey(contribution.target)) ? undefined : `/gallery/planets/${slugs.get(planetKey(contribution.target))}`} />),
     [planetIndex, filtered, count, ownCode, planet, slugs]);
   const planetSection = Boolean(planetIndex || planet);
-  // A planet's card carries the page heading, so the plain heading shows only without the card.
+  //planet card carries the page heading
   return <div className="product-page page-enter">{!(planet && shown) && <header className="page-head"><h1>{planet ? `${planet.name ?? "Planet"} light curves` : planetIndex ? "Planets" : "Light curve gallery"}</h1></header>}
     <nav className="record-tabs gallery-tabs" aria-label="Gallery sections">
       <Link href="/gallery" className={planetSection ? undefined : "active"} aria-current={planetSection ? undefined : "page"}>Light curves<NavigationProgress /></Link>
@@ -1825,7 +1803,7 @@ function Settings({ user, onConnect, onSignIn, onSignOut, onNameSaved, autoStatu
   </div>;
 }
 
-/** Without `onClose` the dialog stays until its own form finishes. */
+//without onClose dialog stays until form finishes
 function Modal({ children, onClose }: { children: React.ReactNode; onClose?: () => void }) {
   return <div className="modal-layer" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose?.(); }}><section className="modal" role="dialog" aria-modal="true">{onClose && <button className="modal-close" onClick={onClose} aria-label="Close"><X /></button>}{children}</section></div>;
 }

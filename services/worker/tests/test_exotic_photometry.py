@@ -68,7 +68,7 @@ class ParallelPhotometryTests(unittest.TestCase):
 
     def test_extra_requested_apertures_use_original_value(self):
         self.record(self.image)
-        # Extra radii cannot accidentally receive a neighboring cached trial.
+        #extra radii get no neighbor trial
         apers, annuli = np.array([7.123]), np.array([9.234])
         actual = measure_grid(self.adapter, self.image, self.positions, apers, annuli)
         expected = measure_grid(self.original, self.image, self.positions, apers, annuli)
@@ -76,7 +76,7 @@ class ParallelPhotometryTests(unittest.TestCase):
 
     def test_numpy_error_handling_is_preserved_in_child_trials(self):
         image = self.image.copy()
-        image[76, 78] = np.inf  # A zero-weight corner gives the original 0*inf.
+        image[76, 78] = np.inf  #zero weight corner gives original 0*inf
         self.record(image)
         with np.errstate(invalid="raise"):
             with self.assertRaises(FloatingPointError):

@@ -15,13 +15,13 @@ export function HomeFilm() {
   const [showPlayer, setShowPlayer] = useState(false);
 
   function openFilm() {
-    // Mount only on demand and keep play() in the original click gesture.
+    //mount on demand, keep play in click
     flushSync(() => setShowPlayer(true));
     dialog.current?.showModal();
     const video = player.current;
     if (!video) return;
     if (resumeAt.current) video.currentTime = resumeAt.current;
-    // The native controls remain available if the browser blocks playback.
+    //native controls stay if playback blocked
     video.play().catch(() => {});
   }
 

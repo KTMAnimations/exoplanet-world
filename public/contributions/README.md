@@ -5,7 +5,7 @@
 `exotic-wasp-39b-2024-06-07-submitted.png` is the original, unmodified EXOTIC
 `FinalLightCurve_WASP-39 b_2024-06-07.png` from Exoplanet World observation
 `0dbfe5a1-b512-44e4-a87f-189e57494153`, verified through the public gallery.
-The homepage uses this plot at Jane's request.
+The homepage uses this plot.
 
 - Target: WASP-39 b
 - Observation date: 2024-06-07
@@ -32,7 +32,7 @@ The card is labeled **Imported from AAVSO** because the reduction and submission
 
 Each file below is the original, unmodified EXOTIC `FinalLightCurve` PNG from a
 submitted Exoplanet World observation, downloaded from the public gallery on
-2026-11-25. The homepage cycles through them with WASP-39 b at Jane's request.
+2026-11-25. The homepage cycles through them with WASP-39 b.
 
 | File | Target | Observed | Telescope | Measurements | Observation | AAVSO record |
 |---|---|---|---|---|---|---|

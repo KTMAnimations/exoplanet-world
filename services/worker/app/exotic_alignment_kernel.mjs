@@ -1,5 +1,4 @@
-// Optional finite-float64 rank selection shared by the browser and Node hosts.
-// Only code is reused. Every call copies its input and returns independent bytes.
+//optional rank selection shared by hosts
 import { alignmentMedianBase64, alignmentMedianSha256 } from "./exotic_alignment_kernel_data.mjs";
 
 export const alignmentMedianBytes = () => Uint8Array.from(globalThis.atob(alignmentMedianBase64), character => character.charCodeAt(0));
@@ -34,8 +33,7 @@ export async function createAlignmentMedian(bytes = alignmentMedianBytes()) {
         statistics.calls++;
         return result;
       } catch {
-        // An optional allocation/engine failure must not stop a reduction or
-        // repeat the same failed allocation on every subsequent frame.
+        //stop retrying failed allocation on later frames
         statistics.failures++;
         disabled = true;
         instance = undefined;

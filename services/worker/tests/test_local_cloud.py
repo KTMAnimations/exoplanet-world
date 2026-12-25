@@ -1,4 +1,4 @@
-"""Exercise shared HTTP connections without external services or credentials."""
+"""shared http connections without external services"""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -106,7 +106,7 @@ class LocalCloudTests(unittest.TestCase):
                 self.assertEqual(cloud.request('POST', '/poll', timeout=1), {'run': True})
                 client = cloud._http
                 cloud.close()
-                cloud.close()  # Closing twice must not close an active upload.
+                cloud.close()  #closing twice keeps active upload open
                 self.assertFalse(client.is_closed)
                 with self.assertRaises(CloudError):
                     cloud.request('POST', '/poll')

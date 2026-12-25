@@ -67,13 +67,12 @@ submission_tasks: dict[str, asyncio.Task] = {}
 submission_requests: dict[str, SubmissionRequest] = {}
 submission_cancellations: set[tuple[str, UUID]] = set()
 submission_start_lock = asyncio.Lock()
-# The last step each attempt reached, for diagnosing its outcome.
+#last step each attempt reached
 submission_stages: dict[str, str] = {}
-# Page loads before any upload are safe to repeat.
+#page loads before upload are repeatable
 PAGE_ATTEMPTS = 3
 PAGE_RETRY_SECONDS = 2
-# AAVSO can list a new record after its receipt page. Search again before
-# reporting an unconfirmed upload; the upload itself is never repeated.
+#search again before calling unconfirmed
 CONFIRM_DELAYS = (0, 20, 40, 60)
 EARLY_RECEIPT_SECONDS = 4
 UPLOAD_ACKNOWLEDGED = "AAVSO acknowledged the upload"
@@ -123,7 +122,7 @@ def connection_error(exc: SubmissionError) -> HTTPException:
 
 @app.exception_handler(RequestValidationError)
 async def validation_error(_request, _exc):
-    # Validation errors must not echo passwords or other request inputs.
+    #errors never echo passwords
     return JSONResponse({"detail": "Invalid request."}, status_code=422)
 
 
@@ -158,8 +157,7 @@ async def connection_status(token: str, owner_id: UUID, _: Auth, preload: bool =
         attempt = await connections.restore(token, owner_id)
         if attempt.state == "connected":
             session = browser_sessions.get(token, owner_id)
-            # Polling only extends the idle expiry. Login, claim and cookie
-            # changes still save immediately, independent of this interval.
+            #polling only extends idle expiry
             due = session.persisted_at is None or time.monotonic() - session.persisted_at >= STATUS_SAVE_INTERVAL
             if not preload and due and not session.lock.locked():
                 async with session.lock:
@@ -239,8 +237,7 @@ def health() -> dict[str, str]:
 
 @app.get("/status/{job_id}", response_model=SubmissionProgress)
 async def read_status(job_id: UUID, auth: Auth, after: int | None = None) -> SubmissionProgress:
-    # A repeat read can return a new stage, challenge or receipt between polls.
-    # Leave room for the round trip within the dashboard's 1.2s interval.
+    #repeat read may return new stage
     if after is not None:
         await submission_progress.wait_for_change(job_id, after, timeout=0.85)
     return status(job_id, auth)
@@ -262,13 +259,13 @@ class SubmissionCancel(BaseModel):
 
 
 def accepted_report(report: Path, request: SubmissionRequest) -> Path:
-    """The report as uploaded. A filter label Exosite cannot accept uses EXOTIC's custom form."""
+    """report as uploaded"""
     from .aavso_filters import compatible_report
     from .session_storage import root
     try:
         original = report.read_bytes().decode("utf-8-sig")
     except (OSError, UnicodeDecodeError):
-        return report  # Package validation reports an unreadable report.
+        return report  #package validation catches unreadable report
     text = compatible_report(original)
     if text == original:
         return report
@@ -283,7 +280,7 @@ def accepted_report(report: Path, request: SubmissionRequest) -> Path:
 def complete_submission(request: SubmissionRequest, result: SubmissionResponse) -> None:
     stage = submission_stages.pop(str(request.job_id), None)
     if result.status != SubmissionStatus.SUBMITTED:
-        # Public messages and step names only; never credentials or page content.
+        #public messages and step names only
         logging.getLogger(__name__).warning("AAVSO %s for job %s attempt %s ended %s after %r: %s",
             "check" if request.verify_only else "submission", request.job_id, request.attempt_id, result.status.value, stage, result.message)
     try:
@@ -315,12 +312,11 @@ async def cancel_submission(job_id: UUID, request: SubmissionCancel, _: Auth):
         cancellation = (key, request.attempt_id)
         submission_cancellations.add(cancellation)
         try:
-            # The event loop cannot start the final click between this check and
-            # cancel(): submit_form marks progress non-cancellable before awaiting it.
+            #final click cannot slip past cancel
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
             if submission_progress.get(job_id).active:
-                # A queued task can be cancelled before its coroutine ever starts.
+                #queued task can cancel before starting
                 complete_submission(original, SubmissionResponse(status=SubmissionStatus.CANCELLED,
                     message="Submission cancelled. No report was submitted."))
         finally:
@@ -346,16 +342,14 @@ class WithdrawalRequest(BaseModel):
 
 
 class WithdrawalResponse(BaseModel):
-    # withdrawn: the record is gone. missing: it was already gone. Every other status deleted nothing
-    # except unconfirmed, where the delete was requested and AAVSO's search could not be read afterwards.
+    #withdrawal statuses and what was deleted
     status: Literal["withdrawn", "missing", "mismatch", "busy", "reconnect", "failed", "unconfirmed"]
     message: str
 
 
 @asynccontextmanager
 async def portal_session(request: SubmissionRequest | WithdrawalRequest):
-    # Browser startup can itself wait for another session to close. Reserve
-    # this session before rejoining the queue, including on cancellation.
+    #reserve session before rejoining queue
     async with AsyncExitStack() as stack:
         async with portal_idle(), stage("session"):
             async with asyncio.timeout(30):
@@ -366,7 +360,7 @@ async def portal_session(request: SubmissionRequest | WithdrawalRequest):
 
 @app.post("/withdrawals", response_model=WithdrawalResponse)
 async def withdraw_submission(request: WithdrawalRequest, _: Auth) -> WithdrawalResponse:
-    """Delete this observation's record from AAVSO for its observer, after the person confirmed it."""
+    """delete record after owner confirms"""
     from .automation import artifact_path, delete_record, MAX_REPORT_BYTES
     requested = False
     turn = PortalTurn(submission_lock, request.owner_id, request.observer_code)
@@ -400,7 +394,7 @@ async def withdraw_submission(request: WithdrawalRequest, _: Auth) -> Withdrawal
                     if wait:
                         async with portal_idle():
                             await asyncio.sleep(wait)
-                    # A second upload of the same report under another number is a different record.
+                    #second upload is a different record
                     if await find_matching_record(session.page, report, request.observer_code) != record_url:
                         logging.getLogger(__name__).warning("AAVSO record %s withdrawn for job %s", request.record, request.job_id)
                         return WithdrawalResponse(status="withdrawn", message="Removed from AAVSO. Your reduction and downloads are still saved.")
@@ -435,8 +429,7 @@ async def enqueue_submission(request: SubmissionRequest):
         return {"accepted": True}
     if key in submission_tasks and not submission_tasks[key].done():
         raise HTTPException(status_code=409, detail="This observation is already being checked or submitted.")
-    # Record the attempt before browser startup. submit() validates the package
-    # and owned session inside the cancellable task before any AAVSO operation.
+    #record attempt before browser startup
     submission_progress.set(request.job_id, 1, "Checking AAVSO" if request.verify_only else "Starting submission", attempt_id=request.attempt_id, cancellable=True)
     async def run():
         try:
@@ -450,7 +443,7 @@ async def enqueue_submission(request: SubmissionRequest):
         complete_submission(request, result)
     submission_requests[key] = request
     submission_tasks[key] = asyncio.create_task(run())
-    # Bound completed task bookkeeping without removing active tasks.
+    #bound finished task bookkeeping
     for old_key, task in list(submission_tasks.items()):
         if old_key != key and task.done():
             submission_tasks.pop(old_key, None)
@@ -461,10 +454,10 @@ async def enqueue_submission(request: SubmissionRequest):
 @stage("receipt_check")
 async def confirm_upload(page, report: Path, observer_code: str, linked: str | None, progress,
                          checked: set[str], *, acknowledged: bool) -> str | None:
-    """Return the verified record for an upload that was sent. Never sends it again."""
+    """verify record for a sent upload"""
     record = RECORD.fullmatch(linked or "")
     if record:
-        # The receipt page's record must contain this exact report, as a search result would.
+        #receipt record must contain exact report
         progress(92, "Verifying the record AAVSO created")
         try:
             if await downloaded_match(page, record[1], report.read_bytes(), progress):
@@ -487,16 +480,13 @@ async def confirm_upload(page, report: Path, observer_code: str, linked: str | N
         try:
             receipt = await find_matching_record(page, report, observer_code, progress, checked)
         except SearchUnavailable:
-            # A failed endpoint is different from a healthy but delayed listing.
-            # Keep the sent attempt unconfirmed. A later check only reads AAVSO.
+            #failed endpoint differs from delayed listing
             raise
         except (SubmissionError, PlaywrightError):
             continue
         if receipt:
             return receipt
-        # A fast, empty listing just after a positive acknowledgement may
-        # lag the upload. Split the first pause without losing later checks.
-        # Never add traffic after a failed/slow search or repeat old ZIPs.
+        #split first pause after acknowledgement
         if (check == 1 and acknowledged and not linked and not checked
                 and len(delays) > 1 and delays[1] > EARLY_RECEIPT_SECONDS
                 and time.monotonic() - started < 2):
@@ -524,17 +514,16 @@ async def _submit(request: SubmissionRequest) -> SubmissionResponse:
         submission_stages[str(request.job_id)] = message
         submission_progress.set(request.job_id, current_percent, message, attempt_id=request.attempt_id, cancellable=not upload_started, completed=tuple(completed))
     def profile_progress(percent, message):
-        # These helpers report a whole connection's progress. Account checks
-        # occupy only 12–24% of the submission, including any renewed sign-in.
+        #account checks fill 12 to 24 percent
         progress(12 + round(12 * max(0, min(percent, 100)) / 100), message)
     def form_progress(percent, message):
         nonlocal upload_started
         upload_started = upload_started or percent == 88
-        # A form receipt still needs the exact-report search before completion.
+        #form receipt still needs search
         progress(min(percent, 90), message)
 
     try:
-        # The deadline includes initial admission and every re-entry.
+        #deadline includes admission and re entry
         async with asyncio.timeout(1200):
             if turn.busy():
                 progress(2, "Waiting for another AAVSO submission or check to finish")
@@ -557,7 +546,7 @@ async def _submit(request: SubmissionRequest) -> SubmissionResponse:
                 session_steps = len(completed)
 
                 async def attempt() -> SubmissionResponse:
-                    del completed[session_steps:]  # A pre-upload retry checks these steps again.
+                    del completed[session_steps:]  #retry rechecks these steps
                     checked: set[str] = set()
                     async with stage("duplicate_check"):
                         receipt = await find_matching_record(session.page, report, request.observer_code,
@@ -588,8 +577,7 @@ async def _submit(request: SubmissionRequest) -> SubmissionResponse:
                     reused = False
 
                     async def prepared(reuse: bool) -> tuple[dict, dict]:
-                        """The verified account and the AAVSO records for this setup. With `reuse`, a check
-                        this browser made within REUSE_SECONDS stands and AAVSO is not asked again."""
+                        """verified account and records for setup"""
                         nonlocal reused
                         recent = browser_sessions.recent_profile(session) if reuse else None
                         known = browser_sessions.recent_setup(session, setup_key) if reuse else None
@@ -615,7 +603,7 @@ async def _submit(request: SubmissionRequest) -> SubmissionResponse:
                             try:
                                 setup_hints.save(session.owner_id, request.observer_code, matches)
                             except OSError:
-                                pass  # The next sign-in reads the full list once more.
+                                pass  #next sign in reads full list
                         return profile, setup
 
                     async def send(profile: dict, setup: dict) -> SubmissionResponse:
@@ -639,8 +627,7 @@ async def _submit(request: SubmissionRequest) -> SubmissionResponse:
                             if upload_started:
                                 result = SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message=exc.public_message)
                                 break
-                            # Nothing was sent. When an earlier check was relied on and AAVSO no longer
-                            # agrees with it, check the account and setup in full and send once.
+                            #nothing sent check the full list
                             if not reused or exc.status not in {SubmissionStatus.SETUP_MISMATCH, SubmissionStatus.INTERACTION_REQUIRED,
                                                                 SubmissionStatus.INVALID_CREDENTIALS}:
                                 raise
@@ -661,7 +648,7 @@ async def _submit(request: SubmissionRequest) -> SubmissionResponse:
                         if receipt:
                             result = SubmissionResponse(status=SubmissionStatus.SUBMITTED, message="Confirmed in AAVSO: the downloaded report matches this EXOTIC run.", receipt_url=receipt)
                         else:
-                            # Uncertain until the exact report is found; this blocks a duplicate upload.
+                            #unconfirmed blocks duplicate upload
                             message = ("AAVSO accepted the upload, but its search has not listed the record yet. It will be confirmed "
                                        "automatically; do not upload it again.") if result.status == SubmissionStatus.SUBMITTED else (
                                        f"{result.message} AAVSO has not listed a matching report yet. Check AAVSO again before retrying.")
@@ -686,7 +673,7 @@ async def _submit(request: SubmissionRequest) -> SubmissionResponse:
         message = exc.public_message
         status = SubmissionStatus.UNCERTAIN if upload_started else exc.status
         if not upload_started and status == SubmissionStatus.UNCERTAIN and not request.verify_only:
-            # Only the duplicate check ran. Nothing was sent, so this attempt can be retried.
+            #only duplicate check ran
             status = SubmissionStatus.REJECTED
             reason = "AAVSO search is unavailable." if unavailable else "The AAVSO duplicate check did not finish."
             message = f"{reason} No report was submitted. Try again shortly."

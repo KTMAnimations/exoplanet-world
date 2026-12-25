@@ -1,4 +1,4 @@
-"""Map user-selected stars onto EXOTIC's chronological starting frame."""
+"""map chosen stars to exotic starting frame"""
 from pathlib import Path
 
 import numpy as np
@@ -13,11 +13,7 @@ def inside_image(pixel, width, height) -> bool:
 
 def reduction_coordinates(dataset: Path, selection: ReductionSelection, first: dict,
                           *, registration: dict | None = None) -> tuple[list, list]:
-    """Keep the target and comparisons EXOTIC can initialize on its first frame.
-
-    A comparison outside that frame is not a reason to discard the observation
-    when other selected comparisons remain. Never substitute or clamp a target.
-    """
+    """keep target and comparisons on first frame"""
     coordinates = np.asarray([selection.target, *selection.comparisons], dtype=float)
     if selection.reference_frame != first["path"]:
         import astroalign

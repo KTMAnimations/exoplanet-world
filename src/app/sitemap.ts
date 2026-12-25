@@ -4,10 +4,10 @@ import { firstGallery } from "@/lib/gallery-first";
 import { researchGuides } from "@/lib/guides";
 import { SITE_URL } from "@/lib/public-seo";
 
-// Planet pages follow the gallery, so the sitemap is built for each request, never at build time.
+//build sitemap per request not at build
 export const dynamic = "force-dynamic";
 
-/** One entry per planet page. No entries when the gallery cannot be read. */
+//one entry per planet page
 async function planetEntries(): Promise<MetadataRoute.Sitemap> {
   try {
     return galleryPlanets((await firstGallery(8000)).cards).map(planet => {

@@ -8,8 +8,7 @@ export const dynamic = "force-dynamic";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** Which of a browser's saved observations this account deleted. Only a recorded deletion counts:
- * a run that is merely absent from the account may be one the browser has not saved to it yet. */
+//only recorded deletions count as deleted
 export async function POST(request: Request) {
   try {
     assertSameOrigin(request);

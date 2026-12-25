@@ -41,11 +41,11 @@ test("observations with equal transit coverage sort by observing conditions, the
   assert.equal(rawArchiveQuality(lowAltitude), 2);
   assert.equal(rawArchiveQuality(poorSeeing), 1);
   assert.equal(rawArchiveQuality(short), 1);
-  // Unknown conditions are not a problem: the archive may not record them.
+  //unknown conditions are not a problem
   assert.equal(rawArchiveQuality({ frames: 200, airmass_max: null, seeing: undefined }), 0);
   const order = [partial, lowAltitude, poorSeeing, short, clean].sort((a, b) => compareRawArchiveRuns(a, b)).map(run => run.id[0]);
   assert.deepEqual(order, ["1", "3", "5", "2", "4"]);
-  // Other orders ignore conditions.
+  //other orders ignore conditions
   assert.deepEqual([clean, poorSeeing].sort((a, b) => compareRawArchiveRuns(a, b, "newest")).map(run => run.id[0]), ["3", "1"]);
 });
 
@@ -56,7 +56,7 @@ test("source names carry the archive prefix the workspace recognises", () => {
   assert.equal(Math.round(rawArchiveSpanMinutes(esoRun)), 175);
 });
 
-// Responses are built inside the route's sandbox; compare them as plain data.
+//compare sandbox responses as plain data
 const plain = response => JSON.parse(JSON.stringify(response));
 
 function routes(provider, { active = false, importError = null, history = [], workerFailure = false, nameless = false } = {}) {

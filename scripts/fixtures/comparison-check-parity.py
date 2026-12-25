@@ -1,5 +1,4 @@
-# Inputs are supplied by benchmark-comparison-checks.mjs. All images are synthetic.
-# Compare every measurement, warning, screening decision, progress event and RNG state.
+#inputs come from the benchmark script
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from threading import Event
@@ -38,10 +37,10 @@ with tempfile.TemporaryDirectory() as directory:
         signatures.append((json.dumps(result,sort_keys=True),[(str(w.message),w.category.__name__) for w in caught],progress,random.bit_generator.state))
         assert signatures[-1]==signatures[0],'Scientific outputs, progress, warnings or RNG changed'
         assert result['alignment_failures']==0
-        if run < 2: continue  # Warm both paths before recording paired timings.
+        if run < 2: continue  #warm both paths before timing
         records.append({'variant':label,'seconds':elapsed,'frames':len(frames),'pixels_per_frame':512**2,'comparisons':10,'exact':True})
         print(json.dumps(records[-1]),flush=True)
-    # Deliberately mixed coverage and saturation, matching long selections.
+    #mixed coverage and saturation on purpose
     points=[{'stars':[{'error':'missing'} if rng.random()<.1 else {'flux':float(rng.uniform(1,10000)), 'fwhm':3.,'snr':50.,'saturated':bool(rng.random()<.05)} for _ in range(10)]} for _ in range(918)]
     expected=None
     for label,diag in [('before',before),('after',after)]:

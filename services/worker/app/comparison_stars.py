@@ -1,8 +1,4 @@
-"""Comparison-star suggestions adapted from TransitLab's VSP/Stone pipeline.
-
-See THIRD_PARTY_NOTICES.md. Quality checks rank candidates and provide advice;
-EXOTIC receives up to ten distinct in-frame comparison options.
-"""
+"""comparison star suggestions adapted from transitlab"""
 from __future__ import annotations
 
 import csv
@@ -29,8 +25,7 @@ from .calibration import calibrate_reference, read_image
 from .color_camera import read_identification_image
 
 GAIA = ("https://gea.esac.esa.int/tap-server/tap/sync", "https://gaia.ari.uni-heidelberg.de/tap/sync")
-# A Gaia archive that did not answer is asked last for ten minutes. One that is down otherwise costs every
-# comparison-star check its full timeout, about a minute in the browser, before the other archive is asked.
+#ask down gaia archive last
 GAIA_FAILURE_PAUSE = 600
 _gaia_failures: dict[str, float] = {}
 
@@ -52,14 +47,14 @@ def number(value, default=None):
 
 
 def coordinate(ra, dec) -> SkyCoord:
-    # Decimal RA is degrees; sexagesimal RA is hours, including space-separated values.
+    #decimal ra is degrees, sexagesimal is hours
     unit = u.hourangle if isinstance(ra, str) and re.search(r"[:h\s]", ra.strip()) else u.deg
     return SkyCoord(ra, dec, unit=(unit, u.deg))
 
 
 def band_for_filter(name: str) -> str | None:
     if name.strip() in {"v", "b", "r", "i"}:
-        return None  # Case-sensitive non-Johnson/Cousins identifiers.
+        return None  #case sensitive non johnson cousins ids
     return BANDS.get(re.sub(r"[\s_'-]", "", name.lower()))
 
 
@@ -95,7 +90,7 @@ def query_gaia(center: SkyCoord, radius: float, event: Event) -> list[dict]:
                 raise ValueError("Invalid catalog response")
             _gaia_failures.pop(endpoint, None)
             return rows
-        # A mirror that answers with an error page instead of CSV raises csv.Error; try the next one.
+        #try next mirror if csv fails
         except (requests.RequestException, ValueError, csv.Error):
             _gaia_failures[endpoint] = time.monotonic()
             continue
@@ -140,9 +135,7 @@ def saturation_limit(header) -> float | None:
     explicit = number(header.get("SATURATE"))
     if explicit and explicit > 0:
         return explicit
-    # NASA's documented MicroObservatory main-camera linearity limit is 4095
-    # ADU, even though its 12-bit samples are stored in BITPIX=16 FITS files.
-    # https://science.nasa.gov/citizen-science/exoplanet-watch/how-to-contribute/how-to-submit-your-data/
+    #nasa linearity limit is 4095 adu
     telescope = str(header.get("TELESCOP", "")).strip().lower()
     creator = str(header.get("CREATOR", "")).lower()
     micro = "microobservatory" in creator or telescope in {"cecilia", "donald", "ben", "ed", "annie"}
@@ -157,14 +150,13 @@ def saturation_limit(header) -> float | None:
 
 
 def append_gaia_candidates(catalog, candidates, target_mag, event):
-    """Preserve ordered 5-arcsecond deduplication with vector sky comparisons."""
+    """ordered 5 arcsecond dedupe with vector comparisons"""
     if event.is_set():
         raise InterruptedError
     if not catalog:
         return
     initial_count = len(candidates)
-    # Build coordinates once. Rebuilding SkyCoord for the growing candidate
-    # list, or calling separation once per pair, is costly in crowded fields.
+    #build coordinates once, crowded fields are slow
     positions = SkyCoord([entry["sky"] for entry in [*candidates, *catalog]])
     accepted = list(range(initial_count))
     for index, entry in enumerate(catalog):
@@ -179,7 +171,7 @@ def append_gaia_candidates(catalog, candidates, target_mag, event):
 
 
 def measure_star(data: np.ndarray, x: float, y: float, *, saturation=None, raw=None, min_snr=25) -> dict:
-    """Local centroid, empirical sky noise, aperture SNR estimate and moments."""
+    """local centroid, sky noise, snr and moments"""
     height, width = data.shape
     ix, iy = round(x), round(y)
     if ix < 20 or iy < 20 or ix >= width - 20 or iy >= height - 20:
@@ -217,7 +209,7 @@ def measure_star(data: np.ndarray, x: float, y: float, *, saturation=None, raw=N
     peak = float(np.nanmax((raw if raw is not None else data)[iy - 3:iy + 4, ix - 3:ix + 4]))
     if saturation is not None and peak >= saturation:
         raise ValueError("saturated")
-    # An empirical second peak test complements the catalog neighbor check.
+    #second peak test backs up neighbor check
     from scipy.ndimage import maximum_filter
     local_peaks = (signal == maximum_filter(signal, size=3)) & (signal > .4 * np.nanmax(signal[radius <= 5])) & (radius <= 7)
     if local_peaks.sum() > 1:
@@ -227,7 +219,7 @@ def measure_star(data: np.ndarray, x: float, y: float, *, saturation=None, raw=N
 
 
 def image_candidates(data, wcs, known, event):
-    """Back up incomplete catalogs with significant, spatially distinct peaks."""
+    """back up incomplete catalogs with image peaks"""
     from scipy.ndimage import maximum_filter
     finite = np.isfinite(data)
     values = data[finite]
@@ -246,7 +238,7 @@ def image_candidates(data, wcs, known, event):
         if not (22 <= x < data.shape[1] - 22 and 22 <= y < data.shape[0] - 22):
             continue
         sky_position = wcs.pixel_to_world(int(x), int(y)).icrs
-        # Preserve catalog identity and its quality notes at matched positions.
+        #keep catalog identity and notes
         if known_sky is not None and np.any(sky_position.separation(known_sky).arcsec < 5):
             continue
         result.append({"sky": sky_position, "source": "Image", "label": f"Image star {x}, {y}",
@@ -289,7 +281,7 @@ def recommend(data, raw, header, wcs, target, filter_name, method, event, progre
         variables = []
         warnings.append("VSX lookup failed. Known-variable screening is incomplete; check recommendations manually.")
     progress("Matching catalog stars in this field…")
-    # Correct Gaia coordinates from their reference epoch to the observation date.
+    #apply gaia proper motion to observation date
     try:
         epoch = float(Time(header["DATE-OBS"]).jyear)
     except (KeyError, ValueError):
@@ -328,8 +320,7 @@ def recommend(data, raw, header, wcs, target, filter_name, method, event, progre
             entry.update({key: match.get(key) for key in ("bp_rp", "ruwe", "phot_g_mean_mag", "phot_variable_flag")})
             entry.update(sky=match["sky"], ra=match["ra"], dec=match["dec"])
     append_gaia_candidates(catalog, candidates, target_mag, event)
-    # Catalog stars remain preferred; image detections supply alternatives when
-    # few catalog comparisons are available. No pixel measurement is invented.
+    #catalog stars first, image detections fill in
     candidates.extend(image_candidates(data, wcs, [*candidates, *catalog], event))
     limit = saturation_limit(header)
     if limit is None:
@@ -375,9 +366,7 @@ def recommend(data, raw, header, wcs, target, filter_name, method, event, progre
         try:
             psf = measure_star(data, float(x), float(y), raw=raw, saturation=limit, min_snr=5)
         except ValueError as exc:
-            # Catalog coordinates remain useful to EXOTIC when our small,
-            # fixed-aperture estimator cannot measure the star. Do not invent
-            # photometry or turn isolated noise/hot pixels into image stars.
+            #keep catalog coords exotic can use
             if entry["source"] == "Image" and str(exc) in {
                 "no detectable star", "too narrow to be a reliable star; possible hot pixel",
                 "catalog position does not match a nearby star", "background cannot be measured",
@@ -400,8 +389,7 @@ def recommend(data, raw, header, wcs, target, filter_name, method, event, progre
             score += .1
         if snr is not None and snr < 25:
             notes.append("Weak signal in preview measurement")
-        # Rank measured, unflagged stars first; retain weaker/catalog-only
-        # options to fill the remaining EXOTIC slots instead of culling them.
+        #rank measured stars first, keep weaker options
         score -= 2 * bool(notes) + .05 * len(notes)
         accepted.append({"label": entry["label"], "source": entry["source"], **psf,
                          "magnitude": magnitude, "magnitude_band": entry.get("magnitude_band"),
@@ -426,13 +414,13 @@ def recommend(data, raw, header, wcs, target, filter_name, method, event, progre
 
 
 def candidate_identity(request, wcs_digest, image_digest=None):
-    # The candidates come from the reference frame alone, however many frames check them.
+    #candidates come from reference frame alone
     return {**request.model_dump(exclude={"api_key", "spread_frames"}), "wcs_sha256": wcs_digest,
             "image_sha256": image_digest, "version": 8}
 
 
 def reference_candidates(dataset, identity, compute):
-    """Keep the unscreened reference candidates separate from the retained-frame checks."""
+    """keep unscreened candidates apart from checks"""
     token = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
     path = dataset.parent / f"plate-solve-candidates-{token}.json"
     try:
@@ -505,7 +493,7 @@ class ComparisonSuggester:
         identity = {**context["candidate_identity"], "excluded_frames": sorted(context["suggestion_excluded_frames"]),
                     **({"spread_frames": True} if request.spread_frames else {})}
         token = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
-        # Existing deployment idle checks already recognize this prefix/state.
+        #idle checks already know this prefix
         return dataset.parent / f"plate-solve-suggestions-{token}.json", wcs_path, solved
 
     def status(self, dataset, context, request):

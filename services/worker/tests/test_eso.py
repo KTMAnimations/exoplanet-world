@@ -21,9 +21,7 @@ from app.eso_metadata import FILTER_ERROR, RAW_SECTION
 from app.executions import ReductionCancelled
 
 FIXTURES = Path(__file__).with_name("fixtures") / "eso"
-# Recorded from ESO TAP on 2026-12-18: the complete public WASP-163 sequence on
-# SPECULOOS3 (night 2021-07-06), part of a WASP-157 sequence across UTC midnight,
-# single frames of non-hosts and unusual labels, and that night's calibration.
+#recorded from eso tap on 2026-12-18
 SCIENCE_ROWS = list(csv.DictReader((FIXTURES / "science-rows.csv").open()))
 CALIBRATION_ROWS = list(csv.DictReader((FIXTURES / "calibration-rows.csv").open()))
 HEADERS = json.loads((FIXTURES / "headers.json").read_text())["headers"]
@@ -56,7 +54,7 @@ def selected():
 
 
 def synthetic_pixels():
-    """Physical counts: overscan rows at the bias level around a sloped sky."""
+    """overscan rows at bias around sloped sky"""
     rows_, columns = np.mgrid[0:2088, 0:2048]
     pixels = (1000 + (rows_ * 7 + columns * 3) % 2000).astype(np.uint16)
     pixels[:20] = 300
@@ -128,7 +126,7 @@ class ListingTests(unittest.TestCase):
                          ("r'", 10.0, 14, "0107.A-9009(C)", "0107.A-9009(C)"))
         self.assertEqual((run["start"], run["end"], run["span_minutes"]), ("2021-07-06T22:47:37.070Z", "2021-07-06T22:54:23.210Z", 6.8))
         self.assertEqual((run["darks"], run["calibrated"], run["seeing"], run["import_error"]), (0, False, None, None))
-        self.assertTrue(1.8 < run["airmass_min"] < run["airmass_max"] < 2.)  # FITS AIRMASS of the first frame: 1.899.
+        self.assertTrue(1.8 < run["airmass_min"] < run["airmass_max"] < 2.)  #airmass of the first frame
         self.assertEqual(run["query"], SEARCH)
         self.assertEqual(run["science_files"], [f["filename"] for f in run["files"]])
         for entry in run["files"]:
@@ -249,7 +247,7 @@ class CalibrationTests(unittest.TestCase):
         distance = lambda entry: abs((eso.parse_time(entry["observed_at"]) - middle).total_seconds())
         available = [eso.frame_entry(row, "bias") for row in CALIBRATION_ROWS if row["dp_type"] == "BIAS"]
         self.assertEqual(sorted(f["id"] for f in counts["bias"]), sorted(e["id"] for e in sorted(available, key=distance)[:7]))
-        # Darks of 15 s exist on the night before too; the same night wins, then the exposure nearest 10 s.
+        #same night wins then nearest exposure
         self.assertTrue(all(eso.night_of(f["observed_at"]) == "2021-07-06" and f["exposure"] == 15. for f in counts["dark"]))
         self.assertTrue(all(f["filter"] == "r'" for f in counts["flat"]))
         self.assertTrue(all(f["filter"] == "" for f in counts["bias"] + counts["dark"]))
@@ -313,7 +311,7 @@ class TranscodeTests(unittest.TestCase):
 
     def test_overscan_rows_are_removed_and_pixels_survive_losslessly(self):
         stored, header = self.transcode()
-        self.assertEqual(stored, self.transcode()[0])  # Deterministic bytes for identical originals.
+        self.assertEqual(stored, self.transcode()[0])  #same originals give same bytes
         expected = synthetic_pixels()[20:2068]
         with fits.open(io.BytesIO(stored), memmap=False) as hdus:
             self.assertIsInstance(hdus[1], fits.CompImageHDU)
@@ -351,7 +349,7 @@ class TranscodeTests(unittest.TestCase):
     def test_damaged_or_mismatched_downloads_are_rejected(self):
         raw = raw_fits()
         corrupted = bytearray(raw)
-        corrupted[-5000] ^= 0xFF  # A pixel byte; DATASUM no longer matches.
+        corrupted[-5000] ^= 0xFF  #pixel byte changed so datasum fails
         for data in (b"SIMPLE  =", self.science[:len(self.science) // 2], compressed(bytes(corrupted)),
                      compressed(raw[:2880 * 4])):
             with self.subTest(size=len(data)), self.assertRaises(eso.DamagedImage):
@@ -476,7 +474,7 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(texts[0], "Downloading ESO FITS 0 of 35")
         self.assertEqual(texts[-1], "Downloading ESO FITS 35 of 35")
         self.assertEqual(self.messages[-1][0], 15)
-        self.run_import()  # Already published: nothing to do.
+        self.run_import()  #already published so skip
         self.assertEqual(len(Session.calls), 35)
 
     def test_dropped_connections_and_server_errors_are_retried(self):
@@ -605,7 +603,7 @@ if __name__ == "__main__":
 
 
 class StoredDatasetTests(unittest.TestCase):
-    """An import with the real role-folder store, read back as the browser and the inspector read it."""
+    """import read back like browser does"""
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()

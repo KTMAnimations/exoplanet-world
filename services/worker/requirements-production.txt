@@ -1,4 +1,4 @@
-# Native migration pins, captured from the working production worker.
+#pins from working production worker
 -r requirements.txt
 Cython==3.3.0
 ImageIO==2.38.0
@@ -129,14 +129,14 @@ xyzservices==2026.9.1
 zarr==3.1.5
 zipp==4.1.1
 
-# TESS survey dependency closure.
+#tess survey dependencies
 aiobotocore==3.9.2
 aiohappyeyeballs==2.7.1
 aiohttp==3.14.5
 aioitertools==0.13.0
 aiosignal==1.4.0
 attrs==26.1.0
-# 2.5.3 ships neither a Linux ARM64 wheel nor a source archive.
+#no arm64 wheel or source archive
 batman-package==2.5.2; sys_platform == "linux" and platform_machine == "aarch64"
 batman-package==2.5.3; sys_platform != "linux" or platform_machine != "aarch64"
 botocore==1.43.106

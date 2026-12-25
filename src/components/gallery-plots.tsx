@@ -1,5 +1,5 @@
 "use client";
-/* eslint-disable @next/next/no-img-element -- Display the original scientific plots. */
+/* eslint-disable @next/next/no-img-element */
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -32,8 +32,7 @@ export function GalleryPlots({ contribution, planetHref }: { contribution: Galle
     return () => observer.disconnect();
   }, []);
   const preload = (key: string) => setRequested(current => current.includes(key) ? current : [...current, key]);
-  // Once someone points at or focuses a card, warm its other plots one image
-  // at a time. Scrolling past only loads the light curve.
+  //warm other plots one at a time
   useEffect(() => {
     if (!engaged || requested.some(key => {
       const graph = contribution.graphs.find(item => item.key === key);
@@ -67,15 +66,15 @@ export function GalleryPlots({ contribution, planetHref }: { contribution: Galle
       {graphs.map(graph => graph.source === "exotic" && requested.includes(graph.key)
         ? <a key={graph.key} className="gallery-card__plot" hidden={visible !== graph.key} href={graph.url!} target="_blank" rel="noreferrer">
           <img ref={image => {
-              // A plot in the server's HTML can finish loading before this component attaches onLoad.
+              //plot may load before onLoad attaches
               if (image?.complete && image.naturalWidth && !ready.includes(graph.key)) setReady(keys => keys.includes(graph.key) ? keys : [...keys, graph.key]);
             }} src={graph.url!} loading={nearby || graph.key !== initial ? "eager" : "lazy"} decoding="async" alt={`EXOTIC ${graph.label.toLowerCase()} for ${contribution.target}`}
             onLoad={async event => {
               const image = event.currentTarget;
-              try { await image.decode(); } catch { /* onLoad already confirms a usable image. */ }
+              try { await image.decode(); } catch { /*onLoad already confirms usable image*/ }
               if (alive.current) {
                 setReady(keys => keys.includes(graph.key) ? keys : [...keys, graph.key]);
-                // A late decode from an older tab must not replace the selection.
+                //ignore late decode from older tab
                 if (selectedRef.current === graph.key) setVisible(graph.key);
               }
             }} onError={() => setFailed(keys => keys.includes(graph.key) ? keys : [...keys, graph.key])} />

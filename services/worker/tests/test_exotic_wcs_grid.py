@@ -60,7 +60,7 @@ class BandedWcsGridTests(unittest.TestCase):
             original = namespace["get_ra_dec"]
             image = header(67, 45, distorted)
             expected = original(image)
-            # Force several uneven bands, including a short final one.
+            #force uneven bands with short last
             with patch.object(exotic_wcs_grid, "BAND_PIXELS", 67 * 7), banded_wcs_grid(namespace):
                 self.assertIsNot(namespace["get_ra_dec"], original)
                 ra, dec = namespace["get_ra_dec"](image)

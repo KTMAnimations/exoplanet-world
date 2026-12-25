@@ -1,4 +1,4 @@
-/** Read a JSON request body up to a byte limit. */
+//read json body up to limit
 export async function jsonBody(request: Request, maxBytes = 16_384) {
   const reader = request.body?.getReader();
   if (!reader) throw new Response("Request body required.", { status: 400 });

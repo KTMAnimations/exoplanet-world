@@ -5,15 +5,14 @@ import path from "node:path";
 import { loadRuntime } from "../services/worker/app/exotic_runtime.mjs";
 import { SharedWasmPhotometry } from "../services/worker/app/exotic_photometry.mjs";
 
-// Exercise real pinned WASM kernels and the synchronous Python/worker boundary.
-// Generated pixels stay in interpreter memory; no production observation exists.
+//real pinned wasm kernels and worker boundary
 const runtime = path.resolve(process.argv[2] || "public/browser");
 const cache = process.argv[3] || await mkdtemp(path.join(os.tmpdir(), "host-photometry-test-"));
 let pool;
 try {
   const { python, manifest } = await loadRuntime(runtime, cache);
   pool = new SharedWasmPhotometry(runtime, cache, manifest.pythonSha256);
-  pool.disabled = false; // This isolated regression explicitly exercises two workers.
+  pool.disabled = false; //explicitly exercises two workers in this test
   let batches = 0, reused = 0;
   python.globals.set("_batch", (...args) => {
     batches++;

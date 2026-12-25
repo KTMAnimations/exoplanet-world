@@ -10,8 +10,7 @@ export type SubmittedObservation = {
   job?: JobRecord;
 };
 
-// Only a receipt ID proves these are the same submission. Target/date matches
-// can represent separate reductions and must never collapse distinct records.
+//only receipt id proves same submission
 export function submittedObservations(jobs: JobRecord[], history: AavsoObservation[]): SubmittedObservation[] {
   const rows = new Map<string, SubmittedObservation>();
   for (const record of history) rows.set(record.id, { id: record.id, target: record.target, observedAt: record.observedAt, receiptUrl: record.url });
@@ -25,8 +24,7 @@ export function submittedObservations(jobs: JobRecord[], history: AavsoObservati
       observedAt: existing?.observedAt ?? job.observedAt ?? undefined,
       receiptUrl: existing?.receiptUrl ?? job.submission?.receiptUrl, job });
   }
-  // Newest submission first. AAVSO numbers its records in the order it receives them;
-  // a saved submission with no record number yet is the newest there is.
+  //newest first, unnumbered records are newest
   const order = (row: SubmittedObservation) => /^\d+$/.test(row.id) ? Number(row.id) : Infinity;
   return [...rows.values()].sort((a, b) => order(b) - order(a) || (b.job?.createdAt ?? "").localeCompare(a.job?.createdAt ?? "") || b.id.localeCompare(a.id));
 }

@@ -10,7 +10,7 @@ import { requireStorageSpace } from "@/lib/storage";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-/** Explicit Server selection transfers browser-only input without creating a new observation. */
+//server choice moves browser only input
 export async function PUT(request: Request, context: { params: Promise<{ id: string }> }) {
   let temporary = "", claimed: { id: string; owner: string; attempt: string; state: string } | null = null;
   try {
@@ -36,7 +36,7 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
       AND (submission IS NULL OR submission->>'state' IN ('failed', 'removed')) RETURNING id`, [id, user.id, job.state, attempt]);
     if (!claim.rows.length) throw new Response("The observation changed. Retry the transfer.", { status: 409 });
     claimed = { id, owner: user.id, attempt, state: job.state };
-    const directory = join(/* turbopackIgnore: true */ root, id);
+    const directory = join(/*stops turbopack tracing this path*/ root, id);
     await mkdir(directory, { recursive: true });
     temporary = join(directory, `.browser-transfer-${randomUUID()}.tmp`);
     const file = await open(temporary, "wx"), hash = createHash("sha256");
@@ -52,7 +52,7 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
       }
     } finally { await file.close(); }
     if (size !== expected || hash.digest("hex") !== job.checksum_sha256) throw new Response("The input does not match this observation. Your browser files are preserved.", { status: 422 });
-    // Never replace an existing original archive. A concurrent identical transfer can reuse it.
+    //never replace existing original archive
     try { await link(temporary, join(directory, report ? "input.txt" : "input.zip")); }
     catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;

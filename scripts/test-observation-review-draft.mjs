@@ -134,8 +134,7 @@ class ReviewControl {
   }
 }
 
-// Run the review's actual state, draft and preview effects while keeping image tools
-// as child boundaries. Their props reveal whether browsing would restart a check.
+//real review effects with image tools stubbed
 function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(selectionDraft)]]), { review = selectionReview, frameResponse, planetResponse, timingResponse, jobTarget, jobSourceName, execution = "server", autoTargetCheck = true } = {}) {
   const slots = [], effects = [], requests = [], starts = [], confirmations = [], timers = new Map();
   let now = 0, nextTimer = 0;
@@ -191,7 +190,7 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
     '@/lib/activity-client': { track: () => {} },
     '@/lib/execution-context': { ExecutionContext: { value:execution }, ObservationLoadingContext: { value: "" }, useObservationFetch: () => globals.fetch, useObservationActivity() {} },
     '@/components/activity-elapsed': child('ActivityElapsed'), '@/components/keep-running': child('KeepRunningAction'),
-    // The review paces its debounces from a worker; here they run on this test's clock.
+    //review debounces run on test clock
     '@/lib/background-timer': { backgroundTimeout: (callback, delay) => { const id = globals.setTimeout(callback, delay); return () => globals.clearTimeout(id); } },
   };
   const globals = {
@@ -1531,14 +1530,14 @@ test('frames when another planet may be in transit are excluded once, and a rest
   list().onExclusions([]);await ui.settle();await ui.tick(1000);
   assert.deepEqual([...list().excluded],[]);assert.equal(note(),'1 kept frame is flagged: Example c may be in transit.');
   ui.cleanup();
-  // Reopening keeps the user's restored frame; the planet is now named, so its system is checked again.
+  //reopening keeps restored frame and rechecks system
   const reopened=selectionHarness(values,{review,timingResponse:body=>{payloads.push(body.name);return timing();}});
   await reopened.settle();await reopened.tick(500);await reopened.tick(10);
   assert.deepEqual(payloads,['Example','Example b']);
   assert.deepEqual([...reopened.node('FrameReviewList').props.excluded],[]);
   assert.deepEqual({...reopened.node('FrameReviewList').props.transits},{c:'Example c may be in transit.'});
   reopened.cleanup();
-  // A dip that may coincide with b's transit is reported, never cut.
+  //overlapping dip reported never cut
   const overlapping=selectionHarness(new Map(),{review,planetResponse:()=>Response.json({planets:[{name:'Example b'},{name:'Example c'}]}),timingResponse:()=>timing([[day(1),day(2)+0.01]])});
   await overlapping.settle();await overlapping.tick(500);await overlapping.tick(500);await overlapping.tick(10);
   assert.deepEqual([...overlapping.node('FrameReviewList').props.excluded],[]);
@@ -1610,7 +1609,7 @@ test('medium- and low-confidence suggestions can start a reduction without a sep
   await ui.settle();await ui.tick(500);assert.equal(ui.draft().settings.planet_name,planet);
   assert.equal(ui.button(`Confirm ${planet}`),undefined);
   assert.equal(ui.nodes().find(n=>n.props['aria-label']==='Confirm planet in this system'),undefined);
-  // Retain the normal confirmation of stars/settings; there is no extra planet step.
+  //normal confirmation with no extra planet step
   ui.nodes().find(n=>n.type==='input'&&n.props.type==='checkbox').props.onChange({target:{checked:true}});await ui.settle();
   assert.equal(ui.button('Start EXOTIC').props.disabled,false);
   await ui.button('Start EXOTIC').props.onClick();await ui.settle();assert.equal(ui.starts[0].planet_name,planet);ui.cleanup();
@@ -1636,7 +1635,7 @@ test('an observation opened again starts from the stars and settings of its last
   assert.deepEqual(draft.settings, { planet_name: 'TRAPPIST-1 f', pixel_binning: '2x2', filter_name: 'SDSS z', latitude: 28.76, longitude: -17.88, elevation: 2363,
     filter_min_nm: 834.7, filter_max_nm: 938.4, pixel_scale: 0.3 });
   assert.deepEqual(draft.planetChoice, { name: 'TRAPPIST-1 f', source: 'confirmed' });
-  // A chosen starting time belongs to one run and is chosen again, never carried over.
+  //chosen start time is not carried over
   assert.equal('mid_transit' in draft.settings, false);
   assert.equal(draftFromSelection({ frames, settings }, []), null);
   assert.equal(draftFromSelection({ frames, settings, previous_selection }, ['b']), null, 'the reference frame was excluded since');

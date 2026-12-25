@@ -1,4 +1,4 @@
-"""Disposable display buffers within the existing bounded preview cache."""
+"""disposable display buffers in preview cache"""
 import gzip
 import hashlib
 import json
@@ -7,7 +7,7 @@ import tempfile
 
 from .storage import require_space
 
-VERSION = 3  # Includes the displayed image's celestial orientation.
+VERSION = 3  #includes image celestial orientation
 MAX_BYTES = 8 * 1024**2
 
 
@@ -28,8 +28,7 @@ def read_preview(path: Path):
             if (isinstance(payload, dict) and payload.get("resolution") == "preview"
                     and all(key in payload for key in ("width", "height", "pixels", "histogram", "auto_limits", "fits_header"))
                     and isinstance(payload["pixels"], dict) and isinstance(payload["pixels"].get("data"), str)):
-                # Existing LT overviews include their original FITS header and detector
-                # dimensions. Recover their footprint without reopening the science image.
+                #recover footprint from lt overviews
                 if "chart_field" not in payload and isinstance(payload["fits_header"], str) and "Liverpool" in payload["fits_header"]:
                     from astropy.io.fits import Header
                     from .image_orientation import image_chart_geometry
@@ -44,7 +43,7 @@ def read_preview(path: Path):
 
 
 def save_preview(path: Path, payload: dict | str):
-    """Cache failure or low storage never prevents review or screening."""
+    """cache failure never blocks review"""
     temporary = None
     try:
         data = json.dumps(payload, allow_nan=False).encode()

@@ -1,8 +1,4 @@
-"""Click through both observation modes with synthetic accounts and real WASM.
-
-All account/observation HTTP endpoints are mocked; no production data is changed.
---fixture points to an inspector fixture with fixture.zip, review.json, frame.json.
-"""
+"""clicks through both observation modes"""
 import argparse
 import asyncio,json,copy,hashlib,re,urllib.parse,os
 from astropy.wcs import WCS
@@ -154,7 +150,7 @@ async def main():
    print('Second handoff back to the same local checkpoint preserves exclusions and selected frame: PASS',flush=True)
    await page.get_by_role('button',name='Continue to star selection',exact=False).click()
    await page.get_by_role('heading',name='Choose your stars',exact=True).wait_for()
-   # Let reference calibration finish; comparison diagnostics can stay optional.
+   #reference calibration must finish first
    await page.get_by_role('progressbar',name='Star-selection preparation',exact=True).wait_for(state='hidden',timeout=90000)
    target=page.get_by_role('group',name='Target star',exact=True)
    await target.get_by_label('X',exact=True).fill('42')
@@ -192,7 +188,7 @@ async def main():
     await comparison2.get_by_label('X',exact=True).fill('90');await comparison2.get_by_label('Y',exact=True).fill('42')
     await comparison2.get_by_role('button',name='Add',exact=True).click()
     await other.locator('.review-setting-grid select').select_option('Johnson V')
-    # Select after the restored reference and its catalogue lookup finish.
+    #select after catalogue lookup finishes
     await target2.get_by_label('X',exact=True).fill('42');await target2.get_by_label('Y',exact=True).fill('42')
     await expect(target2.get_by_label('X',exact=True)).to_have_value('42')
     await expect(target2.get_by_label('Y',exact=True)).to_have_value('42')

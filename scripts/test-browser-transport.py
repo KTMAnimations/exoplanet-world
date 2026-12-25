@@ -1,4 +1,4 @@
-"""Real Chrome/WebKit check for bounded synchronous XHR in dedicated workers."""
+"""sync xhr check in dedicated workers"""
 import asyncio
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os

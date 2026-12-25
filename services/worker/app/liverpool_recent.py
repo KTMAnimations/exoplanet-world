@@ -1,4 +1,4 @@
-"""Resumable host searches; cache sequence metadata, never FITS or scratch URLs."""
+"""resumable host searches cache metadata only"""
 from datetime import date, datetime, timedelta, timezone
 import hashlib
 import json
@@ -14,11 +14,10 @@ from .liverpool_metadata import exposure_error, listing_filter_error
 from .lco_host_catalog import archive_host, archive_target, catalog, source_names
 
 VERSION = 2
-# Our own ceiling, not one Liverpool publishes: one catalogue search at a time,
-# ten seconds apart, so indexing stays a light load on a small public archive.
+#own ceiling keeps load on archive light
 DAILY_REQUESTS = 1000
 RECHECK = 7 * 86400
-OVERSIZED_RETRY = 30 * 86400   # A night with more frames than one request lists.
+OVERSIZED_RETRY = 30 * 86400   #night with too many frames
 FIELDS = ("id", "provider", "target", "night", "telescope", "site", "camera", "filter", "exposure", "dataset_scope",
           "frames", "darks", "calibrated", "start", "end", "import_error", "query")
 
@@ -39,8 +38,7 @@ def public_run(run):
     search = query(**run["query"])
     if run.get("provider") != "liverpool" or not re.fullmatch(r"[a-f0-9]{64}", run["id"]):
         raise ValueError("Invalid Liverpool index record")
-    # Only complete nights enter this cache. Re-evaluate filter eligibility so
-    # newly reviewed profiles take effect without another archive request.
+    #recheck filter eligibility for saved nights
     return {**{key: run[key] for key in FIELDS}, **host, "query": search,
             **({"header_error": run["header_error"]} if "header_error" in run else {}),
             "import_error": listing_filter_error(run["camera"], run["filter"], run["night"])
@@ -53,8 +51,7 @@ def search_key(search):
 
 def host_names(host):
     names = source_names(host)
-    # Archive matching is case-insensitive substring matching. A host name
-    # already covers its planet suffix; retain distinct TIC/TOI/format aliases.
+    #substring matching so host covers planet suffix
     return sorted(name for name in names if not any(
         other.casefold() in name.casefold() and (len(other), other) < (len(name), name) for other in names))
 
@@ -93,8 +90,7 @@ class RecentTargets:
                 if state.get("version") not in (1, VERSION) or not isinstance(state.get("queries"), dict):
                     raise ValueError("Liverpool index needs maintenance; saved progress was preserved.")
                 if state["version"] == 1:
-                    # Keep every verified night and the request budget. The old
-                    # broad time windows did not measure catalog host coverage.
+                    #keep verified nights and request budget
                     state = {**state, "version": VERSION, "hosts": {}}
                     state.pop("windows", None)
                 if not isinstance(state.get("hosts"), dict):
@@ -103,8 +99,7 @@ class RecentTargets:
             for entry in seed_entries():
                 self.state["queries"].setdefault(search_key(entry["query"]), entry)
             if self.state.get("archive_endpoint") != SEARCH:
-                # An outage on a retired endpoint must not delay recovery on
-                # the current one. Preserve discoveries, coverage and budget.
+                #retired endpoint outage must not delay recovery
                 self.state.update(archive_endpoint=SEARCH, retry_after=0, error=None)
                 items = [*self.state["queries"].values(),
                          *(w for h in self.state["hosts"].values() for w in h["windows"])]
@@ -114,7 +109,7 @@ class RecentTargets:
             self.loaded = True
         hosts = catalog()[1]
         if hosts is not self.hosts:
-            # A refreshed catalog must not reset completed unchanged hosts.
+            #refreshed catalog keeps completed hosts
             for key, entry in self.state["hosts"].items():
                 if key in hosts and entry["names"] != host_names(hosts[key]):
                     entry.update(names=host_names(hosts[key]), windows=initial_windows(), checked=0)
@@ -137,7 +132,7 @@ class RecentTargets:
                         if not item["checked"] and item.get("retry_after", 0) <= now), None)
         if pending is not None:
             return pending, None, None
-        # Saved nights whose calibration headers have not been read yet.
+        #saved nights awaiting calibration header reads
         pending = next((item for item in self.state["queries"].values()
                         if not item.get("screened") and item.get("screen_tried", 0) < now - 86400
                         and item.get("retry_after", 0) <= now), None)
@@ -154,7 +149,7 @@ class RecentTargets:
         for key in candidates:
             if key not in self.state["hosts"]:
                 return None, key, None
-        # Finish the first catalog pass before repeating completed host searches.
+        #finish first catalog pass first
         stale = [(host["checked"], key) for key, host in self.state["hosts"].items()
                  if key in self.hosts and not host["windows"] and host["checked"] < now - RECHECK]
         if stale:
@@ -177,13 +172,12 @@ class RecentTargets:
                 window = host["windows"][0]
             item = pending if pending is not None else window
             self.state["requests"].append(now)
-            self._save()  # A restart cannot reset the archive request budget.
+            self._save()  #restart cannot reset request budget
         try:
             if pending is not None:
                 listing = self.client.listing(**pending["query"], fresh=True)
                 if listing["truncated"]:
-                    # Too many frames to list is a property of this night, not a
-                    # failed refresh: keep its saved rows and check again later.
+                    #oversized night keeps saved rows
                     logging.getLogger(__name__).warning("Liverpool night exceeds the complete-list limit: %s", pending["query"])
                     with self.lock:
                         pending.update(checked=now, retry_after=0, screened=True, error="Too many frames to list this night.")
@@ -208,9 +202,7 @@ class RecentTargets:
                         self.state["queries"].setdefault(search_key(search), {"query": search, "checked": 0, "runs": []})
                     host = self.state["hosts"][key]
                     if truncated and (end - start).days == 1:
-                        # One night cannot be split further, so the host stays unfinished. Its listed
-                        # frames are saved above. Too many frames is a property of the night, not a
-                        # failed refresh: ask again in a month instead of every hour.
+                        #oversized night rechecked monthly not hourly
                         logging.getLogger(__name__).warning("Liverpool night exceeds the complete-list limit: %s %s %s",
                                                             key, window["instrument"], window["start"])
                         window["retry_after"] = now + OVERSIZED_RETRY
@@ -220,10 +212,7 @@ class RecentTargets:
                         host["windows"].remove(window)
                     if truncated:
                         if frames:
-                            # Isolate a populated night immediately instead of
-                            # repeatedly bisecting years around the same frames.
-                            # Still check both remaining intervals: completeness
-                            # must not depend on the archive's sorting behavior.
+                            #isolate populated night then check both sides
                             night = date.fromisoformat(max(frame["night"] for frame in frames))
                             after = night + timedelta(days=1)
                             intervals = [(night, after), (start, night), (after, end)]
@@ -255,8 +244,7 @@ class RecentTargets:
             except Exception:
                 logging.getLogger(__name__).exception("Liverpool metadata index unavailable")
                 worked = False
-            # Remain resumable without an open browser, including after the
-            # daily request allowance or a temporary archive failure clears.
+            #keep running without an open browser
             if self.stopping.wait(10 if worked else 60):
                 break
 
@@ -278,14 +266,11 @@ class RecentTargets:
                     "catalogue_hosts": len(self.hosts), "catalogue_date": catalog()[0]["retrieved"],
                     "searched_hosts": sum(bool(host["checked"]) for key, host in self.state["hosts"].items() if key in self.hosts),
                     "next_search_at": resume if resume > now else None,
-                    # An archive failure is reported only while its one-hour pause lasts. After
-                    # that the search may simply be waiting for the daily allowance, and the
-                    # archive has not been asked again.
+                    #report archive failure only during pause
                     "unavailable_reason": self.state["error"] if self.state.get("retry_after", 0) > now else None}
 
     def learn(self, listing):
-        """Keep a live archive read of a saved night, so a sequence found unusable
-        during a search or an import is marked in the saved list straight away."""
+        """keep live read to mark unusable sequences"""
         if listing.get("truncated"):
             return
         with self.lock:

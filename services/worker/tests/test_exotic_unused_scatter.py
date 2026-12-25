@@ -51,7 +51,7 @@ class UnusedScatterTests(unittest.TestCase):
         with patch.object(np, 'nanstd', wraps=original) as scatter:
             self.signature(self.cached, self.image)
             scatter.assert_not_called()
-            # Direct consumers retain real scatter, even after a cached trial.
+            #direct consumers keep real scatter
             self.cached(self.image, 0, 40.2, 35.1, 3., 6.)
             self.assertEqual(scatter.call_count, 1)
             scatter.reset_mock()

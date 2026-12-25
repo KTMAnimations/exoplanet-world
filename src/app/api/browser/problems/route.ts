@@ -18,7 +18,7 @@ const flat = (value: unknown): Record<string, string | number | boolean | null> 
   return Object.fromEntries(entries);
 };
 
-/** A problem a signed-in browser ran into, written to the service log so a failure seen only on one computer can be diagnosed. */
+//log browser problems for remote diagnosis
 export async function POST(request: Request) {
   try {
     assertSameOrigin(request);

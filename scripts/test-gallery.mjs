@@ -29,7 +29,7 @@ vm.runInNewContext(source + "\nexports.card = ContributionCard; exports.gallery 
     if (name === "@/lib/observation-inputs") return { inputExpiryLabel };
     if (name === "@/lib/gallery") return gallery;
     if (name === "@/lib/reduction-failure") return { reductionFailure };
-    // No observation is in the auto queue in these tests.
+    //no observation in auto queue here
     if (name === "@/components/auto-queue") return new Proxy({}, { get: (_, key) => key === "useAutoRetrying" || key === "useAutoOpening" ? () => new Set() : key === "useAutoBad" ? () => new Map() : noop });
     return new Proxy({}, { get: () => noop });
   },
@@ -88,7 +88,7 @@ test('a failed observation waiting in the auto queue opens to a waiting page wit
   assert.doesNotMatch(html, /IMPORT STOPPED|Archive import stopped|single-task--failure|Use another upload/);
   views.failure(props).props.children.find(child => child?.type === 'button').props.onClick();
   assert.equal(retries, 1);
-  // What only a person can do is still asked for: a report that cannot be refitted needs another upload.
+  //person only steps still get asked for
   const upload = renderToStaticMarkup(React.createElement(views.failure, { ...props, job: { ...job, sourceName: 'report.txt', progress: 9, error: 'Report lacks refit metadata.' } }));
   assert.doesNotMatch(upload, /Waiting to run again/);
 });
@@ -189,13 +189,13 @@ test("the gallery shows the newest 12 light curves and keeps the rest behind Sho
     receiptUrl: `https://apps.aavso.org/exosite/g/${index}/`, fitSnr: 9, residualScatterPercent: 1, observedAt: "2026-10-11",
     submittedAt: `2026-10-${String(index + 1).padStart(2, "0")}T00:00:00Z` });
   const render = contributions => renderToStaticMarkup(React.createElement(views.gallery, { open() {}, contributions, loading: false, error: "", onRetry() {} }));
-  // The list arrives newest first, so the first 12 are the most recent.
+  //list is newest first
   const newestFirst = Array.from({ length: 30 }, (_, index) => card(29 - index));
   const html = render(newestFirst);
   assert.equal([...html.matchAll(/<article class="gallery-card"/g)].length, 12);
   assert.deepEqual([...html.matchAll(/aavso\.org\/exosite\/g\/(\d+)\//g)].map(match => Number(match[1])), Array.from({ length: 12 }, (_, index) => 29 - index));
   assert.match(html, />Show more<\/button>/);
-  // Twelve or fewer show at once, with no button.
+  //twelve or fewer show without button
   const few = render(newestFirst.slice(0, 12));
   assert.equal([...few.matchAll(/<article class="gallery-card"/g)].length, 12);
   assert.doesNotMatch(few, /Show more/);
@@ -448,8 +448,7 @@ test("gallery fit metrics use saved values and backfill only missing metrics fro
   assert.equal(partial, true);
   assert.ok(verified.length > 0);
   assert.ok(verified.every(row => !row.receiptUrl.includes("/127/") && row.source !== "imported"));
-  // AAVSO down: neither the observer's list nor the record answers. Recorded receipts stay; only the card read from
-  // AAVSO's own archive is missing.
+  //aavso down so only archive card missing
   mocks["@/lib/aavso-submission-presence"].aavsoSubmissionPresent = async () => null;
   mocks["@/lib/aavso-archive"].recordExists = async () => { throw Error("AAVSO archive unavailable."); };
   partial = false;
@@ -507,7 +506,7 @@ test('source attribution requires explicit provenance and preserves observer cre
   for (const [name, telescope, secondary, expected] of [
     ['LCO-WASP12.zip', null, null, 'LCO'], ['night.zip', 'LCO ELP 1m', null, 'LCO'],
     ['night.zip', 'Las Cumbres Observatory', null, 'LCO'], ['MicroObservatory-night.zip', 'Cecilia', 'MOBS', 'MOBS'],
-    ['night.zip', null, 'SSZA, MOBS', 'MOBS'], ['night.zip', 'My backyard telescope', null, null],
+    ['night.zip', null, 'TSTA, MOBS', 'MOBS'], ['night.zip', 'My backyard telescope', null, null],
     ['night.zip', 'Cecilia', null, null],
     ['Liverpool-TOI-2096-2020-12-21.zip', null, null, 'LT'],
     ['night.zip', 'Liverpool Telescope', null, 'LT'],
@@ -520,7 +519,7 @@ test('source attribution requires explicit provenance and preserves observer cre
   assert.equal(gallery.matchesGallerySearch({target:'WASP-18 b',observerCode:'RVBA',secondaryObserverCode:null,dataSource:'NOIRLab'},'rvba noirlab'),true);
   assert.equal(gallery.observerAttribution({observerCode:'RVBA',secondaryObserverCode:null,dataSource:'LCO'}),'RVBA · LCO');
   assert.equal(gallery.observerAttribution({observerCode:'RVBA',secondaryObserverCode:null,dataSource:'LT'}),'RVBA · LT');
-  assert.equal(gallery.observerAttribution({observerCode:'SSZA',secondaryObserverCode:'MOBS',dataSource:'MOBS'}),'SSZA · MOBS');
+  assert.equal(gallery.observerAttribution({observerCode:'TSTA',secondaryObserverCode:'MOBS',dataSource:'MOBS'}),'TSTA · MOBS');
   assert.equal(gallery.observerAttribution({observerCode:'RVBA',secondaryObserverCode:'ABCD',dataSource:'LCO'}),'RVBA · ABCD · LCO');
   assert.equal(gallery.observerAttribution({observerCode:'RVBA',secondaryObserverCode:null,dataSource:null}),'RVBA');
   assert.equal(gallery.matchesGallerySearch({target:'WASP-12 b',observerCode:'RVBA',secondaryObserverCode:null,dataSource:'LCO'},'rvba lco'),true);

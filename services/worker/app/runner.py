@@ -27,8 +27,7 @@ CATALOG_ERROR_PREFIX = "NASA catalog lookup failed: "
 EXOTIC_ERROR_PREFIX = "EXOTIC reduction failed: "
 
 
-# EXOTIC 4.3.1 logs this when no predicted mid-transit falls inside the frames,
-# then still runs its fit. Whatever stops that fit, this is the reason to show.
+#exotic logs transit out of range
 TRANSIT_OUTSIDE_FRAMES = "Error: Estimated mid-transit not in observation range"
 NO_USABLE_FIT_MARK = "No usable light-curve fit remained"
 TRANSIT_OUTSIDE_MESSAGE = ("EXOTIC's predicted mid-transit is outside these frames, so it could not fit a transit. "
@@ -36,8 +35,7 @@ TRANSIT_OUTSIDE_MESSAGE = ("EXOTIC's predicted mid-transit is outside these fram
 
 
 def _transit_duration(root: Path) -> float | None:
-    """EXOTIC's planet's full transit duration (days), from the values it fits with:
-    the observer's parameters when supplied, otherwise its saved NASA selection."""
+    """full transit duration from fit values"""
     values = None
     try:
         initialization = json.loads((root / "inits.json").read_text())
@@ -74,9 +72,7 @@ def _logged_value(output: str, key: str) -> float | None:
 
 
 def transit_missed_frames(output: str, root: Path | None = None) -> bool:
-    """EXOTIC found no predicted midpoint in the frames, and no part of the
-    predicted transit it fits around overlaps them. A partial transit whose
-    midpoint lies just outside the frames is not a miss."""
+    """no predicted transit overlaps the frames"""
     if TRANSIT_OUTSIDE_FRAMES not in output:
         return False
     start, end, prior = (_logged_value(output, key) for key in ("start", "end", "prior"))
@@ -100,7 +96,7 @@ def exotic_failure_message(output: str, root: Path | None = None) -> str | None:
 
 
 class ExoticRunError(RuntimeError):
-    """Raised when EXOTIC does not finish successfully."""
+    """raised when exotic fails"""
 
 
 ProgressCallback = Callable[[int, str, ObservationMetadata | None], None]
@@ -206,7 +202,7 @@ def _create_submission_package(output: Path) -> None:
                 missing.append(name)
     try:
         from .aavso_filters import compatible_report
-        # Earlier reductions may name a filter Exosite cannot accept; package its accepted form.
+        #older reductions may name unaccepted filter
         report_bytes = compatible_report(report.read_bytes().decode("utf-8-sig")).encode()
         with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
             files = [plot, *([fov] if fov is not None else []), *optional]
@@ -232,7 +228,7 @@ def transit_outside_frames(log: Path) -> bool:
 
 
 def _fit_places_transit(output: Path, midpoint: float | None, uncertainty: float | None) -> bool:
-    """EXOTIC's fitted mid-transit, with three times its uncertainty, lies inside the light curve."""
+    """fitted midpoint lies inside light curve"""
     series = _native_output(output, "FinalLightCurve_*.csv", prefer_temp=True)
     if midpoint is None or uncertainty is None or series is None:
         return False
@@ -271,7 +267,7 @@ def quality_from_output(output: Path) -> QualityMetrics:
     radius, radius_uncertainty = measurement("Ratio of Planet to Stellar Radius (Rp/R*)")
     comparison = str(values.get("Best Comparison Star", "")).strip() or None
     scatter = float(scatter_match.group(1)) if scatter_match else None
-    # A catalogue period and transit time from different papers can put the prediction hours off.
+    #catalog papers can put prediction hours off
     outside = outside and not _fit_places_transit(output, *measurement("Mid-Transit Time (Tmid)"))
     return QualityMetrics(
         transit_outside_frames=outside,
@@ -412,7 +408,7 @@ def wait_for_process(process: subprocess.Popen, timeout: float, cancelled: Event
 
 
 def archive_reduction_log(job_path: Path) -> None:
-    """Retain attempt diagnostics before the new running state can read them."""
+    """keep attempt diagnostics before running state"""
     previous = job_path / "previous-attempts" / str(time.time_ns())
     for name in ("exotic.log", "science-preparation.log", "quick-look.json", "quick-look.json.tmp", "quick-look.registration.json", "quick-look.registration.json.tmp", "fit-trials.json", "fit-trials.json.tmp", "photometry-progress.json", "photometry-progress.json.tmp"):
         path = job_path / name
@@ -424,14 +420,10 @@ def archive_reduction_log(job_path: Path) -> None:
 def reduction_timeout(frame_count: int, *, refit: bool = False) -> int:
     configured = os.environ.get("EXOPLANET_WORLD_JOB_TIMEOUT", os.environ.get("EXORELAY_JOB_TIMEOUT"))
     if configured is not None:
-        return int(configured)  # Preserve an operator's explicit time limit.
+        return int(configured)  #keep operator time limit
     if refit:
         return 7200
-    # Full-resolution archival nights take much longer than small MObs runs:
-    # allow 30 seconds per frame plus 30 minutes for setup/fitting. The former
-    # six-hour ceiling could kill a healthy 1,689-frame run before it finished.
-    # Bound the estimate at the supported 10,000-frame input limit instead;
-    # cancellation and free-space checks remain active throughout.
+    #time limit scales with frame count
     return max(7200, 1800 + 30 * min(10_000, max(0, frame_count)))
 
 
@@ -458,7 +450,7 @@ def run_reduction(request: ReductionRequest, progress: ProgressCallback, cancell
 
 def run_initialized(job_path: Path, metadata: ObservationMetadata, is_refit: bool,
                     progress: ProgressCallback, cancelled: Event | None = None, *, log_path: Path | None = None) -> ReductionResult:
-    """Run the pinned CLI on a prepared initialization, then validate its output."""
+    """run pinned cli then validate output"""
     output = job_path / "output"
     log_path = log_path or job_path / "exotic.log"
     progress(20, "Loading EXOTIC 4.3.1", None)

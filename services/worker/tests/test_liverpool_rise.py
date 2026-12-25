@@ -61,7 +61,7 @@ class RiseTests(unittest.TestCase):
         lower = np.interp(half, transmission[first-1:first+1], wavelength[first-1:first+1])
         upper = np.interp(half, transmission[last:last+2][::-1], wavelength[last:last+2][::-1])
         np.testing.assert_allclose(RISE_KG5_BOUNDS, [lower, upper], atol=.0005, rtol=0)
-        self.assertNotAlmostEqual(RISE_KG5_BOUNDS[1], 706.450, places=1)  # Newer KG3 curve is distinct.
+        self.assertNotAlmostEqual(RISE_KG5_BOUNDS[1], 706.450, places=1)  #newer kg3 curve is distinct
 
     def test_real_rise_header_populates_custom_filter_site_and_original_hardware(self):
         header = fits.Header(HEADER)

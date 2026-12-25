@@ -4,7 +4,7 @@ import { conciseErrorMessage, scienceRuntimeNeedsReload } from "./api-response.t
 
 export function reductionFailure(job: { target?: string | null; message: string; error?: string | null; state?: string;
   sourceName?: string; sourceSize?: number; progress?: number; logTail?: string; execution?: { runtime?: string } | null }) {
-  // Older browser runs saved a generic error despite recording the real cause.
+  //older runs saved generic error text
   if (job.error === "EXOTIC could not complete this reduction. Review the browser EXOTIC log.") {
     const cause = job.logTail?.split(/\r?\n/).filter(line => /^(EXOTIC reduction failed: |NASA catalog lookup failed: )/.test(line)).at(-1);
     if (cause) job = { ...job, error: cause };

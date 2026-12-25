@@ -8,28 +8,26 @@ type HistoryRow = { id: string; target: string | null; telescope: string | null;
   state: string; submitted: boolean; receipt_url: string | null };
 
 export async function observationHistory(userId: string, includeFrames = true, telescope?: string): Promise<ObservationHistory[]> {
-  // Ownership is established before reading private source metadata. No public
-  // gallery or other observer's reductions participate in this check.
+  //check ownership before reading private metadata
   const { rows } = await query<HistoryRow>(`SELECT id, target, telescope, observed_at, state,
     COALESCE(submission->>'state' = 'submitted', false) AS submitted,
     submission->>'receiptUrl' AS receipt_url
     FROM jobs WHERE user_id = $1 ORDER BY updated_at DESC LIMIT 1000`, [userId]);
-  const work = includeFrames ? await realpath(/* turbopackIgnore: true */ resolve(/* turbopackIgnore: true */ (process.env.EXOPLANET_WORLD_WORK_ROOT ?? process.env.EXORELAY_WORK_ROOT) ?? join(process.cwd(), "runtime", "work"))).catch(() => null) : null;
+  const work = includeFrames ? await realpath(/*keep turbopack from tracing this path*/ resolve(/*keep turbopack from tracing this path*/ (process.env.EXOPLANET_WORLD_WORK_ROOT ?? process.env.EXORELAY_WORK_ROOT) ?? join(process.cwd(), "runtime", "work"))).catch(() => null) : null;
   const history: ObservationHistory[] = [];
   for (let offset = 0; offset < rows.length; offset += 12) {
     const batch = await Promise.all(rows.slice(offset, offset + 12).map(async row => {
       let files: string[] = [];
-      // archiveHistory only compares frames from the same telescope. Preserve
-      // every owned row for receipt matches, including jobs still importing.
+      //keep every owned row for receipt matches
       const compare = telescope === undefined || row.telescope?.trim().toLowerCase() === telescope.trim().toLowerCase();
       if (work && compare && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(row.id)) {
         try {
-          const path = await realpath(/* turbopackIgnore: true */ join(work, row.id, "observation-review.json"));
-          if (!path.startsWith(`${work}${sep}${row.id}${sep}`) || (await stat(/* turbopackIgnore: true */ path)).size > 16 * 1024 * 1024) throw new Error("Invalid review");
-          const review = JSON.parse(await readFile(/* turbopackIgnore: true */ path, "utf8"));
+          const path = await realpath(/*keep turbopack from tracing this path*/ join(work, row.id, "observation-review.json"));
+          if (!path.startsWith(`${work}${sep}${row.id}${sep}`) || (await stat(/*keep turbopack from tracing this path*/ path)).size > 16 * 1024 * 1024) throw new Error("Invalid review");
+          const review = JSON.parse(await readFile(/*keep turbopack from tracing this path*/ path, "utf8"));
           files = Array.isArray(review.frames) ? review.frames.slice(0, 10000).flatMap((frame: { name?: unknown }) =>
             typeof frame?.name === "string" ? [frame.name] : []) : [];
-        } catch { /* Removed or report-only sources still appear in submitted history. */ }
+        } catch { /*removed sources still show in history*/ }
       }
       return { id: row.id, target: row.target, telescope: row.telescope, observedAt: row.observed_at,
         state: row.state, submitted: row.submitted, receiptUrl: row.submitted ? row.receipt_url : null, files };
@@ -40,13 +38,10 @@ export async function observationHistory(userId: string, includeFrames = true, t
 }
 
 
-// The compact LCO index has no frame list. Use owned import receipts instead of
-// downloading archive metadata or reading every observation's frame review.
+//use import receipts, skip archive metadata
 export type ArchiveImportMatch = ArchiveHistoryMatch & { datasetKey: string; receiptId?: string };
 
-// The three first-page listings often arrive together. Share only the work
-// currently underway for this owner. Never cache a completed history or reuse
-// a listing's snapshot when the caller supplies its own set of observations.
+//share only in flight history reads
 const readingImports = new Map<string, Promise<Map<string, ArchiveImportMatch[]>>>();
 
 export async function archiveImportHistory(userId: string, observations?: ObservationHistory[]): Promise<Map<string, ArchiveImportMatch[]>> {

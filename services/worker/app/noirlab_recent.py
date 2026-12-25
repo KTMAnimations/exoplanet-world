@@ -1,11 +1,4 @@
-"""Resumable NOIRLab host searches; cache sequence metadata, never FITS or download links.
-
-One cone search per catalogue host finds the nights a supported imager pointed
-at it; one request per such night lists every file of that night with its
-indexed FITS keys, which is enough to group sequences and to check their
-filter, readout layout and calibration frames. SOI sequences need one header
-each for their layout; until it is read they are listed without a verdict.
-"""
+"""resumable noirlab host searches cache metadata only"""
 import logging
 import os
 from pathlib import Path
@@ -19,11 +12,11 @@ from .lco_host_catalog import catalog
 from .noirlab_metadata import GEOMETRY_ERROR, layout_for
 
 VERSION = 1
-# Our own ceiling, not one NOIRLab publishes: one request at a time, ten seconds apart.
+#one request per ten seconds
 DAILY_REQUESTS = 3000
 RECHECK = 30 * 86400
-RADIUS = .05                     # Degrees; SOI's field is 5.3', the 0.9 m's 13.6'.
-NORTH_LIMIT = 40.                # CTIO and Cerro Pachón are at 30° S.
+RADIUS = .05                     #search radius in degrees
+NORTH_LIMIT = 40.                #ctio and pachon sit at 30 south
 PRIORITY = ("WASP-", "HAT-P-", "HATS-", "TrES-", "KELT-", "XO-")
 MAX_BYTES = 16 * 1024**2
 FIELDS = ("id", "provider", "target", "host", "host_status", "status", "night", "telescope", "site", "camera", "filter",
@@ -80,7 +73,7 @@ class RecentTargets:
         temporary.replace(path)
 
     def _hosts(self):
-        """Catalogue hosts observable from Chile with a known position: {key: host description}."""
+        """catalog hosts observable from chile"""
         hosts, located = catalog()[1], self.positions()
         return {key: {"key": key, "name": host["name"], "status": host["status"], "ra": located[key][0], "dec": located[key][1]}
                 for key, host in hosts.items() if key in located and located[key][1] <= NORTH_LIMIT}
@@ -104,7 +97,7 @@ class RecentTargets:
             if item.get("unscreened") and item.get("screen_tried", 0) < now - 86400 and item.get("retry_after", 0) <= now:
                 return "screen", key
         searched = self.state["hosts"]
-        # Never searched successfully, in priority order, once any retry pause has passed.
+        #never searched hosts in priority order
         pending = [host for key, host in hosts.items()
                    if not searched.get(key, {}).get("checked") and searched.get(key, {}).get("retry_after", 0) <= now]
         if pending:
@@ -127,7 +120,7 @@ class RecentTargets:
             if kind is None:
                 return False
             self.state["requests"].append(now)
-            self._save()  # A restart cannot reset the request budget.
+            self._save()  #restart cannot reset request budget
             item = self.state["hosts"].setdefault(key, {"checked": 0, "nights": []}) if kind == "host" else self.state["nights"][key]
         try:
             if kind == "host":
@@ -140,7 +133,7 @@ class RecentTargets:
                         entry = self.state["nights"].setdefault(night_key(query), {"query": query, "hosts": [], "checked": 0, "runs": []})
                         if key not in entry["hosts"]:
                             entry["hosts"].append(key)
-                            entry["checked"] = 0  # List the night again for its new host.
+                            entry["checked"] = 0  #relist night for its new host
                     item.update(checked=now, nights=[night_key(night) for night in found], retry_after=0, error=None,
                                 **({"truncated": True} if truncated else {}))
             elif kind == "night":
@@ -191,7 +184,7 @@ class RecentTargets:
             if time.time() - self.refreshed > 6 * 3600:
                 self.refreshed = time.time()
                 try:
-                    refresh_positions()  # Weekly; NASA requests do not count against NOIRLab's budget.
+                    refresh_positions()  #weekly and nasa not in budget
                 except Exception:
                     logging.getLogger(__name__).exception("Host positions unavailable")
             try:
@@ -227,6 +220,6 @@ class RecentTargets:
 
 
 recent_targets = RecentTargets()
-# Module-level entry points for the worker: noirlab_recent.listing() and noirlab_recent.close().
+#module entry points for worker
 listing = recent_targets.listing
 close = recent_targets.close

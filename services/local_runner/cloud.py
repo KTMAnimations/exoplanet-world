@@ -42,7 +42,7 @@ class CloudError(ValueError):
 
 class _NoStoredCookies(DefaultCookiePolicy):
     def set_ok(self, cookie, request):
-        return False  # Device authorization stays explicit on every request.
+        return False  #device authorization checked every request
 
 
 class CloudConnection:
@@ -65,7 +65,7 @@ class CloudConnection:
             if self._closed:
                 raise CloudError("The local helper is shutting down. Local data is safe.")
             if self._http is None:
-                # httpx.Client supports concurrent threads. Keep idle sockets between sync calls.
+                #keep idle sockets between sync calls
                 self._http = httpx.Client(follow_redirects=False,
                     limits=httpx.Limits(max_connections=64, max_keepalive_connections=32, keepalive_expiry=30),
                     cookies=CookieJar(policy=_NoStoredCookies()))
@@ -83,7 +83,7 @@ class CloudConnection:
                 closing.close()
 
     def close(self):
-        """Stop new requests, letting active uploads retain their connection."""
+        """stop new requests keep uploads open"""
         with self._http_lock:
             self._closed = True
             closing = self._http if not self._http_requests else None
@@ -121,7 +121,7 @@ class CloudConnection:
 
     @contextmanager
     def stream(self, path: str, *, headers=None, params=None):
-        """Stream an authenticated input without buffering it in the helper."""
+        """stream input without buffering it"""
         token = self.connection.get('token')
         if not token:
             raise CloudError('Connect this computer to your account first.', 428)
@@ -211,7 +211,7 @@ class CloudConnection:
                             "observedAt": status.observed_at, "frameCount": status.frame_count, "error": status.error})
                         if status.state.value == "succeeded" and not manifest.get("synced"):
                             root = store.path.parent / job_id
-                            # Retain the original first-frame header used by the existing AAVSO setup service.
+                            #keep first frame header for setup
                             setup = read_json(root / "observing-setup.json", {})
                             if str(setup.get("telescope", "")).startswith("LCO"):
                                 from app.observing_setup import refresh_lco_setup

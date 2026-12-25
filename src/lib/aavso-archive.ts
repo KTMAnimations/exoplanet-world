@@ -32,7 +32,7 @@ async function checkRecord(id: string) {
   return exists;
 }
 
-// Read original public attachments in memory; no generated replacement plots or disk copies.
+//read public attachments in memory
 export async function archivedOutputs(id: string) {
   if (!await recordExists(id)) return null;
   const cached = bundleCache.get(id);
@@ -83,7 +83,7 @@ export function readArchive(buffer: Buffer): Map<string, Buffer> {
     const offset = buffer.readUInt32LE(position + 42);
     const next = position + 46 + length + extra + comment;
     if (next > end || flags & 1 || ![0, 8].includes(method) || offset + 30 > end) throw new Error("Unsupported ZIP entry.");
-    // AAVSO's historic exports mix Windows and POSIX separators.
+    //historic exports mix path separators
     const name = buffer.subarray(position + 46, position + 46 + length).toString("utf8").replace(/\\/g, "/");
     position = next;
     if (name.endsWith("/")) continue;

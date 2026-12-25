@@ -34,9 +34,9 @@ async function fetchListing(signal?: AbortSignal, search?: LcoQuery, checks = fa
 
 export function MicroObservatoryBrowser({ onImported, queueing = false, picks, provider = "microobservatory", onChooseLco, preloads, active = true }: {
   onImported: (job: JobRecord) => void;
-  /** Auto mode: an import joins the queue. */
+  //auto mode imports join the queue
   queueing?: boolean;
-  /** Auto mode: the queue's own list of datasets to import. Picking one does not wait on the server. */
+  //auto queue list of datasets to import
   picks?: AutoPicks;
   provider?: "microobservatory" | "lco";
   onChooseLco?: () => void;
@@ -109,16 +109,16 @@ export function MicroObservatoryBrowser({ onImported, queueing = false, picks, p
   const matches = useMemo(() => (listing?.runs ?? []).filter(run => {
     if (night && run.night !== night) return false;
     if (!isLco) return `${run.target} ${run.telescope}`.toLowerCase().includes(search.toLowerCase().trim());
-    // A partial LCO page gives only a lower bound until the full sequence is loaded.
+    //partial lco page gives only lower bound
     return minimum <= maximum && run.frames <= maximum && (run.incomplete || run.frames >= minimum);
   }).sort((a,b) => archivePriority(a) - archivePriority(b)), [listing, night, search, isLco, minimum, maximum]);
   const sessions = useMemo(() => isLco ? lcoSessions(matches) : [], [matches, isLco]);
   const [expanded, setExpanded] = useState(new Set<string>());
-  // Declared after the other state so their order is unchanged.
+  //declared last so state order holds
   const [rowError, setRowError] = useState<{ id: string; message: string } | null>(null);
   const takes = (run: ArchiveRun) => !(isLco && run.refine_query) && (isLco || run.frames + run.darks <= 599)
     && autoPickAddable(picks, provider, run, run.history, Boolean(run.submissions?.length));
-  // A row joins the queue only in auto mode; with it off, rows import as usual and only "Add N to queue" queues.
+  //rows queue only in auto mode
   const rowPicks = queueing ? picks : undefined;
   const shown = autoPickShown(count, !rowPicks ? -1 : isLco ? sessions.findIndex(group => (expanded.has(group.key) ? group.runs : [group.runs[0]]).some(takes)) : matches.findIndex(takes));
   const visibleRuns = isLco ? sessions.slice(0, shown).flatMap(group => expanded.has(group.key) ? group.runs : [group.runs[0]]) : matches.slice(0, shown);
@@ -187,7 +187,7 @@ export function MicroObservatoryBrowser({ onImported, queueing = false, picks, p
     } catch (error) { setError(apiErrorMessage(error, "Could not update your dataset flag")); }
     finally { busy.current = false; setFlagging(null); }
   };
-  // Runs imported on this visit, by the observation each became.
+  //runs imported this visit by observation
   const [imported, setImported] = useState<Record<string, string>>({});
   const [indexControls, setIndexControls] = useState<HTMLElement | null>(null);
   const importRun = async (run: ArchiveRun, confirmImport = false) => {
@@ -204,15 +204,15 @@ export function MicroObservatoryBrowser({ onImported, queueing = false, picks, p
         if (data?.confirmationRequired) {setConfirmation({run: { ...run, history: data.history ?? run.history }, matches: data.matches ?? [], checkError: data.submissionCheckError});return;}
       }
       const payload = await readApiResponse<{ job: JobRecord }>(response, "Could not import this observation");
-      // The run is in the workspace now, whether its page opens or it joins the auto queue.
+      //run is in workspace now
       const added = { id: payload.job.id, submitted: false, overlap: 1, sameFrames: true };
       setListing(current => current && { ...current, runs: current.runs.map(item => item.id === run.id && !item.history?.some(entry => entry.id === added.id) ? { ...item, history: [...(item.history ?? []), added] } : item) });
       setImported(current => ({ ...current, [run.id]: payload.job.id }));
       onImported(payload.job);
-    } catch (error) { track("archive_error"); setRowError({ id: run.id, message: apiErrorMessage(error, "Could not import this observation") }); } // Shown beside the pressed Import button.
+    } catch (error) { track("archive_error"); setRowError({ id: run.id, message: apiErrorMessage(error, "Could not import this observation") }); } //shown beside the pressed import button
     finally { busy.current = false; setImporting(null); }
   };
-  // Auto mode: the queue imports a picked dataset when its turn comes.
+  //auto queue imports picked dataset in turn
   const press = (run: ArchiveRun) => {
     const action = autoPickAction(rowPicks, provider, run.id, run.history, Boolean(run.submissions?.length));
     if (action === "queued") return;
@@ -221,7 +221,7 @@ export function MicroObservatoryBrowser({ onImported, queueing = false, picks, p
     else void importRun(run);
   };
   const queue = (run: ArchiveRun) => picks?.add(provider, { runId: run.id, name: run.target, night: run.night, frames: run.frames, ...(isLco ? { query: run.query ?? listing?.query } : {}) });
-  // "Add N to queue" works down the whole list, a page at a time, whether or not those rows are on screen yet.
+  //add to queue works down whole list
   const queueable = isLco ? sessions.flatMap(group => expanded.has(group.key) ? group.runs : [group.runs[0]]) : matches;
   const addable = queueable.filter(takes).slice(0, ARCHIVE_PAGE);
   const renderRun = (run: ArchiveRun, grouped: boolean) => <li key={run.id} className={run.badData ? "archive-run--bad" : undefined}>
@@ -251,7 +251,7 @@ export function MicroObservatoryBrowser({ onImported, queueing = false, picks, p
       {(!isLco || nights.length > 1) && <label><span className="sr-only">Observing night</span><select aria-label="Observing night" value={night} onChange={event => { setNight(event.target.value); setCount(ARCHIVE_PAGE); }}><option value="">{isLco ? "All observing nights" : "All recent nights"}</option>{nights.map(night => <option key={night} value={night}>{night}</option>)}</select></label>}
       {isLco ? <button type="submit" className="secondary-button archive-find" disabled={loading || importing !== null || flagging !== null || !search.trim()}>{loading ? <LoaderCircle className="spin" /> : <Search />}Find data</button> : <button type="button" className="archive-refresh" title="Reload archive listing" aria-label="Reload archive listing" disabled={loading || importing !== null || flagging !== null} onClick={() => reload()}><RefreshCw size={16} className={loading ? "spin" : undefined} /></button>}
     </form>
-    {/* One row of filters under the one search box. The index below adds its own to it; the night range belongs to Find data. */}
+    {/*one filter row under the search box*/}
     {isLco && <div className="lco-host-controls">
       <div className="archive-filter-slot" ref={setIndexControls} />
       {listing && <ArchiveFrameFilter range={range} onChange={value => { setRange(value); setCount(ARCHIVE_PAGE); }} />}

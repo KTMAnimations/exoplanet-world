@@ -1,4 +1,4 @@
-"""Scientific equivalence and bounded storage for native frame-at-a-time inputs."""
+"""frame at a time inputs stay bounded"""
 import io
 import json
 from pathlib import Path
@@ -64,8 +64,7 @@ class LazyLcoTests(unittest.TestCase):
         fits.writeto(self.baseline, self.expected, baseline_header)
 
     def test_exact_pixels_headers_times_and_upstream_photometry_match_staged_fits(self):
-        # CLI module startup updates external databases. Execute its installed,
-        # unmodified image helpers without unrelated startup/network I/O.
+        #run image helpers without startup network io
         import ast
         import importlib.util
         import logging
@@ -138,8 +137,7 @@ class LazyLcoTests(unittest.TestCase):
                 compact = calibrated_selection_preview(self.dataset, self.context, prepared=saved['frames'][self.context['reference_file']]['calibration'], max_size=512)
             self.assertEqual(compact['resolution'], 'preview')
             self.assertEqual(manager.start(self.dataset, review, payload["revision"])["state"], "succeeded")
-            # Cache cleanup must not restart the complete night when screening
-            # measured originals. Viewing still regenerates/validates its report.
+            #cache cleanup must not restart the night
             shutil.rmtree(self.root / "preview-calibration")
             self.assertEqual(manager.status(self.dataset, payload["revision"]), saved)
             with patch.object(manager, "run", side_effect=AssertionError("Unnecessary sequence recheck")):
@@ -177,7 +175,7 @@ class LazyLcoTests(unittest.TestCase):
                 self.assertIs(hdus[0].data, pixels)
                 self.assertEqual(hdus[0].header, fits.getheader(self.baseline))
             self.assertEqual(decode.call_count, 1)
-            # A new HDU gets its own pixels, so downstream edits cannot leak.
+            #new hdu gets its own pixels
             pixels[:] = 0
             with fits.open(self.staged) as hdus:
                 self.assertEqual(hdus[0].data.tobytes(), self.expected.tobytes())
@@ -219,8 +217,7 @@ class LazyLcoTests(unittest.TestCase):
                 fits.open(self.staged)
 
     def test_child_script_import_mode_and_sequential_reading(self):
-        # Production executes exotic_process.py as a script, outside app's
-        # package import path. Verify that same sibling-import environment.
+        #production runs script outside package path
         directory = Path(__file__).resolve().parents[1] / "app"
         script = '''import sys
 from pathlib import Path

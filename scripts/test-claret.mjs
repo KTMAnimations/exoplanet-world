@@ -1,4 +1,4 @@
-// Run after building the browser assets. No external reference data is requested.
+//run after building browser assets
 import path from "node:path";
 import { loadRuntime } from "../services/worker/app/exotic_runtime.mjs";
 

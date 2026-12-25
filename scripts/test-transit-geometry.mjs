@@ -27,14 +27,14 @@ test('nonlinear coefficients preserve the EXOTIC law, including negative coeffic
   assert.ok(Math.abs(limbIntensity(0,model)-.0) < 1e-12);
   assert.ok(validTransitGeometry({...model,limbDarkening:{law:'claret',coefficients:[2.030,-3.594,4.052,-1.487]}}));
   assert.ok(transitPosition(0,model).flux < 1);
-  // Quadratic I(mu) is exactly a special case of the four-coefficient law.
+  //quadratic law is a claret special case
   const quadraticAsClaret = {law:'claret',coefficients:[0,.7,0,-.2]};
   for(const z of [0,.2,.8,1,1.1]) assert.ok(Math.abs(limbDarkenedFlux(z,.1,.3,.2)-limbDarkenedFlux(z,.1,0,0,quadraticAsClaret))<1e-12);
   assert.ok(!validTransitGeometry({...model,limbDarkening:{law:'claret',coefficients:[2,0,0,0]}}));
 });
 
 test('small planets give a smooth, accurate limb-darkened curve', () => {
-  // TOI-4600 b in Sloan r' (EXOTIC coefficients from a saved fit).
+  //toi-4600 b coefficients from saved fit
   const ld = {law:'claret',coefficients:[1.839,-3.062,3.448,-1.225]}, k = .0769, flux = z => limbDarkenedFlux(z,k,0,0,ld);
   const intensity = mu => limbIntensity(mu,{u1:0,u2:0,limbDarkening:ld});
   let total = 0, blocked = 0;
@@ -218,7 +218,7 @@ test('compatible derived NASA geometry enables the model and identifies the deri
 });
 
 test('a transit longer than the frames is explained and EXOTIC duration is marked as within frames',async()=>{
-  // Saved TOI-4600 b fit: 5.8 h of frames against NASA's 7.54 h transit.
+  //saved toi-4600 b fit versus nasa duration
   const curve=[{phase:-.0013169211214539012,flux:1},{phase:0,flux:.9942},{phase:.0015906447902592213,flux:1}];
   const result={planetName:'TOI-4600 b',curve,parameters:{radiusRatio:measure(.1005),inclination:measure(89.54),scaledAxis:measure(94.85,'fixed'),period:measure(82.6869,'fixed'),durationHours:{value:3.12,plus:2.352,minus:2.352,kind:'derived'}}};
   const nasa={...published,parameters:{radiusRatio:measure(.0769,'published'),inclination:measure(89.76,'published'),scaledAxis:measure(92.65,'published'),durationHours:{value:7.54,plus:.14,minus:.13,kind:'published'}}};

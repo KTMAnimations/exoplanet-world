@@ -1,29 +1,10 @@
-"""Reviewed NOIRLab Astro Data Archive cameras; unknown layouts and passbands fail closed.
-
-Raw frames from three imagers. Each readout layout below was checked against the
-row and column medians of real archive bias, flat and science frames; the
-header sections are not trusted on their own (SOI's DATASEC is off by one to
-three columns and its first row reads zero).
-
-Archive and acknowledgement: https://astroarchive.noirlab.edu/about/
-CTIO site (30°10'11"S 70°48'23"W, 2,207 m): https://noirlab.edu/public/about/contacts/cerro-tololo/
-  WGS-84 position of the Blanco dome: Mamajek (2012), https://arxiv.org/abs/1210.1616
-SOAR site (geodetic −30°14'16.41", −70°44'01.11", elevation 2713 m):
-  https://noirlab.edu/science/programs/ctio/telescopes/soar-telescope/about/location
-CTIO 0.9 m Tek2K: f/13.5, 2048x2046, 0.401"/pixel: https://noirlab.edu/science/programs/ctio/instruments/Tek2K
-Y4KCam: STA 4064x4064, 15 µm pixels, 0.289"/pixel, gain 1.44 e-/ADU, 7 e- read noise, four amplifiers:
-  Carraro et al. (2010), https://arxiv.org/abs/1006.1277
-  Filters (Kitt Peak B, V, Rc, Ic; SDSS ugriz): https://www.astronomy.ohio-state.edu/Y4KCam/filters.html
-SOI: two E2V 2048x4096 CCDs, 15 µm pixels (FITS PIXSIZE1), 0.077"/pixel (FITS PIXSCAL1).
-Passband bounds: EXOTIC 4.3.1's FWHM table for the AAVSO bands (exotic/api/filters.py),
-  which cites https://www.aavso.org/filters
-"""
+"""reviewed noirlab cameras fail closed on unknown"""
 import math
 import re
 
 ARCHIVE = "https://astroarchive.noirlab.edu/"
 ACKNOWLEDGEMENT_SOURCE = "https://astroarchive.noirlab.edu/about/"
-# Quoted exactly from the Acknowledgment section of ACKNOWLEDGEMENT_SOURCE.
+#quoted from noirlab acknowledgment section
 ACKNOWLEDGEMENT = ("This research uses services or data provided by the Astro Data Archive at NSF's NOIRLab. "
                    "NOIRLab is operated by the Association of Universities for Research in Astronomy (AURA), Inc. "
                    "under a cooperative agreement with the National Science Foundation.")
@@ -38,15 +19,13 @@ SITES = {
     "Cerro Pachón": {"name": "Cerro Pachón (SOAR)", "latitude": -30.2379, "longitude": -70.7336, "elevation": 2713, "source": SOAR_SOURCE},
 }
 
-# Archive (telescope, instrument) -> reviewed profile. The archive's DTTELESC/DTINSTRU
-# identify the camera; TELESCOP/INSTRUME, when written, must agree. The values
-# listed are every variant in the archive's indexed object frames (2003-2026).
+#reviewed profile per archive camera
 PROFILES = {
     ("ct09m", "ccd_imager"): {
         "id": "ct09m", "telescope": "CTIO 0.9 m", "site": "CTIO", "aperture": 900, "camera": "Tek2K",
         "camera_model": "CFCCD Tek2K", "TELESCOP": ("CTIO 0.9 meter telescope",), "INSTRUME": "cfccd",
         "pixel_um": 24, "pixel_scale": .401, "detector": (2048, 2046), "source": TEK2K_SOURCE,
-        # FITS GTGAIN21/GTRON21: the same in every archived single-amplifier frame, 2016-2023.
+        #gain and read noise match archived frames
         "gain": 3.0, "read_noise": 12.0},
     ("ct1m", "y4kcam"): {
         "id": "ct1m", "telescope": "CTIO 1.0 m", "site": "CTIO", "aperture": 1000, "camera": "Y4KCam",
@@ -59,33 +38,26 @@ PROFILES = {
         "pixel_um": 15, "pixel_scale": .077, "detector": (4096, 4096), "source": ARCHIVE},
 }
 
-# AAVSO code -> EXOTIC filter name (both accepted together by AAVSO; see aavso_filters.ACCEPTED).
+#aavso code to exotic filter name
 BANDS = {"B": "Johnson B", "V": "Johnson V", "R": "Cousins R", "I": "Cousins I",
          "SG": "Sloan g", "SR": "Sloan r", "SI": "Sloan i", "SZ": "Sloan z"}
-# EXOTIC 4.3.1 FWHM bounds (nm) for the same names; Exosite accepts them with the AAVSO code.
+#exotic fwhm bounds for same names
 BOUNDS = {"B": (391.6, 480.6), "V": (502.8, 586.8), "R": (561.7, 719.7), "I": (721.0, 875.0),
           "SG": (402.5, 551.5), "SR": (553.1, 693.1), "SI": (697.5, 827.5), "SZ": (841.2, 978.2)}
 BOUNDS_SOURCE = "https://www.aavso.org/filters"
 FILTER_ERROR = "This NOIRLab filter is not verified yet."
 GEOMETRY_ERROR = "This NOIRLab image geometry is not verified yet."
 
-# CTIO 0.9 m: wheel 1 holds the open diaphragm, or a colour-balance glass used only
-# for dome flats. Wheel 2 holds the Tek #2 UBVRI set; the short code must agree with
-# the descriptive FNAME2 when the archive recorded it.
+#ctio 0.9 m filter wheel layout
 CT09M_BANDS = {"b": ("B", "BTek2"), "nv": ("V", "VTek2"), "ov": ("V", "OldV"), "r": ("R", "RTek2"), "i": ("I", "I-KC31")}
-# Y4KCam FILTERID labels as written, case-sensitive: lower-case "b" and "y" are
-# Strömgren filters in the same wheel. Kitt Peak B, V, Rc, Ic per Y4KCAM_FILTERS;
-# the borrowed SOAR Bessell I realises Cousins I.
+#y4kcam filterid labels are case sensitive
 Y4KCAM_BANDS = {"B": "B", "V": "V", "R": "R", "I": "I", "I bessell Soar": "I",
                 "g sloan": "SG", "sdss-g": "SG", "r sloan": "SR", "sdss-r": "SR",
                 "i sloan": "SI", "sdss-i": "SI", "sloan z": "SZ", "sdss-z": "SZ"}
 SOI_BANDS = {**{f"{b} Bessell": b for b in "BVRI"}, **{f"{b} SDSS": "S" + b.upper() for b in "griz"}}
 
 
-# Verified readout layouts. Each piece is (HDU index, source rows/columns as
-# zero-based half-open [y0, y1, x0, x1], destination (row, column), the same
-# amplifier's overscan [y0, y1, x0, x1]). Overscan is never subtracted: it only
-# checks that a bias or flat frame really is one. `headers` must match exactly.
+#verified readout layouts per amplifier piece
 _SOI_563 = {1: ("im1", "[28:539,1:2048]", "[543:562,1:2048]", "[1:1024,1:4096]"),
             2: ("im2", "[24:535,1:2048]", "[1:20,1:2048]", "[1025:2048,1:4096]"),
             3: ("im3", "[28:539,1:2048]", "[543:562,1:2048]", "[2049:3072,1:4096]"),
@@ -148,7 +120,7 @@ def text(value):
 
 
 def layout_for(headers):
-    """The verified layout id for original archive HDU headers (a list), or None."""
+    """verified layout id for original headers"""
     profile = profile_for({**headers[0], **(headers[1] if len(headers) > 1 else {})})
     for key, layout in LAYOUTS.items():
         if (profile is not None and layout["profile"] == profile["id"] and len(headers) == layout["hdus"]
@@ -161,19 +133,19 @@ def layout_for(headers):
 
 
 def row_layout(row):
-    """The layout an archive search row identifies on its own, '' when only a header can tell, or None."""
+    """layout a search row identifies alone"""
     profile = profile_for(row)
     if profile is None:
         return None
     if profile["id"] == "soar":
-        return ""  # SOI geometry lives in the extension headers, which the archive does not index.
+        return ""  #soi geometry is not archive indexed
     candidates = [key for key, layout in LAYOUTS.items() if layout["profile"] == profile["id"] and all(
         text(row.get(name)) == text(value) for name, value in layout["headers"][1].items())]
     return candidates[0] if len(candidates) == 1 else None
 
 
 def profile_for(header):
-    """The reviewed profile for an archive row or FITS header, or None."""
+    """reviewed profile for row or header"""
     archive = (text(header.get("DTTELESC") or header.get("telescope")).lower(),
                text(header.get("DTINSTRU") or header.get("instrument")).lower())
     profile = PROFILES.get(archive)
@@ -184,7 +156,7 @@ def profile_for(header):
 
 
 def band(header, role="science"):
-    """AAVSO filter code for a reviewed passband, or None. Works on archive rows and FITS headers."""
+    """aavso filter code for reviewed passband"""
     profile = profile_for(header)
     if profile is None:
         return None
@@ -207,9 +179,9 @@ def band(header, role="science"):
 
 
 def filter_label(header):
-    """The archive's own filter wording, for display and provenance."""
+    """archive filter wording for display"""
     wheels = [text(header.get(key)) for key in ("FILTER1", "FILTER2")]
-    if all(re.fullmatch(r"s\d{4} .+", wheel) for wheel in wheels):  # SOI: name the wheel in use.
+    if all(re.fullmatch(r"s\d{4} .+", wheel) for wheel in wheels):  #soi names the wheel in use
         return " + ".join(wheel for wheel in wheels if not re.fullmatch(r"s\d{4} Open", wheel)) or "Open"
     for key in ("FILTERID", "FILTERS", "FILTER2", "FILTER1", "ifilter"):
         if text(header.get(key)):
@@ -218,7 +190,7 @@ def filter_label(header):
 
 
 def airmass(header):
-    """AIRMASS, else Y4KCam's SECZ; None when absent or physically impossible (2009 0.9 m frames say 0.033)."""
+    """airmass or secz unless impossible"""
     for key in ("AIRMASS", "SECZ"):
         try:
             value = float(header.get(key))
@@ -239,14 +211,14 @@ def number(header, key, low, high):
         raise ValueError(f"NOIRLab {key} needs verification.") from None
 
 
-# Header keys kept with an observing setup and its AAVSO equipment.
+#header keys kept with observing setup
 KEYS = ("TELESCOP", "INSTRUME", "DTTELESC", "DTINSTRU", "DTCALDAT", "DTPROPID", "DETECTOR", "DATE-OBS", "EXPTIME",
         "OBJECT", "FILTER", "FILTERS", "FILTER1", "FILTER2", "FNAME1", "FNAME2", "FILTERID", "CCDSUM", "NAXIS1", "NAXIS2",
         "AIRMASS", "NLLAYOUT", "NLBAND", "NLROLE", "NLMD5", "SITELAT", "SITELONG", "SITEELEV")
 
 
 def validate_header(header, role="science"):
-    """Check a transcoded NOIRLab frame (the single-image header written by noirlab.transcode)."""
+    """validate transcoded noirlab frame"""
     profile = profile_for(header)
     if profile is None:
         raise ValueError("This NOIRLab camera is not verified yet.")
@@ -274,18 +246,18 @@ def validate_header(header, role="science"):
 
 
 def is_noirlab(header):
-    """A frame written by the NOIRLab importer (one assembled image of a reviewed camera)."""
+    """frame written by noirlab importer"""
     return profile_for(header) is not None and text(header.get("NLLAYOUT")) in LAYOUTS
 
 
 def site(header):
-    """The verified observing site of a NOIRLab frame, or None."""
+    """verified observing site of frame"""
     profile = profile_for(header)
     return dict(SITES[profile["site"]]) if profile else None
 
 
 def filter_profile(header):
-    """EXOTIC's standard passband for a verified NOIRLab filter, or None."""
+    """exotic passband for verified noirlab filter"""
     if not is_noirlab(header):
         return None
     role = text(header.get("NLROLE")) or "science"
@@ -299,7 +271,7 @@ def filter_profile(header):
 
 
 def validate_selection(header, selection):
-    """Observation settings must keep the frame's binning, passband and site."""
+    """settings must keep binning passband and site"""
     _, layout = validate_header(header, text(header.get("NLROLE")) or "science")
     profile = filter_profile(header)
     if selection.pixel_binning != layout["ccdsum"].replace(" ", "x"):
@@ -333,7 +305,7 @@ def equipment_from_metadata(setup):
         if abs(number(setup, key, -500, 10000) - expected) > .001:
             raise ValueError("Use the verified NOIRLab observing site.")
     code = header["NLBAND"]
-    # One record per telescope and passband: nothing here depends on binning, proposal or night.
+    #one record per telescope and passband
     name = f"{profile['telescope']} {profile['camera']} {BANDS[code]}"
     focal = round(206.264806247 * profile["pixel_um"] / profile["pixel_scale"])
     gain, noise = profile.get("gain"), profile.get("read_noise")

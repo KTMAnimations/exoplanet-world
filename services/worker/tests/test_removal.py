@@ -34,7 +34,7 @@ class RemovalTests(unittest.TestCase):
         removed = []
         with patch.object(removal, "_later", side_effect=removed.append):
             removal.remove(root)
-        # Nothing has been unlinked yet, and the observation is already unreachable under its id.
+        #observation unreachable before anything unlinked
         self.assertFalse(root.exists())
         self.assertEqual(len(removed), 1)
         held = removed[0]
@@ -87,7 +87,7 @@ class RemovalTests(unittest.TestCase):
         removal.remove(link)
         self.assertFalse(link.is_symlink())
         self.assertEqual((target / "input.zip").read_bytes(), b"archive")
-        # A holding folder that is itself a link is not swept.
+        #linked holding folder is not swept
         elsewhere = self.work / "elsewhere"
         (elsewhere / "precious").mkdir(parents=True)
         other = self.work / "other-root"

@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import * as receipt from '../src/lib/browser-source.ts';
 import * as archiveProviders from "../src/lib/archive-providers.ts";
-// Compiled routes and components import the shared archive registry unmocked.
+//compiled routes import real archive registry
 const archiveRegistry = name => /^(?:@\/lib\/|\.\/)archive-providers(?:\.ts)?$/.test(name) ? archiveProviders : undefined;
 const id='11111111-1111-4111-8111-111111111111',secret='browser-transfer-test-key-'.repeat(3);
 function route({owned=true,signedIn=true,state='ready',progress=3,execution=null,submission=null,size=3,inputSize,type='application/zip',sourceName='LCO-night.zip'}={}) {

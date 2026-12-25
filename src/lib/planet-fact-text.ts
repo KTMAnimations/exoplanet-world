@@ -1,27 +1,27 @@
 import { planetKey, type GalleryCard } from "./gallery.ts";
 
-/** Checked values for one planet from the NASA Exoplanet Archive. A value the archive lacks is absent. */
+//checked archive values, absent if missing
 export type PlanetFacts = {
   name: string; host?: string; method?: string; year?: number; facility?: string;
   periodDays?: number; radiusEarth?: number; radiusJupiter?: number;
   massEarth?: number; massJupiter?: number; minimumMass?: boolean;
   temperatureK?: number; orbitAu?: number; depthPercent?: number; durationHours?: number;
-  /** Orbit shape and tilt: eccentricity, inclination to the sky plane and argument of periastron, in degrees. Only measurements; an upper limit on eccentricity is kept apart. */
+  //orbit shape and tilt measurements only
   eccentricity?: number; eccentricityBelow?: number; inclinationDeg?: number; periastronDeg?: number;
   starTemperatureK?: number; starRadiusSun?: number; starMassSun?: number;
   distanceParsecs?: number; magnitudeV?: number; stars?: number; planets?: number; ra?: number; dec?: number;
-  /** Pages NASA lists for this planet. Present only when NASA's catalog returned them. */
+  //nasa pages for this planet
   catalogUrl?: string; eyesUrl?: string;
 };
 
-/** pscomppars columns read for a planet page. The provenance, limit and reference columns decide whether a mass or radius is a measurement. */
+//pscomppars columns read for planet page
 export const PLANET_FACT_COLUMNS = ["pl_name", "hostname", "discoverymethod", "disc_year", "disc_facility", "pl_orbper", "pl_rade", "pl_radj",
   "pl_bmasse", "pl_bmassj", "pl_eqt", "pl_orbsmax", "pl_trandep", "pl_trandur", "st_teff", "st_rad", "st_mass", "sy_dist", "sy_vmag",
   "sy_snum", "sy_pnum", "ra", "dec", "pl_orbeccen", "pl_orbincl", "pl_orblper", "pl_orbeccenlim", "pl_orbincllim", "pl_orblperlim", "pl_bmassprov", "pl_bmasselim", "pl_radelim", "pl_bmasse_reflink", "pl_rade_reflink"] as const;
 
 const EARTH_RADII_PER_JUPITER = 11.209, EARTH_MASSES_PER_JUPITER = 317.83, LIGHT_YEARS_PER_PARSEC = 3.26156;
 
-/** The facts in one pscomppars row. Values outside a physical range are dropped; a row without a usable planet name gives null. */
+//facts from one row, bad values dropped
 export function planetFactsFromRow(row: unknown, year = new Date().getUTCFullYear()): PlanetFacts | null {
   if (!row || typeof row !== "object" || Array.isArray(row)) return null;
   const values = row as Record<string, unknown>;
@@ -31,7 +31,7 @@ export function planetFactsFromRow(row: unknown, year = new Date().getUTCFullYea
     const clean = value.trim().replace(/\s+/g, " ");
     return clean && clean.length <= 120 && !/[\u0000-\u001f\u007f<>]/.test(value) ? clean : undefined;
   };
-  // min is exclusive unless `inclusive` is set; max is always inclusive.
+  //min is exclusive, max inclusive
   const number = (key: string, min: number, max: number, inclusive = false) => {
     const value = values[key];
     return typeof value === "number" && Number.isFinite(value) && (inclusive ? value >= min : value > min) && value <= max ? value : undefined;
@@ -42,10 +42,10 @@ export function planetFactsFromRow(row: unknown, year = new Date().getUTCFullYea
   };
   const name = text("pl_name");
   if (!name || name.length > 80) return null;
-  // The composite table fills a missing mass or radius from a mass-radius relation and stores upper limits beside measurements.
+  //composite table fills in calculated values
   const calculated = (key: string) => typeof values[key] === "string" && /calculated/i.test(values[key] as string);
   const measured = (limit: string, reference: string) => (values[limit] === 0 || values[limit] === null || values[limit] === undefined) && !calculated(reference);
-  // A limit flag of 1 or −1 marks an upper or lower limit, not a measured value.
+  //limit flags mark bounds, not measurements
   const isValue = (limit: string) => values[limit] === 0 || values[limit] === null || values[limit] === undefined;
   const provenance = text("pl_bmassprov")?.toLowerCase().replace(/[^a-z]/g, "");
   const massKind = provenance === "mass" ? "mass" : provenance === "msini" ? "minimum" : null;
@@ -70,30 +70,27 @@ export function planetFactsFromRow(row: unknown, year = new Date().getUTCFullYea
   const ra = number("ra", 0, 360, true), dec = number("dec", -90, 90, true);
   if (ra !== undefined && ra < 360 && dec !== undefined) { facts.ra = ra; facts.dec = dec; }
   if (facts.minimumMass && facts.massEarth === undefined && facts.massJupiter === undefined) delete facts.minimumMass;
-  // Undefined keys are removed so the facts pass to the browser as plain JSON.
+  //drop undefined keys for plain json
   for (const key of Object.keys(facts) as (keyof PlanetFacts)[]) if (facts[key] === undefined) delete facts[key];
   return facts;
 }
 
-/** "2,580", "1.90", "0.0234": a number at a fixed count of significant figures. */
+//number at fixed significant figures
 export function significant(value: number, digits = 3) {
   return new Intl.NumberFormat("en-US", { minimumSignificantDigits: digits, maximumSignificantDigits: digits }).format(value);
 }
 
-/** A size in Earth units below 0.3 of Jupiter's and in Jupiter units from there up. */
+//earth units small, jupiter units large
 export function planetScale(earth: number | undefined, jupiter: number | undefined, earthsPerJupiter: number): { value: number; body: "Earth" | "Jupiter" } | null {
   const inJupiters = jupiter ?? (earth === undefined ? undefined : earth / earthsPerJupiter);
   if (inJupiters === undefined) return null;
   return inJupiters < 0.3 ? { value: earth ?? inJupiters * earthsPerJupiter, body: "Earth" } : { value: inJupiters, body: "Jupiter" };
 }
-/**
- * Unit symbols written into fact text as "R_J", "M_⊕" or "R_☉", with the words they stand for.
- * Pages draw the part after the underscore as a subscript and give readers the words.
- */
+//unit symbols with spoken words
 export const UNIT_WORDS: Record<string, string> = { R_J: "Jupiter radii", "R_⊕": "Earth radii", "R_☉": "solar radii", M_J: "Jupiter masses", "M_⊕": "Earth masses", "M_☉": "solar masses" };
-/** "R_J" for a radius in Jupiter units, "M_⊕" for a mass in Earth units. */
+//symbol for radius or mass unit
 export const unitSymbol = (quantity: "R" | "M", body: "Earth" | "Jupiter" | "Sun") => `${quantity}_${body === "Jupiter" ? "J" : body === "Earth" ? "⊕" : "☉"}`;
-/** Fact text cut into plain text and unit symbols, in order. */
+//fact text split into text and units
 export function unitParts(text: string): (string | { letter: string; sub: string; words: string })[] {
   return text.split(/([RM]_[J⊕☉])/).filter(Boolean).map(part => UNIT_WORDS[part] ? { letter: part[0], sub: part.slice(2), words: UNIT_WORDS[part] } : part);
 }
@@ -106,7 +103,7 @@ function duration(hours: number) {
   return minutes >= 1 ? `${minutes} minute${minutes === 1 ? "" : "s"}` : `${significant(hours * 60, 2)} minutes`;
 }
 
-/** Label and value pairs for the facts that exist, in display order. `shownName` is the name the page uses for the planet. */
+//label and value pairs in order
 export function planetFactRows(facts: PlanetFacts, shownName?: string): [string, string][] {
   const rows: [string, string][] = [];
   if (shownName && planetKey(shownName) !== planetKey(facts.name)) rows.push(["Archive name", facts.name]);
@@ -137,16 +134,12 @@ export function archiveOverviewUrl(name: string) {
   return `https://exoplanetarchive.ipac.caltech.edu/overview/${encodeURIComponent(name)}`;
 }
 
-/** The planet's id in NASA's exoplanet catalog and Eyes on Exoplanets: its archive name with underscores for spaces. */
+//nasa planet id from archive name
 export function nasaPlanetId(name: string) {
   return name.trim().replace(/\s+/g, "_");
 }
 
-/**
- * The catalog and Eyes links for a planet from NASA's catalog reply. NASA writes some
- * catalog addresses its own way ("55 Cnc e" is 55-cancri-e), so the address is read from
- * the reply. A planet NASA does not list gets no links.
- */
+//read catalog links from nasa reply
 export function nasaPlanetLinks(name: string, reply: unknown): Pick<PlanetFacts, "catalogUrl" | "eyesUrl"> {
   const id = nasaPlanetId(name);
   if (!Array.isArray(reply)) return {};
@@ -157,17 +150,14 @@ export function nasaPlanetLinks(name: string, reply: unknown): Pick<PlanetFacts,
   return links;
 }
 
-/** The source link and NASA's other pages for the planet, in display order. */
+//source and nasa links in order
 export function planetFactLinks(facts: PlanetFacts): { label: string; href: string }[] {
   return [{ label: "NASA Exoplanet Archive", href: archiveOverviewUrl(facts.name) },
     ...(facts.catalogUrl ? [{ label: "NASA Exoplanet Catalog", href: facts.catalogUrl }] : []),
     ...(facts.eyesUrl ? [{ label: "View in NASA Eyes on Exoplanets", href: facts.eyesUrl }] : [])];
 }
 
-/**
- * "5 verified transit light curves of WASP-12 b, a 1.97 Jupiter-radius planet with a 1.09-day orbit. …"
- * Null when the facts add nothing or no wording fits in 160 characters, so the page keeps its own description.
- */
+//description under 160 characters, else null
 export function planetDescription(count: number, name: string, facts: PlanetFacts | null | undefined): string | null {
   if (!facts || count < 1) return null;
   const radius = radiusScale(facts), size = radius && `${significant(radius.value)} ${radius.body}-radius planet`;
@@ -182,7 +172,7 @@ export function planetDescription(count: number, name: string, facts: PlanetFact
 }
 
 type PlotCard = Pick<GalleryCard, "graphs">;
-/** The absolute address of the newest light curve plot. Cards arrive newest first. */
+//absolute url of newest plot
 export function newestPlotUrl(cards: PlotCard[], siteUrl: string): string | null {
   for (const card of cards) {
     const plot = card.graphs?.find(graph => graph.key === "lightcurve")?.url;
@@ -190,13 +180,13 @@ export function newestPlotUrl(cards: PlotCard[], siteUrl: string): string | null
     try {
       const url = new URL(plot, siteUrl);
       if (url.protocol === "https:") return url.href;
-    } catch { /* Try the next light curve. */ }
+    } catch { /*try the next light curve*/ }
   }
   return null;
 }
 
 type DatasetPlanet = { name: string; firstObserved: string | null; lastObserved: string | null; cards: Pick<GalleryCard, "receiptUrl">[] };
-/** schema.org Dataset for a planet's light curves. Each distribution is a light curve's AAVSO record. */
+//schema dataset for planet light curves
 export function planetDataset(planet: DatasetPlanet, url: string, description: string, siteUrl: string) {
   const records = [...new Set(planet.cards.map(card => card.receiptUrl).filter(value => typeof value === "string" && /^https:\/\/apps?\.aavso\.org\//.test(value)))];
   const coverage = !planet.firstObserved ? null : !planet.lastObserved || planet.firstObserved === planet.lastObserved

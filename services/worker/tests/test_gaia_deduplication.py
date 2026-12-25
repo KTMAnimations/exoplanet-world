@@ -1,4 +1,4 @@
-"""Preserve comparison-star choices while avoiding scalar all-pairs matching."""
+"""keeps comparison choices without all pairs"""
 import time
 import unittest
 from threading import Event
@@ -17,7 +17,7 @@ def entry(index, sky, **changes):
 
 
 def scalar_choices(catalog, initial):
-    """Original ordered greedy separation rule, for already quality-passing rows."""
+    """original greedy separation rule"""
     accepted = list(initial)
     identifiers = []
     for row in catalog:
@@ -32,8 +32,7 @@ class GaiaDeduplicationTests(unittest.TestCase):
     def test_vector_matching_preserves_scalar_greedy_order_across_wrap_pole_and_boundary(self):
         for center in (SkyCoord(15., 20., unit=u.deg), SkyCoord(359.999, 0., unit=u.deg),
                        SkyCoord(120., 89.99, unit=u.deg)):
-            # Close chains must preserve first-accepted ordering, not collapse
-            # transitive clusters. Include both sides of the strict 5" limit.
+            #close chains keep first accepted order
             offsets = [0., 4., 8., 13., 18.000001, 22.999999, 28.000001]
             catalog = [entry(i, center.directional_offset_by(90 * u.deg, offset * u.arcsec))
                        for i, offset in enumerate(offsets)]
@@ -87,7 +86,7 @@ class GaiaDeduplicationTests(unittest.TestCase):
 
         def bounded_batches(sky, others, *args, **kwargs):
             calls[0] += 1
-            # Fail early if scalar all-pairs work is accidentally reintroduced.
+            #fail early on all pairs work
             self.assertLessEqual(calls[0], len(catalog))
             return original(sky, others, *args, **kwargs)
 

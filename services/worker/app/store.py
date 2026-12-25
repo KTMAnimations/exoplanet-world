@@ -143,7 +143,7 @@ class JobStore:
         return status
 
     def reopen(self, job_id: str) -> ReductionStatus:
-        """Return a finished observation to its review. Its files stay until a new run archives them."""
+        """return finished observation to review"""
         with self.lock, self._connect() as connection:
             connection.execute(
                 """UPDATE jobs SET state = 'ready', progress = 19,
@@ -202,8 +202,7 @@ class JobStore:
             log_tail = "\n".join(lines[-60:])
         except OSError:
             pass
-        # Upload inspection and science preparation have their own progress.
-        # A retained reduction log must never turn either into a fitted run.
+        #keep reduction log from faking a run
         if row["state"] == JobState.RUNNING.value and 20 <= progress < 94:
             def advance(candidate: int, description: str) -> None:
                 nonlocal progress, message
@@ -224,8 +223,7 @@ class JobStore:
             if transformations:
                 current, total = map(int, transformations[-1].groups())
                 if 1 <= current <= total:
-                    # The transformation log starts a frame. Its measurements
-                    # are only complete when the registration iterator resumes.
+                    #frame measurements complete when iterator resumes
                     done = current - 1
                     advance(30 + round(45 * done / total), f"Registered {done} of {total} frames")
             registered = list(re.finditer(r"^EXOPLANET_WORLD_STAGE: \d+\tRegistered (\d+) of (\d+) frames$", clean_tail, re.MULTILINE))
@@ -233,8 +231,7 @@ class JobStore:
                 done, total = map(int, registered[-1].groups())
                 if 0 <= done <= total and total:
                     advance(30 + round(45 * done / total), f"Registered {done} of {total} frames")
-            # Worker initialization occurs inside the first frame's photometry.
-            # Show that actual activity until a newer frame message supersedes it.
+            #show worker startup until newer message
             workers = list(re.finditer(r"^EXOPLANET_WORLD_STAGE: 30\t(?!Registered )([^\n]{1,200})$", clean_tail, re.MULTILINE))
             if (workers and progress < 75
                     and (not transformations or workers[-1].start() > transformations[-1].start())

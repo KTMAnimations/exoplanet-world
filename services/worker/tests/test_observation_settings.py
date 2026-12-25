@@ -28,8 +28,7 @@ class SettingsProvenanceTests(unittest.TestCase):
         self.assertEqual((settings["filter_min_nm"], settings["filter_max_nm"]), (502.8, 586.8))
         self.assertEqual(sources["filter_name"]["detail"], "FITS FILTER: V")
         self.assertIn("EXOTIC 4.3.1", sources["filter_min_nm"]["detail"])
-        # LCO's lowercase v is a separate Skymapper band. Other observatories
-        # retain their own filter identity rather than inheriting LCO's profile.
+        #other observatories keep own filter identity
         for header in ({"ORIGIN": "LCOGT", "FILTER": "v"}, {"ORIGIN": "OTHER", "FILTER": "V"}):
             other, _, _ = settings_from_header(fits.Header(header))
             self.assertEqual(other["filter_name"], header["FILTER"])
@@ -178,7 +177,7 @@ class NoirlabSettingsTests(unittest.TestCase):
         settings, sources, _ = settings_from_header(self.header("ct09m-roi1024", OBJECT="wasp19b", NLHOST="WASP-19"))
         self.assertEqual((settings["planet_name"], sources["planet_name"]["kind"]), ("wasp19 b", "header"))
         settings, _, _ = settings_from_header(self.header("ct09m-roi1024", OBJECT="pointing"))
-        self.assertEqual(settings["planet_name"], "pointing")  # Imported before hosts were recorded.
+        self.assertEqual(settings["planet_name"], "pointing")  #imported before hosts were recorded
         header = self.header("ct09m-roi1024", OBJECT="pointing", NLHOST="WASP-29")
         header.pop("NLLAYOUT")
         self.assertEqual(settings_from_header(header)[0]["planet_name"], "pointing")

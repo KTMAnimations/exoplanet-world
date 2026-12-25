@@ -1,4 +1,4 @@
-"""The helper installs the exact shared runtime without packaging it twice."""
+"""installs shared runtime without double packaging"""
 import gzip
 import hashlib
 import importlib.util

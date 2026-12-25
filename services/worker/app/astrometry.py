@@ -1,4 +1,4 @@
-"""Private, asynchronous local-first plate solving; WCS aids star selection."""
+"""private async local first plate solving"""
 from __future__ import annotations
 
 import warnings
@@ -35,11 +35,11 @@ SOLVE_BUDGET_SECONDS = 900
 
 
 class PlateSolveError(ValueError):
-    """Only operator-written, credential-free messages may reach the user."""
+    """only credential free messages reach user"""
 
 
 def project_chart(wcs: WCS, chart: dict, width: int, height: int) -> list[dict]:
-    """Catalog positions -> zero-based FITS pixels, NOT top-left PNG pixels."""
+    """catalog positions to zero based fits pixels"""
     markers = []
     entries = [{"ra": chart.get("ra"), "dec": chart.get("dec"), "label": "Target", "kind": "catalog-target"}]
     entries += [{**star, "kind": "catalog-comparison"} for star in chart.get("photometry", [])]
@@ -72,7 +72,7 @@ def chart_projection_message(chart: dict, markers: list) -> str:
 
 
 def solve_hints(header: fits.Header, width: int, height: int) -> dict:
-    """Use approximate metadata to constrain a fresh solve, never accept it as solved."""
+    """header hints constrain solve only"""
     hints = {}
     radius = 2.0
     if header.get("CTYPE1") and header.get("CTYPE2"):
@@ -104,7 +104,7 @@ def solve_hints(header: fits.Header, width: int, height: int) -> dict:
         for ra_key, dec_key in (("OBJCTRA", "OBJCTDEC"), ("RA", "DEC")):
             try:
                 ra, dec = header[ra_key], header[dec_key]
-                # Sexagesimal RA is in hours; numeric RA is in degrees.
+                #sexagesimal ra is hours, numeric is degrees
                 unit = u.hourangle if isinstance(ra, str) and re.search(r"[:h\s]", ra.strip()) else u.deg
                 center = SkyCoord(ra, dec, unit=(unit, u.deg), frame="icrs")
                 if np.isfinite([center.ra.deg, center.dec.deg]).all():
@@ -114,7 +114,7 @@ def solve_hints(header: fits.Header, width: int, height: int) -> dict:
                 continue
     scale_max = hints.get("scale_upper", hints.get("scale_est", 0) * 1.25)
     if scale_max:
-        # Include the full field plus pointing tolerance, even when it is wide.
+        #full field plus pointing tolerance
         radius = min(180., max(radius, np.hypot(width, height) * scale_max / 7200 + 1.))
         if "center_ra" in hints:
             hints["radius"] = float(radius)
@@ -125,11 +125,7 @@ HEADER_WCS_KEYS = ("wcs_crval1", "wcs_crval2", "wcs_crpix1", "wcs_crpix2", "wcs_
 
 
 def header_wcs_hints(header: fits.Header) -> dict:
-    """The linear part of a frame's own WCS, for a solver to test against the stars.
-
-    A pipeline's header position is a candidate only: the local solver accepts it when the
-    detected stars match its index at that position, exactly as it accepts its own matches.
-    """
+    """frame wcs linear part for solver testing"""
     if not header.get("CTYPE1") or not header.get("CTYPE2"):
         return {}
     try:
@@ -155,13 +151,13 @@ def _response(response: requests.Response, *, authentication: bool = False) -> d
     if not isinstance(payload, dict):
         raise PlateSolveError("Astrometry.net returned an unexpected response. Try again.")
     if payload.get("status") == "error":
-        # Nova's raw errors can contain credentials. Never expose them.
+        #nova errors can contain credentials
         raise PlateSolveError("Astrometry.net API key was not accepted." if authentication else "Astrometry.net rejected this request. Try again.")
     return payload
 
 
 def solver_log(client, job: int, secrets: tuple[str, ...], *, timeout_seconds: float = 8) -> str | None:
-    """Logs are optional: a missing log must never interrupt a solve."""
+    """missing log never interrupts a solve"""
     try:
         if timeout_seconds <= 0:
             return None
@@ -175,7 +171,7 @@ def solver_log(client, job: int, secrets: tuple[str, ...], *, timeout_seconds: f
             for chunk in response.iter_content(8192):
                 content.extend(chunk)
                 received += len(chunk)
-                # Keep the end of the stream: terminal diagnostics follow progress.
+                #keep stream end for diagnostics
                 if len(content) > 262144:
                     del content[:-262144]
                 if received >= 4 * 1024 * 1024 or time.monotonic() >= deadline:
@@ -192,7 +188,7 @@ def solver_log(client, job: int, secrets: tuple[str, ...], *, timeout_seconds: f
 
 
 def detected_sources_preview(client, job: int, submission: int, *, timeout_seconds: float = 8) -> str | None:
-    """Source extraction does not require a successful WCS; preview is optional."""
+    """source extraction works without wcs"""
     try:
         if timeout_seconds <= 0:
             return None
@@ -247,7 +243,7 @@ class PlateSolver:
         planet_name = planet_name.strip()
         review = reference or reference_context(dataset)
         path = self._path(dataset, review)
-        # Preserve the existing single-frame cache when upgrading older observations.
+        #keeps single frame cache for old observations
         legacy = dataset.parent / "plate-solve.json"
         if not path.exists() and legacy.exists():
             previous = json.loads(legacy.read_text())
@@ -294,12 +290,12 @@ class PlateSolver:
                                chart_projection_version=0, message="Plate solved. Loading catalog positions for the selected planet…")
                 self._write(path, payload)
         elif payload.get("planet_name") != planet_name:
-            # Keep an in-flight image solve; its original pointing hint stays intact.
+            #keep in flight solve and its hint
             payload = {"state": "idle", "message": ""} if payload.get("state") == "succeeded" else {**payload, "markers": []}
         if refresh_catalog and payload["state"] == "succeeded" and path.with_suffix(".fits").exists():
             payload = self._queue_catalog(path, payload)
         if payload["state"] == "succeeded" and "chart_field" not in payload and path.with_suffix(".fits").is_file():
-            # Existing observations already have a solution; never solve again for a chart.
+            #already solved, no chart solve needed
             try:
                 payload = {**payload, **image_chart_geometry(fits.getheader(path.with_suffix(".fits")),
                            payload["width"], payload["height"])}
@@ -346,16 +342,14 @@ class PlateSolver:
                     raise ValueError("Saved WCS has no celestial coordinates")
             stage = "catalog"
             from .preview import reference_chart, reference_position
-            # Positions saved before proper motion was applied are resolved again.
+            #resolve positions saved before proper motion
             saved = payload.get("target_position")
             position = saved if saved and "position_epoch" in saved else reference_position(
                 path.parent / "dataset", payload["planet_name"], timeout_seconds=8) or saved
             if event.is_set():
                 return
             if position:
-                # Publish the independently verified target before any slow
-                # comparison-chart request. Approximate solver hints are never
-                # sufficient to identify the selected planet.
+                #publish verified target before slow charts
                 target_markers = project_chart(wcs, position, payload["width"], payload["height"])
                 with self.lock:
                     if self.catalog_tasks.get(path) is event and not event.is_set() and path.exists():
@@ -421,7 +415,7 @@ class PlateSolver:
         with self.lock:
             if event.is_set():
                 raise InterruptedError
-            # A status request may already have queued this exact saved result.
+            #status request may already have queued it
             if path in self.catalog_tasks:
                 return
             self.catalog_tasks[path] = event
@@ -433,7 +427,7 @@ class PlateSolver:
             update(catalog_state="unavailable", message="Plate solved. Catalog worker is restarting; retry the catalog lookup.")
 
     def _success_diagnostics(self, path, digest, job, submission, event, secrets):
-        """Optional network work cannot delay or overwrite a saved solution."""
+        """optional network work never delays saved solution"""
         try:
             if event.is_set():
                 return
@@ -452,7 +446,7 @@ class PlateSolver:
                     latest.update(detected_sources_image=preview, detected_sources_job_id=job)
                 self._write(path, latest)
         except Exception:
-            # The result has already succeeded; diagnostics are best effort.
+            #result succeeded, diagnostics best effort
             pass
 
     def _live_log(self, path, job, event, secrets):
@@ -476,7 +470,7 @@ class PlateSolver:
         planet_name = planet_name.strip()
         review = reference or reference_context(dataset)
         path = self._path(dataset, review)
-        # A stale browser must not cancel the solve of a different reference.
+        #stale browser must not cancel other solve
         current = self.status(dataset, review, planet_name=planet_name)
         if current["state"] not in ACTIVE:
             return current
@@ -496,7 +490,7 @@ class PlateSolver:
         return self.status(dataset, review, planet_name=planet_name)
 
     def cancel_all(self, dataset: Path) -> None:
-        """Upload removal/cancellation must also work with an unreadable reference."""
+        """removal works with unreadable reference"""
         with self.lock:
             paths = set(dataset.parent.glob("plate-solve-*.json")) | {dataset.parent / "plate-solve.json"}
             paths.update(path for path in [*self.tasks, *self.catalog_tasks] if path.parent == dataset.parent)
@@ -578,8 +572,7 @@ class PlateSolver:
         solve_settings = solve_hints(header, data.shape[1], data.shape[0])
         if header.get("DATE-OBS"):
             solve_settings["date_obs"] = str(header["DATE-OBS"])
-        # Send only pixels: names, emails, observing site and original filename
-        # are NOT sent in a FITS header. Pixel geometry is unchanged.
+        #send only pixels, no identifying headers
         buffer = io.BytesIO()
         fits.PrimaryHDU(data=data.astype(np.float32)).writeto(buffer)
         content = buffer.getvalue()
@@ -600,7 +593,7 @@ class PlateSolver:
                    "width": data.shape[1], "height": data.shape[0], "markers": [],
                    "upload_sha256": hashlib.sha256(content).hexdigest(), "started_at": time.time()}
         payload["solve_settings"] = solve_settings
-        # Kept apart from solve_settings: those are also sent to nova.astrometry.net.
+        #separate from settings sent to nova
         payload["header_wcs"] = header_wcs_hints(header)
         payload["initial_solve_settings"] = solve_settings.copy()
         if skip_astap:
@@ -634,8 +627,7 @@ class PlateSolver:
             with self.lock:
                 if event.is_set():
                     raise InterruptedError
-                # Live diagnostics use another thread. Preserve their newer log
-                # when the solver next saves its in-memory progress snapshot.
+                #keeps newer live log on next save
                 if path.exists():
                     latest = json.loads(path.read_text())
                     if (latest.get("started_at") == payload.get("started_at")
@@ -670,8 +662,7 @@ class PlateSolver:
                 if remaining <= 0:
                     raise PlateSolveError("Plate solving reached its total 15-minute time limit.")
                 return min(connect, remaining / 2), min(read, remaining / 2)
-            # Resolve a position independently of the slower comparison catalogs.
-            # Header hints remain fallible; local Astrometry.net relaxes them.
+            #resolve position apart from slow catalogs
             hints = payload.get("solve_settings", {}).copy()
             if "center_ra" not in hints and not payload.get("submission_id"):
                 from .preview import reference_position
@@ -747,7 +738,7 @@ class PlateSolver:
                     if not session:
                         raise PlateSolveError("Astrometry.net API key was not accepted.")
                     secrets = (api_key, session)
-                    api_key = ""  # Never persist the credential or session in status/logs.
+                    api_key = ""  #never save credential or session
                 subid = payload.get("submission_id")
                 if not subid:
                     stage = "upload"
@@ -792,14 +783,12 @@ class PlateSolver:
                     update(job_ids=jobs, last_checked_at=time.time())
                     stage = "job_status"
                     job_states = [(job, get_json(f"{NOVA}/api/jobs/{job}").get("status")) for job in jobs]
-                    # A failed job's optional diagnostics must not delay a
-                    # successful sibling job in the same remote submission.
+                    #failed job diagnostics must not delay siblings
                     for job, state in sorted(job_states, key=lambda entry: entry[1] != "success"):
                         safe_state = state if state in {"success", "failure", "solving"} else "pending"
                         update(job_id=job, job_status=safe_state)
                         if state == "success":
-                            # WCS is the useful result. Optional diagnostics must
-                            # never stand between a successful match and saving it.
+                            #diagnostics never block saving the wcs
                             update(message="Astrometry.net found a match. Downloading sky coordinates…", job_id=job)
                             stage = "wcs_download"
                             response = client.get(f"{NOVA}/wcs_file/{job}", timeout=network_timeout(10, 30))
@@ -838,8 +827,7 @@ class PlateSolver:
                     if jobs and len(failed) == len(jobs) and submission.get("processing_finished"):
                         hints = payload.get("solve_settings", {})
                         if hints and not payload.get("status_only"):
-                            # Header hints are fallible: retry identical pixels without scale,
-                            # then without position. An unconstrained failure is terminal.
+                            #retry without scale, then without position
                             relaxed = {k: v for k, v in hints.items() if k in {"center_ra", "center_dec", "radius"}} if "scale_units" in hints else {}
                             attempts = [*payload.get("attempts", []), {"submission_id": subid,
                                         "job_ids": jobs, "solve_settings": hints, "state": "failed"}]
@@ -870,7 +858,7 @@ class PlateSolver:
                 if self.tasks.get(path) is event and not event.is_set():
                     self._write(path, {**payload, "state": "failed", "error_stage": None, "error_type": None, "message": str(exc)})
         except Exception as exc:
-            # Do not leak requests, response bodies, API keys or session tokens.
+            #never leak requests, bodies or tokens
             if stage == "local_astrometry":
                 message = "Could not complete local Astrometry.net plate solving. Choose another solver or select stars manually."
             elif stage == "astap":

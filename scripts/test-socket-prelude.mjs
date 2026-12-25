@@ -20,7 +20,7 @@ async function run(env) {
   holder.listen(0, "127.0.0.1");
   await once(holder, "listening");
   const { port } = holder.address();
-  // The held socket becomes the child's fd 3, as under systemd.
+  //held socket becomes child fd 3
   const child = spawn(process.execPath, [file], { env: { ...process.env, PORT: "0", ...env }, stdio: ["ignore", "inherit", "inherit", holder._handle.fd, "ipc"] });
   holder.close();
   const [address] = await once(child, "message");
@@ -49,7 +49,7 @@ test("a socket passed to a different process is ignored", async () => {
 test("SIGTERM closes idle keep-alive connections so the process exits quickly", async () => {
   const directory = mkdtempSync(path.join(tmpdir(), "socket-prelude-"));
   const file = path.join(directory, "server.js");
-  // Mimic Next's production shutdown: server.close() then exit, with no idle-connection handling.
+  //mimic production shutdown without idle handling
   writeFileSync(file, prelude + `const http = require("node:http");
 const server = http.createServer((request, response) => response.end("ok"));
 server.keepAliveTimeout = 60000;

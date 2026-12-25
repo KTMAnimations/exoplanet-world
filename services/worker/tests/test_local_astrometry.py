@@ -246,8 +246,7 @@ time.sleep(30)
         finally:
             timer.join()
         pid = int(self.child_pid.read_text())
-        # A killed orphan may briefly remain a zombie; ps distinguishes it from
-        # a live engine when the host's init has not reaped it yet.
+        #killed orphan may stay zombie briefly
         import subprocess
         result = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True)
         self.assertTrue(result.returncode != 0 or result.stdout.strip().startswith("Z"), result.stdout)

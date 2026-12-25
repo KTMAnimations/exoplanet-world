@@ -1,20 +1,20 @@
-"""Validate numerical boundaries without repairing or inventing measurements."""
+"""validate numerics without repairing measurements"""
 from functools import wraps
 
 import numpy as np
 
 
 class FitSetupError(ValueError):
-    """A shared prior/bound is invalid; another aperture cannot repair it."""
+    """shared bound invalid, other apertures cannot fix"""
 
 
 class CandidateFitError(ValueError):
-    """This candidate has insufficient usable measurements or invalid numerics."""
+    """too few usable measurements or bad numerics"""
 
 
 MINIMUM_FIT_FRAMES = 5
 
-# Human-readable names for the EXOTIC fit parameters surfaced in error messages.
+#readable names for fit parameters
 FIT_PARAMETER_LABELS = {
     "tmid": "mid-transit time", "per": "orbital period", "rprs": "planet-to-star radius ratio",
     "ars": "scaled semi-major axis", "inc": "inclination", "ecc": "eccentricity",
@@ -52,13 +52,7 @@ def guarded_fitter(original):
             label = FIT_PARAMETER_LABELS.get(name, name)
             if values.shape != (2,) or not np.isfinite(values).all():
                 raise FitSetupError(f"The catalog {label} values are missing or invalid, so EXOTIC cannot set a fitting range. Review this planet's catalog parameters.")
-            # A zero-width bound means the catalog gives no uncertainty for this
-            # parameter, so EXOTIC pins it with no room to fit (e.g. a planet whose
-            # NASA default row has no mid-transit-time uncertainty).
-            # A reversed bound is not that. EXOTIC 4.3.1 writes the mid-transit
-            # range upper-first when the frames predate the catalog's reference
-            # transit, and its sampler covers the same interval either way, so
-            # those values reach EXOTIC exactly as it computed them.
+            #zero width bound pins parameter in exotic
             if values[0] == values[1]:
                 raise FitSetupError(f"The catalog has no {label} uncertainty for this planet, so EXOTIC can't set a fitting range for it. This observation can't be reduced automatically without it.")
         for name in ("per", "ars", "rprs"):

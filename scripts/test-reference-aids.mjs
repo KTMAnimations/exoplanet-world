@@ -12,9 +12,7 @@ function moduleAt(path, mocks, globals = {}) {
     mocks['@/lib/execution-context'] ??= { ExecutionContext: { value: 'server' } };
     mocks['@/lib/execution-context'].useObservationFetch ??= () => globals.fetch;
   }
-  // The review paces its debounces from a worker (src/lib/background-timer.ts). A test that does not
-  // supply that timer receives them through its own setTimeout.
-  // Requests checked here are for every frame unless a test asks for the spread.
+  //review debounces use worker timer when supplied
   mocks['@/lib/star-check-frames'] ??= { useSpreadFrames: forced => ({ spreadFrames: Boolean(forced), setSpreadFrames() {} }) };
   mocks['@/lib/background-timer'] ??= { backgroundTimeout: (callback, delay) => {
     const timer = (globals.setTimeout ?? setTimeout)(callback, delay);
@@ -100,7 +98,7 @@ test('status polling recovers from an HTML 502 without clearing action errors', 
   const localOption = render().props.children[0].props.children[1].props.children[1].props.children[1];
   assert.equal(localOption.props.value, 'astap');
   assert.equal(localOption.props.disabled, false);
-  // A separate calibration request fails while status is disconnected.
+  //calibration request fails while status disconnected
   responses.push(new Response(JSON.stringify({ error: 'Calibration unavailable' }), { status: 502 }));
   await render().props.children[0].props.children[0].props.onClick();
   responses.push(new Response(JSON.stringify({ state: 'solving', configured: true,
@@ -194,7 +192,7 @@ test('status polling stops after six failures and offers an explicit retry', asy
   cleanup();
 });
 
-// Exercise effect dependencies, persisted refs and async rerenders without starting a local app.
+//exercise effects and refs without local app
 function hookHarness(path, props, fetch, mocks = {}, timers = {}) {
   const slots = [], pending = [];
   let cursor = 0, dirty = true, tree;
@@ -499,7 +497,7 @@ test('a failed automatic calibration still proceeds to solve uploaded pixels', a
 
 test('entering Select stars restores status then starts Automatic once without forcing a new solve', async () => {
   const requests = [];
-  // Returning idle even after POST also verifies a rerender cannot create a restart loop.
+  //idle after post proves no restart loop
   const harness = hookHarness('../src/components/reference-aids.tsx', { ...aidProps, autoStart: false }, async (url, options) => {
     requests.push({ url, method: options.method ?? 'GET', body: options.body && JSON.parse(options.body) });
     return new Response(JSON.stringify(solution('idle')));
@@ -671,8 +669,7 @@ test('quick frame browsing cancels delayed solves and submits only the final ref
 });
 
 test('the waits before the automatic solve and the target check keep their length in a hidden tab', async () => {
-  // Chrome holds a hidden tab's page timers back to the next whole second, and auto mode reviews in a
-  // tab nobody is looking at. Both waits are paced from a worker instead, at their usual length.
+  //hidden tab waits paced from worker
   const worker = [], page = [], solves = [];
   const background = { backgroundTimeout: (callback, delay) => {
     const timer = { callback, delay, cancelled: false }; worker.push(timer);
@@ -688,7 +685,7 @@ test('the waits before the automatic solve and the target check keep their lengt
   assert.deepEqual(solves, []);
   worker.find(timer => !timer.cancelled).callback(); await harness.settle();
   assert.equal(solves.length, 1);
-  // Changing the reference before the wait ends withdraws that solve.
+  //changing reference withdraws pending solve
   const before = worker.length;
   await harness.settle({ ...aidProps, reference: { ...aidReference, reference_file: 'second.fits' } });
   const second = worker.slice(before).filter(timer => !timer.cancelled);
@@ -1458,7 +1455,7 @@ test('an unavailable target check requires an explicit unverified-start decision
   let calls = 0;
   const h = targetCheckHarness(async () => { calls++; throw new Error('Target check unavailable.'); });
   h.component(h.props); const cleanup = h.effects[0]();
-  // A transient failure is retried quietly three times before asking.
+  //retry transient failure quietly three times
   for (let attempt = 0; attempt < 4; attempt++) {
     assert.equal(h.notifications.at(-1).state, 'checking');
     assert.equal(h.timers.length, 1);
@@ -1468,7 +1465,7 @@ test('an unavailable target check requires an explicit unverified-start decision
   assert.equal(calls, 4);
   assert.equal(h.notifications.at(-1).state, 'error');
   assert.doesNotMatch(h.updates.at(-1).message, /You can still run EXOTIC/);
-  // The decision stays on screen while one quiet attempt remains scheduled.
+  //decision stays while one attempt remains
   assert.equal(h.timers.length, 1);
   h.timers.shift()();
   await new Promise(resolve => setImmediate(resolve));
@@ -1493,7 +1490,7 @@ test('a target check that failed clears itself when a later attempt succeeds', a
 });
 
 test('a target saturated in most frames sampled across the night is warned about before the run', async () => {
-  // The L 98-59 b night: the reference frame measures cleanly, and LCO flags saturation at the target in 10 of 11 sampled frames.
+  //l 98-59 b night with saturated target
   const frames = Array.from({ length: 11 }, (_, index) => ({ file: `science/${index}.fits.fz`, saturated: index !== 3, masked: index !== 3 }));
   const h = targetCheckHarness(async () => Response.json({ state: 'clear', scope: 'reference', blocking: false, reference_file: 'frame.fits.fz', revision: 'a'.repeat(64),
     target: [1112, 1209], message: 'EXOTIC can initialize the target on this reference frame.', frames,
@@ -1506,15 +1503,15 @@ test('a target saturated in most frames sampled across the night is warned about
   cleanup();
   const { nightTargetNotice, targetFrameFlags } = h.lib;
   const answer = { identity: 'check', state: 'clear', message: 'EXOTIC can initialize the target on this reference frame.', frames };
-  // Excluding saturated frames is counted: six gone still leaves four of five; with all gone the reference answer stands.
+  //excluded saturated frames are counted
   const saturatedFiles = frames.filter(frame => frame.saturated).map(frame => frame.file);
   assert.match(nightTargetNotice(answer, saturatedFiles.slice(0, 6)).message, /saturated in 4 of 5 frames/);
   assert.deepEqual({ ...nightTargetNotice(answer, saturatedFiles) }, { identity: 'check', state: 'clear', message: answer.message });
-  // Too few sampled frames decide nothing.
+  //too few sampled frames decide nothing
   assert.equal(nightTargetNotice({ ...answer, frames: frames.slice(0, 3) }, []).state, 'clear');
   assert.equal(nightTargetNotice({ ...answer, frames: frames.map(frame => ({ ...frame, saturated: false, masked: frame.file.endsWith('1.fits.fz') })) }, []).state, 'clear');
   assert.match(nightTargetNotice({ ...answer, frames: frames.map(frame => ({ ...frame, saturated: false })) }, []).message, /^LCO flags invalid pixels at the target in 10 of 11 frames/);
-  // Auto mode stops on a target unmeasurable in three quarters of the night instead of running EXOTIC over nothing.
+  //auto mode stops on unmeasurable target
   const { unmeasurableTarget } = h.lib;
   assert.equal(unmeasurableTarget(nightTargetNotice(answer, [])), 'Target saturated');
   assert.equal(unmeasurableTarget(nightTargetNotice({ ...answer, frames: frames.map(frame => ({ ...frame, saturated: false })) }, [])), 'Target not measurable');
@@ -1635,7 +1632,7 @@ test('a verified solution stays shown when the calibrated preview replaces the u
     fetch: async (url, options = {}) => {
       requests.push({ url, method: options.method ?? 'GET', body: options.body ? JSON.parse(options.body) : null });
       if (url.includes('/calibrate')) return new Response(JSON.stringify({ ...reference, file: 'frame' }));
-      // The server reuses the verified transform and relabels it for the calibrated preview.
+      //server reuses transform and relabels for preview
       return new Response(JSON.stringify(options.method === 'POST' ? { ...solved, calibrated: true } : solved));
     },
     setTimeout: (callback, delay) => { timers.push({ callback, delay }); return timers.length; }, clearTimeout: () => {},
@@ -1650,7 +1647,7 @@ test('a verified solution stays shown when the calibrated preview replaces the u
   effects[0](); effects[1]();
   await flush(); await flush();
   render();
-  // Effects in source order: calibration, status, target, automatic solve, activity.
+  //effects in source order
   effects[3](); effects[4]();
   const automatic = timers.find(timer => timer.delay === 500);
   assert.ok(automatic, 'The displayed preview requests the calibrated label');

@@ -14,5 +14,5 @@
 - `scistarter.svg`: the [SciStarter wordmark](https://static.scistarter.org/backport/img/logo/svg/Standard__no-tagline.svg)
   links to the [Exoplanet World project listing](https://scistarter.org/exoplanet-world).
 
-The files retain the original artwork, colors, and proportions. The logo banner
-follows Jane's description of the project's relationships.
+The files retain the original artwork, colors, and proportions. Each logo belongs to its
+owner and is not covered by this repository's MIT License.

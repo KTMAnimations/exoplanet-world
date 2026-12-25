@@ -1,4 +1,4 @@
-"""Account-bound encrypted AAVSO credentials for automatic session renewal."""
+"""encrypted credentials for session renewal"""
 import base64
 import hashlib
 import json
@@ -9,8 +9,7 @@ from uuid import UUID, uuid4
 from cryptography.fernet import Fernet, InvalidToken
 from .session_storage import root
 
-# A remembered login also keeps AAVSO's cookies, so renewing it signs in from a
-# browser AAVSO already knows instead of a new device that needs a fresh code.
+#remembered login keeps aavso cookies
 DEVICE_SECONDS = 30 * 24 * 60 * 60
 
 
@@ -56,10 +55,7 @@ def load(owner):
 
 
 def save_device(owner, storage_state: dict, observer_identity: dict | None = None) -> None:
-    """Keep AAVSO's cookies only for a login the user chose to remember.
-
-    `observer_identity` is the observer-code lookup tied to a digest of AAVSO's API token.
-    A renewed login repeats the lookup unless its live token has the same digest."""
+    """keep cookies only when remembered"""
     saved = load(owner)
     if not saved:
         return

@@ -1,8 +1,8 @@
-/** Original files live in OPFS; IndexedDB contains only their small references. */
+//originals in opfs, references in indexeddb
 import { createSHA256 } from "hash-wasm";
 import type { DirectoryKind } from "./archive-providers.ts";
 export type LocalSource = { key: string; file: string; name: string; size: number; sha256?: string };
-/** Frame paths are `<role folder>/<original filename>`; raw archives also record each frame's role. */
+//frame paths are role folder and filename
 export type LocalDirectoryDescriptor = { version: 1; kind: DirectoryKind; source_sha256: string; source_size: number;
   manifest_json: string; provenance_json: string; files: { index: number; path: string; bytes: number; sha256: string; role?: string }[] };
 export type LocalDirectory = { key: string; descriptor: LocalDirectoryDescriptor; files: LocalSource[] };
@@ -12,9 +12,7 @@ export function browserStorageBudget(estimate: StorageEstimate | undefined,
   userAgent = typeof navigator !== "undefined" ? navigator.userAgent : ""): number | null {
   if (!estimate?.quota) return null;
   const available = estimate.quota - (estimate.usage ?? 0);
-  // Chromium's StaticStorageQuota reports usage + 10 GiB even for
-  // normal profiles with far more disk available. It is not an allocation cap.
-  // https://groups.google.com/a/chromium.org/g/blink-dev/c/7q0YGQNVkjs
+  //chromium quota reports usage plus ten gib
   const chromium = /(?:Chrome|Chromium|Edg)\/\d+/.test(userAgent);
   return chromium && Math.abs(available - 10 * 1024**3) < 1024**2 ? null : available;
 }
@@ -85,7 +83,7 @@ export async function removeLocalObservation(key: string) {
   await removeEntry(local, key);
 }
 
-/** Remove only an observation's original inputs. Its working filesystem and results stay. */
+//remove only original inputs
 export async function removeLocalSources(key: string) {
   if (!/^[a-f0-9]{64}$/.test(key)) throw new Error("Invalid local storage identity");
   let observation: FileSystemDirectoryHandle;
@@ -105,7 +103,7 @@ async function newestFile(directory: FileSystemDirectoryHandle): Promise<number>
   return newest;
 }
 
-/** Remove observation folders that no saved record refers to and nothing has written to for a day. */
+//remove unreferenced folders idle for a day
 export async function removeUnreferencedObservations(known: ReadonlySet<string>, idleMilliseconds = 24 * 60 * 60_000): Promise<string[]> {
   let local: FileSystemDirectoryHandle;
   try { local = await (await navigator.storage.getDirectory()).getDirectoryHandle("exoplanet-local-v1"); }
@@ -114,12 +112,12 @@ export async function removeUnreferencedObservations(known: ReadonlySet<string>,
   for await (const entry of (local as unknown as { values(): AsyncIterable<FileSystemHandle> }).values()) {
     if (entry.kind !== "directory" || !/^[a-f0-9]{64}$/.test(entry.name) || known.has(entry.name)) continue;
     try {
-      // A file that cannot be read is open in a worker. An empty folder may be about to receive its first file.
+      //unreadable file means open in worker
       const newest = await newestFile(entry as FileSystemDirectoryHandle);
       if (!newest || Date.now() - newest < idleMilliseconds) continue;
       await local.removeEntry(entry.name, { recursive: true });
       removed.push(entry.name);
-    } catch { /* In use or changing; the next visit checks again. */ }
+    } catch { /*in use so recheck next visit*/ }
   }
   return removed;
 }

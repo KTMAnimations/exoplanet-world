@@ -1,4 +1,4 @@
-"""Read-only delivery of verified archive inputs while an import is running."""
+"""read only archive input delivery during import"""
 import asyncio
 import json
 from functools import lru_cache
@@ -96,7 +96,7 @@ def status(root, state):
             try:
                 record = _record(root, provider, frame, index, selected["id"])
             except FileNotFoundError:
-                record = None  # The cache may just have been published.
+                record = None  #cache could be published already
             if record:
                 result["files"].append(record[1])
     return result
@@ -106,8 +106,7 @@ def original(root, index, selection):
     provider, selected = manifest(root)
     if provider == "microobservatory" or selection != selected["id"] or type(index) is not int or not 0 <= index < len(selected["files"]):
         raise ValueError("The archive sequence changed during transfer.")
-    # Publication renames the whole staging directory atomically. Retry a
-    # request against its published location if that rename just happened.
+    #retry at published location after rename
     try:
         record = _record(root, provider, selected["files"][index], index, selected["id"])
     except FileNotFoundError:
@@ -126,7 +125,7 @@ def original(root, index, selection):
 
 
 async def zip_chunks(root, token, request, get_state):
-    """Read only committed ZIP prefixes, never headers still being patched."""
+    """read committed zip prefixes only"""
     source, offset = None, 0
     deadline = time.monotonic() + 1250
     try:
@@ -145,7 +144,7 @@ async def zip_chunks(root, token, request, get_state):
                     try:
                         source = path.open("rb")
                     except FileNotFoundError:
-                        pass  # ZIP publication can rename this path between checks.
+                        pass  #zip publication can rename path
             if source is not None:
                 while offset < progress["bytes"]:
                     chunk = source.read(min(256 * 1024, progress["bytes"] - offset))

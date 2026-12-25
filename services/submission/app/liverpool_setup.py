@@ -1,4 +1,4 @@
-"""Use the same Liverpool profiles as inspection, without importing a worker."""
+"""same liverpool profiles as inspection"""
 import importlib.util
 import json
 import math

@@ -32,12 +32,11 @@ export async function GET(request: Request) {
         ...(sessions ? { sort: params.get("sort") === "name" ? "name" : "newest" } : best ? {limit:"50000",sort:"newest"} : {}),
         ...(params.get("refresh") !== "true" && (checks || params.get("cached") === "true") ? {cached_only:"true"} : {})}), badArchiveDatasets(user.id),
       !checks && params.get("view") !== "hosts" ? archiveImportHistory(user.id) : null,
-      // What earlier checks found in AAVSO, so submitted nights rank last before the list is cut to its limit.
+      //submitted nights rank last in list
       !checks && params.get("view") !== "hosts" ? knownSubmittedDatasets(user.id).catch(() => null) : null,
     ]);
     if (checks) {
-      // Datasets the index dropped since the page loaded are left out, not a failed batch:
-      // the page records them as checked and its next index load removes them.
+      //dropped datasets left out of batch
       const requested = new Set(ids);
       const selected = (listing.runs ?? []).filter(run => requested.has(run.id));
       const [history, submissions] = await Promise.all([archiveImportHistory(user.id),

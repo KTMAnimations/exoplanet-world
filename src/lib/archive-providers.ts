@@ -1,20 +1,15 @@
-/** Public archives that observations are imported from.
- *
- * Imports are named `<prefix><target>-<night>.zip`. LCO, Liverpool, ESO and NOIRLab imports keep their original
- * FITS in a directory of role folders (`science/`, plus `bias/`, `darks/` and `flats/` for raw archives); a
- * browser run receives each file at its dataset-relative path. services/worker/app/archive_providers.py holds the
- * same directory rules for the worker, and scripts/test-browser-import-prefetch.mjs checks that the two agree. */
+//public archives imports come from
 export type ArchiveProvider = "microobservatory" | "lco" | "liverpool" | "eso" | "noirlab";
 export type DirectoryProvider = Exclude<ArchiveProvider, "microobservatory">;
 export type ArchiveRole = "science" | "bias" | "dark" | "flat";
 
 export const ARCHIVE_PROVIDERS: readonly ArchiveProvider[] = ["microobservatory", "lco", "liverpool", "eso", "noirlab"];
 
-/** The start of an import's job source name. */
+//start of import source name
 export const ARCHIVE_SOURCE_PREFIX: Record<ArchiveProvider, string> = {
   microobservatory: "MicroObservatory-", lco: "LCO-", liverpool: "Liverpool-", eso: "ESO-", noirlab: "NOIRLab-",
 };
-/** Any archive import's source name. */
+//any archive import source name
 export const ARCHIVE_SOURCE = /^(MicroObservatory|LCO|Liverpool|ESO|NOIRLab)-/;
 
 export const ARCHIVE_NAME: Record<ArchiveProvider, string> = {
@@ -25,8 +20,7 @@ export const ARCHIVE_NAME: Record<ArchiveProvider, string> = {
 export const ROLE_FOLDERS: Record<ArchiveRole, string> = { science: "science", bias: "bias", dark: "darks", flat: "flats" };
 
 const ALL_ROLES: readonly ArchiveRole[] = ["science", "bias", "dark", "flat"];
-/** Directory transport: descriptor kind, original filenames, the roles a directory may hold, and whether its
- *  science frames are already pipeline-calibrated. */
+//directory transport settings per archive
 export const ARCHIVE_DIRECTORIES = {
   lco: { kind: "lco-directory", name: /^[A-Za-z0-9-]+-e91\.fits\.fz$/i, roles: ["science"], calibrated: true },
   liverpool: { kind: "liverpool-directory", name: /^[qh]_e_\d{8}_\d+_\d+_\d+_1\.fits(?:\.gz)?$/, roles: ["science"], calibrated: true },
@@ -52,14 +46,13 @@ export function directoryProvider(kind: unknown): DirectoryProvider | null {
   return (Object.keys(ARCHIVE_DIRECTORIES) as DirectoryProvider[]).find(provider => ARCHIVE_DIRECTORIES[provider].kind === kind) ?? null;
 }
 
-/** A frame's dataset-relative path is `<role folder>/<original filename>`. */
+//frame path is role folder and filename
 export function archiveFramePath(provider: DirectoryProvider, path: string): boolean {
   const spec = ARCHIVE_DIRECTORIES[provider], parts = path.split("/");
   return parts.length === 2 && spec.roles.some(role => ROLE_FOLDERS[role] === parts[0]) && spec.name.test(parts[1]);
 }
 
-/** The folder a frame is mounted in. */
+//folder a frame is mounted in
 export const archiveFrameFolder = (path: string) => path.slice(0, path.lastIndexOf("/"));
-/** The original filename a saved copy of a frame records; science frames saved before calibration folders existed
- *  recorded the same name. */
+//original filename of saved frame
 export const archiveFrameName = (path: string) => path.slice(path.lastIndexOf("/") + 1);

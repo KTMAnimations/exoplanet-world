@@ -4,6 +4,6 @@ export function supportUrl(jobId: string, stage: "reduction" | "submission"): st
   const subject = `Exoplanet World ${stage} help`;
   const reference = `Observation: https://exoplanet.world/observations/${encodeURIComponent(jobId)}`;
   const body = `Please help with this ${stage}.\n\n${reference}\n\nWhat happened:\n`;
-  // Include the run reference, never account credentials, raw logs or cookies.
+  //include run reference, never credentials or logs
   return `mailto:${SUPPORT_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 }

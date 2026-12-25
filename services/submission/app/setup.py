@@ -21,8 +21,7 @@ from .timing import stage
 
 SETTINGS = "https://apps.aavso.org/v2/accounts/settings/"
 SPEC_SOURCE = "https://science.nasa.gov/citizen-science/exoplanet-watch/how-to-contribute/how-to-submit-your-data/"
-# A hint only, scoped to the signed-in browser page. Always read the live
-# inventory and verify the selected record's current fields before using it.
+#hints only read live inventory
 _last_matches: WeakKeyDictionary[Page, dict[tuple, tuple[str, bool]]] = WeakKeyDictionary()
 
 
@@ -37,17 +36,17 @@ def remember_match(page: Page, key: tuple, entry_id: str) -> None:
     hints = _last_matches.setdefault(page, {})
     if len(hints) >= 64 and key not in hints:
         del hints[next(iter(hints))]
-    # Only reuse a canonical detail route this browser actually visited.
+    #reuse only visited detail routes
     hints[key] = (entry_id, page.url == f"{SETTINGS}{key[0]}/{entry_id}/")
 
 
 def saved_matches(page: Page) -> dict[str, list]:
-    """This page's hints in a form that can be kept between sign-ins."""
+    """hints kept between sign ins"""
     return {json.dumps(key): [entry_id, direct] for key, (entry_id, direct) in _last_matches.get(page, {}).items()}
 
 
 def restore_matches(page: Page, saved: dict) -> None:
-    """Offer hints from an earlier sign-in. What this page matched itself is kept."""
+    """offer hints from earlier sign in"""
     hints = _last_matches.setdefault(page, {})
     for text, value in saved.items():
         try:
@@ -78,7 +77,7 @@ def setup_for_job(work_root: Path, job_id: UUID) -> dict:
     if metadata_path.exists():
         metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
     else:
-        # Existing completed jobs predate the inspection metadata export.
+        #old jobs predate metadata export
         initialization = root / "inits.json"
         if not initialization.exists():
             raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, "Inspect this ZIP again to read its observing setup.")
@@ -151,15 +150,12 @@ def site_fields(setup: dict) -> list[SetupField]:
         SetupField("name", ("site name", "my site name", "name"), setup["site_name"], True),
         SetupField("latitude", ("latitude", "lat"), setup["latitude"], True),
         SetupField("longitude", ("longitude", "lon", "long"), setup["longitude"], True),
-        # AAVSO's number input has no decimal step: it accepts whole metres.
-        # Preserve the exact FITS elevation in setup/photometry metadata.
+        #number input takes whole metres
         SetupField("altitude", ("altitude", "elevation", "alt"), str(round(float(setup["altitude"]))), True),
     ]
 
 
-# Exosite returns a server error, and saves nothing, when the selected equipment's
-# comments are longer than it stores with a submission: 509 characters were accepted
-# and 577 were not (October 2026).
+#server errors on long equipment comments
 COMMENTS_LIMIT = 509
 
 
@@ -171,7 +167,7 @@ def described(setup: dict, name: str, details: str | None) -> str:
 
 
 def equipment_description(setup: dict) -> str:
-    # Keep accepted descriptions unchanged, so existing equipment still matches.
+    #keep accepted descriptions unchanged
     description = described(setup, setup["equipment_name"], setup.get("extra_comments"))
     if len(description) <= COMMENTS_LIMIT or not setup.get("compact_comments"):
         return description[:COMMENTS_LIMIT]
@@ -182,7 +178,7 @@ def equipment_description(setup: dict) -> str:
 
 
 def previous_equipment_description(setup: dict) -> str | None:
-    """The over-long description earlier releases saved for this equipment, if any."""
+    """old over long description if any"""
     previous = described(setup, setup["equipment_name"], setup.get("extra_comments"))
     return previous if len(previous) > COMMENTS_LIMIT else None
 
@@ -191,8 +187,7 @@ def equipment_fields(setup: dict, site_id: str) -> list[SetupField]:
     description = equipment_description(setup)
     fields = [
         SetupField("name", ("equipment name", "my equipment name", "name"), setup["equipment_name"], True),
-        # The current v2 portal registers equipment independently of sites.
-        # Exosite selects the verified site separately when submitting.
+        #v2 registers equipment apart from sites
         SetupField("site", ("site", "site id", "observing site"), site_id),
         SetupField("observing_type", ("observing type", "observation type"), "Exoplanet|CCD", True),
         SetupField("telescope", ("telescope model", "telescope details model", "telescope binoculars", "telescope"), setup["telescope"], True),
@@ -302,8 +297,7 @@ def _signing_in(url: str) -> bool:
 async def open_settings(page: Page, kind: str) -> None:
     await goto_aavso(page, f"{SETTINGS}{kind}/", wait_until="domcontentloaded")
     if _signing_in(page.url):
-        # A signed-in account passes through AAVSO's sign-in address on the way to its settings.
-        # Give that redirect time to finish before reading it as an expired session.
+        #give sign in redirect time
         try:
             await page.wait_for_url(lambda url: not _signing_in(url), timeout=SIGN_IN_SETTLE_MS, wait_until="domcontentloaded")
         except PlaywrightError:
@@ -336,8 +330,7 @@ async def existing_entries(page: Page, kind: str) -> list[tuple[str, str, str]]:
         if entry_id is None:
             raise SubmissionError(SubmissionStatus.SETUP_MISMATCH,
                 "AAVSO's saved setup selector uses an unrecognized format. Saved entries could not be verified; no results were submitted.")
-        # Settings options navigate to URLs; Exosite needs the numeric record ID.
-        # Keep both rather than passing a navigation path as a submission ID.
+        #keep numeric id and navigation path
         entries.append((entry_id, item["text"], value))
     return entries
 
@@ -359,7 +352,7 @@ async def select_entry(page: Page, kind: str, entry_id: str, option_value: str |
 
 
 async def open_inventory(page: Page, key: tuple) -> str | None:
-    """A v2 detail page includes the live inventory and the selected record."""
+    """v2 detail has inventory and selected record"""
     kind = key[0]
     entry_id, direct = _last_matches.get(page, {}).get(key, (None, False))
     if direct:
@@ -387,11 +380,7 @@ async def open_inventory(page: Page, key: tuple) -> str | None:
 
 
 async def settle_form_change(page: Page, action, kind: str | None = None, entry_id: str | None = None) -> None:
-    """Wait for change/save requests and stable values, including in-place AJAX forms.
-
-    select_option waits for the change event, not its asynchronous form loading.
-    Observe requests before the action so a fast response cannot be missed.
-    """
+    """wait for change and save requests"""
     pending = set()
     failures = []
     def started(request):
@@ -431,8 +420,7 @@ async def settle_form_change(page: Page, action, kind: str | None = None, entry_
                 raise SubmissionError(SubmissionStatus.SETUP_MISMATCH,
                     "AAVSO could not load or save the observing setup. Try again; saved entries will be checked before creating another.")
             if pending:
-                # A URL-valued selector replaces the document. Reading its old
-                # execution context during navigation can fail or see stale data.
+                #url selector replaces the document
                 stable_since = time.monotonic()
                 last = None
                 continue
@@ -443,7 +431,7 @@ async def settle_form_change(page: Page, action, kind: str | None = None, entry_
             except PlaywrightError as exc:
                 if "Execution context was destroyed" not in str(exc):
                     raise
-                # A navigation can start between the pending check and evaluate.
+                #navigation can start before evaluate
                 stable_since = time.monotonic()
                 last = None
                 continue
@@ -463,15 +451,13 @@ async def open_create(page: Page, kind: str) -> None:
     if kind not in {"sites", "equipment"}:
         raise ValueError("Unknown AAVSO settings section")
     selector = entry_selector(page, kind)
-    # An empty inventory leaves the new-entry form open. Only reuse it
-    # when both the document and the selector point at that exact form.
+    #empty inventory leaves new entry form
     base = f"{SETTINGS}{kind}/"
     if page.url != base or await selector.input_value() != urlparse(base).path:
         await open_settings(page, kind)
     await selector.wait_for(state="visible")
     label = "-- New Site --" if kind == "sites" else "-- New Equipment --"
-    # Explicitly select the new-entry option so a previously selected record
-    # cannot be overwritten when account setup needs a new configuration.
+    #explicitly select new entry option
     await settle_form_change(page, lambda: selector.select_option(label=label))
     save_label = "Save Site" if kind == "sites" else "Save Equipment"
     await page.get_by_role("button", name=save_label, exact=True).wait_for(state="visible")
@@ -500,7 +486,7 @@ def numeric_match(value: str, expected: str, tolerance: float) -> bool:
 async def matching_site(page: Page, setup: dict, progress: ProgressReporter | None = None, *,
                         selected: str | None = None) -> str | None:
     candidates = await existing_entries(page, "sites")
-    # A label is a search hint. The coordinates and elevation decide the match.
+    #label is only a search hint
     expected_name = normalized(setup["site_name"])
     key = match_key(setup)
     preferred, _ = _last_matches.get(page, {}).get(key, (None, False))
@@ -526,8 +512,7 @@ async def matching_site(page: Page, setup: dict, progress: ProgressReporter | No
 async def matching_equipment(page: Page, setup: dict, site_id: str,
                              outdated: list[tuple[str, str]] | None = None,
                              progress: ProgressReporter | None = None, *, selected: str | None = None) -> str | None:
-    """A saved equipment entry for this setup. Entries that differ only by the app's
-    earlier over-long description are collected in `outdated` for repair."""
+    """saved equipment entry for this setup"""
     candidates = await existing_entries(page, "equipment")
     expected_name = normalized(setup["equipment_name"])
     matches_by_name = [entry for entry in candidates if normalized(entry[1]) == expected_name]
@@ -546,8 +531,7 @@ async def matching_equipment(page: Page, setup: dict, site_id: str,
         aperture = match_field(fields, by_key["aperture"], set())
         focal = match_field(fields, by_key["focal_length"], set())
         if (site is None or site["value"] == site_id) and aperture and focal and numeric_match(aperture["value"], setup["aperture"], 1) and numeric_match(focal["value"], setup["focal_length"], 1):
-            # Never rewrite an existing configuration for a different telescope.
-            # Confirm all required fields as well as detector geometry/filter.
+            #never rewrite another telescope configuration
             matches = True
             missing_details = False
             for spec in specs:
@@ -566,15 +550,14 @@ async def matching_equipment(page: Page, setup: dict, site_id: str,
                 else:
                     matches = matches and normalized(field["value"]) == normalized(spec.value)
             if missing_details:
-                # v2 has no separate geometry/filter controls. Require their
-                # persisted description instead of silently losing metadata.
+                #v2 lacks geometry and filter controls
                 comments = match_field(fields, by_key["comments"], set())
                 expected_description = f" {normalized(by_key['comments'].value)} "
                 current = matches and comments is not None and expected_description in f" {normalized(comments['value'])} "
                 previous = previous_equipment_description(setup)
                 if (matches and not current and outdated is not None and comments is not None and previous
                         and normalized(comments["value"]) == normalized(previous)):
-                    # Only the app's own text, unchanged by the observer, is ever rewritten.
+                    #rewrite only the app own text
                     outdated.append((entry_id, option_value))
                 matches = current
             if not matches:
@@ -586,8 +569,7 @@ async def matching_equipment(page: Page, setup: dict, site_id: str,
 
 async def confirm_saved_entry(page: Page, kind: str, setup: dict, site_id: str | None = None,
                               progress: ProgressReporter | None = None) -> str | None:
-    # The save can persist before AAVSO's next settings page exposes the record.
-    # Retry reads only: never repeat a Save or create a duplicate on uncertainty.
+    #save may persist before it shows
     label = "observing site" if kind == "sites" else "equipment"
     for attempt, delay in enumerate((0, 0.5, 1.5), start=1):
         report_progress(progress, (36 if kind == "sites" else 53) + attempt,
@@ -631,9 +613,7 @@ async def ensure_observing_setup(page: Page, setup: dict, progress: ProgressRepo
     outdated: list[tuple[str, str]] = []
     equipment_id = await matching_equipment(page, setup, site_id, outdated, progress, selected=selected)
     if equipment_id is None and outdated:
-        # Earlier releases saved descriptions longer than Exosite accepts with a
-        # submission. Shorten that description instead of adding a duplicate; AAVSO
-        # saves the edit as a replacement record and retires the old one.
+        #shorten old over long descriptions
         report_progress(progress, 50, "Updating equipment description in AAVSO")
         entry_id, option_value = outdated[0]
         await open_settings(page, "equipment")

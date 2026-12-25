@@ -1,4 +1,4 @@
-"""Check benchmark math/gates, not real plate-solver performance or accuracy."""
+"""checks benchmark math not solver accuracy"""
 import importlib.util
 import unittest
 from pathlib import Path

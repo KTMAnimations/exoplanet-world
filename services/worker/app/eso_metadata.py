@@ -1,39 +1,21 @@
-"""Reviewed SPECULOOS-South configurations from the ESO archive; unknown hardware fails closed.
-
-Hardware: Delrez et al. (2018), Proc. SPIE 10700, 107001I, section 5.1
-(https://arxiv.org/abs/1806.11205) and Murray et al. (2020), MNRAS 495, 2446,
-Table 1 (https://arxiv.org/abs/2005.02423). Both give the camera as an Andor
-iKon-L with a deep-depletion 2k x 2k e2v CCD of 13.5 micron pixels, usually read
-at 1 MHz with a pre-amplifier setting that yields a gain of 1.04 e-/ADU and a read
-noise of 6.2 e-. The FITS headers carry no gain, read noise or readout mode, so
-those two values are the published nominal ones, not per-frame measurements.
-
-The submission service loads this file by path: keep it free of package imports.
-"""
+"""reviewed speculoos configs, unknown hardware fails closed"""
 from datetime import datetime
 import math
 import re
 
 DELREZ_2018 = "https://arxiv.org/abs/1806.11205"
 MURRAY_2020 = "https://arxiv.org/abs/2005.02423"
-# EXOTIC 4.3.1's standard passbands, the same pinned table as the LCO profiles.
+#exotic standard passbands, same as lco
 EXOTIC_FILTERS = "https://github.com/rzellem/EXOTIC/blob/9fcaed9e64f95a541aef374ec4aca575845a3158/exotic/api/filters.py"
 
 SITE = {"name": "SPECULOOS-South Observatory (Paranal)", "latitude": -24.6161111111,
         "longitude": -70.3905555556, "elevation": 2482}
-# ESO `instrument` -> FITS TELESCOP and the telescope's name.
+#eso instrument to telescop and name
 TELESCOPES = {"SPECULOOS1": ("SPECULOOS-IO", "Io"), "SPECULOOS2": ("SPECULOOS-EUROPA", "Europa"),
               "SPECULOOS3": ("SPECULOOS-GANYMEDE", "Ganymede"), "SPECULOOS4": ("SPECULOOS-CALLISTO", "Callisto")}
-# Delrez et al. (2018), Fig. 6 right: system efficiency through the I+z filter
-# (filter x CCD QE x camera window x mirrors x extinction at airmass 1.5), as SVO
-# tabulates it. The file's SHA-256 is fcb4d45bf38ed9259803707325f4b7e9c73818d1b7bbb6e4ceac991ef5e48853.
+#system efficiency of i+z filter from paper
 IZ_SOURCE = "http://svo2.cab.inta-csic.es/theory/fps/index.php?id=SPECULOOS/SPECULOOS_S.iz_old"
-# The Astrodon Sloan filters are reported with EXOTIC's standard Sloan bands and
-# AAVSO codes. "I+z", a long-pass exoplanet filter, has no standard band in EXOTIC
-# or AAVSO: it is reported in EXOTIC's custom form (AAVSO N/A) with the half-maximum
-# points of the curve above, 727.1 and 968.4 nm. Above ~800 nm the CCD sets the
-# response, and the red edge falls where the curve is nearly flat, so it carries
-# about 10 nm of uncertainty. The blue-blocking "Exo" filter has no reviewed curve.
+#report sloan filters with standard bands
 FILTERS = {
     "g'": {"code": "SG", "name": "Sloan g", "bounds_nm": [402.5, 551.5]},
     "r'": {"code": "SR", "name": "Sloan r", "bounds_nm": [553.1, 693.1]},
@@ -45,15 +27,11 @@ FILTERS = {
 }
 FILTER_ERROR = "This SPECULOOS filter is not verified yet."
 
-# Raw frames are 2048 x 2088: rows 1-20 and 2069-2088 (FITS, 1-based) are
-# overscan at the bias level. Column 1 is kept: it reads about 12% of the flat
-# response in both twilight flats and science frames and the bias level in
-# biases, so it is a weakly responding imaging column that the flat corrects,
-# not overscan. Removing it would also break the square 2048 x 2048 geometry.
-RAW_SHAPE = (2048, 2088)          # (NAXIS1, NAXIS2)
+#overscan rows removed, column 1 kept
+RAW_SHAPE = (2048, 2088)          #naxis1 and naxis2
 TRIMMED_SHAPE = (2048, 2048)
 OVERSCAN_ROWS = 20
-RAW_SECTION = "[1:2048,21:2068]"  # Raw pixels kept in a stored frame (FITS section).
+RAW_SECTION = "[1:2048,21:2068]"  #raw pixels kept in stored frame
 PIXEL_UM = 13.5
 
 ROLES = {"science": ("SCIENCE", "OBJECT"), "bias": ("CALIB", "BIAS"), "dark": ("CALIB", "DARK"), "flat": ("CALIB", "FLAT")}
@@ -109,7 +87,7 @@ def number(header, key, low, high):
 
 
 def observed_at(header):
-    """Exposure start from DATE-OBS, which SPECULOOS records in UTC."""
+    """exposure start from date-obs in utc"""
     if _text(header, "TIMESYS").upper() != "UTC":
         raise ValueError("SPECULOOS exposure time system needs verification.")
     text = _text(header, "DATE-OBS")
@@ -122,7 +100,7 @@ def observed_at(header):
 
 
 def validate_header(header, role="science"):
-    """Accept original (2048 x 2088) and trimmed (2048 x 2048) SPECULOOS frames only."""
+    """accept original and trimmed frame sizes only"""
     if role not in ROLES:
         raise ValueError("Unknown SPECULOOS frame role.")
     if not is_speculoos(header):
@@ -192,8 +170,7 @@ def equipment_from_metadata(setup):
     instrument = _text(header, "INSTRUME").upper()
     name = TELESCOPES[instrument][1]
     profile = filter_profile(header)
-    # One AAVSO equipment record per telescope and filter. The ESO programme is
-    # credited in each observation's notes, not in the shared equipment record.
+    #one aavso equipment record per filter
     equipment = f"SPECULOOS-South {name} {profile['equipment']}"
     return {"instrument": "eso", "site_name": SITE["name"], "equipment_name": equipment,
             "latitude": str(setup["latitude"]), "longitude": str(setup["longitude"]), "altitude": str(setup["elevation"]),

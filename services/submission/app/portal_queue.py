@@ -1,4 +1,4 @@
-"""Keep each observer's work ordered while sharing active portal time."""
+"""keep each observer work ordered"""
 from __future__ import annotations
 
 import asyncio
@@ -10,17 +10,17 @@ from weakref import WeakValueDictionary
 from .timing import stage
 
 
-# Waiters keep a strong reference. Idle accounts leave no queue behind.
+#idle accounts leave no queue
 _accounts: WeakValueDictionary[UUID | str, asyncio.Lock] = WeakValueDictionary()
 _current: ContextVar[PortalTurn | None] = ContextVar("portal_turn", default=None)
 
 
 class PortalTurn:
-    """One attempt, including its retries. Call close even if admission was cancelled."""
+    """one attempt including retries"""
 
     def __init__(self, slot: asyncio.Semaphore, owner: UUID, observer: str):
         self.slot = slot
-        # Always reserve in the same order, before joining the shared queue.
+        #reserve in the same order
         self.locks = [_accounts.setdefault(key, asyncio.Lock()) for key in (owner, observer.upper())]
         self.held: list[asyncio.Lock] = []
         self.active = False
@@ -55,10 +55,9 @@ class PortalTurn:
 
 @asynccontextmanager
 async def portal_idle():
-    """Yield only the shared portal slot. Keep the account, browser and job reserved."""
+    """yield only the portal slot"""
     turn = _current.get()
-    # Sign-ins also use these helpers. Child tasks inherit context but must
-    # never release a parent's slot. Nested waits have already yielded it.
+    #child tasks never release parent slot
     if turn is None or not turn.active or turn.task is not asyncio.current_task():
         yield
         return
@@ -67,10 +66,10 @@ async def portal_idle():
     try:
         yield
     except asyncio.CancelledError:
-        # The caller is unwinding. Do not queue again or release someone else's slot.
+        #unwinding caller must not queue again
         raise
     except BaseException:
-        # A caught error can lead to further portal work, including retries.
+        #caught error may lead to retries
         async with stage("queue"):
             await turn.slot.acquire()
         turn.active = True

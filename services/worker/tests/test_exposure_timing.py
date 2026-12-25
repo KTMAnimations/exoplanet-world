@@ -88,8 +88,7 @@ class ExposureTimingTests(unittest.TestCase):
                 self.assertEqual(normalized["BJD_TDB"], header["BJD_TDB"])
 
     def test_real_exotic_timestamp_reader_does_not_shift_staged_midpoint_again(self):
-        # Execute just the installed engine's timing functions, without importing
-        # EXOTIC (which downloads scientific caches during module import).
+        #runs engine timing without importing exotic
         spec = importlib.util.find_spec("exotic")
         source = Path(spec.origin).parent / "exotic.py"
         tree = ast.parse(source.read_text())

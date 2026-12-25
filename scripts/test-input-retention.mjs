@@ -33,8 +33,7 @@ test('list expiry counts down from authoritative inactivity times only for serve
 test('browser-owned jobs without server execution metadata never acquire a server expiry label', () => {
   const now = Date.UTC(2026, 9, 24);
   for (const state of ['ready', 'failed']) {
-    // BrowserWorkspace records have no execution object; their owner is known
-    // from browser storage even before registration with the server.
+    //browser records have no execution object
     const job = { id, state };
     assert.equal(inputExpiryLabel(job, now, true), null);
     assert.equal(inputExpiryLabel({ ...job, inputs: null }, now, true), null);
@@ -63,10 +62,10 @@ test('one button above the list deletes every bad-data row after a second press'
   const jobs = [{ id: 'short', state: 'ready', target: 'HAT-P-1', sourceName: 'Liverpool-HAT-P-1-2012-05-30.zip', createdAt: '2026-12-18', inputs: null },
     { id: 'fine', state: 'ready', target: 'WASP-52', sourceName: 'frames.zip', createdAt: '2026-12-17', inputs: null },
     { id: 'none', state: 'failed', target: 'HAT-P-12', sourceName: 'Liverpool-HAT-P-12-2012-06-01.zip', createdAt: '2026-12-16', inputs: null },
-    // A finished reduction is never counted as bad data, whatever the queue recorded for it earlier.
+    //finished reduction never counts as bad data
     { id: 'done', state: 'succeeded', target: 'HAT-P-1 b', sourceName: 'frames.zip', createdAt: '2026-12-15', inputs: null }];
   const bad = new Map([['short', 'Too short for a transit'], ['none', 'No transit in these frames'], ['done', 'No transit in these frames']]);
-  // The button keeps whether it is asking for confirmation.
+  //button remembers if confirming
   let confirming;
   const hooks = { useState: initial => initial === false ? [confirming ?? false, value => { confirming = value; }] : [typeof initial === 'function' ? initial() : initial, () => {}] };
   const deleted = [];
@@ -79,7 +78,7 @@ test('one button above the list deletes every bad-data row after a second press'
   const words = node => [].concat(node.props.children).flat(Infinity).filter(part => typeof part === 'string' || typeof part === 'number').join('');
   let buttons = control().view.filter(node => node.type === 'button');
   assert.deepEqual(buttons.map(words), ['Delete bad data (2)']);
-  // The first press deletes nothing and asks.
+  //first press only asks
   buttons[0].props.onClick();
   assert.deepEqual(deleted, []);
   buttons = control().view.filter(node => node.type === 'button');
@@ -89,7 +88,7 @@ test('one button above the list deletes every bad-data row after a second press'
   control().view.find(node => node.type === 'button').props.onClick();
   control().view.find(node => node.type === 'button').props.onClick();
   assert.deepEqual(deleted, [['none', 'short']]);
-  // No bad-data rows, no button. Without a way to delete, the page does not offer one.
+  //no bad rows means no button
   const none = nodes(observationsIndex(new Map(), hooks)({ loading: false, user: { id: 'owner' }, jobs, onDelete() {}, onDeleteAll() {} })).find(item => item.type?.name === 'DeleteBadData');
   assert.equal(none.type(none.props), null);
   assert.equal(nodes(observationsIndex(bad, hooks)({ loading: false, user: { id: 'owner' }, jobs })).some(item => item.type?.name === 'DeleteBadData'), false);
@@ -109,7 +108,7 @@ test('data the auto queue found unusable is labelled bad data and deleted from i
   assert.equal(pill(rows.done).props.children, 'succeeded', 'A finished reduction keeps its own label');
   const remove = rows.none.find(node => node.type === 'button');
   assert.equal(remove.props['aria-label'], 'Delete TRAPPIST-1');
-  // The row is a link: the button deletes without opening the observation.
+  //row is link so button skips opening
   remove.props.onClick({ preventDefault: () => events.push('prevented'), stopPropagation: () => events.push('stopped') });
   assert.deepEqual([deleted, events], [['none'], ['prevented', 'stopped']]);
   for (const id of ['fine', 'done']) {
@@ -132,7 +131,7 @@ test('a row downloading or running on the server shows its current step, with a 
   assert.equal(bar('download').props['aria-valuenow'], 32);
   assert.equal(step('waiting'), 'Waiting to download · position 2 in queue');
   assert.equal(bar('waiting'), undefined);
-  // A browser run shows its progress on its auto queue line; a ready row has nothing running.
+  //browser run shows progress on queue line
   assert.equal(step('browser'), undefined);
   assert.equal(step('ready'), undefined);
 });

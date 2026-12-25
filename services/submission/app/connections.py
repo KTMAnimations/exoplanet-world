@@ -111,7 +111,7 @@ class AavsoConnections:
             return attempt
 
     async def claim(self, token: str, owner_id: UUID, user_id: UUID, observer_code: str) -> None:
-        """Bind a verified login to its canonical application account."""
+        """bind login to its account"""
         async with self.lock:
             attempt = self.get(token, owner_id)
             if attempt.state != "connected" or not attempt.profile or attempt.profile.get("observerCode") != observer_code:
@@ -163,15 +163,12 @@ class AavsoConnections:
         flow = "registration" if create_account else "reconnect" if saved_device else "login"
         try:
             async with measure(flow), asyncio.timeout(1200):
-                # Renewing a remembered login starts from AAVSO's saved cookies,
-                # so AAVSO sees a known browser instead of asking for a new
-                # code. A typed password always signs in from a clean browser.
+                #renewal starts from saved cookies
                 device = credentials.load_device(attempt.owner_id, username) if saved_device else None
                 session = await self.browsers.create(attempt.owner_id, expected_code, token=attempt.token, navigate=False,
                                                      storage_state=device)
                 if saved_device and expected_code:
-                    # The live token check still runs. Only when its digest matches is the observer-code
-                    # lookup, and AAVSO's ten-second pause before it, skipped.
+                    #skip lookup only when digest matches
                     session.observer_identity = saved_identity(
                         {"observer_identity": credentials.load_identity(attempt.owner_id, username), "observer_code": expected_code},
                         credentials.DEVICE_SECONDS)
@@ -205,8 +202,7 @@ class AavsoConnections:
         session = self.browsers.get(attempt.token, attempt.owner_id)
         self._verification(attempt, session)
         async with session.lock:
-            # Submission verifies the final observation's site and equipment
-            # directly in the portal. The inventory costs an extra API slot.
+            #verify site and equipment in portal
             profile = await self.browsers.profile(session, include_equipment=False, after_login=after_login,
                                                  progress=lambda percent, message: self._progress(attempt, percent, message))
             attempt.profile = {**profile, "setup": None}
@@ -240,7 +236,7 @@ class AavsoConnections:
         await self.browsers.delete(token, owner_id)
 
     async def close(self) -> None:
-        # Graceful deployment closes Chromium, but preserves verified cookie state.
+        #deploy closes chromium keeps cookies
         for attempt in list(self.attempts.values()):
             if attempt.task and not attempt.task.done():
                 attempt.task.cancel()

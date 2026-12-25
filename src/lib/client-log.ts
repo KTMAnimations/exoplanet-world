@@ -1,4 +1,4 @@
-// Reports problems this browser ran into to the service log. Nothing here may throw or delay the page.
+//report browser problems without throwing
 export type ClientProblem = { kind: string; message: string; detail?: string; jobId?: string; log?: string; build?: string;
   context?: Record<string, string | number | boolean | null | undefined> };
 
@@ -7,7 +7,7 @@ const opened = Date.now();
 
 async function environment(): Promise<Record<string, string | number | boolean | null>> {
   const facts: Record<string, string | number | boolean | null> = {
-    // The release this page's code came from.
+    //release this page came from
     release: process.env.EXOPLANET_WORLD_BUILD ?? null,
     tabMinutes: Math.round((Date.now() - opened) / 60_000), visible: typeof document !== "undefined" ? document.visibilityState === "visible" : null,
     online: typeof navigator !== "undefined" ? navigator.onLine : null,
@@ -19,14 +19,14 @@ async function environment(): Promise<Record<string, string | number | boolean |
   try {
     const estimate = await Promise.race([navigator.storage?.estimate?.(), new Promise<undefined>(resolve => setTimeout(resolve, 2000))]);
     if (estimate) { facts.storageUsedGB = +((estimate.usage ?? 0) / 1e9).toFixed(1); facts.storageQuotaGB = +((estimate.quota ?? 0) / 1e9).toFixed(1); }
-  } catch { /* Not available. */ }
+  } catch { /*storage estimate not available*/ }
   return facts;
 }
 
 export function reportClientProblem(problem: ClientProblem): void {
   try {
     if (typeof fetch === "undefined" || typeof location === "undefined") return;
-    // The same problem repeating in a loop is one report a minute, not hundreds.
+    //repeat problems report once a minute
     const key = `${problem.kind}:${problem.jobId ?? ""}:${problem.message}`;
     const now = Date.now();
     if (now - (sent.get(key) ?? 0) < 60_000) return;
@@ -34,16 +34,16 @@ export function reportClientProblem(problem: ClientProblem): void {
     if (sent.size > 200) sent.clear();
     void environment().then(facts => fetch("/api/browser/problems", { method: "POST", keepalive: true, headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...problem, page: location.pathname, context: { ...facts, ...problem.context } }) })).catch(() => {});
-  } catch { /* Reporting is best effort. */ }
+  } catch { /*reporting is best effort*/ }
 }
 
 let watching = false;
-/** Also report errors nothing else caught. */
+//report uncaught errors too
 export function watchUncaughtProblems(): void {
   if (watching || typeof addEventListener === "undefined") return;
   watching = true;
   addEventListener("error", event => {
-    // Browser extensions and blocked third-party requests are not this site's problems.
+    //ignore extension and third party errors
     if (!event.filename || !event.filename.startsWith(location.origin)) return;
     reportClientProblem({ kind: "uncaught", message: String(event.message).slice(0, 300), detail: `${event.filename}:${event.lineno}:${event.colno}\n${event.error?.stack ?? ""}` });
   });
@@ -55,8 +55,8 @@ export function watchUncaughtProblems(): void {
 }
 
 const RELOADED = "exoplanet-world-reloaded-for-update";
-/** The page is older than the site's files. Reload it, but only once in ten minutes so a real outage cannot loop. */
-/** Whether `reloadForUpdateOnce` would reload now: it has not in the last ten minutes. */
+//reload once per ten minutes
+//true if reload is allowed now
 export function canReloadForUpdate(): boolean {
   try { return Date.now() - Number(sessionStorage.getItem(RELOADED) ?? 0) >= 10 * 60_000; } catch { return false; }
 }

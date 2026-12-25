@@ -21,7 +21,7 @@ type ActionError = { action: "calibrate" | "solve" | "stop" | "catalog"; message
 
 export function ReferenceAids({ jobId, reference, planetName, disabled, auto = false, autoStart = false, preparingDuringReview = false, suggestDuringReview = false, excludedFrames, pixelScale, preparedPreview, onPreview, onSolution, target, filterName, onApplySuggestions, onSuggestedMarkers, onApplyTarget, selectedComparisons, comparisonLabels, onRemoveComparison, onActivity, visibleGuideCount }: {
   jobId: string; reference: Reference; planetName: string; disabled: boolean;
-  /** Auto mode is reviewing this observation. */
+  //auto mode is reviewing this observation
   auto?: boolean;
   autoStart?: boolean; preparingDuringReview?: boolean; suggestDuringReview?: boolean; pixelScale?: number | null;
   excludedFrames?: string[];
@@ -64,7 +64,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, auto = f
     || !!preparedPreview?.calibration.existing_calibration;
   const previewKey = `observation-preview:${jobId}:${reference.frame_review_revision}:${reference.reference_file}`;
   const rememberPreview = (value: boolean) => {
-    try { localStorage.setItem(previewKey, value ? "calibrated" : "raw"); } catch { /* Storage may be unavailable. */ }
+    try { localStorage.setItem(previewKey, value ? "calibrated" : "raw"); } catch { /*storage may be unavailable*/ }
   };
   useLayoutEffect(() => {
     if (currentPlanet.current !== planetName) setStarting(false);
@@ -76,8 +76,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, auto = f
   }, [jobId, reference.reference_file, reference.frame_review_revision, planetName]);
   const host = catalogHost(planetName);
   const currentSolution = solution?.planet_name === planetName ? solution : null;
-  // Calibration never resamples pixels: a verified solution of the other image
-  // version stays valid while the server relabels it for the displayed one.
+  //calibration keeps pixels so solution stays valid
   const otherVersion = !!currentSolution && Boolean(currentSolution.calibrated) !== showCalibrated;
   const reusable = otherVersion && currentSolution?.state === "succeeded" && currentSolution.geometry_preserved === true;
   const solvedTarget = currentSolution && (!otherVersion || reusable) ? solvedTargetPixel(currentSolution, reference, planetName) : null;
@@ -91,14 +90,14 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, auto = f
     : currentSolution ? plateSolutionMessage(currentSolution, showCalibrated, visibleGuideCount ?? currentSolution.markers?.length ?? 0) : "";
 
   useEffect(() => {
-    // A saved display choice cannot make missing calibration frames available.
+    //saved choice cannot add missing calibration frames
     if (!calibrationAvailable) {
       restoredPreview.current = true;
       calibrationSettled.current = true;
       return;
     }
     let choice: string | null = null;
-    try { choice = localStorage.getItem(previewKey); } catch { /* Storage may be unavailable. */ }
+    try { choice = localStorage.getItem(previewKey); } catch { /*storage may be unavailable*/ }
     const automatic = !choice && autoStart && !disabled;
     if (!choice && !automatic) { calibrationSettled.current = true; return; }
     restoredPreview.current = true;
@@ -118,7 +117,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, auto = f
           restoredCalibrationKey.current = previewKey;
           setCalibrated(preparedPreview); setShowCalibrated(true); onPreview(preparedPreview);
           setError(current => current?.action === "calibrate" ? null : current);
-          try { localStorage.setItem(previewKey, "calibrated"); } catch { /* Storage may be unavailable. */ }
+          try { localStorage.setItem(previewKey, "calibrated"); } catch { /*storage may be unavailable*/ }
           return;
         }
         const response = await fetch(`/api/jobs/${jobId}/selection/calibrate`, { method: "POST", priority: "low", headers: { "Content-Type": "application/json" },
@@ -127,7 +126,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, auto = f
         validateAidReference(preview, reference); pixelsForFrame(preview);
         if (!abort.signal.aborted) { restoredCalibrationKey.current = previewKey; setCalibrated(preview); setShowCalibrated(true); onPreview(preview);
           setError(current => current?.action === "calibrate" ? null : current);
-          try { localStorage.setItem(previewKey, "calibrated"); } catch { /* Storage may be unavailable. */ }
+          try { localStorage.setItem(previewKey, "calibrated"); } catch { /*storage may be unavailable*/ }
         }
       } catch (reason) {
         if (!abort.signal.aborted) setError({ action: "calibrate", message: apiErrorMessage(reason, "Could not restore the calibrated preview") });
@@ -151,9 +150,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, auto = f
         validateAidReference(next, { ...reference, planet_name: planetName });
         if (abort.signal.aborted || generation !== solveGeneration.current) return;
         failures = 0; setStatusAttempts(0); setStatusError(""); setSolution(next); onSolution(next);
-        // A request can fail after the solver accepted it. Clear only the
-        // action that the current status proves recovered; retain unrelated
-        // calibration errors until that preview has actually loaded.
+        //clear only errors that status proves recovered
         setError(current => current && (
           current.action === "solve" && (plateSolveActive(next.state) || next.state === "succeeded" && next.solver !== "header")
           || current.action === "stop" && !plateSolveActive(next.state)
@@ -237,7 +234,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, auto = f
     const generation = ++solveGeneration.current;
     const controller = background ? new AbortController() : null;
     earlyRequest.current = controller;
-    // Relabeling a reusable solution keeps it on screen instead of showing a new solve.
+    //relabeled solution stays on screen
     if (!keepCurrent) { setSolution(null); onSolution(null); setStarting(true); }
     setError(current => current?.action === "solve" || current?.action === "stop" ? null : current); setKeyError(false); setStatusError(""); setStatusAttempts(0);
     try {
@@ -252,7 +249,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, auto = f
     finally {
       if (earlyRequest.current === controller) earlyRequest.current = null;
       if (generation === solveGeneration.current) setStarting(false);
-      // Resume status checks for the new request, in case the server had to solve again.
+      //resume status checks after new request
       if (keepCurrent && generation === solveGeneration.current) setRetryVersion(value => value + 1);
     }
   }, [solver, reference, showCalibrated, planetName, send, onSolution, browser, pixelScale]);
@@ -260,13 +257,11 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, auto = f
     || !!currentSolution && Boolean(currentSolution.calibrated) !== showCalibrated;
   const automaticIdentity = JSON.stringify([jobId, reference.reference_file, reference.frame_review_revision, planetName, showCalibrated, solver]);
   const automaticKey = preparingDuringReview ? `${browser && suggestDuringReview ? "idle" : "review"}:${automaticIdentity}` : automaticIdentity;
-  // Coordinates read from the FITS header arrive as a finished status, but the
-  // automatic solve below is still owed and will replace them. Until it has been
-  // tried, treat them as "still solving" so the guides do not appear and vanish.
-  // eslint-disable-next-line react-hooks/refs -- The attempt marker changes only alongside state updates.
+  //header coordinates still owe an automatic solve
+  // eslint-disable-next-line react-hooks/refs
   const headerSolvePending = Boolean(autoStart && !disabled && currentSolution?.solver === "header" && currentSolution.configured && automaticAttempt.current !== automaticKey);
   useEffect(() => {
-    // Restore status first, then solve only when it does not match the displayed preview.
+    //restore status then solve if mismatched
     if (!autoStart || disabled || !calibrationSettled.current || calibrating || starting || stopping || !currentSolution
       || !currentSolution.configured && !(browser && preparingDuringReview)) return;
     const identity = automaticIdentity;
@@ -277,7 +272,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, auto = f
     if (!needsSolve && !retryEarlyFailure) return;
     if (plateSolveActive(currentSolution.state) && !otherVersion && !currentSolution.superseded) return;
     if (currentSolution.solver === "header" && automaticAttempt.current !== attempt) onSolution(null);
-    // Paced from a worker: a hidden tab holds a page timer back to the next whole second.
+    //paced from worker so hidden tabs work
     return backgroundTimeout(() => {
       if (automaticAttempt.current === attempt) return;
       automaticAttempt.current = attempt;
@@ -307,12 +302,12 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, auto = f
   const activityBlocking = Boolean(calibrating || starting || active || headerSolvePending);
   const completed = activityMessage === suggestionActivity?.message ? suggestionActivity.completed : undefined;
   const total = activityMessage === suggestionActivity?.message ? suggestionActivity.total : undefined;
-  // The solve keeps running from frame review into star selection; its clock must not restart there.
+  //solve clock must not restart here
   const startedAt = activityMessage === suggestionActivity?.message ? suggestionActivity.startedAt
     : active && !calibrating && currentSolution?.started_at ? Math.round(currentSolution.started_at * 1000) : undefined;
   useEffect(() => { onActivity?.(activityMessage ? { message: activityMessage, blocking: activityBlocking, completed, total, startedAt } : null); }, [onActivity, activityMessage, activityBlocking, completed, total, startedAt]);
   useEffect(() => () => onActivity?.(null), [onActivity]);
-  // Warm the same result Select stars will request. Keep the review draft untouched.
+  //warm the result select stars requests
   const earlySuggestions = useRef<string | null>(null);
   const solutionReady = currentSolution?.state === "succeeded" && Boolean(currentSolution.calibrated) === showCalibrated;
   useEffect(() => {
@@ -328,7 +323,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, auto = f
       body: JSON.stringify({ reference_file: reference.reference_file, revision: reference.frame_review_revision, planet_name: planetName,
         target: pixel, filter_name: filterName, calibrated: showCalibrated, method: "hybrid",
         ...(browser ? { wcs_digest: currentSolution?.wcs_sha256 } : {}), ...(spreadFrames ? { spread_frames: true } : {}) }), signal: AbortSignal.timeout(30_000), keepalive: true })
-      .then(response => response.body?.cancel(), () => { /* Select stars starts the check itself. */ });
+      .then(response => response.body?.cancel(), () => { /*select stars starts the check itself*/ });
   }, [fetch, suggestDuringReview, browser, disabled, calibrating, solutionReady, targetX, targetY, solvedX, solvedY, selectedComparisons?.length,
     filterName, jobId, reference, planetName, showCalibrated, currentSolution?.wcs_sha256, currentSolution?.solver, excludedFrames, spreadFrames]);
   const report = calibrated?.calibration ?? reference.calibration;

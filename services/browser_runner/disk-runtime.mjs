@@ -27,7 +27,7 @@ export async function mountDisk(python, root, key, wasmURL, onError, preparedSql
   let store;
   try {
     store = new DiskStore(db);
-    // Unlinked files with open descriptors belonged to an interrupted process.
+    //unlinked open files belonged to interrupted process
     for (const entry of db.selectObjects('SELECT id FROM entries WHERE parent IS NULL AND id != 1')) store.remove(entry.id);
     store.checkpoint();
     python.FS.mount(createDiskFilesystem(python.FS, store, onError), {}, root);

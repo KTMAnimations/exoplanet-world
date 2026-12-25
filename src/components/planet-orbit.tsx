@@ -7,11 +7,11 @@ import { orbitRows, orbitSystem, type OrbitSystem } from "@/lib/planet-orbit";
 import styles from "./planet-orbit.module.css";
 
 const SUMMARY = "planet-orbit-facts";
-/** The dark picture area and the space its controls take, held open until the viewer's code arrives. */
+//placeholder holds space until viewer loads
 const Placeholder = () => <><div className={styles.stage} /><div className={styles.controls} /></>;
 const Viewer = dynamic(() => import("./planet-orbit-viewer"), { ssr: false, loading: Placeholder });
 
-/** Loads and mounts the viewer when its place comes within 300 pixels of the screen. Until then the page holds only the text. */
+//mount viewer when near the screen
 function OrbitMount({ system, name, star }: { system: OrbitSystem; name: string; star: string }) {
   const place = useRef<HTMLDivElement>(null);
   const [near, setNear] = useState(false);
@@ -25,12 +25,7 @@ function OrbitMount({ system, name, star }: { system: OrbitSystem; name: string;
   return <div ref={place}>{near ? <Viewer system={system} name={name} star={star} summaryId={SUMMARY} /> : <Placeholder />}</div>;
 }
 
-/**
- * The "Orbit" section of a planet's page: the star, the orbit and the planet drawn at one
- * scale, with the same facts as text. Renders nothing when the archive lacks the orbit's
- * size, the star's radius or the period. Every planet with a page has transit light curves,
- * so an orbit without an archive inclination is drawn edge-on and the text says so.
- */
+//orbit section of a planet page
 export function PlanetOrbit({ name, facts }: { name: string; facts?: PlanetFacts | null }) {
   const system = orbitSystem(facts, true);
   if (!facts || !system) return null;

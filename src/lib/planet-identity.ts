@@ -36,12 +36,11 @@ function snapshotIdentities(name: string): PlanetIdentity[] {
   const fullPlanet = Boolean(catalogHost(name)) || planetMatches.length > 0;
   const matches = fullPlanet ? planetMatches : snapshotIndexes.hosts.get(queryKey) ?? [];
   if (!matches.length || fullPlanet && matches.length !== 1) throw new Error("Target identity is missing or ambiguous");
-  // A host may have several planets; return every one for the user to choose.
+  //return every planet for user to choose
   return matches;
 }
 
-// Formatting is not identity. Every returned alias must belong to exactly one
-// planet in NASA's response; never adopt the first planet of a matched system.
+//alias must belong to exactly one planet
 export async function planetIdentities(name: string): Promise<PlanetIdentity[]> {
   const key = `${catalogHost(name) || /[b-z]$/.test(name.trim()) ? "planet" : "host"}:${planetCatalogKey(name)}`;
   const saved = cache.get(key);
@@ -52,7 +51,7 @@ export async function planetIdentities(name: string): Promise<PlanetIdentity[]> 
     await acquire();
     try {
       let local: PlanetIdentity[] | undefined;
-      try { local = snapshotIdentities(name); } catch { /* Live lookup can verify names absent from the snapshot. */ }
+      try { local = snapshotIdentities(name); } catch { /*live lookup covers names missing from snapshot*/ }
       const localPlanet = local?.find(identity => identity.aliases.some(alias => planetCatalogKey(alias) === planetCatalogKey(name)));
       const queryName = localPlanet?.name ?? local?.[0]?.hosts[0] ?? name.trim().replace(/^hat[\s_-]*p[\s_-]*(?=\d)/i, "HAT-P-");
       const url = new URL("https://exoplanetarchive.ipac.caltech.edu/cgi-bin/Lookup/nph-aliaslookup.py");
@@ -78,14 +77,13 @@ export async function planetIdentities(name: string): Promise<PlanetIdentity[]> 
         return [{ name: set.default_name, aliases, hosts }];
       });
       const queryKey = planetCatalogKey(name);
-      // Archive names can omit the space before a lowercase planet suffix.
-      // Infer that form only from verified aliases, preserving stellar B vs planet b.
+      //infer missing suffix space from verified aliases
       const planetMatches = /[b-z]$/.test(name.trim()) || catalogHost(name)
         ? candidates.filter(identity => identity.aliases.some(alias => planetCatalogKey(alias) === queryKey)) : [];
       const fullPlanet = Boolean(catalogHost(name)) || planetMatches.length > 0;
       const identities = fullPlanet ? planetMatches : candidates.filter(identity => identity.hosts.some(host => planetCatalogKey(host) === queryKey));
       if (!identities.length || fullPlanet && identities.length !== 1) throw new Error("Target identity is missing or ambiguous");
-      // A formatting collision across different planets is never a verified alias.
+      //collisions across planets are not aliases
       const owners = new Map<string, string>();
       for (const identity of identities) for (const alias of identity.aliases) {
         const aliasKey = planetCatalogKey(alias);

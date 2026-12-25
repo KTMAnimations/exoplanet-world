@@ -1,8 +1,4 @@
-"""Read-only, hash-bound per-frame transport for disk-backed browser archive runs.
-
-The transport retains the native importer's original manifests and FITS bytes.
-It does not construct a ZIP, decode pixels, calibrate images or start a run.
-"""
+"""read only per frame archive transport"""
 from __future__ import annotations
 
 import hashlib
@@ -25,7 +21,7 @@ SHA256 = re.compile(r"[a-f0-9]{64}")
 
 
 def source_checksum(manifest: bytes, provenance: bytes, *, provider="lco") -> str:
-    """Hash the exact metadata bytes, with unambiguous lengths and format tag."""
+    """hash metadata bytes with lengths and tag"""
     digest = hashlib.sha256(provider_spec(provider)["checksum_prefix"])
     for value in (manifest, provenance):
         digest.update(struct.pack(">Q", len(value)))
@@ -54,14 +50,7 @@ def _frame(root: Path, record: dict) -> Path:
 
 
 def directory_source(root: Path, *, check_files: bool = True, provider="lco") -> dict:
-    """Describe a native archive directory, including every original frame hash.
-
-    Each record's path is ``<role folder>/<filename>``. Providers that carry
-    calibration frames also record each frame's role. Per-frame requests check
-    the selected file only. The initial manifest request checks complete
-    directory membership, calibration folders included; browser inspection
-    checks it again after receiving and hash-verifying all original files.
-    """
+    """describe archive directory with frame hashes"""
     spec = provider_spec(provider)
     name_pattern = filename_pattern(provider)
     roles = len(spec["roles"]) > 1

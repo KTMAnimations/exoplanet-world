@@ -1,10 +1,4 @@
-"""Private POSIX checksum receipts shared by the importer and Node science host.
-
-Only verified reads or importer-owned writes may create entries. A receipt is
-usable while descriptor identity, length, and nanosecond change times match.
-Uploaded provenance never authorizes a receipt. Cache errors require ordinary
-byte verification and cannot make an observation fail on their own.
-"""
+"""private checksum receipts for importer and node"""
 from collections import OrderedDict
 import hashlib
 import json
@@ -18,7 +12,7 @@ import tempfile
 
 from .file_integrity import file_sha256
 
-# Match the Node host: keep complete 10,000-frame nights and derived identities.
+#match node host, keep long nights
 MAX_ENTRIES = 32768
 MAX_BYTES = 16 * 1024**2
 

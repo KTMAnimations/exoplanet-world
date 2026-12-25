@@ -8,14 +8,14 @@ import { CATALOG_VERSION, catalogEntryFresh, nasaImage, nasaPlanetEntry, storedC
 
 const NASA = "https://science.nasa.gov/wp-json/wp/v2";
 const WAIT = 4000, LOOKUP_LIMIT = 15_000, ACTIVE_LIMIT = 2, QUEUE_LIMIT = 400;
-const file = () => join(/* turbopackIgnore: true */ (process.env.EXOPLANET_WORLD_DATA_ROOT ?? process.env.EXORELAY_DATA_ROOT) ?? join(process.cwd(), "runtime", "data"), "planet-catalog.json");
+const file = () => join(/*keep turbopack from tracing this path*/ (process.env.EXOPLANET_WORLD_DATA_ROOT ?? process.env.EXORELAY_DATA_ROOT) ?? join(process.cwd(), "runtime", "data"), "planet-catalog.json");
 
 let entries: Map<string, StoredPlanet> | undefined, loading: Promise<Map<string, StoredPlanet>> | undefined;
 let active = 0, saving: Promise<void> | undefined, unsaved = false;
 const queue: (() => void)[] = [];
 const pending = new Map<string, Promise<PlanetCatalogEntry | null>>();
 
-/** The saved catalog, read from disk once. A missing or damaged file gives an empty catalog. */
+//saved catalog read once from disk
 function saved() {
   if (entries) return Promise.resolve(entries);
   loading ??= readFile(file(), "utf8").then(text => storedCatalog(JSON.parse(text))).catch(() => new Map<string, StoredPlanet>())
@@ -23,7 +23,7 @@ function saved() {
   return loading;
 }
 
-/** Writes the catalog beside the other runtime data. One write runs at a time and a failed write is dropped; the entries stay in memory. */
+//one write at a time, drop failures
 function save() {
   unsaved = true;
   saving ??= (async () => {
@@ -34,12 +34,12 @@ function save() {
         await mkdir(join(path, ".."), { recursive: true });
         await writeFile(temporary, JSON.stringify({ version: CATALOG_VERSION, entries: Object.fromEntries(entries ?? []) }));
         await rename(temporary, path);
-      } catch { /* The next refresh writes again. */ }
+      } catch { /*next refresh writes again*/ }
     }
   })().finally(() => { saving = undefined; });
 }
 
-/** Facts from the archive, then NASA's catalog text and picture. `complete` is false when a source failed or timed out. */
+//archive facts then nasa text and picture
 async function lookup(name: string): Promise<{ entry: PlanetCatalogEntry; complete: boolean }> {
   const facts = await planetFacts(name);
   if (!facts) return { entry: { facts: null }, complete: false };
@@ -62,7 +62,7 @@ async function lookup(name: string): Promise<{ entry: PlanetCatalogEntry; comple
   }
 }
 
-/** Looks a planet up with at most two lookups running. Requests for the same planet share one lookup. Never rejects. */
+//two lookups at once, shared per planet
 function refresh(key: string, name: string): Promise<PlanetCatalogEntry | null> {
   let request = pending.get(key);
   if (request) return request;
@@ -75,7 +75,7 @@ function refresh(key: string, name: string): Promise<PlanetCatalogEntry | null> 
       const found = await Promise.race([lookup(name), new Promise<null>(resolve => { timer = setTimeout(() => resolve(null), LOOKUP_LIMIT); })]);
       if (!found) return null;
       const before = entries?.get(key);
-      // A failed lookup does not replace facts or a picture that an earlier lookup saved.
+      //failed lookup keeps earlier saved facts
       const entry = found.complete || !before ? found.entry : { ...before.entry, ...found.entry, facts: found.entry.facts ?? before.entry.facts };
       entries?.set(key, { saved: Date.now(), complete: found.complete, entry });
       save();
@@ -95,11 +95,7 @@ function refresh(key: string, name: string): Promise<PlanetCatalogEntry | null> 
 
 const usable = (name: unknown): name is string => typeof name === "string" && Boolean(name.trim()) && name.length <= 80 && !/[\u0000-\u001f\u007f/\\]/.test(name);
 
-/**
- * What is saved for each planet, keyed by the gallery's planet key, without waiting on
- * any catalog. Planets with no saved entry or an old one are looked up in the
- * background for later requests. Never throws.
- */
+//saved entries now, stale ones refresh later
 export async function planetCatalog(names: string[]): Promise<Record<string, PlanetCatalogEntry>> {
   const found: Record<string, PlanetCatalogEntry> = {};
   try {
@@ -110,15 +106,11 @@ export async function planetCatalog(names: string[]): Promise<Record<string, Pla
       if (stored) found[key] = stored.entry;
       if (!catalogEntryFresh(stored, now)) void refresh(key, name.normalize("NFKC").trim());
     }
-  } catch { /* The cards show without catalog data. */ }
+  } catch { /*cards show without catalog data*/ }
   return found;
 }
 
-/**
- * One planet's entry. A saved entry returns at once, and an old one is refreshed in the
- * background. A planet never looked up waits up to `wait` milliseconds for its first
- * lookup, then gives null while the lookup finishes for the next request. Never throws.
- */
+//saved entry now, first lookup waits briefly
 export async function planetCatalogEntry(name: string, wait = 2500): Promise<PlanetCatalogEntry | null> {
   try {
     if (!usable(name)) return null;

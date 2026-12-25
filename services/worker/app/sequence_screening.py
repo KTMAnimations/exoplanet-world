@@ -1,28 +1,18 @@
-"""Read-only sequence checks: sky background (after TransitLab's robust scan) and star brightness.
-
-Compare only matching detector/filter/exposure groups. Both checks are
-advisory image screening, not a scientific validity score.
-"""
+"""read only sky background and star checks"""
 import json
 from pathlib import Path
 
 import numpy as np
 
 VERSION = 6
-# Background changes alone do not establish poor photometry. Keep this
-# advisory flag for pronounced outliers rather than ordinary sky variation.
+#flag only pronounced background outliers
 FLAG_SIGMA = 8.0
-# Cloud dims every star in a frame together. Airmass and seeing took a clear
-# Liverpool night down to 0.46 of its best frames; cloud on a MicroObservatory
-# night took frames to 0.01-0.06.
+#cloud dims all stars together
 FAINT_FRACTION = 0.25
 
 
 def star_signal(data) -> float | None:
-    """Mean of the brightest star pixels above the typical pixel.
-
-    The minimum of each 2x2 block drops single hot pixels and cosmic-ray hits.
-    """
+    """mean of brightest pixels above typical"""
     height, width = data.shape[0] // 2 * 2, data.shape[1] // 2 * 2
     low = data[:height, :width].reshape(height // 2, 2, width // 2, 2).min(axis=(1, 3)).ravel().astype(float)
     low = low[np.isfinite(low)]
@@ -33,7 +23,7 @@ def star_signal(data) -> float | None:
 
 
 def _upper_median(values: np.ndarray) -> float:
-    """Use TransitLab's sorted middle element, including for even-sized sets."""
+    """upper median matches transitlab"""
     ordered = np.sort(values)
     return float(ordered[len(ordered) // 2])
 
@@ -50,8 +40,7 @@ def measure_background_pixels(data, header) -> dict:
     from .color_camera import identification_pixels
     data = identification_pixels(data, header)
     stars = star_signal(data)
-    # TransitLab samples a regular grid of roughly 100 rows/columns and
-    # uses its lower quartile to limit contributions from bright sources.
+    #sample regular grid and use lower quartile
     sample = data[::max(1, data.shape[0] // 100), ::max(1, data.shape[1] // 100)].ravel().astype(float)
     sample = sample[np.isfinite(sample)]
     if len(sample) < 100:
@@ -84,10 +73,10 @@ def screen_sequence(measurements: dict) -> dict:
     for names in groups.values():
         values = np.array([measurements[name]["background_adu"] for name in names])
         median = _upper_median(values)
-        # Keep the robust group comparison, with a conservative alert threshold.
+        #group comparison with conservative threshold
         spread = max(1.4826 * _upper_median(np.abs(values - median)), 1.)
         stars = np.array([measurements[name].get("star_signal_adu") or np.nan for name in names], dtype=float)
-        # The clearest tenth of the night sets the reference, so a night that is mostly cloud is still flagged.
+        #clearest tenth sets reference brightness
         clearest = float(np.nanpercentile(stars, 90)) if len(names) >= 5 and np.isfinite(stars).sum() >= 5 else 0.
         noise = float(np.median([measurements[name]["background_noise_adu"] for name in names]))
         if clearest > 10 * max(noise, 1.):

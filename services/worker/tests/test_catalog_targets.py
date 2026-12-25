@@ -79,7 +79,7 @@ class CatalogTargetTests(unittest.TestCase):
             ]) as request:
                 self.assertEqual(resolve_planet_coordinates(name), {"ra": 47.3689472, "dec": 30.6733817, "planet_name": "WASP-11 b"})
                 self.assertEqual(parse_qs(urlparse(request.call_args_list[1].args[0]).query)["objname"], ["HAT-P-10 b"])
-        # Formatting correction never selects a different planet suffix.
+        #format fixes keep the planet suffix
         with patch("app.catalog_targets.urllib.request.urlopen", side_effect=[response([]), response(payload)]):
             self.assertIsNone(resolve_planet_coordinates("HATP-10 c"))
 

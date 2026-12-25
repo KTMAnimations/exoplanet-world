@@ -11,8 +11,7 @@ from app.eso_metadata import (FILTERS, FILTER_ERROR, RAW_SECTION, acknowledgemen
                               is_speculoos, listing_filter_error, metadata, observing_site, validate_header, validate_selection)
 
 FIXTURES = Path(__file__).with_name("fixtures") / "eso"
-# Public ESO frames: SPECU3.2021-07-06T22:47:37.070 (science, Ch_Wasp-163) and
-# SPECU3.2021-07-15T11:02:49.310 / 11:13:23.360 / 11:00:12.010 (bias, dark, r' flat).
+#public eso frames used as fixtures
 HEADERS = json.loads((FIXTURES / "headers.json").read_text())["headers"]
 SITE = {"latitude": -24.6161111111, "longitude": -70.3905555556, "elevation": 2482}
 
@@ -22,7 +21,7 @@ def trimmed(header):
 
 
 def as_header(values):
-    """An astropy header with ESO's HIERARCH keywords written explicitly."""
+    """header with explicit eso hierarch keywords"""
     return fits.Header([("HIERARCH " + key if " " in key else key, value) for key, value in values.items()])
 
 
@@ -87,7 +86,7 @@ class MetadataTests(unittest.TestCase):
         self.assertTrue(profile["custom"])
         self.assertIn("SPECULOOS_S.iz_old", profile["source"])
         self.assertIsNone(listing_filter_error("I+z"))
-        # Not an EXOTIC standard name, so EXOTIC reports it in its custom form with these bounds.
+        #custom name reported with these bounds
         try:
             from exotic.api.filters import fwhm, fwhm_alias
         except ImportError:
@@ -115,7 +114,7 @@ class MetadataTests(unittest.TestCase):
         self.assertEqual((equipment["width"], equipment["height"], equipment["pixel_width"]), ("2048", "2048", "13.5"))
         self.assertEqual((equipment["latitude"], equipment["longitude"], equipment["altitude"]),
                          ("-24.6161111111", "-70.3905555556", "2482"))
-        # One equipment record per telescope and filter: the programme is credited in each observation's notes.
+        #one equipment record per telescope filter
         self.assertEqual(equipment["program"], "Public ESO archive data; calibrated with the archive's bias, dark and flat frames")
         self.assertNotIn("0107", equipment["extra_comments"])
         self.assertEqual(acknowledgement("113.26XW.001"), "Based on observations collected at the European Southern "

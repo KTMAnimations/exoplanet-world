@@ -14,7 +14,7 @@ import { reductionProgress } from "@/lib/reduction-progress";
 import { LatestFrame, latestFrameIndex } from "@/components/latest-frame";
 import { isArchiveSource } from "@/lib/archive-providers";
 
-/** Lives in the dashboard layout so changing tabs does not stop computation. */
+//lives in layout so tabs keep computing
 export function useBrowserWorkspace(user: BrowserUser | null) {
   const [jobs, setJobs] = useState<(BrowserJob & { controlledHere?: true })[]>([]);
   const [owner, setOwner] = useState<string | null>(null);
@@ -29,10 +29,9 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
   const [openingMessage, setOpeningMessage] = useState("Opening browser storage…");
   const [waitingForLock, setWaitingForLock] = useState(false);
   const [preparation, setPreparation] = useState<Record<string, "preparing" | "ready">>({});
-  // The account whose saved copies were actually read. A failed read leaves the list empty without meaning there are none.
+  //account whose saved copies were read
   const [inventory, setInventory] = useState<string | null>(null);
-  // How far each observation being opened in this browser has got, for auto mode's rows. Kept only while it
-  // reports measured progress, and updated once per whole percent so a large download does not re-render often.
+  //opening progress updated once per percent
   const [openingProgress, setOpeningProgress] = useState<Record<string, string>>({});
   const controllers = useRef(new Map<string, { client: BrowserWorkspace; ready: Promise<BrowserWorkspace> }>());
   const opening = useRef(new Map<string, Promise<void>>());
@@ -43,8 +42,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
   useEffect(() => {
     let disposed = false;
     const clients = controllers.current, pending = opening.current;
-    // Load the inventory once. A checkpoint in a different tab only needs
-    // that observation. Serialize reads so an old inventory cannot win a race.
+    //load inventory once and serialize reads
     const changes = new Set<string>();
     let reading = false;
     let retry: ReturnType<typeof setTimeout> | undefined;
@@ -115,8 +113,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
           if (!client.waitingForLock) {
             setJobs(current => {
               const mine = [...client.jobs.values()].filter(job => !job.preparedOnly);
-              // Nothing of this observation is listed yet, as while its frames arrive: keep the list as it is, so
-              // the page around it does not re-render on every progress report.
+              //keep list unchanged while frames arrive
               if (!mine.length && !current.some(job => job.id === id)) return current;
               return [...current.filter(job => job.id !== id), ...mine.map(job => ({ ...job, controlledHere: true as const }))];
             });
@@ -156,8 +153,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
 
   const stop = useCallback(async (id: string) => {
     if (!userId) throw new Error("Sign in to stop this observation.");
-    // Ask the owning tab before acquiring this observation's lock. Never
-    // import the source or start inspection just to cancel an observation.
+    //ask owning tab before acquiring lock
     const current = controllers.current.get(id)?.client;
     if ((!current || current.waitingForLock) && await requestBrowserStop(userId, id)) return null;
     if (current?.waitingForLock) throw new Error("Open the tab where this observation is running to stop it.");
@@ -167,7 +163,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
     return client;
   }, [userId, ensureClient]);
 
-  /** Remove this browser's copy of a finished observation without stopping it. False if another tab has it open. */
+  //remove browser copy without stopping it
   const discard = useCallback(async (id: string) => {
     if (!userId) throw new Error("Sign in to remove this observation.");
     const current = controllers.current.get(id)?.client;
@@ -180,13 +176,13 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
     try {
       if (client.jobs.has(id)) await readApiResponse(await client.fetch(`/api/jobs/${id}`, { method: "DELETE" }), "Could not remove the saved observation");
     } finally {
-      // Release a workspace opened only to remove its files.
+      //release workspace opened only for removal
       if (client !== current && controllers.current.get(id)?.client === client) { controllers.current.delete(id); client.dispose(); }
     }
     return true;
   }, [userId, ensureClient]);
 
-  /** Brings an observation into this browser and starts its inspection. `show` makes it the observation on screen. */
+  //bring observation into browser and inspect
   const begin = useCallback(async (id: string, forceControl: boolean, show: boolean) => {
     if (!userId) return;
     if (show) {
@@ -229,14 +225,14 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
     return promise;
   }, [userId, ensureClient]);
   const open = useCallback((id: string, forceControl = false) => begin(id, forceControl, true), [begin]);
-  /** Frees a finished observation's worker and memory unless it is the one on screen. Its files and results stay saved. */
+  //free finished worker and memory
   const release = useCallback((id: string) => {
     const current = controllers.current.get(id);
     if (!current || selected.current === id || opening.current.has(id) || current.client.isBusy(id)) return;
     controllers.current.delete(id);
     current.client.dispose();
   }, []);
-  /** Opens an observation without showing it, for the auto queue. Returns its workspace once this tab controls it. */
+  //open observation hidden for auto queue
   const acquire = useCallback(async (id: string) => {
     await begin(id, false, false);
     const current = controllers.current.get(id);
@@ -248,7 +244,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
 
   const takeControl = useCallback(async (id: string) => {
     const pending = open(id);
-    // Opening stays queued while the owning tab saves and yields its lock.
+    //opening stays queued while owner yields
     void pending.catch(() => {});
     const current = controllers.current.get(id);
     if (!current) throw new Error("Reopen this observation to take control.");
@@ -268,13 +264,13 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
 
   const prefetch = useCallback(async (id: string) => {
     try { await (await ensureClient(id, false)).prefetchObservation(id); }
-    catch { /* Another tab or unavailable storage keeps the normal import path. */ }
+    catch { /*other tab keeps normal import path*/ }
   }, [ensureClient]);
   const prepare = useCallback(async (id: string, sourceReady: boolean, downloadOnly = false) => {
     try {
       if (!downloadOnly) setPreparation(current => ({...current,[id]:current[id] ?? "preparing"}));
       await (await ensureClient(id, false)).prepareObservation(id, sourceReady, downloadOnly);
-    } catch { /* Keep the explicit Local/Server choice available. */ }
+    } catch { /*keep explicit local or server choice*/ }
   }, [ensureClient]);
   const cancelPrefetch = useCallback(async (id: string) => {
     const client = controllers.current.get(id)?.client;
@@ -282,7 +278,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
     else await client?.cancelPrefetch();
   }, []);
 
-  /** Stop an opening transfer before switching; never start its inspection afterwards. */
+  //stop opening transfer before switching
   const cancelOpening = useCallback(async (id: string) => {
     const pending = opening.current.get(id);
     const current = controllers.current.get(id);
@@ -296,7 +292,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
     if (selected.current === id) selected.current = null;
     const client = current.client;
     if (!client.isBusy(id) && !client.jobs.has(id)) {
-      // Initialization may still be waiting for storage or another tab's lock.
+      //initialization may await storage or lock
       controllers.current.delete(id);
       client.dispose();
       if (opening.current.get(id) === pending) opening.current.delete(id);
@@ -305,8 +301,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
     }
     await client.cancel(id);
     await pending.catch(() => {});
-    // The final file may have committed just as cancellation was requested.
-    // Preserve that original, but prevent a queued inspection from owning it.
+    //keep committed original but cancel inspection
     if (client.jobs.has(id)) await client.cancel(id);
     setError(""); setRequiresServer(false);
     return client;
@@ -319,15 +314,14 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
     window.addEventListener("beforeunload", leaving);
     return () => window.removeEventListener("beforeunload", leaving);
   }, []);
-  // Saved snapshots can lag their live worker by many seconds. Only the
-  // controller holding this observation's lock may publish its progress.
+  //only lock controller publishes progress
   useKeepRunningTasks((owner === userId ? jobs : []).filter(job => job.controlledHere && !job.serverMode && ["queued", "running"].includes(job.state)).map(job => ({
     id: `observation:${job.id}`, title: job.target || job.sourceName, message: job.message, percent: reductionProgress(job.message)?.percent ?? null,
   })));
   return { workspace: workspace?.user.id === userId ? workspace : null, jobs: owner === userId ? jobs : [], savedLoaded: Boolean(userId) && owner === userId && inventory === userId, error, requiresServer, openingMessage, openingProgress, waitingForLock, preparation, takeControl, open, acquire, release, prepare, prefetch, cancelPrefetch, cancelOpening, stop, discard };
 }
 
-// The account refuses a download while it still assigns the observation to a browser copy.
+//account refuses download while browser assigned
 const HELD_ELSEWHERE = "Only an observation waiting for review can move to this browser.";
 
 export function BrowserObservationWorkspace({ workspace, jobId: routeJobId, job, error, requiresServer = false, openingMessage, waitingForLock = false, onTakeControl, awaitingChoice = false, preparation, onOpenLocal, onRetry, onServer, onSynced, renderStage }: {
@@ -341,7 +335,7 @@ export function BrowserObservationWorkspace({ workspace, jobId: routeJobId, job,
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState("");
   const [, refresh] = useState(0);
-  // Release the account's assignment to a copy this browser does not have, then download the observation here.
+  //release assignment then download here
   const downloadHere = async () => {
     if (!routeJobId) return;
     setBusy(true); setActionError("");
@@ -357,7 +351,7 @@ export function BrowserObservationWorkspace({ workspace, jobId: routeJobId, job,
   };
   const active = Boolean(job && ["running", "queued"].includes(job.state));
   const openingProgress = reductionProgress(openingMessage ?? "");
-  // Archive imports: the newest frame that has arrived, so the download can be watched.
+  //newest arrived frame shows download progress
   const openingFrame = isArchiveSource(job?.sourceName) ? latestFrameIndex(openingMessage) : null;
   const jobId = job?.id, jobState = job?.state;
   useEffect(() => {
@@ -371,7 +365,7 @@ export function BrowserObservationWorkspace({ workspace, jobId: routeJobId, job,
     let sentinel: WakeLockSentinel | null = null, disposed = false;
     const acquire = async () => {
       if (disposed || document.visibilityState !== "visible") return;
-      try { sentinel = await navigator.wakeLock.request("screen"); if (disposed) await sentinel.release(); } catch { /* Browser power policy. */ }
+      try { sentinel = await navigator.wakeLock.request("screen"); if (disposed) await sentinel.release(); } catch { /*browser power policy*/ }
     };
     void acquire(); document.addEventListener("visibilitychange", acquire);
     return () => { disposed = true; document.removeEventListener("visibilitychange", acquire); void sentinel?.release(); };
@@ -414,7 +408,7 @@ export function BrowserObservationWorkspace({ workspace, jobId: routeJobId, job,
       <p className="field-note">Moves this observation here. If the other tab cannot respond, restores the last saved checkpoint. Saved inputs and results are kept.</p>
       {actionError && <p role="alert">{actionError}</p>}
     </>}<KeepRunningAction activity={waitingForLock ? null : { id: routeJobId ? `observation:${routeJobId}` : undefined, title: "Opening observation", message: openingMessage ?? "Opening browser storage…", percent: openingProgress?.percent ?? null }} /></>}</section>;
-  // Use the controller's mutable record for actions; render snapshots come from its onChange event.
+  //use controller record for actions
   const record = workspace.jobs.get(job.id)!;
   return <ExecutionContext value="browser"><ObservationFetchContext value={workspace.fetch}><ObservationArtifactContext value={(id, path) => workspace.urls.get(`${id}/${path}`)}>
     {(actionError || error) && <p className="star-error" role="alert">{actionError || error}</p>}

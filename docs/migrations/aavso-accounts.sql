@@ -1,5 +1,4 @@
--- Operator review required. Back up the database before applying.
--- Duplicate observer codes abort this migration; resolve ownership explicitly.
+--back up database before applying
 BEGIN;
 DO $$
 BEGIN
@@ -15,6 +14,6 @@ CREATE TABLE IF NOT EXISTS aavso_accounts (
 INSERT INTO aavso_accounts (observer_code, user_id)
 SELECT observer_code, id FROM users WHERE observer_code IS NOT NULL
 ON CONFLICT (observer_code) DO NOTHING;
--- Existing sessions must sign in through verified AAVSO authentication.
+--old sessions must sign in again
 DELETE FROM sessions;
 COMMIT;

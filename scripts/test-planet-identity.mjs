@@ -145,7 +145,7 @@ test('every confirmed NASA planet resolves from LCO-style names with live verifi
       return { ok: true, json: async () => ({ manifest: { lookup_status: 'OK' }, system: { objects: { planet_set: { planets } } } }) };
     } });
     for (const [planet] of snapshot.planets) {
-      // Start each planet with a cold, noncanonical spelling; cache hits must not hide query failures.
+      //odd spelling so cache cannot hide failures
       for (const spelling of new Set([planet.replaceAll(' ', '_'), planet.replace(/ ([b-z])$/, '$1'), planet.replaceAll(' ', '-'), planet])) {
         const results = await planetIdentities(spelling);
         assert.equal(results.length, 1, `${spelling}: ambiguous (${offline ? 'offline' : 'live'})`);
@@ -194,21 +194,20 @@ test('propagated uncertainty, conflicting papers and padded-only overlaps are ne
   assert.deepEqual(matchTransitWindow(['System b','System c'],[old,c],frameTimes).candidates[0].windows,null);
   const conflicting=matchTransitWindow(['System b','System c'],[timingRow('System b'),timingRow('System b',observingEpoch+1),c],frameTimes);
   assert.equal(conflicting.candidates[0].status,'uncertain');assert.match(conflicting.candidates[0].reason,/disagree/);
-  // Frames end at 06:00. A 2-hour transit centred at 06:50 might start before
-  // then, given the clock allowance, but no frame is certainly in transit.
+  //frames end before possible transit start
   const b=timingRow('System b',observingEpoch+2/24+50/1440);
   const edge=matchTransitWindow(['System b','System c'],[b,c],frameTimes);
   assert.equal(edge.candidates[0].status,'uncertain');assert.equal(edge.candidates[0].windows.length,1);
-  // Selected only because c's transit is ruled out.
+  //selected only because other transit ruled out
   assert.equal(edge.planet,'System b');assert.equal(edge.reason,'Selected System b: the only planet that may transit during these frames.');
   for(const rows of [[old,unbounded],[b,unbounded],[b,timingRow('System c',observingEpoch+2/24+50/1440)]]) assert.equal(matchTransitWindow(['System b','System c'],rows,frameTimes).planet,null);
 });
 
 test('frames certainly inside a transit select its planet even when they miss the midpoint',()=>{
-  // Centred at 06:10, the transit is certainly under way from 05:31; frames continue to 06:00.
+  //transit certainly under way before frames end
   const partial=matchTransitWindow(['System b','System c'],[timingRow('System b',observingEpoch+2/24+10/1440),timingRow('System c',observingEpoch+1)],frameTimes);
   assert.equal(partial.planet,'System b');assert.match(partial.reason,/only planet certain to transit/);
-  // Two frames are not enough to identify it.
+  //two frames are not enough
   const grazing=matchTransitWindow(['System b','System c'],[timingRow('System b',observingEpoch+2/24+36/1440),timingRow('System c',observingEpoch+1)],frameTimes);
   assert.equal(grazing.candidates[0].status,'uncertain');assert.match(grazing.reason,/only planet that may transit/);
 });
@@ -219,7 +218,7 @@ test('TOI-4600 b is selected for its real LCO egress, using NASA rows labelled B
   const answer=matchTransitWindow(['TOI-4600 b','TOI-4600 c'],fixture.rows,times);
   assert.equal(answer.planet,'TOI-4600 b');
   assert.deepEqual(answer.candidates.map(c=>[c.status,c.windows.length]),[['overlap',1],['outside',0]]);
-  // The more precise ephemeris, which the other agrees with, puts the midpoint before the first frame.
+  //precise ephemeris puts midpoint before first frame
   const first=Date.parse(times[0])/86400000+2440587.5;
   assert.ok(answer.candidates[0].windows.every(([start,end])=>(start+end)/2<first));
   const siblings=siblingTransits(answer,'TOI-4600 b',times.map((time,i)=>({path:`frame-${i}`,time})));
@@ -228,21 +227,20 @@ test('TOI-4600 b is selected for its real LCO egress, using NASA rows labelled B
 });
 
 test('a prediction contradicting another keeps its planet from being ruled out, even when it is incomplete',()=>{
-  // Kepler-603 b and TOI-5788 c: an incomplete row places the transit in the
-  // frames, while a complete one rules it out. c's TTVs leave its timing unknown.
+  //incomplete row places transit complete rules out
   const c={...timingRow('System c'),ttv_flag:1};
   for(const incomplete of [{pl_trandur:null},{pl_tsystemref:'JD'},{pl_tranmiderr1:null,pl_tranmiderr2:null}]){
     const answer=matchTransitWindow(['System b','System c'],[timingRow('System b',observingEpoch+1),{...timingRow('System b'),...incomplete},c],frameTimes);
     assert.equal(answer.planet,null,JSON.stringify(incomplete));
     assert.equal(answer.candidates[0].status,'uncertain');assert.match(answer.candidates[0].reason,/disagree/);
   }
-  // Agreeing incomplete rows do not.
+  //agreeing incomplete rows do not
   assert.equal(matchTransitWindow(['System b','System c'],[timingRow('System b'),{...timingRow('System b',observingEpoch+400),pl_trandur:null},timingRow('System c',observingEpoch+1)],frameTimes).planet,'System b');
 });
 
 test('the most precise prediction decides when looser ones agree, and one allowing every phase is ignored',()=>{
   const loose=(name,epoch)=>({...timingRow(name,epoch-2000),pl_orbpererr1:0.0002,pl_orbpererr2:-0.0002});
-  // c is precisely predicted at 11:12, after the frames end; a looser paper allows 04:00.
+  //precise prediction after frames and looser paper
   const answer=matchTransitWindow(['System b','System c'],[timingRow('System b'),loose('System b',observingEpoch),timingRow('System c',observingEpoch+0.3),loose('System c',observingEpoch+0.3)],frameTimes);
   assert.equal(answer.planet,'System b');assert.match(answer.reason,/only planet certain to transit/);
   assert.deepEqual(answer.candidates.map(c=>[c.status,c.windows.length]),[['overlap',1],['outside',0]]);
@@ -261,8 +259,7 @@ test('55 Cnc e, its only planet with a published transit, is selected for real L
 });
 
 test('another planet’s separate dip is cut, while a coinciding or unbounded one is only reported',()=>{
-  // b is centred at 03:00 (possible until 04:21) and c, a one-hour transit
-  // never certain to be under way, at 05:45 (possible from 04:32).
+  //two planets with different transit possibilities
   const b=timingRow('System b',observingEpoch-1/24);
   const c={...timingRow('System c',observingEpoch+1.75/24),pl_trandur:1,pl_trandurerr1:0.01,pl_trandurerr2:-0.01,pl_tranmiderr1:0.005,pl_tranmiderr2:-0.005};
   const timed=frameTimes.map((time,i)=>({path:`f${i}`,time}));
@@ -276,9 +273,9 @@ test('another planet’s separate dip is cut, while a coinciding or unbounded on
   assert.equal(cut.separable,true);
   assert.equal(siblingSummary(cut,'System b',inside),`Excluded ${inside.length} frames when System c may be in transit.`);
   assert.equal(siblingSummary(cut,'System b',inside.slice(1)),'Excluded '+(inside.length-1)+' frames when System c may be in transit. 1 kept frame is flagged: System c may be in transit.');
-  // Choosing c, whose own transit is not certain, flags b's frames instead of cutting them.
+  //uncertain planet flags frames instead of cutting
   assert.equal(siblingTransits(separate,'System c',timed).separable,false);
-  // Centred at 05:00, c may already be in transit while b is.
+  //other planet may already be in transit
   const coinciding=matchTransitWindow(['System b','System c'],[b,{...c,pl_tranmid:observingEpoch+1/24}],frameTimes);
   assert.equal(coinciding.planet,null);assert.match(coinciding.reason,/System c may transit at the same time as System b/);
   const reported=siblingTransits(coinciding,'System b',timed);
@@ -332,7 +329,7 @@ test('timing endpoint checks authentication and validates inputs before catalogu
   const response=await route.POST(req({name:'System',times:frameTimes}));
   const payload=await response.json();assert.equal(payload.planet,'System b');assert.equal(response.headers.get('Cache-Control'),'private, no-store');
   assert.deepEqual(payload.ephemerides['System b'],{period:4,tranmid:observingEpoch,duration:2,periodUncertainty:0.000001,tranmidUncertainty:0.0001},'The review receives the ephemeris EXOTIC will use');
-  // A named planet is checked against the rest of its system.
+  //named planet checked against its system
   const named=await (await route.POST(req({name:'System b',times:frameTimes}))).json();
   assert.deepEqual(identities.slice(-2),['System b','System']);assert.deepEqual([...planets],['System b','System c']);
   assert.deepEqual(named.candidates.map(candidate=>candidate.name),['System b','System c']);
@@ -348,7 +345,7 @@ test('timing endpoint checks authentication and validates inputs before catalogu
 
 
 test('the review warns when no EXOTIC-predicted mid-transit falls in the frames', () => {
-  // A Liverpool Kepler-47 night: 70 minutes of frames, NASA's linear ephemeris for b.
+  //liverpool kepler 47 night with linear ephemeris
   const times = Array.from({ length: 90 }, (_, i) => new Date(Date.parse('2025-08-12T03:00:55.737Z') + i * 50000).toISOString());
   const rows = [
     { pl_name: 'Kepler-47 b', tran_flag: 1, default_flag: 1, pl_pubdate: '2019-05', pl_orbper: 49.4643, pl_tranmid: 2454968.6427 },
@@ -360,12 +357,12 @@ test('the review warns when no EXOTIC-predicted mid-transit falls in the frames'
   assert.equal(outside.inside, false);
   assert.equal(outside.after, true);
   assert.ok(Math.abs(outside.distance - 4.66) < 0.05, `nearest predicted transit about 4.7 days later, got ${outside.distance}`);
-  // A value the newest publication lacks is taken from the next one that has it, which also has its own period.
+  //missing value comes from next publication
   assert.deepEqual(exoticEphemeris([{ ...rows[0], pl_tranmid: null }, rows[1]], 'Kepler-47 b'), { period: 49.4643, tranmid: 2455000, duration: null,
     periodUncertainty: 0, tranmidUncertainty: 0, periodReference: null, tranmidReference: null,
     published: { period: 49.514, tranmid: 2455000, periodError: null, tranmidError: null, reference: null, url: null } });
   assert.equal(exoticEphemeris(rows, 'Kepler-47 c'), null);
-  // A midpoint inside the frames, or within the 20-minute clock allowance, raises no warning.
+  //midpoint within clock allowance raises no warning
   const start = Date.parse(times[0]) / 86400000 + 2440587.5, end = Date.parse(times.at(-1)) / 86400000 + 2440587.5;
   assert.equal(exoticMidpoint(times, { period: 3, tranmid: (start + end) / 2 }).inside, true);
   assert.equal(exoticMidpoint(times, { period: 3, tranmid: end + 15 / 1440 }).inside, true);
@@ -380,8 +377,7 @@ test('the review warns when no EXOTIC-predicted mid-transit falls in the frames'
 
 
 test("EXOTIC's ephemeris follows its own row order, newest publication first, not NASA's default row", () => {
-  // L 98-59 b in NASA's table on 2026-12-17. EXOTIC's report for a 2025-01-24 night lists Period=2.25 +/- 1.7e-07
-  // and a mid-transit prior of 2460699.40515, a day before the transit in the frames.
+  //nasa table values for l 98-59 b
   const link = (code, label) => `<a refstr=X href=https://ui.adsabs.harvard.edu/abs/${code}/abstract target=ref>${label}</a>`;
   const row = (pl_pubdate, default_flag, pl_refname, pl_orbper, periodError, pl_tranmid, tranmidError) => ({ pl_name: 'L 98-59 b', tran_flag: 1, default_flag, pl_pubdate, pl_refname,
     pl_orbper, pl_orbpererr1: periodError, pl_orbpererr2: periodError && -periodError, pl_orbperlim: pl_orbper ? 0 : null,
@@ -399,7 +395,7 @@ test("EXOTIC's ephemeris follows its own row order, newest publication first, no
   assert.deepEqual([ephemeris.periodReference, ephemeris.tranmidReference], ['Weisserman et al. 2026', 'Schwarz et al. 2026']);
   assert.deepEqual(ephemeris.published, { period: 2.25311419, tranmid: 2458354.90515, periodError: 1.8e-7, tranmidError: 0.00012,
     reference: 'Schwarz et al. 2026', url: 'https://ui.adsabs.harvard.edu/abs/2026AN....34770059S/abstract' });
-  // The LCO night: 2025-01-24 20:03 to 22:43 UTC.
+  //the lco night window
   const first = Date.parse('2025-01-24T20:03:00Z') / 86400000 + 2440587.5, last = Date.parse('2025-01-24T22:43:00Z') / 86400000 + 2440587.5;
   const search = exoticSearch(ephemeris, first, last);
   assert.equal(search.mid.toFixed(5), '2460699.40515', "EXOTIC's recorded mid-transit prior");
@@ -408,22 +404,22 @@ test("EXOTIC's ephemeris follows its own row order, newest publication first, no
   assert.equal(transit.mid.toFixed(3), '2460700.397', "Schwarz et al.'s own period puts the transit in the frames");
   assert.equal(transit.inside, true); assert.equal(transit.missed, true);
   assert.ok(Math.abs(transit.uncertainty - (0.00012 + 1041 * 1.8e-7)) < 1e-9);
-  // A day earlier EXOTIC's predicted time is in the frames, but no publication predicts a transit there.
+  //day earlier predicted time but no publication
   const earlier = publishedTransit(ephemeris, first - 1, last - 1);
   assert.equal(earlier.inside, false); assert.equal(earlier.missed, true); assert.equal(earlier.mid.toFixed(3), '2460700.397');
-  // One publication giving both values is not second-guessed, whatever NASA's default row says.
+  //single publication is not second guessed
   const single = exoticEphemeris(rows.filter(entry => entry.pl_pubdate !== '2026-05'), 'L 98-59 b');
   assert.equal(single.period, 2.25311419); assert.equal(single.published, undefined);
   assert.equal(publishedTransit(single, first, last), null);
-  // Rows published in the same month keep the order NASA returned; a missing date sorts first, as in NASA's ordering.
+  //same month keeps nasa order
   const undated = exoticEphemeris([rows[1], { ...rows[0], pl_pubdate: null }], 'L 98-59 b');
   assert.equal(undated.period, 2.253114);
   assert.equal(exoticEphemeris([{ ...rows[0], pl_pubdate: '2026-02' }, rows[1]], 'L 98-59 b').period, 2.253114);
   assert.equal(exoticEphemeris([rows[1], { ...rows[0], pl_pubdate: '2026-02' }], 'L 98-59 b').period, 2.25311419);
-  // A limit is not a measurement to pair a period with.
+  //limit is not a measurement
   const limited = exoticEphemeris([rows[2], { ...rows[1], pl_orbperlim: 1 }, rows[0]], 'L 98-59 b');
   assert.equal(limited.published.reference, 'Cadieux et al. 2025');
-  // The search is never wider than a quarter of the period, and collapses when NASA lists no uncertainty.
+  //search capped at quarter period
   assert.equal(exoticSearch({ period: 4, tranmid: first, periodUncertainty: 1, tranmidUncertainty: 1 }, first, last).halfWidth, 1);
   assert.equal(exoticSearch({ period: 4, tranmid: first }, first, last).halfWidth, 0);
   assert.equal(referenceName('<a refstr=G href=https://ui.adsabs.harvard.edu/abs/2019A&A/abstract target=ref>Gajdo&scaron; &amp; Su&aacute;rez Mascare&ntilde;o et al. 2019</a>'), 'Gajdoš & Suárez Mascareño et al. 2019');
@@ -455,12 +451,12 @@ test('the published-transit endpoint reports a transit EXOTIC would search away 
   assert.equal(paired.midpoint.toFixed(3), '2460700.397'); assert.equal(paired.searched.toFixed(5), '2460699.40515'); assert.equal(paired.inside, true);
   assert.deepEqual([paired.period, paired.periodUncertainty, paired.reference, paired.periodReference, paired.tranmidReference, paired.url],
     [2.25311419, 1.8e-7, 'Schwarz et al. 2026', 'Weisserman et al. 2026', 'Schwarz et al. 2026', 'https://ui.adsabs.harvard.edu/abs/Schwarzetal2026/abstract']);
-  // A planet whose values come from one publication, and a NASA outage, report nothing to choose.
+  //single publication or outage gives nothing
   assert.equal((await (await get('WASP-12 b', first, last)).json()).paired, null);
   offline = true;
   const outage = await get('L 98-59 b', first, last);
   assert.equal(outage.status, 200); assert.equal((await outage.json()).paired, null);
-  // A forecast of the individual transit is used as published, without consulting NASA's rows.
+  //forecast used as published without nasa rows
   const before = reads, forecast = await (await get('TRAPPIST-1 f', 2457634.4, 2457634.7)).json();
   assert.deepEqual(forecast.events, [{ midpoint: 2457634.577744, uncertainty: 0.00043249 }]); assert.equal(forecast.paired, null); assert.equal(reads, before);
 });
@@ -468,14 +464,14 @@ test('the published-transit endpoint reports a transit EXOTIC would search away 
 test('frames holding only part of a transit are told apart from frames with none', () => {
   const times = Array.from({ length: 60 }, (_, i) => new Date(Date.parse('2026-10-01T03:00:00Z') + i * 60000).toISOString());
   const first = Date.parse(times[0]) / 86400000 + 2440587.5, last = Date.parse(times.at(-1)) / 86400000 + 2440587.5;
-  // TOI-4600 b: a 7.5-hour transit whose midpoint is 1.2 hours before the frames.
+  //toi 4600 b midpoint before the frames
   const egress = exoticMidpoint(times, { period: 82.6869, tranmid: first - 1.2 / 24, duration: 7.54 });
   assert.equal(egress.inside, false); assert.equal(egress.partial, 'egress');
   assert.ok(Math.abs(egress.before * 24 - 1.2) < 1e-6);
-  // The start of the next transit: EXOTIC fits around the previous one, an orbit earlier.
+  //next transit start so fits previous one
   const ingress = exoticMidpoint(times, { period: 82.6869, tranmid: last + 2 / 24, duration: 7.54 });
   assert.equal(ingress.partial, 'ingress'); assert.ok(Math.abs(ingress.next * 24 - 2) < 1e-6);
-  // Beyond half a duration (plus the clock allowance) nothing of the transit is in the frames.
+  //beyond half duration nothing in frames
   assert.equal(exoticMidpoint(times, { period: 82.6869, tranmid: first - 5 / 24, duration: 7.54 }).partial, null);
   assert.equal(exoticMidpoint(times, { period: 82.6869, tranmid: first - 1.2 / 24, duration: null }).partial, null, 'Unknown durations stay a warning');
 });
@@ -485,13 +481,12 @@ test('archive listings flag the real TOI-4600 b LCO night from its first and las
   const first=`${fixture.times[0]}Z`,last=`${fixture.times.at(-1)}Z`;
   const coverage=row=>archiveTransitCoverage(first,last,exoticEphemeris([row],row.pl_name));
   const [newer,older]=fixture.rows.filter(row=>row.pl_name==='TOI-4600 b');
-  // One published ephemeris puts the midpoint 1.5 hours before the first frame;
-  // the other puts it at the first frame, with 3.9 hours of transit before it.
+  //two ephemerides disagree on midpoint position
   assert.equal(coverage(older).kind,'egress');assert.equal((coverage(older).before*24).toFixed(1),'1.5');
   assert.equal(coverage(newer).kind,'late-start');assert.equal((coverage(newer).missed*24).toFixed(1),'3.9');
   assert.deepEqual(archiveTransitNotes([{name:'TOI-4600 b',coverage:coverage(older)}]),[{level:'warning',text:'Transit end only'}]);
   assert.deepEqual(archiveTransitNotes([{name:'TOI-4600 b',coverage:coverage(newer)}]),[{level:'note',text:'No baseline before transit'}]);
-  // Listed by host: c's transit is 44 days away, so only b is named.
+  //listed by host so only b named
   const c=fixture.rows.find(row=>row.pl_name==='TOI-4600 c');
   assert.deepEqual(archiveTransitNotes([{name:'TOI-4600 b',coverage:coverage(older)},{name:'TOI-4600 c',coverage:coverage(c)}]),
     [{level:'warning',text:'TOI-4600 b: transit end only'}]);
@@ -513,10 +508,10 @@ test('archive transit coverage separates full, partial and missed transits',()=>
   assert.deepEqual(check(5,8),{kind:'none',distance:check(5,8).distance,after:false});
   assert.deepEqual(note(5,8),{level:'warning',text:'No predicted transit'});
   assert.equal(check(80,82).after,true);
-  // Without a duration only the midpoint can be checked.
+  //without duration only midpoint can be checked
   assert.deepEqual(check(-0.1,0.1,{period:4,tranmid:observingEpoch}),{kind:'midpoint-only'});
   assert.equal(check(0.5,3,{period:4,tranmid:observingEpoch}).kind,'duration-unknown');
-  // Times must state their offset; spans over two days are not one observation.
+  //times need offsets and long spans fail
   assert.equal(archiveTransitCoverage('2026-09-06T02:00:00','2026-09-06T06:00:00',ephemeris),null);
   assert.equal(archiveTransitCoverage(at(-2),at(60),ephemeris),null);
   assert.equal(archiveTransitCoverage(at(2),at(-2),ephemeris),null);
@@ -553,7 +548,7 @@ test('archive timing endpoint checks sign-in, validates runs and keeps lookups f
 
 
 test("the note beside the published-time choice states how far NASA's prediction is from it", () => {
-  // TRAPPIST-1 f, 2016-09-02: NASA's entry counted back four orbits lands 49 minutes before the published time.
+  //nasa entry lands before published time
   const nasa = { period: 9.20754, tranmid: 2457671.3737299, duration: null };
   const offset = predictionOffsetMinutes(nasa, 2457634.577744);
   assert.ok(offset < -48 && offset > -50, String(offset));

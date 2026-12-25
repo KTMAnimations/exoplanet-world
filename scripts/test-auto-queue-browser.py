@@ -1,9 +1,4 @@
-"""Run the auto queue in real Chromium with real WASM and a synthetic account.
-
-Account, observation and solver endpoints are mocked; no production data is changed.
-Public catalogue lookups go to their real services through a stand-in for the relay.
---fixture points to an inspector fixture with fixture.zip and review.json.
-"""
+"""runs the auto queue in chromium"""
 import argparse
 import asyncio, hashlib, io, json, re, time, urllib.parse, urllib.request, zipfile
 from pathlib import Path
@@ -41,7 +36,7 @@ def account_job():
         state='ready' if done else 'queued', progress=18 if done else 2, message='Ready for review' if done else 'Waiting for FITS inspection', telescope='Synthetic test' if done else None,
         createdAt='2026-12-17T12:00:00Z', updatedAt='2026-12-17T12:00:00Z', artifacts=[], quality=None, submission=None, error=None, execution=None)
 
-# WASP-12 sits on the fixture's target star, so the catalogue places the target there.
+#wasp-12 sits on the fixture star
 wcs = WCS(naxis=2); wcs.wcs.crpix = [43., 43.]; wcs.wcs.cdelt = [-1.1 / 3600, 1.1 / 3600]; wcs.wcs.crval = [97.636645, 29.672266]; wcs.wcs.ctype = ['RA---TAN', 'DEC--TAN']
 wcs_header = wcs.to_header().tostring()
 
@@ -69,15 +64,15 @@ async def main():
             async def reply(value, status=200): await route.fulfill(status=status, content_type='application/json', body=json.dumps(value))
             if '/api/browser/runtime/' in path or path == '/api/planet-identity': return await route.continue_()
             if path == '/api/auth/session': return await reply({'user': user})
-            # The watchdog checks that the site answers and which release it runs.
+            #watchdog checks site and release
             if path == '/api/health': return await reply({'service': 'exoplanet-world-web', 'status': 'ok', 'build': None})
             if path == '/api/gallery': return await reply({'contributions': []})
             if path in ('/api/activity', '/api/aavso/connection', '/api/eclipsing-binary'): return await reply({})
             if path == '/api/browser/problems':
-                # A run cut off by a reload reports itself; that is expected here.
+                #reload cut run reports itself
                 problems.append({key: request.post_data_json.get(key) for key in ('kind', 'message', 'jobId')}); return await reply({})
             if args.picks and path == '/api/microobservatory' and request.method == 'POST':
-                # The server's side of an import: no room the first time, then an observation the account starts downloading.
+                #server side of an import
                 posts['overlapped'] = posts['overlapped'] or posts['open'] > 0
                 posts['open'] += 1; posts['count'] += 1; posts['bodies'].append(request.post_data_json)
                 await asyncio.sleep(1)
@@ -93,7 +88,7 @@ async def main():
             if path.startswith(('/api/microobservatory', '/api/lco', '/api/liverpool', '/api/finder-chart')): return await reply({'error': 'Not available in this test'}, 503)
             if path == '/api/account/astrometry': return await reply({'configured': False})
             if args.account and imported not in jobs and (path == '/api/jobs' or path.startswith(f'/api/jobs/{imported}')):
-                # The account's own copy, until this browser registers the observation as its own.
+                #account copy until browser registers it
                 job = account_job()
                 if path == '/api/jobs': return await reply({'jobs': [job]})
                 rest = path[len(f'/api/jobs/{imported}'):]
@@ -141,7 +136,7 @@ async def main():
             if match:
                 jobid, rest = match.groups()
                 if not rest and request.method == 'DELETE' and jobid in jobs:
-                    # The account takes a while over each deletion; the page must not wait for it.
+                    #account is slow to delete
                     deletions['open'] += 1; deletions['most'] = max(deletions['most'], deletions['open']); deletions['asked'].append(jobid)
                     await asyncio.sleep(6)
                     deletions['open'] -= 1
@@ -155,7 +150,7 @@ async def main():
                     jobs[jobid].update(state='queued', progress=3, message='Queued for inspection', error=None)
                     return await reply({'job': jobs[jobid]})
                 if rest.startswith('/artifacts/'): return await reply({'error': 'Not saved to the account in this test'}, 404)
-                # A finished observation the account has reported as done is shown from the account, which has no fit to compare here.
+                #finished runs show from the account
                 if rest == '/transit-model': return await reply(dict(radiusRatio=None, scaledAxis=None, inclination=None, nasa=None, result=None, nasaError=None))
                 if rest == '/reviewed-by' and request.method == 'POST':
                     reviewers[jobid] = json.loads(request.post_data or '{}').get('by')
@@ -183,9 +178,9 @@ async def main():
                 line = page.locator('.auto-banner')
                 await line.wait_for(timeout=120000)
                 print('Picked:', await line.inner_text(), flush=True)
-                # Every queued dataset is a row in Observations, imported or not.
+                #every queued dataset is a row
                 await page.wait_for_function("count => document.querySelectorAll('.observation-row').length === count", arg=args.picks, timeout=120000)
-                # Refused once for lack of room, then three imported, and no more while those three are unrun.
+                #refused once then three imported
                 await page.wait_for_function("() => document.querySelectorAll('a.observation-row').length === 3", timeout=120000)
                 await asyncio.sleep(40)
                 text, listed = await line.inner_text(), await rows()
@@ -194,10 +189,10 @@ async def main():
                 assert len(listed) == args.picks and await page.locator('a.observation-row').count() == 3 and await page.locator('.observation-row--pick').count() == args.picks - 3, listed
                 assert all('QUEUED' in row and 'In the auto queue' in row for row in listed), listed
                 await page.screenshot(path=str(args.output / 'picks.png'), full_page=True)
-                # A pending row can be taken out of the queue from the list.
+                #pending row can leave the queue
                 await page.get_by_role('button', name=f'Remove Night run-{args.picks - 1}, 2026-12-01, from the queue', exact=True).click()
                 await page.wait_for_function("count => document.querySelectorAll('.observation-row--pick').length === count", arg=args.picks - 4, timeout=30000)
-                # Two imports fail because of their data: they leave the queue as bad data, and two more are imported in their place.
+                #bad data imports leave the queue
                 for jobid in list(jobs)[:2]: jobs[jobid].update(state='failed', error='At least five frames are needed for a reduction.', message='Import failed')
                 await page.wait_for_function("() => /2 bad data/.test(document.querySelector('.auto-banner')?.innerText ?? '')", timeout=120000)
                 await page.wait_for_function("() => document.querySelectorAll('a.observation-row').length === 5", timeout=120000)
@@ -210,8 +205,7 @@ async def main():
                 assert [body['runId'] for body in posts['bodies']] == ['run-0', 'run-0', 'run-1', 'run-2', 'run-3', 'run-4'], posts['bodies']
                 assert all(body.get('confirmImport') is False for body in posts['bodies'])
                 await page.screenshot(path=str(args.output / 'picks-after.png'), full_page=True)
-                # An import that failed for a reason other than its data, and was given up on, stays failed until
-                # "Try failed again" is pressed. Bad data is left as it is.
+                #failed imports stay until retried
                 stuck = [list(jobs)[2], list(jobs)[4]]
                 space = 'This complete sequence needs about 1.5 GB free for import, review and reduction; 1.4 GB is available.'
                 for jobid in stuck: jobs[jobid].update(state='failed', message='Import failed', error=space)
@@ -229,15 +223,15 @@ async def main():
                 await page.screenshot(path=str(args.output / 'picks-failed.png'), full_page=True)
                 await page.locator('.auto-banner').first.screenshot(path=str(args.output / 'queue-line.png'))
                 await page.get_by_role('button', name='Try failed again', exact=True).click()
-                # Every failed label turns to ready at once, before the queue has reached each observation.
+                #failed labels turn ready at once
                 await page.wait_for_function("() => !/ failed/.test(document.querySelector('.auto-banner')?.innerText ?? '')", timeout=30000)
                 after = await page.evaluate(pills)
                 print('Pressed:', await line.inner_text(), '| pills:', after, flush=True)
-                # With a lane free the queue may already have started one of them.
+                #queue may have started one already
                 pressed = after.split(',')
                 assert (pressed.count('failed'), pressed.count('ready') + pressed.count('running'), pressed.count('bad data')) == (0, 2, 2), after
                 await page.screenshot(path=str(args.output / 'picks-retried.png'), full_page=True)
-                # Opened while it waits, it says the same as its row: waiting to run again, with the last error.
+                #opened row matches its list row
                 name = jobs[stuck[1]]['target']
                 await page.locator('a.observation-row').filter(has_text=re.compile(re.escape(name) + r'(?!\d)')).click()
                 await page.get_by_role('heading', name='Waiting to run again').wait_for(timeout=60000)
@@ -254,8 +248,7 @@ async def main():
                 text = await line.inner_text()
                 print('After Try failed again:', text, 'retried:', len(retried), flush=True)
                 assert set(retried) == set(stuck) and '2 bad data' in text and 'Try failed again' not in text, (retried, text)
-                # Deleting: one button above the list takes every bad-data row after a second press. Both rows go
-                # at once, and the second deletion starts while the account is still working on the first.
+                #one button deletes all bad rows
                 before = await page.locator('.observation-row').count()
                 assert await page.locator('a.observation-row button[aria-label^="Delete "]').count() == 2
                 await page.get_by_role('button', name='Delete bad data (2)').click()
@@ -279,7 +272,7 @@ async def main():
             expected = 1 if args.account else args.nights
             together = min(args.lanes or 6, expected)
             if args.account:
-                # An import made earlier that the account is still downloading. Nothing was queued by hand.
+                #earlier import still downloading
                 await page.get_by_role('link', name='Observations', exact=True).first.click()
                 await page.locator('.observation-row').first.wait_for(timeout=120000)
                 download['until'] = time.time() + 20
@@ -309,23 +302,23 @@ async def main():
                 uploaded = time.monotonic()
                 status = page.locator('.auto-banner')
                 await status.wait_for(timeout=120000)
-                # As many start as there are lanes, and the rest wait.
+                #as many start as lanes
                 waiting = args.nights - together
-                # The banner states what is left; the run in progress is its second line.
+                #banner shows what is left
                 await page.wait_for_function("text => (document.querySelector('.auto-banner')?.innerText ?? '').includes(text)", arg=f'{waiting} waiting' if waiting else 'night-', timeout=120000)
                 assert page.url == f'{origin}/observations/new', page.url
                 print(f'{args.nights} ZIPs queued from the upload page without opening any:', await status.inner_text(), flush=True)
                 await page.screenshot(path=str(args.output / 'queued.png'), full_page=True)
-                # The queue is part of the observation list, not a list of its own.
+                #queue lives in the observation list
                 await status.get_by_role('link', name='Observations', exact=True).click()
                 await page.locator('.observation-row').nth(1).wait_for(timeout=120000)
                 assert not await page.locator('.auto-queue').count()
 
             if args.watch:
-                # Opening the observation auto mode is on shows its ordinary review page, in this browser, taking its own steps.
+                #opens the auto mode observation review
                 working = page.locator('.observation-row').filter(has_text='Auto mode:').first
                 await working.wait_for(timeout=180000)
-                # Opening it must not load the page again: that would stop the run here and ask to leave the page.
+                #opening must not reload the page
                 dialogs = []
                 page.on('dialog', lambda dialog: (dialogs.append(dialog.message), asyncio.ensure_future(dialog.dismiss())))
                 await page.evaluate("() => { window.__samePage = true; }")
@@ -356,7 +349,7 @@ async def main():
                 print('Opened the running observation and came back without loading the page again', flush=True)
 
             if args.reload:
-                # The queue, its place in it and the observation's saved copy all outlive the page.
+                #queue and saved copy survive reload
                 for stage, pattern in (('inspection', r'Auto mode: (?!Opening)'), ('EXOTIC', r'Auto mode: (Testing photometry|EXOTIC|Running EXOTIC|Fitting)')):
                     row = page.locator('.observation-row').filter(has_text=re.compile(pattern)).first
                     await row.wait_for(timeout=600000)
@@ -392,7 +385,7 @@ async def main():
             print('Summary:', await page.locator('.auto-banner').all_inner_texts(), flush=True)
             states = {key: job.get('state') for key, job in jobs.items()}
             print('Observation states reported to the account:', states, 'solver calls:', len(solves), flush=True)
-            # Every run the queue started is recorded as reviewed by auto mode.
+            #queue runs are marked auto reviewed
             finished = sum('SUCCEEDED' in row for row in final)
             assert len(reviewers) >= finished and set(reviewers.values()) <= {'auto'}, reviewers
 
@@ -403,7 +396,7 @@ async def main():
             print('Opened from the queue:', [text.strip() for text in await page.locator('main h1, main h2').all_inner_texts()][:4], flush=True)
             await page.screenshot(path=str(args.output / 'opened.png'), full_page=True)
             if 'Needs review' in final[0]:
-                # A person opening it finds the review as auto mode left it.
+                #review left as auto mode made it
                 if not await page.get_by_role('heading', name='Choose your stars', exact=True).count():
                     await page.get_by_role('button', name='Continue to star selection', exact=False).click()
                 await page.get_by_role('heading', name='Choose your stars', exact=True).wait_for()

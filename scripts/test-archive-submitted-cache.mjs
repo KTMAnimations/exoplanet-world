@@ -17,7 +17,7 @@ test("a completed AAVSO check is remembered per account and replaced by the next
   assert.equal((await knownSubmittedDatasets(other)).size, 0, "another account sees nothing");
   const saved = JSON.parse(await readFile(join(process.env.EXOPLANET_WORLD_DATA_ROOT, "account-settings", `${owner}.archive`, "submitted.json"), "utf8"));
   assert.equal(saved[key("a")][0].id, "20251");
-  // A withdrawn record disappears at the next completed check; an untouched dataset stays.
+  //withdrawn record drops at next check
   await rememberSubmittedDatasets(owner, [[key("a"), []], [key("c"), [record("20300")]]]);
   assert.deepEqual([...(await knownSubmittedDatasets(owner)).keys()], [key("c")]);
 });

@@ -1,25 +1,5 @@
 #!/usr/bin/env python3
-"""Benchmark the real, offline worker plate solvers on unchanged FITS pixels.
-
-No image or catalog coordinates are uploaded. Install the worker's Astropy/NumPy
-dependencies and configure EXOPLANET_WORLD_ASTAP_* / EXOPLANET_WORLD_ASTROMETRY_* first.
-
-Example:
-  python scripts/benchmark-plate-solving.py frame1.fits frame2.fits \
-      --repeats 3 --output /tmp/plate-benchmark.json
-
-For reference solutions or source provenance, --manifest accepts a JSON list:
-  [{"path": "frame.fits", "hdu": 0, "source_url": "https://...",
-    "reference_wcs": "independent.wcs", "reference_hdu": 0,
-    "hints": {"center_ra": 31.3, "center_dec": 46.8, "radius": 2}}]
-Relative paths in a manifest are resolved against the manifest's directory.
-Without reference_wcs, an existing celestial WCS in the input is the reference.
-An approximate pointing header is never treated as a reference WCS.
-
-Exit status: 0 passed; 1 regression/coordinate gate failed; 2 incomplete evidence
-(missing solver, reference, or successful baseline); 130 interrupted. Synthetic
-unit tests of this script are not evidence of real solver speed or accuracy.
-"""
+"""benchmarks offline plate solvers on fits"""
 from __future__ import annotations
 
 import argparse
@@ -58,7 +38,7 @@ def celestial_wcs(header):
 
 
 def metadata_hints(header, width, height):
-    """Mirror the worker's loose metadata constraints; never reuse its answer."""
+    """mirrors worker metadata hints loosely"""
     hints = {}
     reference = celestial_wcs(header)
     if reference is not None:
@@ -105,7 +85,7 @@ def load_frame(item):
             raise ValueError("Image contains no finite pixels.")
         height, width = data.shape
         content = io.BytesIO()
-        # Match the application: strip all metadata and keep original geometry.
+        #strips metadata and keeps geometry
         fits.PrimaryHDU(data=data.astype(np.float32)).writeto(content)
     hints = metadata_hints(header, width, height)
     hints.update(item.get("hints", {}))
@@ -116,12 +96,7 @@ def load_frame(item):
 
 
 def coordinate_error(solution, reference, width, height, grid_size=7):
-    """Compare independent WCS across the field, including SIP distortion.
-
-    Pixel error maps reference sky positions back through the solved WCS.
-    This measures agreement with the supplied reference, not absolute catalog
-    truth; a stale or approximate reference can itself be wrong.
-    """
+    """compares wcs across the field"""
     x, y = np.meshgrid(np.linspace(0, width - 1, grid_size),
                        np.linspace(0, height - 1, grid_size))
     reference_sky = reference.pixel_to_world(x.ravel(), y.ravel())
@@ -259,7 +234,7 @@ def summarize(frames):
 
 
 def assess_speed(frames, max_p95_ratio=1.):
-    """Do not disguise a slow/failed candidate by timing only successful runs."""
+    """time failed runs too"""
     comparisons = []
     for frame in frames:
         baseline = [run for run in frame["runs"] if run["solver"] == "local"]
@@ -282,7 +257,7 @@ def assess_speed(frames, max_p95_ratio=1.):
 
 
 def reference_comparisons(frames):
-    """Keep local/reference and candidate/reference errors visible together."""
+    """show both reference errors together"""
     comparisons = []
     for frame in frames:
         if not frame["has_reference_wcs"]:
@@ -296,7 +271,7 @@ def reference_comparisons(frames):
                 result[f"{label}_reference_pixel_max"] = max(error["pixel_max"] for error in errors)
             result["reference_rms_increase_pixels"] = result["auto_reference_pixel_rms"] - result["local_reference_pixel_rms"]
             result["reference_max_increase_pixels"] = result["auto_reference_pixel_max"] - result["local_reference_pixel_max"]
-            # A 1e-6 pixel epsilon permits numerical noise, not a larger scientific error budget.
+            #epsilon allows only numeric noise
             result["status"] = "no_observed_reference_error_increase" if \
                 max(result["reference_rms_increase_pixels"], result["reference_max_increase_pixels"]) <= 1e-6 \
                 else "reference_error_increased"
@@ -305,7 +280,7 @@ def reference_comparisons(frames):
 
 
 def solver_fingerprints(adapters):
-    """Record the exact binaries/index subset without copying catalog data."""
+    """records solver binaries and index subset"""
     fingerprints = {}
     for name, adapter in adapters.items():
         config = adapter.configuration()
@@ -383,7 +358,7 @@ def main(argv=None):
                      "reference_has_sip": bool(reference is not None and reference.sip is not None), "runs": []}
             solutions = {}
             for repeat in range(args.repeats):
-                # Rotate order to reduce systematic OS cache/order bias. No artificial cache flush.
+                #rotate order to cut cache bias
                 order = ("local", "astap", "auto")
                 order = order[repeat % 3:] + order[:repeat % 3]
                 for name in order:

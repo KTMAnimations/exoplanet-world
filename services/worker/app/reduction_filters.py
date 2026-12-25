@@ -1,4 +1,4 @@
-"""Keep explicit passbands intact at the pinned EXOTIC input boundary."""
+"""keep explicit passbands intact at exotic input"""
 import math
 
 
@@ -20,14 +20,13 @@ def aavso_accepts(name):
 
 
 def exotic_filter(name, minimum=None, maximum=None):
-    """EXOTIC's filter name and bounds. A label AAVSO cannot accept uses the custom form with the same passband."""
+    """custom form when aavso rejects label"""
     name = name.strip()
     expected = standard_passbands().get(name)
     if minimum is None and maximum is None:
-        # Requests without bounds name a standard filter; only incompatible labels need them.
+        #only incompatible labels need bounds
         return (name, None, None) if expected is None or aavso_accepts(name) else ("Custom", *expected)
     if expected and all(abs(a - b) < 1e-8 for a, b in zip(expected, (minimum, maximum))) and aavso_accepts(name):
         return name, minimum, maximum
-    # EXOTIC's standard/alias matcher otherwise replaces user-supplied bounds.
-    # The original name is retained in observing setup, selection and notes.
+    #keep user bounds from exotic matcher
     return "Custom", minimum, maximum

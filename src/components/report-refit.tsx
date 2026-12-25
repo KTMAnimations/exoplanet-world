@@ -45,7 +45,7 @@ function ReportForm({ job, review, observerCode, disabled, onStart }: { job: Job
   });
   const [confirmed, setConfirmed] = useState(false);
   const [error, setError] = useState("");
-  // A published time for this transit, when one falls inside the measurements. Off unless chosen.
+  //published time for transit, off unless chosen
   const [forecast, setForecast] = useState<Forecast | null>(null);
   const [useForecast, setUseForecast] = useState(false);
   useEffect(() => {
@@ -59,7 +59,7 @@ function ReportForm({ job, review, observerCode, disabled, onStart }: { job: Job
       }).catch(() => {});
     return () => abort.abort();
   }, [review.planet_name, review.start_bjd, review.end_bjd]);
-  useEffect(() => { try { localStorage.setItem(draftKey, JSON.stringify(values)); } catch { /* Draft storage is optional. */ } }, [draftKey, values]);
+  useEffect(() => { try { localStorage.setItem(draftKey, JSON.stringify(values)); } catch { /*draft storage is optional*/ } }, [draftKey, values]);
   const numeric = (key: string) => { if (!values[key]?.trim() || !Number.isFinite(Number(values[key]))) throw new Error(`Enter a verified ${fieldLabel(key).toLowerCase()}.`); return Number(values[key]); };
   const fields = (keys: string[]) => keys.map((key) => <label key={key}>{fieldLabel(key)}<input type="number" step="any" required value={values[key] ?? ""} onChange={(event) => { setValues({ ...values, [key]: event.target.value }); setConfirmed(false); }} /></label>);
   return <form className="observation-review" onSubmit={(event) => {

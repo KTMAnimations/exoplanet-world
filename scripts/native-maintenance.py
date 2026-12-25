@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Use the installed, reviewed receiver's allowlisted retention logic."""
+"""runs the installed receiver retention"""
 import runpy
 
 if __name__ == '__main__':

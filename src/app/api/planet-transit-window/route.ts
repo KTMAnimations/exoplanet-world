@@ -26,15 +26,15 @@ export async function POST(request: Request) {
       || !targetMetadataKeys.has(entry.key) || typeof entry.value !== "string" || entry.value.length > 260
       || /[\u0000-\u001f\u007f]/.test(entry.value))) return NextResponse.json({ error: "Invalid target metadata." }, { status: 422 });
     let planets = await planetIdentities(body.name);
-    // A named planet is compared with the rest of its system, whose dips could share the frames.
+    //compare planet with rest of system
     const host = planets.length === 1 ? catalogHost(planets[0].name) : null;
     if (host) planets = [...new Map([...planets, ...(await planetIdentities(host))].map(planet => [planet.name, planet])).values()];
     const names = planets.map(planet => planet.name);
-    // Identity evidence remains useful during an ephemeris-service outage.
+    //identity evidence works during ephemeris outage
     const rows = await transitEphemerides(names).catch(() => []);
     const match = matchTransitWindow(names, rows, body.times);
     const recommendation = recommendPlanet(planets, metadata, rows, body.times, match, publishedTransitEvents(names, body.times));
-    // What EXOTIC will read for each planet, so the review can warn before a run.
+    //what exotic will read per planet
     const ephemerides = Object.fromEntries(names.map(name => [name, exoticEphemeris(rows, name)]));
     return NextResponse.json({ ...match, planets, recommendation, ephemerides }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {

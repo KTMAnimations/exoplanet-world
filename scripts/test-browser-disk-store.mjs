@@ -8,8 +8,7 @@ const sqlite = await sqlite3InitModule();
 let sequence = 0;
 const hash = value => createHash('sha256').update(value).digest('hex');
 function fixture() {
-  // The Node package's default VFS is Emscripten's private filesystem. Real
-  // OPFS persistence/recovery is exercised separately in browser integration.
+  //node vfs is private so opfs elsewhere
   const path = `/disk-store-${++sequence}.sqlite`;
   const store = new DiskStore(new sqlite.oo1.DB(path, 'c'));
   const entry = store.create(1, 'science.fits', 0o100666);

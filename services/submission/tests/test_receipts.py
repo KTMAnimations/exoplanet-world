@@ -63,15 +63,13 @@ class ReceiptBrowserTests(unittest.IsolatedAsyncioTestCase):
         self.download_statuses = []
         self.attachment_override = None
         await self.context.route('**/*', self.search)
-        # Browser-context API calls don't go through Playwright routes. Mock
-        # only the attachment transport; the search DOM/navigation is real.
+        #mock only the attachment transport
         async def download(url, **kwargs):
             self.urls.append(url)
             path = urlparse(url).path
             record = path.rstrip('/').split('/')[-1]
             response = AsyncMock()
-            # Exosite's displayed download links omit the trailing slash, but
-            # Django redirects those URLs before serving the original ZIP.
+            #download links omit trailing slash
             response.status = self.download_statuses.pop(0) if self.download_statuses else 200 if path.endswith('/') else 301
             response.ok = response.status == 200
             response.headers = {'content-type': 'application/zip'} if response.ok else {'location': path + '/'}
@@ -154,7 +152,7 @@ class ReceiptBrowserTests(unittest.IsolatedAsyncioTestCase):
         receipt = await find_matching_record(self.page, self.report, "TEST", checked=checked)
         self.assertTrue(receipt.endswith("/18650"))
         self.assertEqual(self.download.await_count, 2, "Only the newly listed ZIP was needed for confirmation")
-        # If no new record matches, a previously different report may now match.
+        #new match may revise old mismatch
         self.records["18649"], self.records["18650"] = self.records["18650"], self.records["18649"]
         receipt = await find_matching_record(self.page, self.report, "TEST", checked=checked)
         self.assertTrue(receipt.endswith("/18649"))

@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""Validate and optionally install explicitly selected all-sky Astrometry indexes.
-
-This one-time operator tool does not install packages, download data, configure
-services, or touch runtime observations. See docs/plate-solving.md for selection
-and provenance. Validation is read-only unless --install is explicitly supplied.
-"""
+"""validates and installs astrometry indexes"""
 from __future__ import annotations
 
 import argparse
@@ -24,8 +19,7 @@ def index_names(scales: list[int]) -> set[str]:
         if 4107 <= scale <= 4119:
             names.add(f"index-{scale}.fits")
         elif 5200 <= scale <= 5206:
-            # The Gaia/Tycho-2 LIGHT series uses 48 sky tiles at EVERY
-            # supported scale, including 5205/5206 (unlike the 4200 series).
+            #light series has 48 tiles everywhere
             names.update(f"index-{scale}-{tile:02d}.fits" for tile in range(48))
         elif 4200 <= scale <= 4204:
             names.update(f"index-{scale}-{tile:02d}.fits" for tile in range(48))
@@ -101,8 +95,7 @@ def install(source: Path, destination: Path, selected: dict[str, str], size: int
         output.mkdir(mode=0o755)
         for name, digest in selected.items():
             target = output / name
-            # Recheck the copy, guarding against corruption or source changes
-            # between the read-only validation and privileged installation.
+            #recheck copy for corruption
             with (source / name).open("rb") as original, target.open("xb") as copied:
                 shutil.copyfileobj(original, copied, length=1024 * 1024)
             if digest_file(target) != digest:

@@ -1,7 +1,6 @@
 name: Desktop helper validation
 
-# Run explicitly before releasing desktop helper changes. These higher-cost
-# platform checks are independent of normal production website deployments.
+#run by hand before desktop releases
 on:
   workflow_dispatch:
 

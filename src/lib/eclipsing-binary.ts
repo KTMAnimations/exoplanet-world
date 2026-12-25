@@ -1,25 +1,19 @@
 import { catalogHost } from "./reference-aids.ts";
 
-/** A planet host whose two stars eclipse each other. `type` is the class in
- * AAVSO's Variable Star Index (VSX); it is null when VSX records no stellar
- * eclipse and NASA's Exoplanet Archive lists the transiting planet as orbiting
- * both stars, in which case `host` is the planet's name. */
+//planet host with eclipsing stars
 export type EclipsingBinary = {
   host: string; type: string | null; periodDays: number | null;
-  /** A primary mid-eclipse (HJD), and half the last printed digit of the period: its drift per orbit. */
+  //primary eclipse epoch and period drift
   epoch: number | null; periodError: number | null;
   url: string | null;
 };
-/** VSX's primary mid-eclipse nearest the frames: within them, or up to six hours before they begin or after they end. */
+//nearest vsx eclipse within six hours
 export type EclipsePrediction = { mid: number; position: "during" | "before" | "after"; hours: number };
 
-// VSX eclipsing classes. "EP" is a planet's own transit and "ELL" an
-// ellipsoidal binary without eclipses, so neither marks a stellar eclipse.
+//ep and ell are not stellar eclipses
 const ECLIPSING = new Set(["E", "EA", "EB", "EW", "EC", "ED", "ESD"]);
 
-/** Reads one VSX record. VSX joins a star's types with "+", adds a subtype
- * after "/", and marks doubt with ":" or "|" alternatives; a doubtful type
- * never counts, because "EA|EP" is a dip VSX could not tell from a transit. */
+//doubtful vsx types never count
 export function eclipsingBinary(host: string, record: unknown): EclipsingBinary | null {
   if (!record || typeof record !== "object" || Array.isArray(record)) return null;
   const { VariabilityType: type, Period: period, Epoch: epoch, OID: oid } = record as Record<string, unknown>;
@@ -27,7 +21,7 @@ export function eclipsingBinary(host: string, record: unknown): EclipsingBinary 
   const types = type.split("+").map(part => part.trim());
   const eclipsing = types.map(part => !/[|:]/.test(part) && ECLIPSING.has(part.split("/")[0].trim().toUpperCase()));
   if (!eclipsing.includes(true)) return null;
-  // VSX gives one period and epoch, for the type it lists first.
+  //vsx period belongs to first type
   const text = eclipsing[0] && typeof period === "string" && /^\d{1,5}(\.\d{1,15})?$/.test(period.trim()) ? period.trim() : "";
   const days = Number(text), minimum = typeof epoch === "string" ? Number(epoch) : NaN;
   const timed = days > 0;
@@ -39,10 +33,7 @@ export function eclipsingBinary(host: string, record: unknown): EclipsingBinary 
   };
 }
 
-/** Places VSX's primary eclipse against frames spanning `start` to `end` (JD).
- * HJD, BJD and UTC agree within nine minutes, which the wording allows for. A
- * period too coarse to carry the epoch to these frames within 30 minutes
- * predicts nothing. */
+//place primary eclipse against frames
 export function nearestEclipse(binary: EclipsingBinary, start: number, end: number): EclipsePrediction | null {
   const { periodDays: period, epoch, periodError } = binary;
   if (!period || !epoch || periodError === null || !(start > 2400000) || !(end >= start) || end - start > 31) return null;
@@ -55,12 +46,12 @@ export function nearestEclipse(binary: EclipsingBinary, start: number, end: numb
   return prediction;
 }
 
-/** A predicted mid-eclipse as "YYYY-MM-DD HH:MM" UTC, to ten minutes: the catalogue time is heliocentric and its period is rounded. */
+//eclipse time rounded to ten minutes
 export function eclipseTime(mid: number): string {
   return new Date(Math.round((mid - 2440587.5) * 144) * 600_000).toISOString().slice(0, 16).replace("T", " ");
 }
 
-/** First and last time (BJD) in an EXOTIC AAVSO report. */
+//first and last time in report
 export function reportSpan(report: string): [number, number] | null {
   let start = Infinity, end = -Infinity;
   for (const line of report.split("\n")) {
@@ -71,7 +62,7 @@ export function reportSpan(report: string): [number, number] | null {
   return end >= start ? [start, end] : null;
 }
 
-/** The sentence shown for a host with stellar eclipses, before a run and on its result. */
+//sentence for eclipsing binary hosts
 export function eclipsingBinaryNote(binary: EclipsingBinary, prediction?: EclipsePrediction | null): string {
   const unfitted = "so a dip here may be a stellar eclipse, which EXOTIC does not fit.";
   if (binary.type === null) return `${binary.host} orbits a pair of stars that can pass in front of each other, ${unfitted}`;
@@ -104,9 +95,7 @@ async function vsx(parameters: Record<string, string>, key: "VSXObject" | "VSXOb
   return (body as Record<string, unknown>)[key];
 }
 
-/** Looks up a planet's host star. VSX is asked by host name; a host it does not
- * hold under that name is found by NASA's coordinates for the planet. Throws
- * when a catalogue cannot be read, so an outage is never cached as "not a binary". */
+//look up host, throw on outage
 export async function hostEclipsingBinary(planetName: string): Promise<EclipsingBinary | null> {
   const planet = planetName.trim().replace(/\s+/g, " "), host = catalogHost(planet);
   if (!host) return null;
@@ -116,7 +105,7 @@ export async function hostEclipsingBinary(planetName: string): Promise<Eclipsing
   const active = pending.get(key);
   if (active) return active;
   const request = (async () => {
-    // A star VSX does not hold comes back as an empty list.
+    //unknown star returns empty list
     const named = await vsx({ view: "api.object", ident: host }, "VSXObject");
     let value = eclipsingBinary(host, named);
     if (!value) {
@@ -127,12 +116,12 @@ export async function hostEclipsingBinary(planetName: string): Promise<Eclipsing
       if (!Array.isArray(rows)) throw new Error("Unexpected Exoplanet Archive reply");
       const row = rows.length === 1 && rows[0] && typeof rows[0] === "object" ? rows[0] as Record<string, unknown> : null;
       if (row && Array.isArray(named) && typeof row.ra === "number" && typeof row.dec === "number") {
-        // 3.6 arcseconds: the same star, not a neighbour in the aperture.
+        //3.6 arcsecond radius means same star
         const nearby = await vsx({ view: "api.list", ra: String(row.ra), dec: String(row.dec), radius: "0.001" }, "VSXObjects");
         const records = nearby && typeof nearby === "object" && "VSXObject" in nearby ? nearby.VSXObject : [];
         for (const record of Array.isArray(records) ? records : [records]) value ??= eclipsingBinary(host, record);
       }
-      // A transiting planet around both stars has them close to edge-on.
+      //circumbinary planets sit near edge on
       if (!value && row?.cb_flag === 1 && row.tran_flag === 1) value = { host: planet, type: null, periodDays: null, epoch: null, periodError: null, url: null };
     }
     if (cache.size >= 512) cache.delete(cache.keys().next().value!);

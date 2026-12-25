@@ -1,10 +1,4 @@
-"""Reviewed Liverpool configurations; unknown hardware/passbands fail closed.
-
-IO:O transmission measurements and hardware history:
-https://telescope.livjm.ac.uk/TelInst/Inst/IOO/
-Site: https://telescope.livjm.ac.uk/TelInst/Spec/
-RISE history: https://telescope.livjm.ac.uk/TelInst/Inst/RISE/
-"""
+"""reviewed liverpool configs fail closed"""
 import math
 
 SOURCE = "https://telescope.livjm.ac.uk/TelInst/Inst/IOO/"
@@ -12,25 +6,15 @@ SITE_SOURCE = "https://telescope.livjm.ac.uk/TelInst/Spec/"
 RISE_SOURCE = "https://telescope.livjm.ac.uk/TelInst/Inst/RISE/"
 RISE_DESIGN = "https://arxiv.org/abs/0809.3351"
 RISE_FILTER_SOURCE = "https://www.schott.com/en-se/products/optical-filter-glass/-/media/project/onex/products/o/optical-filter-glass/downloads/schott-datasheet-collection-filter-en_112019.pdf"
-# Original RISE: Steele et al. (2008), 3 mm OG515 + 2 mm KG5. Product of
-# SCHOTT's reference-thickness tables (pp. 84/136), then linear FWHM crossings.
-# This is NOT the current observatory KG3 curve (515.158–700.690 nm with CCD QE).
-# The archived 10 nm samples and independent calculation are retained in tests.
+#original rise filter from schott tables
 RISE_KG5_BOUNDS = (514.979, 691.048)
-# Post-2020 fixed V+R response supplied by the observatory, including CCD QE.
-# The archive still calls this og515+kg5: the exact 720 x 5 s sequence in
-# Panizo-Espinar et al. (2024), Table 1 epoch 1, has that FITS label while
-# section 2.1 identifies OG515 + KG3. Resolve by instrument era, not glass name.
+#post 2020 rise response from observatory
 RISE_VR_SOURCE = RISE_SOURCE + "rise_vr_ccd_combined.txt"
 RISE_VR_PUBLICATION = "https://doi.org/10.1051/0004-6361/202347955"
 RISE_VR_BOUNDS = (515.158, 700.690)
 RISE_VR_SHA256 = "20fbc540265e3fbd618a4604e9f6e55cde57855d460aa0d072eeb21cbb32446c"
-RISE_VR_START = "2020-01-14"  # Exclude the 13 January filter-change day.
-# FWHM crossings, linearly interpolated from the observatory's measured filter
-# transmission, in nm. These are explicit EXOTIC custom bounds, never aliases
-# to generic Sloan/Johnson bands. For long-pass SDSS-Z, multiply the measured
-# filter, CCD QE and cryostat window from LT Technical Note 1's data table.
-# Its detector defines the red cutoff; preserve the other six existing bands.
+RISE_VR_START = "2020-01-14"  #skip the january filter change day
+#fwhm crossings as exotic custom bounds
 IOO_RESPONSE_SOURCE = "https://doi.org/10.6084/m9.figshare.4659466.v1"
 FILTERS = {
     "SDSS-U": (313.795, 381.876, "bf766fa4cff9a1ba7e73847923f965e4b598ca726b132d33c3ee13aa44dd51a5"),
@@ -68,7 +52,7 @@ def is_rise(header):
 
 
 def nominal_liverpool_wcs(header):
-    # LT retains telescope pointing cards when fitting the field stars failed.
+    #lt keeps pointing cards when fit failed
     return (str(header.get("TELESCOP", "")).strip().lower() == "liverpool telescope"
             and str(header.get("WCS_ERR", 0)).strip() != "0")
 
@@ -76,7 +60,7 @@ def nominal_liverpool_wcs(header):
 def exposure_error(camera, utc_date, seconds):
     if camera == "RISE" and seconds < .6:
         return "This RISE exposure is below the verified timing range."
-    # The IO:O iris shutter changed in March 2022. Match FITS validation.
+    #iris shutter changed in march 2022
     if camera == "IO:O" and utc_date < "2022-04-01" and seconds < 20:
         return "Short IO:O exposures need shutter correction review."
     return None

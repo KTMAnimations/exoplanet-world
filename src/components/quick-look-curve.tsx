@@ -29,7 +29,7 @@ export function QuickLookPlot({ preview, target }: { preview: QuickLook; target?
   </svg>;
 }
 
-// `stopped`: the run ended without EXOTIC's final fit; read the saved preview once.
+//stopped run reads saved preview once
 export function QuickLookCurve({ jobId, target, stopped = false }: { jobId: string; target?: string | null; stopped?: boolean }) {
   const fetch = useObservationFetch();
   const [preview, setPreview] = useState<QuickLook | null>(null);
@@ -44,7 +44,7 @@ export function QuickLookCurve({ jobId, target, stopped = false }: { jobId: stri
           if (controller.signal.aborted) return;
           if (data) {
             setPreview(data);
-            // The registration display keeps growing until EXOTIC's preliminary fit replaces it.
+            //registration display grows until exotic fit
             if (data.source !== REGISTRATION || stopped) return;
           } else if (stopped) return;
           if (response.whenUpdated) {
@@ -52,7 +52,7 @@ export function QuickLookCurve({ jobId, target, stopped = false }: { jobId: stri
             return;
           }
         } else if (stopped || [401, 404].includes(response.status)) return;
-      } catch { /* Keep the reduction running if the preview is unavailable. */ }
+      } catch { /*keep reduction running without preview*/ }
       if (!controller.signal.aborted) timer = setTimeout(poll, 5000);
     }
     void poll();

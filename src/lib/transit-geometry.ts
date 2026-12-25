@@ -1,4 +1,4 @@
-// TransitLab-inspired educational geometry; independent of EXOTIC's fitted model.
+//educational geometry, separate from exotic model
 export type LimbDarkening = { law: "claret"; coefficients: [number, number, number, number]; filter?: string | null };
 export type TransitGeometry = { radiusRatio: number; scaledAxis: number; inclination: number; u1: number; u2: number; limbDarkening?: LimbDarkening | null };
 export type TransitPoint = { phase: number; flux: number };
@@ -31,10 +31,7 @@ export function uniformTransitFlux(separation: number, radius: number): number {
 export function limbDarkenedFlux(z: number, k: number, u1: number, u2: number, limbDarkening?: LimbDarkening | null): number {
   if (!limbDarkening && u1 === 0 && u2 === 0) return uniformTransitFlux(z, k);
   if (z >= 1+k) return 1;
-  // Midpoint annular integration for the geometry illustration. Saved EXOTIC
-  // curves use the native model samples directly instead of this approximation.
-  // Annuli span only the radii the planet covers, so they move with it; fixed
-  // annuli made small planets' curves ripple. The unobscured total is exact.
+  //annular integration only for illustration
   const total = limbDarkening ? 1-limbDarkening.coefficients.reduce((sum, coefficient, index) => sum+coefficient*(index+1)/(index+5), 0)
     : 1-u1/3-u2/6;
   const inner = Math.max(0, z-k), width = Math.min(1, z+k)-inner, steps = 256;
@@ -60,8 +57,7 @@ export function transitPosition(phase: number, model: TransitGeometry) {
 export function validTransitGeometry(model: TransitGeometry) {
   const validLimb = model.limbDarkening
     ? model.limbDarkening.coefficients.length === 4 && model.limbDarkening.coefficients.every(Number.isFinite)
-      // Native reports round each of four coefficients to three decimals,
-      // allowing up to .002 intensity error at the extreme limb.
+      //rounded coefficients allow small limb error
       && Array.from({length:101}, (_, index) => limbIntensity(index/100, model)).every(value => value >= -.00200001 && value <= 1.00200001)
     : Number.isFinite(model.u1) && Number.isFinite(model.u2) && model.u1 >= 0 && model.u2 >= 0 && model.u1+model.u2 <= 1;
   return [model.radiusRatio, model.scaledAxis, model.inclination].every(Number.isFinite) && model.radiusRatio > 0 && model.radiusRatio <= .5

@@ -1,7 +1,7 @@
 import { statfs } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 
-// Keep headroom for status/database writes while large uploads are streamed.
+//keep headroom for status and database writes
 export async function requireStorageSpace(path: string, additionalBytes = 0) {
   let existing = resolve(path);
   let disk;

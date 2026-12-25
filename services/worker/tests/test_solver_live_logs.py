@@ -1,4 +1,4 @@
-"""Live diagnostic writes must survive progress and respect cancelled runs."""
+"""live diagnostics survive progress and cancels"""
 import io
 import json
 import tempfile
@@ -40,7 +40,7 @@ class SolverLiveLogTests(unittest.TestCase):
         test = self
 
         class PollEvent(Event):
-            """Advance to the next poll only after diagnostics really save."""
+            """advance poll after diagnostics save"""
             def wait(self, timeout=None):
                 if not self.is_set():
                     test.assertTrue(log_saved.wait(2), "Background diagnostic was never saved")
@@ -69,8 +69,7 @@ class SolverLiveLogTests(unittest.TestCase):
             if "/api/jobs/" in url:
                 if polls[0] == 1:
                     return self.response({"status": "solving"})
-                # The main solver has already saved the next submission poll.
-                # This is precisely where a stale payload used to erase logs.
+                #stale payload used to erase logs
                 saved = json.loads(path.read_text())
                 self.assertEqual(saved.get("solver_log"), "Live progress")
                 self.assertEqual(saved.get("log_job_id"), 2)

@@ -60,7 +60,7 @@ test('an individual TTV event can differ from a linear forecast, without extrapo
  const records=identities('TRAPPIST-1','bcdefgh').map(p=>row(p.name,jd+1,1));
  const result=suggest(identities('TRAPPIST-1','bcdefgh'),metadata('TRAPPIST-1_monitoring'),records,times,actual);
  assert.equal(result.noTransit,true);assert.equal(result.confidence,'low');assert.match(result.reason,/^No published transit of a TRAPPIST-1 planet falls in these frames\. The nearest is TRAPPIST-1 d, about \d\d:\d\d UT, about \d+\.\d h outside them\.$/);
- // 2017-10-03 at the Liverpool Telescope: the forecast puts d and f in the same frames.
+ //forecast puts two planets in same frames
  const night=Array.from({length:384},(_,i)=>new Date(Date.UTC(2017,9,3,20,35+i)).toISOString());
  const two=identities('TRAPPIST-1','bcdefgh').flatMap(p=>data.planets[p.name].map(([m,u])=>({name:p.name,midpoint:m+data.offset,uncertainty:u,source:data.source})));
  const shared=suggest(identities('TRAPPIST-1','bcdefgh'),[],identities('TRAPPIST-1','bcdefgh').map(p=>row(p.name,jd+1,1)),night,two);
@@ -98,10 +98,10 @@ test('nothing is suggested only when every planet has a published time and none 
  const away=planets.map(p=>({name:p.name,midpoint:jd+1,uncertainty:.001,source:'published'}));
  const none=suggest(planets,[],planets.map(p=>row(p.name,jd+2,1)),times,away);
  assert.equal(none.noTransit,true);
- // One planet has no published time: it cannot be ruled out, so the nearest is still named, at low confidence.
+ //unpublished time cannot be ruled out
  const partial=suggest(planets,[],planets.map(p=>row(p.name,jd+2,1)),times,away.slice(1));
  assert.equal(Boolean(partial.noTransit),false);assert.equal(partial.confidence,'low');
- // A single-planet system always names its planet; the timing warning covers the rest.
+ //single planet system always names its planet
  const single=suggest(planets.slice(0,1),[],planets.slice(0,1).map(p=>row(p.name,jd+2,1)),times,away.slice(0,1));
  assert.equal(Boolean(single.noTransit),false);
 });

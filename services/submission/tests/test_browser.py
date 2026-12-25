@@ -54,8 +54,7 @@ class PortalSessionTests(unittest.IsolatedAsyncioTestCase):
         return response
 
     async def test_v2_portal_session_is_established_before_reading_api_token(self):
-        # The two portals have separate session cookies. The token endpoint
-        # rejects even a valid Exosite login until the v2 SSO flow finishes.
+        #portals have separate session cookies
         established = False
         async def finish_sso(pattern, **kwargs):
             nonlocal established
@@ -235,7 +234,7 @@ class PortalSessionTests(unittest.IsolatedAsyncioTestCase):
         await self.sessions.profile(restored, include_equipment=False)
         self.assertEqual(self.code_reads(), 0)
         self.assertEqual([call.args[1].endswith("/token/") for call in self.sessions.api_request.await_args_list], [True])
-        # A different live token is a different login: the code is read again.
+        #different token means different login
         self.sessions.api_request.side_effect = self.observer_api("another-private-token")
         await self.sessions.profile(restored, include_equipment=False)
         self.assertEqual(self.code_reads(), 1)
@@ -253,7 +252,7 @@ class RecentCheckTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(self.sessions.recent_profile(self.session), verified)
         self.assertIs(await self.sessions.submission_profile(self.session, reuse=True), verified)
         self.assertEqual((self.sessions.api_request.await_count, self.page.goto.await_count), (requests, 1))
-        # Without `reuse`, as for a withdrawal, the live account is always checked.
+        #withdrawal always checks live account
         await self.sessions.submission_profile(self.session)
         self.assertEqual(self.sessions.api_request.await_count, requests + 1)
         later = __import__("time").monotonic() + REUSE_SECONDS + 1

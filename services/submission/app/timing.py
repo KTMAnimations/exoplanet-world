@@ -1,4 +1,4 @@
-"""Exclusive wall time per AAVSO stage. Never record arguments, URLs or messages."""
+"""exclusive wall time per stage"""
 from __future__ import annotations
 
 import asyncio
@@ -31,7 +31,7 @@ _sample: ContextVar[Sample | None] = ContextVar("aavso_timing", default=None)
 
 @asynccontextmanager
 async def stage(name: str):
-    """Use literal stage names only. Pause a parent while measuring a nested wait."""
+    """literal stage names only"""
     sample = _sample.get()
     if sample is None or sample.task is not asyncio.current_task():
         yield
@@ -58,8 +58,7 @@ async def measure(flow: str):
     finally:
         _sample.reset(token)
         sample.switch("end")
-        # One fixed-schema line per operation in the private service journal.
-        # The Uvicorn application logger is enabled even with access logs off.
+        #one fixed line per operation
         logging.getLogger("uvicorn.error").info("AAVSO_TIMING %s", json.dumps({
             "flow": flow, "outcome": sample.outcome,
             "total_ms": round((sample.last - sample.started) * 1000),

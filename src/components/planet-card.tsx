@@ -1,4 +1,4 @@
-/* eslint-disable @next/next/no-img-element -- NASA images are hot-linked at the sizes NASA serves, not re-hosted. */
+/* eslint-disable @next/next/no-img-element */
 import { Fragment } from "react";
 import Link from "next/link";
 import { NavigationProgress } from "@/components/navigation-progress";
@@ -8,18 +8,14 @@ import styles from "./planet-card.module.css";
 
 type Look = ReturnType<typeof planetLook>;
 
-/** Fact text with its unit symbols drawn as R with a subscript. Readers and crawlers get the words, such as "Jupiter radii". */
+//unit symbols drawn, words for crawlers
 function Units({ text }: { text: string }) {
   return <>{unitParts(text).map((part, index) => typeof part === "string" ? part
     : <Fragment key={index}><span aria-hidden="true">{part.letter}<sub>{part.sub}</sub></span><span className={styles.words}>{part.words}</span></Fragment>)}</>;
 }
 const pictureId = (name: string) => Array.from(name, letter => /[a-z0-9]/i.test(letter) ? letter : `_${letter.codePointAt(0)!.toString(36)}`).join("");
 
-/**
- * A generated picture of the planet for cards with no NASA image: a sphere coloured by
- * equilibrium temperature, banded for giants, lit from the left by its star's colour.
- * `id` keeps the gradients of several pictures on one page apart.
- */
+//generated planet picture when no nasa image
 function PlanetIllustration({ id, look }: { id: string; look: Look }) {
   const { color, star, banded, seed, glow } = look;
   const lit = mixColor(color, "#ffffff", .38), shade = mixColor(color, "#04060c", .62);
@@ -70,9 +66,9 @@ function PlanetIllustration({ id, look }: { id: string; look: Look }) {
 }
 
 type CardProps = {
-  /** The name the gallery shows for the planet. */
+  //name shown in gallery
   name: string;
-  /** Catalog data for the planet. Without it the card shows the name, the counts and the generated picture. */
+  //catalog data for the planet
   entry?: PlanetCatalogEntry | null;
   lightCurves: number; observers: number;
   firstObserved?: string | null; lastObserved?: string | null;
@@ -80,7 +76,7 @@ type CardProps = {
 
 function Artwork({ name, entry, look, id, hero }: { name: string; entry?: PlanetCatalogEntry | null; look: Look; id: string; hero: boolean }) {
   const image = entry?.image, shown = image && (hero ? image.hero : image.grid);
-  // A planet's own page holds NASA's interactive viewer of it. The grid keeps still pictures: one viewer is a 3.7 MB WebGL app.
+  //grid keeps still pictures, viewer is heavy
   const viewer = hero ? entry?.facts?.eyesUrl : undefined;
   return <div className={styles.art}>
     {viewer ? <iframe src={viewer} title={`${name} in NASA Eyes on Exoplanets`} loading="lazy" allow="fullscreen" referrerPolicy="no-referrer"
@@ -91,17 +87,17 @@ function Artwork({ name, entry, look, id, hero }: { name: string; entry?: Planet
   </div>;
 }
 
-/** The grid of small cards on the planets index. */
+//grid of small cards
 export function PlanetGrid({ children }: { children: React.ReactNode }) {
   return <section className={styles.grid} aria-label="Planets">{children}</section>;
 }
 
-/** The heading above a planet's light curves. */
+//heading above planet light curves
 export function PlanetSectionHeading({ children }: { children: React.ReactNode }) {
   return <h2 className={styles.heading}>{children}</h2>;
 }
 
-/** The small card on the planets index. The whole card links to the planet's page. */
+//small card linking to planet page
 export function PlanetCardLink({ name, entry, lightCurves, href }: Pick<CardProps, "name" | "entry" | "lightCurves"> & { href: string }) {
   const look = planetLook(name, entry), stats = planetStats(entry?.facts, 2);
   return <Link prefetch={false} href={href} className={`${styles.card} ${styles.small}`}>
@@ -115,7 +111,7 @@ export function PlanetCardLink({ name, entry, lightCurves, href }: Pick<CardProp
   <NavigationProgress /></Link>;
 }
 
-/** The large card that opens a planet's page: picture, identity, a few facts, a size comparison, NASA's description and the remaining archive data. */
+//large card opening planet page
 export function PlanetCard({ name, entry, lightCurves, observers, firstObserved, lastObserved }: CardProps) {
   const facts = entry?.facts ?? null, look = planetLook(name, entry), stats = planetStats(facts);
   const size = sizeComparison(facts), rows = facts ? remainingFactRows(facts, name) : [];

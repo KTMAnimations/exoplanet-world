@@ -15,8 +15,7 @@ async function relay(request: Request) {
     const now = Date.now();
     for (const [key, item] of limits) if (now - item.at > 60_000 && !item.active) limits.delete(key);
     const limit = limits.get(user.id) ?? { at: now, count: 0, active: 0 };
-    // Auto mode works on up to six observations at once, each asking from its own worker one request at a time.
-    // The count is for one minute; an account that always has a download open starts a new minute all the same.
+    //per minute count with concurrent download limit
     if (now - limit.at > 60_000) { limit.at = now; limit.count = 0; }
     if (limit.active >= 12 || ++limit.count > 480 || limits.size > 10000) return NextResponse.json({ error: "Catalogue download limit reached. Try again shortly." }, { status: 429 });
     limit.active++; limits.set(user.id, limit); release = () => { limit.active--; };

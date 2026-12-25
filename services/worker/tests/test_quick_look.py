@@ -22,8 +22,7 @@ def fixture():
 
 class QuickLookTests(unittest.TestCase):
     def test_native_selected_fit_is_published_before_clipping_without_mutation(self):
-        # Execute the actual pinned CLI selection announcement in its native
-        # caller frame; a future engine change must update this contract.
+        #run pinned cli announcement in native frame
         source = Path(importlib.util.find_spec("exotic.exotic").origin)
         main = next(n for n in ast.parse(source.read_text()).body if isinstance(n, ast.FunctionDef) and n.name == "main")
         branch = next(n for n in ast.walk(main) if isinstance(n, ast.If)

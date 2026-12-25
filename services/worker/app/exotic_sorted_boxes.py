@@ -1,17 +1,11 @@
-"""Reuse exact sorted detector values across overlapping background boxes."""
+"""reuse sorted values across background boxes"""
 from collections import OrderedDict
 
 import numpy as np
 
 
 class SortedBoxes:
-    """Bounded, copied values for one immutable frame in the pinned trial loop.
-
-    Restricting an ordered sequence to a rectangle preserves its ordering. Its
-    adjacent runs therefore give exactly np.unique's values and counts without
-    sorting each of the star's overlapping boxes again. The mode adapter still
-    handles clipping, ties, empty data and signed-zero fallback as before.
-    """
+    """bounded copied values for one frame"""
     def __init__(self):
         self.cache = OrderedDict()
         self.bytes = 0
@@ -43,8 +37,7 @@ class SortedBoxes:
             xx, yy = np.meshgrid(xs, ys)
             values = np.asarray(data[yy, xx], dtype=float).ravel()
             xx, yy = xx.ravel(), yy.ravel()
-            # Integer classification avoids floating-point warnings from unusual
-            # NaN payloads in the larger box, outside the current aperture.
+            #integer check avoids nan payload warnings
             magnitude = values.view(np.uint64) & np.uint64(0x7fffffffffffffff)
             present = magnitude <= np.uint64(0x7ff0000000000000)
             values, xx, yy = values[present], xx[present], yy[present]
@@ -67,6 +60,6 @@ class SortedBoxes:
 
 
 def sorted_unique(values):
-    """np.unique(..., return_counts=True) for sorted, nonempty, non-NaN data."""
+    """unique with counts for sorted data"""
     starts = np.flatnonzero(np.r_[True, values[1:] != values[:-1]])
     return values[starts], np.diff(np.r_[starts, len(values)])

@@ -25,8 +25,7 @@ from app.exposure_timing import exposure_midpoint
 from app.models import ReductionRequest
 
 
-# Public file h_e_20190125_44_286_1_1.fits.gz, proposal PL19A22.
-# Only factual header values needed by the adapter are retained here.
+#public file with only needed header values
 HEADER = {"TELESCOP": "Liverpool Telescope", "ORIGIN": "Liverpool JMU", "INSTRUME": "IO:O",
           "DETECTOR": "E2V CCD231-84-5-E24 S/N 08443-21-01", "OBJECT": "WASP-12", "PROPID": "PL19A22",
           "EXPID": "h_e_20190125_44_286_1_0", "DATE-OBS": "2019-01-26T04:16:42.679", "EXPTIME": 40.,
@@ -211,7 +210,7 @@ class LiverpoolTests(unittest.TestCase):
         original = gzip.decompress(reference.read_bytes())
         self.assertEqual(hashlib.sha256(original).hexdigest(), FILTERS["SDSS-Z"][2])
         values = np.loadtxt(io.BytesIO(original))
-        wavelength = values[:, 0] / 10  # Original Angstrom table, EXOTIC uses nm.
+        wavelength = values[:, 0] / 10  #original angstrom table while exotic uses nm
         response = np.nan_to_num(values[:, 5] * values[:, 8] * values[:, 9] / 1e6)
         half = response.max() / 2
         inside = np.flatnonzero(response >= half)
@@ -305,7 +304,7 @@ class LiverpoolTests(unittest.TestCase):
                 self.assertFalse((root / "dataset").exists())
                 self.assertEqual(len(list(root.glob(".liverpool-downloading-*/science/*"))), 3)
                 liverpool.import_archive(root, lambda *_: None, Event())
-                self.assertEqual(len(fetched), 13)  # 12 originals plus one failed request, no repeated successes.
+                self.assertEqual(len(fetched), 13)  #twelve originals plus one failed request
                 self.assertTrue(directory_members(root / "dataset/liverpool-provenance.json", root / "dataset"))
 
     def test_expired_links_are_renewed_once_for_parallel_downloads(self):

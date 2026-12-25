@@ -7,8 +7,7 @@ from app.automation import SubmissionError
 from app.eso_setup import _profiles, setup_from_metadata, validate_report
 from app.setup import COMMENTS_LIMIT, equipment_description
 
-# Public ESO frame SPECU3.2021-07-06T22:47:37.070, shared with the worker tests
-# without importing the worker's app package.
+#shared eso frame for tests
 FIXTURE = Path(__file__).resolve().parents[2] / "worker/tests/fixtures/eso/headers.json"
 SITE = {"latitude": -24.6161111111, "longitude": -70.3905555556, "elevation": 2482}
 
@@ -56,7 +55,7 @@ class SpeculoosSubmissionTests(unittest.TestCase):
             unverified = {**self.metadata, "eso": {**self.metadata["eso"], "FILTER": "Exo"}}
             with self.assertRaises(SubmissionError):
                 validate_report(unverified, report(directory, "SR", "Sloan r", [553.1, 693.1]))
-            # I+z goes in EXOTIC's custom form with the reviewed passband, and nothing else.
+            #i+z uses custom form only
             iz = {**self.metadata, "eso": {**self.metadata["eso"], "FILTER": "I+z"}}
             validate_report(iz, report(directory, "N/A", "Custom", [727.1, 968.4]))
             self.assertEqual(setup_from_metadata(iz)["equipment_name"], "SPECULOOS-South Ganymede I+z")

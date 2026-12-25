@@ -98,7 +98,7 @@ export async function submitAavso(input: SubmissionServiceInput): Promise<Submis
 
 export type WithdrawalResult = { status: "withdrawn" | "missing" | "mismatch" | "busy" | "reconnect" | "failed" | "unconfirmed"; message: string };
 
-/** Asks the submission service to delete one AAVSO record that holds this observation's report. */
+//ask service to delete aavso record
 export async function withdrawAavso(input: { jobId: string; ownerId: string; browserSession: string; observerCode: string; record: number; reportPath: string }): Promise<WithdrawalResult> {
   const response = await fetch(`${submissionUrl()}/withdrawals`, {
     method: "POST",

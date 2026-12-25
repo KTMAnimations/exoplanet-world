@@ -1,13 +1,12 @@
-// The browser's key-value store holds about 10 MB for the whole site. Review drafts are a convenience copy
-// of choices the account or the browser workspace also keeps, so they give way when the store is full.
+//drafts give way when storage fills
 const DRAFT = /^(?:observation-session|observation-review|frame-exclusions|observation-preview|transit-exclusions|exoplanet-report-refit):([0-9a-f]{8}-[0-9a-f-]{27})(?::|$)/;
 
-/** The observation a draft key belongs to, or null for anything that is not a draft. */
+//observation a draft key belongs to
 export function draftOwner(key: string): string | null {
   return DRAFT.exec(key)?.[1] ?? null;
 }
 
-/** Remove the drafts of every observation except `keep`. Returns how many entries were removed. */
+//remove drafts except one observation
 export function freeDraftStorage(keep?: string): number {
   const keys: string[] = [];
   for (let i = 0; i < localStorage.length; i++) {
@@ -19,7 +18,7 @@ export function freeDraftStorage(keep?: string): number {
   return keys.length;
 }
 
-/** Store a value; when the store is full, drop other observations' drafts and store it again. */
+//store value, clear drafts if full
 export function setStoredItem(key: string, value: string, keep = draftOwner(key) ?? undefined) {
   try { localStorage.setItem(key, value); }
   catch (error) {
@@ -28,7 +27,7 @@ export function setStoredItem(key: string, value: string, keep = draftOwner(key)
   }
 }
 
-/** Drop this observation's drafts for earlier revisions of the same kind; only the current one is ever read. */
+//drop older draft revisions
 export function removeOlderRevisions(key: string) {
   const owner = draftOwner(key);
   if (!owner) return;

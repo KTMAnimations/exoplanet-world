@@ -32,7 +32,7 @@ class BackgroundGridTests(unittest.TestCase):
             frame[::9, ::11] = np.nan
             self.compare(frame, {0: (50.5, 47.5), 1: (1.2, .05), 2: (89.123, 94.5)})
             self.assertGreater(self.background.grid.hits, 200)
-        # A high repeated value in the centre is removed by the annulus cutoff.
+        #annulus cutoff removes high repeated value
         frame = rng.normal(100., 5., (96, 97))
         frame[45:52, 45:52] = 10000.
         self.compare(frame, {0: (48., 48.)})

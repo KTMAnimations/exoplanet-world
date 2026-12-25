@@ -2,10 +2,9 @@ import "server-only";
 import { aavsoObservations, type AavsoObservation } from "./aavso-observations";
 import { recordExists } from "./aavso-archive";
 
-// Share a complete observer search across all submitted jobs in one account.
+//share observer search across jobs
 const searches = new Map<string, { expires: number; done: boolean; records: Promise<AavsoObservation[] | null> }>();
-// The last complete list per observer, shown while a newer one is fetched. AAVSO takes
-// about a second per 100 records, which a gallery visit must not wait for every time.
+//show last full list while refetching
 const lastComplete = new Map<string, { at: number; records: AavsoObservation[] }>();
 const STALE_OK = 5 * 60_000;
 
@@ -26,13 +25,12 @@ export async function aavsoSubmissionPresent(observerCode: string, recordId: str
     searches.set(key, search);
   }
   const previous = lastComplete.get(key);
-  // A record missing from the earlier list waits for the new one: it may have just been submitted.
+  //missing record waits for new list
   const records = !search.done && previous && Date.now() - previous.at < STALE_OK && previous.records.some(record => record.id === recordId)
     ? previous.records : await search.records;
-  // Outages, malformed pages and incomplete pagination never imply deletion.
+  //outages never imply deletion
   if (records === null) return null;
   if (records.some(record => record.id === recordId)) return true;
-  // Also preserve records still downloadable (e.g. a changed observer code or
-  // an index that has not caught up). Require both checks to agree on absence.
+  //keep records still downloadable
   return recordExists(recordId).catch(() => null);
 }

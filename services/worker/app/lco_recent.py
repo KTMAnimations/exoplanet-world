@@ -1,9 +1,4 @@
-"""Persistent, rate-bounded checks of public imaging for NASA hosts and candidates.
-
-The chooser never calls a small frame sample an exhaustive host inventory.
-Catalog lookups run outside reduction queues, retain older matches, and expose
-coverage while the remaining names are checked. No FITS or signed URLs are saved.
-"""
+"""rate bounded checks of public imaging"""
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 from copy import deepcopy
@@ -38,7 +33,7 @@ def target_record(raw):
         if key is None:
             return None
         host = hosts[key]
-        # Validate the public original under its source OBJECT spelling first.
+        #validate original under source object name
         frame = frame_record(raw, {**query(raw["target_name"]), "target": raw["target_name"]})
         if frame is None:
             return None
@@ -56,7 +51,7 @@ def sequence_key(search):
 
 
 def public_run(run, search, checked):
-    """Publish only a fully counted, importable stream; never filenames/URLs."""
+    """publish only fully counted importable streams"""
     try:
         clean = query(**search)
         _, hosts, _ = catalog()
@@ -80,8 +75,7 @@ def public_run(run, search, checked):
 
 
 def catalog_order(hosts):
-    # Interleave name families and candidates: large Kepler/TOI catalogs must
-    # not postpone smaller families until thousands of unrelated names finish.
+    #interleave name families to avoid starvation
     import re
     groups = {}
     for key, entry in hosts.items():
@@ -131,9 +125,7 @@ class RecentTargets:
         data, hosts, _ = catalog()
         try:
             path = self._path()
-            # This is our own atomically written metadata, not an uploaded file.
-            # A full catalogue naturally outgrows 16 MiB; rejecting it silently
-            # used to replace saved progress and request usage after a restart.
+            #full catalog outgrows the old size cap
             with path.open() as stream:
                 saved = json.load(stream)
             if saved.get("version") != 1 or not isinstance(saved.get("entries"), dict):
@@ -172,7 +164,7 @@ class RecentTargets:
                     "excluded": max(0, int(item.get("excluded", 0))), "latest": str(item.get("latest", ""))}
                 validated = self.sequences[key]["runs"]
                 self.visible_sequences[key] = (validated, dict(clean), checked, data, validated or [])
-            # Upgrade the previous host-only cache without losing its matches.
+            #upgrade old host only cache
             if not self.sequences:
                 for item in self.entries.values():
                     record = item.get("record")
@@ -202,16 +194,16 @@ class RecentTargets:
                             if key in RECENT_PREFIXES and type(value) in (int, float)}
             self.load_error = None
         except FileNotFoundError:
-            self.load_error = None  # A first scan has no checkpoint yet.
+            self.load_error = None  #first scan has no checkpoint
         except (OSError, ValueError, TypeError, AttributeError, KeyError, MemoryError):
             if not self.load_error:
                 logging.getLogger(__name__).warning("Could not restore the saved LCO index; preserving its checkpoint", exc_info=True)
-            self.loaded = False  # A repaired checkpoint can be retried in place.
+            self.loaded = False  #repaired checkpoint can retry in place
             self.load_error = "The saved LCO index could not be loaded. Existing progress has been preserved."
 
     def _save(self):
         if self.load_error:
-            return  # Never replace an unreadable checkpoint with partial state.
+            return  #never overwrite unreadable checkpoint
         path = self._path()
         path.parent.mkdir(parents=True, exist_ok=True)
         temporary = path.with_suffix(".tmp")
@@ -235,7 +227,7 @@ class RecentTargets:
                 return False
             self.requests.append(time.time())
             self.used = len(self.requests)
-            self._save()  # Persist before sending: restarts/reloads do not reset the allowance.
+            self._save()  #save before sending to keep allowance
             return True
 
     def _enqueue(self, record, site, telescope):
@@ -273,12 +265,7 @@ class RecentTargets:
         return api_json(**kwargs, timeout=(3, 12), attempts=1)
 
     def _harvest(self, rows, *, more=False, offset=0, window=None):
-        """Count closed nights directly from metadata already fetched.
-
-        Page boundaries and date-window edges remain pending. Only a complete
-        stream can replace a scoped count; source identities and public dates
-        are validated before either indexing or grouping.
-        """
+        """count closed nights from fetched metadata"""
         raw = [row for row in rows if isinstance(row, dict)]
         records, frames, seen = [], [], set()
         for row in raw:
@@ -302,7 +289,7 @@ class RecentTargets:
                     night = stamp(run["night"])
                     if (stamp(window["start"]) > night - timedelta(days=1)
                             or stamp(window["end"]) < night + timedelta(days=2)):
-                        continue  # The date window could cut across this observing night.
+                        continue  #date window might cut the night
                 first = run["files"][0]
                 scoped = query(first["target"], first["night"], first["night"], "", grouping="night",
                     camera=first["camera"], filter=first["filter"], site=first["site"], telescope_id=first["telescope_id"])
@@ -320,7 +307,7 @@ class RecentTargets:
         with self.lock:
             search = dict(self.sequences[key]["query"])
         try:
-            # A newly observed frame can invalidate an otherwise fresh total.
+            #new frames can invalidate fresh totals
             with self.client.lock:
                 self.client.cache.pop(json.dumps(search, sort_keys=True), None)
             listing = self.client.listing(**search, resolve_aliases=False)
@@ -340,14 +327,13 @@ class RecentTargets:
             return True
         except (OSError, ValueError):
             with self.lock:
-                # Keep a previously verified dataset available through outages.
+                #keep verified dataset through outages
                 self.sequences[key]["retry_after"] = time.time() + FAILURE_COOLDOWN
                 self._save()
             return False
 
     def _browse_history(self):
-        # Resume pages across all nights, rather than checking only each host's
-        # newest frame. This is metadata only and shares the same request budget.
+        #resume pages across all nights
         with self.lock:
             now = time.time()
             keys = [key for key, item in self.histories.items() if now >= item["retry_after"]
@@ -362,9 +348,7 @@ class RecentTargets:
             return False
         try:
             size = page_size()
-            # Host queries intentionally omit planet/candidate suffixes. Keep
-            # source-name containment here so TOI-123.01 is found for TOI-123;
-            # identity validation below rejects similarly prefixed other hosts.
+            #keep source name containment for hosts
             payload = api_json(params={"OBJECT": item["target"], "RLEVEL": 91, "OBSTYPE": "EXPOSE",
                 "limit": size, "offset": item["offset"], "ordering": "-observation_date"},
                 timeout=(3, 12), attempts=1)
@@ -426,8 +410,7 @@ class RecentTargets:
             return key, None
 
     def _explore_recent(self):
-        # Keep recent public hosts useful while exact checks backfill older
-        # nights and every other catalog family. These samples never evict hosts.
+        #recent samples never evict hosts
         def sample(prefix):
             if not self._reserve():
                 return prefix, None
@@ -463,8 +446,7 @@ class RecentTargets:
                     self._save()
 
     def _browse_archive(self, limit=2):
-        # Time-stratified windows reach old hosts before spending the whole
-        # allowance on repeated frames of a few newly observed targets.
+        #time spread windows reach old hosts
         with self.lock:
             now = time.time()
             if self.discovery and all(item["done"] for item in self.discovery.values()) and now - max(
@@ -509,7 +491,7 @@ class RecentTargets:
             try:
                 refresh_catalog()
             except (OSError, ValueError):
-                pass  # A catalog outage must not remove verified saved matches.
+                pass  #catalog outage keeps saved matches
             _, hosts, _ = catalog()
             order = [key for key in catalog_order(hosts) if source_names(hosts[key])]
             self._explore_recent()
@@ -535,8 +517,7 @@ class RecentTargets:
                             continue
                         break
                     with self.lock:
-                        # Slow individual hosts must not declare an outage or
-                        # stop indexing while other metadata checks succeed.
+                        #slow hosts must not stop indexing
                         success = self.updated_at != previous_update
                     for future in as_completed([pool.submit(self._lookup, key) for key in keys]):
                         result = future.result()
@@ -548,23 +529,21 @@ class RecentTargets:
                                 self.retry_after.pop(key, None)
                                 started = item.pop("started")
                                 current = self.entries.get(key, {})
-                                # A normal search may add newer metadata while this
-                                # request is in flight. Keep that verified result.
+                                #keep newer result from normal search
                                 if current.get("checked", 0) > started:
                                     success = True
                                     continue
                                 previous = current.get("record")
                                 if previous is not None and item["record"] is not None and previous["observed_at"] > item["record"]["observed_at"]:
                                     item["record"] = previous
-                                # A later alias can prove public data; do not discard a known
-                                # host while trying other spellings after a negative refresh.
+                                #keep known host after negative refresh
                                 if item["record"] is None and previous is not None and not item["complete"]:
                                     item["record"] = previous
                                 self.entries[key] = item
                                 self.updated_at = datetime.now(timezone.utc).isoformat()
                                 success = True
                             else:
-                                # One slow host must not stall the rest of the catalog.
+                                #one slow host cannot stall catalog
                                 self.retry_after[key] = time.time() + FAILURE_COOLDOWN
                             self._save()
                     failures = 0 if success else failures + 1
@@ -584,8 +563,7 @@ class RecentTargets:
 
     def listing(self, refresh=False, *, limit=None, view="datasets", status="all", search="", sort="newest", minimum_frames=5,
                 maximum_frames=None, ids=None, cached_only=False, encoded=False):
-        """`encoded` returns the listing as JSON text. A session list holds every dataset; written out here,
-        while the index is held, it needs no copy and the response skips the framework's walk over each row."""
+        """encoded returns listing as json text"""
         if (limit is not None and not 1 <= limit <= 50000 or view not in ("datasets", "hosts", "sessions")
                 or status not in ("all", "confirmed", "candidate") or sort not in ("newest", "name")
                 or len(search) > 100 or minimum_frames < 5
@@ -611,8 +589,7 @@ class RecentTargets:
             for key, item in self.sequences.items():
                 source = item.get("runs")
                 cached = self.visible_sequences.get(key)
-                # Sequence writers replace the runs list. Revalidate when its contents,
-                # query, verification time or NASA catalog change, not on every read.
+                #revalidate only when inputs change
                 if not cached or cached[0] is not source or cached[1] != item["query"] or cached[2] != item["checked"] or cached[3] is not data:
                     visible = [value for run in source or []
                                if (value := public_run(run, item["query"], item["checked"] or time.time())) is not None]
@@ -644,7 +621,7 @@ class RecentTargets:
             matching_datasets, matching_targets = len(runs), len(records)
             matching_hosts = len({run["host"] for run in runs})
             if limit is not None:
-                # The web service ranks sessions with the signed-in observer's history.
+                #web service ranks sessions by history
                 if view != "sessions":
                     runs = runs[:limit] if view == "datasets" else []
                 records = records[:limit] if view == "hosts" else []
@@ -661,7 +638,7 @@ class RecentTargets:
             return json.dumps(listing, ensure_ascii=False, allow_nan=False, separators=(",", ":")) if encoded else listing
 
     def search(self, **search):
-        """Search every saved dataset, including after a worker restart."""
+        """search every saved dataset after restart"""
         clean = query(**search)
         snapshot = self.listing(cached_only=True)
         key = host_key(archive_host(clean["target"]) or clean["target"])
@@ -688,7 +665,7 @@ class RecentTargets:
             thread.join(timeout=8)
 
     def observe(self, frames):
-        # Normal host searches contribute verified metadata without extra calls.
+        #host searches add metadata for free
         with self.lock:
             self._load()
             for frame in frames:

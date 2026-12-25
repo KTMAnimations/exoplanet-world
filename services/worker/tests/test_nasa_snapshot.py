@@ -1,4 +1,4 @@
-"""NASA's saved PS table: refreshed while NASA answers, used only while it is offline."""
+"""saved ps table used only offline"""
 import hashlib
 import importlib.util
 import json
@@ -85,7 +85,7 @@ class SavedTableTests(unittest.TestCase):
         self.assertEqual(path.read_text(), TABLE)
         self.assertEqual(path.name, f"ps-{metadata['sha256'][:16]}.csv")
         self.assertFalse(nasa_snapshot.due(self.directory))
-        # NASA's maintenance page, an error and a table missing columns never replace it.
+        #bad nasa answers never replace saved table
         for body, status in (("<html>Under Maintenance</html>", 503), ("<html>Under Maintenance</html>", 200),
                              ("pl_name,tran_flag\nTrES-5 b,1\nWASP-39 b,1\n", 200)):
             self.assertFalse(self.refresh(body, status)[0])
@@ -148,7 +148,7 @@ class ReductionFallbackTests(unittest.TestCase):
             table = catalog_query(client, BASE, SCRAPE)
         self.assertEqual(table.to_dict("records"), [{"pl_name": "TrES-5 b", "hostname": "TrES-5", "pl_orbper": 1.4822446, "st_teff": 5171}])
         self.assertTrue(any("as saved by Exoplanet World on" in str(call.args[0]) for call in log.call_args_list))
-        # EXOTIC's follow-up query reads the same saved table: newest publication first.
+        #follow up query reads saved table
         extra = catalog_query(client, BASE, {**SCRAPE, "where": "tran_flag=1 and pl_name = 'TrES-5 b'"})
         self.assertEqual(list(extra.pl_orbper), [1.48224686, 1.4822446])
         self.assertEqual([call.args[0] for call in self.get.call_args_list].count(nasa_snapshot.SAVED_URL), 1)
@@ -164,7 +164,7 @@ class ReductionFallbackTests(unittest.TestCase):
         client = SimpleNamespace(planet="TRES-5 B")
         catalog_query(client, BASE, {**SCRAPE, "where": "tran_flag = 1 and default_flag = 1 and pl_name = 'TRES-5 B'"})
         self.assertEqual(client.planet, "TrES-5 b")
-        # A NASA answer that conflicts, or a name absent from the table, never falls back.
+        #conflicts or unknown names never fall back
         for name, error in (("TrES-5 b", ValueError("Ambiguous NASA target")), ("HATP-10 b", OSError("offline"))):
             self.identity.side_effect = error
             with self.subTest(name=name), self.assertRaisesRegex(NasaCatalogError, "identity could not be verified"):

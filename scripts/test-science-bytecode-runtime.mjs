@@ -1,5 +1,4 @@
-// Fresh pinned interpreters on real FITS; never creates an application job.
-// REAL_FRAME_ROOT contains frame-0.fits.fz and the original reduction-selection.json.
+//fresh interpreters on real fits
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { openSync, closeSync } from "node:fs";

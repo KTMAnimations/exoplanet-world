@@ -47,8 +47,7 @@ class FilterRefitTests(unittest.TestCase):
         self.assertTrue(is_refit)
         initialization = json.loads(Path(metadata.initialization_path).read_text())
         self.assertEqual(initialization["optional_info"]["Filter Minimum Wavelength (nm)"], 586.)
-        # The existing report's raw differential flux is used, not its fitted
-        # detrending column or the already detrended display light curve.
+        #uses raw differential flux from report
         np.testing.assert_array_equal(np.loadtxt(workspace / "input.txt", delimiter=","), parse_report(self.report)["rows"])
         report = workspace / "output/AAVSO_fixture.txt"
         text = self.report.read_text().replace('"589.0"', '"586.0"').replace('"589.3"', '"592.2"')

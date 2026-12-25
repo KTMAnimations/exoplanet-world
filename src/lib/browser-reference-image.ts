@@ -1,4 +1,4 @@
-/** Fail before upload when a cached worker still returns the old JSON protocol. */
+//fail early on old worker protocol
 export function browserReferenceImage(value: unknown): Uint8Array<ArrayBuffer> {
   const image = value && typeof value === "object" && "image" in value ? value.image : null;
   if (!(image instanceof Uint8Array) || image.byteLength < 2880

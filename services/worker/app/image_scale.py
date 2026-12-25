@@ -1,4 +1,4 @@
-"""Read angular pixel scale from observation headers without inventing a value."""
+"""read pixel scale without inventing value"""
 import numpy as np
 from astropy.wcs import WCS
 from astropy.wcs.utils import proj_plane_pixel_scales

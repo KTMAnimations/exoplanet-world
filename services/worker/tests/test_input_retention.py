@@ -148,7 +148,7 @@ class InputRetentionTests(unittest.TestCase):
                 self.assertEqual(usage(['../private']).status_code, 422)
                 self.assertEqual(usage([root.name] * 501).status_code, 422)
             self.assertEqual((root / retention.MARKER).read_bytes(), before)
-            # The same bytes are what expiry removes.
+            #expiry removes the same bytes
             self.assertEqual(retention.expire(root, now=100 + 86400), held)
             self.assertEqual(retention.held_bytes(root), 0)
             self.assertTrue((unknown / 'kept.txt').exists())
@@ -358,7 +358,7 @@ class InputRetentionTests(unittest.TestCase):
                 self.assertEqual(lock.calls, 3, 'one turn per observation, not one for the whole pass')
                 self.assertEqual(held, [True, True, True], 'each expiry still runs under the locks')
                 self.assertFalse(lock.locked())
-                # Expired observations hold no source bytes: a later pass passes them by without taking the locks.
+                #expired observations skip locks
                 main.cleanup_inactive_inputs()
                 self.assertEqual(lock.calls, 3)
 
@@ -367,7 +367,7 @@ class InputRetentionTests(unittest.TestCase):
             for _ in range(3):
                 root, _ = self.observation(folder); more.append(root)
                 store2.create(ReductionStatus(job_id=root.name, state=JobState.READY, progress=18, message='Saved'))
-            # A busy lock skips only that observation; the others are still expired in the same pass.
+            #busy lock skips only that observation
             with patch.object(main, 'store', store2), patch.object(main, 'job_lock', CountingLock(refuse={2})):
                 result = main.cleanup_inactive_inputs()
             self.assertEqual((result['expired_jobs'], result['busy_jobs']), (2, 1))

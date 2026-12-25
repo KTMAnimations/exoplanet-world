@@ -5,7 +5,7 @@ import { LoaderCircle, Trash2 } from "lucide-react";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import type { JobRecord } from "@/lib/jobs";
 
-/** Sent on the window with the updated observation after its AAVSO record is withdrawn. */
+//sent after aavso record is withdrawn
 export const JOB_UPDATED = "exoplanet-world:job-updated";
 
 function Confirmation({ target, busy, error, onCancel, onWithdraw }: { target: string; busy: boolean; error: string; onCancel: () => void; onWithdraw: () => void }) {

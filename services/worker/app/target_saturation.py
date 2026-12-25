@@ -1,8 +1,4 @@
-"""Explain a reduction with no usable fit when LCO flags the target as saturated.
-
-This reads LCO's own bad-pixel masks at the selected target after EXOTIC has
-already failed. It never changes EXOTIC's inputs, measurements or verdict.
-"""
+"""explain unusable fit when target saturated"""
 import json
 from pathlib import Path
 
@@ -10,13 +6,13 @@ import numpy as np
 from astropy.io import fits
 
 SAMPLED_FRAMES = 12
-# The telescope guides, but the star still wanders a few pixels over a night.
+#star wanders a few pixels overnight
 SEARCH_RADIUS = 8
 SATURATED = 2
 
 
 def saturated_target_frames(root: Path) -> tuple[int, int] | None:
-    """(frames whose mask flags saturation at the target, frames checked), or None when this cannot be checked."""
+    """saturated and checked frame counts or none"""
     try:
         root = Path(root)
         files = json.loads((root / "science-input" / "lco-inputs.json").read_text())["files"]
@@ -42,7 +38,7 @@ def saturated_target_frames(root: Path) -> tuple[int, int] | None:
                 checked += 1
                 flagged += bool(np.count_nonzero(np.asarray(box).astype(np.int64) & SATURATED))
         return (flagged, checked) if checked else None
-    except Exception:  # A diagnosis must never replace the failure it explains.
+    except Exception:  #diagnosis must not replace the failure
         return None
 
 

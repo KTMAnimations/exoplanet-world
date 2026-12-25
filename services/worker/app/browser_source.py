@@ -1,4 +1,4 @@
-"""Read-only, bounded original-input export for browser execution."""
+"""bounded original input export for browser"""
 import hashlib
 from pathlib import Path
 import tempfile

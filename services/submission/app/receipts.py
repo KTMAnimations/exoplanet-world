@@ -1,4 +1,4 @@
-"""Verify Exosite records against the original EXOTIC report, never a row label."""
+"""verify records against original report"""
 from __future__ import annotations
 
 import asyncio
@@ -23,22 +23,21 @@ from .timing import stage
 SEARCH_URL = "https://apps.aavso.org/exosite/"
 MAX_PAGES = 5
 MAX_RECORDS = 40
-# Only the two GET navigations have these deadlines. The owner's interactive
-# verification has its own deadline, and a report ZIP can be tens of MiB.
+#deadlines only for the two gets
 SEARCH_TIMEOUT_MS = (3_000, 5_000)
 SEARCH_RETRY_SECONDS = 0.5
 log = logging.getLogger(__name__)
 
 
 class SearchUnavailable(SubmissionError):
-    """AAVSO could not serve the search. This says nothing about existing records."""
+    """aavso could not serve the search"""
     def __init__(self):
         super().__init__(SubmissionStatus.UNCERTAIN,
                          "AAVSO search is unavailable. Check the receipt again later.")
 
 
 def fingerprint(data: bytes) -> str:
-    # Transport encoding differences only; preserve every header and measurement.
+    #encoding differences only
     return hashlib.sha256(data.removeprefix(b"\xef\xbb\xbf").replace(b"\r\n", b"\n")).hexdigest()
 
 
@@ -78,8 +77,7 @@ def archive_matches(data: bytes, expected: bytes, *, require_readable=False) -> 
 
 
 def search_dates(text):
-    # Calendar search bounds only, not a scientific BJD-to-UTC conversion.
-    # A full day's margin covers barycentric and time-scale offsets at midnight.
+    #calendar search bounds with day margin
     if "#DATE_TYPE=BJD_TDB" not in text:
         return "", ""
     try:
@@ -93,7 +91,7 @@ def search_dates(text):
 
 
 async def downloaded_match(page, record, expected, progress):
-    # GETs can be retried safely. Never replay the upload POST after a timeout.
+    #gets retry upload post never does
     for attempt in range(3):
         response = None
         try:
@@ -119,7 +117,7 @@ async def downloaded_match(page, record, expected, progress):
 
 
 async def search_page(page, url, progress):
-    # Retry the same read only. An incomplete search must never permit an upload.
+    #incomplete search never permits upload
     for attempt, timeout in enumerate(SEARCH_TIMEOUT_MS, 1):
         try:
             response = await goto_aavso(page, url, wait_until="domcontentloaded", timeout=timeout)
@@ -129,15 +127,13 @@ async def search_page(page, url, progress):
             log.warning("AAVSO report search answered %s (try %d)", status, attempt)
             if response and status not in {408, 429} and status < 500:
                 raise incomplete_search()
-            # Do not issue a quick retry when the service asks us to back off.
+            #no quick retry when backing off
             if response and (status == 429 or response.headers.get("retry-after")):
                 raise SearchUnavailable()
         except PlaywrightError as exc:
             log.warning("AAVSO report search did not load (try %d): %s", attempt, type(exc).__name__)
             if isinstance(exc, PlaywrightTimeout):
-                # Chromium can leave the timed-out GET in flight and abort a
-                # second navigation to the same URL. Cancel it locally without
-                # closing the authenticated context or losing its cookies.
+                #cancel timed out get locally
                 try:
                     await page.goto("about:blank", wait_until="commit", timeout=500)
                 except PlaywrightError as reset_error:
@@ -161,23 +157,19 @@ async def find_matching_record(page, report: Path, observer_code: str, progress=
     start, end = search_dates(text)
     params = dict(obscode=observer_code, in_notes="", star_name="",
                   exoplanet_name="", start_date=start, end_date=end, results_per_page="100", search="true")
-    # AAVSO may store a different verified discovery/host alias. Search this
-    # observer's records without a spelling filter; exact report bytes, not
-    # names, decide whether a candidate is the submitted observation.
+    #search observer records without spelling filter
     url = SEARCH_URL + "?" + urlencode(params)
     visited = set()
     candidates = set()
     complete = False
-    # Keep this in the authenticated browser. A separate local tab cannot share
-    # its challenge clearance, and a public HTTP search can return a WAF page.
+    #keep search in authenticated browser
     for page_number in range(1, MAX_PAGES + 1):
         report_progress(progress, 92, f"Searching AAVSO records · page {page_number}, {len(candidates)} reports checked")
         if url in visited:
             raise incomplete_search()
         visited.add(url)
         await search_page(page, url, progress)
-        # Read one snapshot. Exosite sometimes renders a page counter with a
-        # script-only Next control. A form alone is not a completed search.
+        #read one snapshot of the page
         listing = await page.evaluate(r"""() => {
           const observer = document.querySelector('input[name="obscode"]');
           if (!observer || !document.querySelector('input[name="start_date"]')) return null;
@@ -213,14 +205,12 @@ async def find_matching_record(page, report: Path, observer_code: str, progress=
         if not page_records and not overflow:
             if page_number != 1 or not listing["empty"] or not listing["observer"]:
                 raise incomplete_search()
-        # Search newly listed records first after uploading. Never use a
-        # previous mismatch as proof of absence: recheck old IDs if needed.
+        #search new records first
         if checked:
             page_records.sort(key=checked.__contains__)
         for record in page_records:
             candidates.add(record)
-            # The search links omit '/', but Exosite redirects to this canonical
-            # URL. Request it directly so redirect rejection cannot hide a ZIP.
+            #request canonical url directly
             report_progress(progress, 92, f"Checking AAVSO report {record} against your EXOTIC report")
             if await downloaded_match(page, record, expected, progress):
                 return f"https://apps.aavso.org/exosite/g/{record}"
@@ -239,7 +229,7 @@ async def find_matching_record(page, report: Path, observer_code: str, progress=
         if parsed.scheme != "https" or parsed.hostname != "apps.aavso.org" or parsed.path.rstrip("/") != "/exosite":
             complete = next_link is None
             break
-        # Preserve the observer/target filters even if pagination links omit them.
+        #keep observer and target filters
         from urllib.parse import parse_qsl
         query = dict(parse_qsl(parsed.query))
         url = SEARCH_URL + "?" + urlencode({**query, **params})

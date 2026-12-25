@@ -8,7 +8,7 @@ export type ArchivePrefetchStatus = {version: number; provider: ArchiveProvider;
   files: {index: number; path: string; bytes: number; sha256: string; role?: string}[];
   zip?: {token: string; bytes: number; complete: boolean}};
 
-/** Prefetch is disposable until the ordinary, completed source receipt binds it. */
+//prefetch is disposable until receipt binds
 export async function prefetchArchive(options: {
   saved: ArchivePrefetch; signal: AbortSignal;
   status: () => Promise<ArchivePrefetchStatus | {pending: true}>;
@@ -23,8 +23,7 @@ export async function prefetchArchive(options: {
   let saving = Promise.resolve();
   let zipFailures = 0;
   while (!signal.aborted) {
-    // Include time spent fetching the manifest, checking hashes and saving
-    // this batch in the one-second interval between status requests.
+    //count fetch and save time in poll
     const polledAt = performance.now();
     const waitForNextPoll = async () => {
       const remaining = 1000 - (performance.now() - polledAt);
@@ -49,8 +48,7 @@ export async function prefetchArchive(options: {
           try { source = await options.download(new URLSearchParams({token:zip.token}), "archive.zip", signal); }
           catch (error) {
             signal.throwIfAborted();
-            // A retry can replace the previous import's stream token between
-            // status and download. Re-read it once before using the fallback.
+            //reread stream token once before fallback
             if (++zipFailures > 1) throw error;
             await options.pause(1000); continue;
           }
@@ -62,10 +60,10 @@ export async function prefetchArchive(options: {
         }
         if (zip.complete && saved.zip?.size === zip.bytes) return;
       }
-      if (current.state === "ready" && !zip) return; // Older, already completed import.
+      if (current.state === "ready" && !zip) return; //older import already completed
     } else {
       const provider = current.provider;
-      // Only pipeline-calibrated science frames can be measured before the whole sequence arrives.
+      //only calibrated frames measure early
       const frameReady = ARCHIVE_DIRECTORIES[provider].calibrated ? options.frameReady : undefined;
       const paths = new Set<string>(), indices = new Set<number>();
       for (const file of current.files) {

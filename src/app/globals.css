@@ -6,7 +6,7 @@
 .execution-choice label:has(input:disabled) { color: var(--muted); cursor: default; }
 :root {
   --ink: #15191d;
-  /* The blue marking pointer, used by frame canvases. */
+  /*blue marking pointer for frame canvases*/
   --mark-cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='33' height='33' viewBox='0 0 33 33' fill='none' stroke='%233295ff' stroke-width='.5'%3E%3Ccircle cx='16.5' cy='16.5' r='11'/%3E%3Cpath d='M .5 16.5 H 32.5 M 16.5 .5 V 32.5'/%3E%3C/svg%3E") 16 16, crosshair;
   --muted: #77818a;
   --line: #dfe4e2;
@@ -31,7 +31,7 @@
 html { background: var(--white); }
 body { margin: 0; color: var(--ink); background: var(--white); font-family: var(--font-body), Arial, sans-serif; -webkit-font-smoothing: antialiased; }
 button, input, select { font: inherit; }
-/* Keep the dropdown indicator inset, including controls with compact padding. */
+/*keeps dropdown indicator inset*/
 select:not([multiple]):not([size]), select:not([multiple])[size="1"] {
   -webkit-appearance: none;
   appearance: none;
@@ -54,7 +54,7 @@ a { color: inherit; }
 button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
 
 .app-shell { min-height: 100vh; padding-top: var(--site-header-height); }
-/* Keep the header and activity banner on the same viewport anchor during rubber-band scrolling. */
+/*header and banner share viewport anchor*/
 .site-header { height: var(--site-header-height); padding: 0 max(var(--site-header-gutter), calc((100% - var(--site-header-max-width)) / 2)); display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 24px; align-items: center; box-shadow: 0 1px 0 var(--line); background: rgba(255,255,255,.96); position: fixed; top: 0; left: 0; right: 0; z-index: 50; backdrop-filter: blur(16px); }
 .workspace-brand { position: relative; justify-self: start; }
 .brand-button { display: block; text-decoration: none; border: 0; background: none; padding: 0; cursor: pointer; }
@@ -171,7 +171,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .archive-browser__caption .archive-add-all:disabled { opacity: .5; cursor: default; }
 .archive-refresh { width: 40px; flex-shrink: 0; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 7px; background: white; color: var(--muted); cursor: pointer; }
 .archive-browser__caption { display: flex; justify-content: space-between; gap: 12px; padding: 12px 32px; border-block: 1px solid var(--line); background: #f8faf9; color: var(--muted); font-size: 10px; }
-/* Public host index controls and coverage. */
+/*public host index controls*/
 .lco-index-view { display: flex; gap: 20px; padding: 16px 32px 0; }
 .lco-index-view button[aria-pressed="true"] { color: var(--ink); text-decoration: underline; text-underline-offset: 6px; }
 @media (max-width: 600px) { .lco-index-view { padding-inline: 20px; } }
@@ -331,7 +331,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .gallery-card__links a { display: inline-flex; align-items: center; gap: 5px; color: var(--green-dark); font-size: 10px; font-weight: 700; text-decoration: none; }
 .gallery-card__links svg { width: 11px; }
 
-/* Two columns of the same width: name and AAVSO account on the left, the plate-solving key and support on the right. */
+/*two equal columns for account and key*/
 .settings-layout { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; align-items: start; }
 .settings-main { display: grid; gap: 24px; min-width: 0; }
 .settings-section { padding: 26px; border: 1px solid var(--line); border-radius: 14px; background: white; scroll-margin-top: 100px; }
@@ -350,7 +350,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .settings-key-form label { display: grid; gap: 8px; font-size: 12px; }
 .settings-key-form input { width: 100%; min-width: 0; height: 42px; padding: 0 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--soft); color: var(--ink); }
 .settings-key-form .settings-account-actions { margin-top: 12px; }
-/* Support is a card like the settings beside it. */
+/*support card matches settings card*/
 .settings-support { min-width: 0; padding: 26px; border: 1px solid var(--line); border-radius: 14px; background: white; }
 .settings-support h2 { display: flex; align-items: center; gap: 10px; margin: 0 0 18px; font-size: 16px; font-weight: 600; }
 .settings-support h2 svg { width: 19px; height: 19px; color: var(--green); }
@@ -378,7 +378,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .submit-all-state { display: inline-flex; align-items: center; gap: 5px; max-width: 220px; color: #59636f; font-size: 11px; text-align: right; }
 .submit-all-state svg { flex: none; }
 .submit-all-list .observation-row__remove--delete { margin: 0; }
-/* Red only once pressed, so the second press is a visible confirmation. */
+/*red only after press confirms*/
 .submit-all-list .observation-row__remove:hover { color: var(--ink); }
 .submit-all-list .observation-row__remove--armed, .submit-all-list .observation-row__remove--armed:hover { color: var(--red); }
 .submit-all-links { display: flex !important; flex-wrap: wrap; gap: 2px 12px; }
@@ -596,8 +596,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .site-nav .nav-item { padding: 0 8px; }
 }
 
-/* The full navigation needs about 1000px. Below that New reductions and Settings leave the bar first:
-   the + button and the account button open the same pages. */
+/*nav items leave the bar below 1000px*/
 @media (max-width: 1000px) {
   .site-header { gap: 9px; }
   .site-nav .nav-item--repeated { display: none; }
@@ -611,21 +610,21 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   .mobile-account svg { width: 17px; }
 }
 
-/* Then the + button drops its words. */
+/*plus button drops its words*/
 @media (max-width: 800px) {
   .header-actions .header-new { width: 36px; height: 36px; min-height: 36px; padding: 0; display: grid; place-items: center; border-radius: 8px; background: var(--green); color: #fff; }
   .header-actions .header-new span { display: none; }
   .header-actions .header-new svg { display: block; width: 20px; height: 20px; }
 }
 
-/* Last resort, when Observations, Gallery and the account no longer fit: the menu, with Observations in the middle. */
+/*menu takes over when nav overflows*/
 @media (max-width: 660px) {
   .mobile-trigger { width: 36px; height: 36px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 8px; background: white; }
   .mobile-trigger svg { width: 18px; }
   .site-nav .nav-item:not(.nav-item--pinned), .header-actions .icon-button, .account-button { display: none; }
 }
 
-/* A phone has no room to centre it: Observations sits beside the menu and the logo keeps its width. */
+/*phone keeps logo width beside menu*/
 @media (max-width: 480px) {
   .site-header { grid-template-columns: minmax(0, 1fr) auto auto; }
 }
@@ -673,7 +672,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .fits-viewport { --fits-frame-height: clamp(100px, calc(50dvh - 100px), 490px); position: relative; display: flex; width: 100%; height: auto; min-height: min(240px, var(--fits-frame-height)); max-height: var(--fits-frame-height); overflow: auto; background: #0b0d10; }
 .fits-viewer > .frame-playback { padding: 10px; border-bottom: 1px solid var(--display-border); }
 .fits-image { position: relative; flex-shrink: 0; margin: auto; isolation: isolate; }
-/* Let the browser draw the blue pointer so frame refreshes cannot remove it. */
+/*browser draws pointer so refreshes keep it*/
 .fits-image canvas { display: block; width: 100%; height: 100%; image-rendering: pixelated; cursor: var(--mark-cursor); }
 .fits-image--overview canvas { image-rendering: auto; }
 .fits-image--selectable canvas, .fits-viewport--zoomed canvas { touch-action: none; }
@@ -775,7 +774,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .fits-cutoff-fields input { width: 106px; min-height: 23px; padding: 2px 5px; border: 1px solid #8099b8; border-radius: 0; background: #fff; color: #1e476f; font-size: 11px; }
 .fits-cutoff-fields output { margin-left: 4px; color: #1e476f; }
 .fits-display-error { color: var(--red); padding-top: 5px; }
-/* Pages that style form fields broadly keep these compact display controls. */
+/*compact display controls keep styling*/
 .fits-viewer .fits-cutoff-fields label { display: inline-flex; gap: 5px; font-size: inherit; color: #384552; }
 .fits-viewer .fits-cutoff-fields input[type=number] { width: 106px; min-height: 23px; padding: 2px 5px; border: 1px solid #8099b8; border-radius: 0; background: #fff; color: #1e476f; font-size: 11px; }
 @media (max-width: 700px) { .fits-readout { gap: 8px; } .fits-display-toolbar { gap: 4px; } .fits-cutoff-fields input { width: 84px; } .fits-cutoff-fields > span { order: 3; width: 100%; } }
@@ -796,7 +795,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .run-delete { color: var(--red); }
 .danger-button, .danger-button:hover { background: var(--red); }
 
-/* Human verification stays in the browser that holds the AAVSO connection. */
+/*human verification stays in aavso browser*/
 .modal:has(.aavso-verification) { width: min(1000px, 100%); max-height: calc(100dvh - 40px); overflow-y: auto; }
 .aavso-verification { margin-top: 20px; }
 .aavso-verification__heading { display: flex; align-items: center; gap: 9px; color: var(--green-dark); font-size: 14px; }
@@ -868,7 +867,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .lco-session > details[open] > summary::after { transform: rotate(90deg); }
 .lco-session > details > ul { margin-inline-start: clamp(12px, 3vw, 24px); border-inline-start: 2px solid var(--line); }
 
-/* Keep the pressed link in place, even inside clipped or transformed cards. */
+/*pressed link stays in place*/
 a:has(> .navigation-progress) { cursor: progress; opacity: .68; }
 
 .archive-run__actions .secondary-button:disabled:has([role="status"]) {

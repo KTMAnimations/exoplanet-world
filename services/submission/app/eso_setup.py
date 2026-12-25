@@ -1,4 +1,4 @@
-"""Use the same SPECULOOS profiles as inspection, without importing a worker."""
+"""same speculoos profiles as inspection"""
 import importlib.util
 import json
 import math
@@ -21,8 +21,7 @@ def setup_from_metadata(metadata):
 
 
 def validate_report(metadata, report):
-    """The report names the AAVSO Sloan band and EXOTIC passband of the original filter, or for I+z EXOTIC's
-    custom form (N/A, "Custom") with the reviewed passband."""
+    """report names band and passband"""
     profile = _profiles.filter_profile(metadata.get("eso", {}))
     try:
         lines = report.read_text(encoding="utf-8-sig").splitlines()

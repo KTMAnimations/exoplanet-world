@@ -1,4 +1,4 @@
-"""Refresh the NASA transiting-host and TESS candidate reference snapshot."""
+"""refreshes nasa and tess reference snapshot"""
 from datetime import datetime, timezone
 import json
 from pathlib import Path

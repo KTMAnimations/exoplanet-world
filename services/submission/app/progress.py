@@ -58,7 +58,7 @@ class ProgressStore:
         self._waiting.clear()
 
     async def wait_for_change(self, job_id: UUID, revision: int, timeout: float) -> None:
-        """Hold only a repeat read of the same active state. No portal request."""
+        """hold only repeat read of state"""
         key = str(job_id)
         previous = self._values.get(key)
         if not previous or not previous[1].active or previous[1].revision != revision:

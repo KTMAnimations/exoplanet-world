@@ -19,8 +19,7 @@ export function useObservationInputs(job: JobRecord | undefined, browserOwns: bo
   useEffect(() => { current.current = key; }, [key]);
   const refresh = useCallback(async (touch = false) => {
     if (!id) return;
-    // A restart during a site update answers 502/503 for a few seconds. Wait it out, and never replace
-    // data already checked with an error from a background refresh.
+    //wait out 502 during site restart
     for (let attempt = 0; ; attempt++) {
       try {
         let inputs = await readApiResponse<ObservationInputs>(await fetch(`/api/jobs/${id}/inputs`, { cache: "no-store" }), "Could not check observation data");

@@ -199,8 +199,7 @@ class BrowserPlateSolveTests(unittest.TestCase):
             calibrated, _ = engine.reference_wcs(self.root, reference, True, fits.Header())
             self.assertTrue(raw.has_celestial)
             self.assertFalse(calibrated.has_celestial)
-        # A header without WCS must use the returned transform for catalogue
-        # scoring, rather than silently keeping the image-only fallback.
+        #missing wcs uses returned transform
         with patch("app.reference_context.reference_context", return_value=reference), patch("app.calibration.read_image", return_value=(pixels, fits.Header())), patch("app.comparison_stars.recommend", return_value={"stars": []}) as recommend:
             engine.suggestions(self.root, {**request, "target": [40, 30], "filter_name": "V", "method": "hybrid"})
             self.assertTrue(recommend.call_args.args[3].has_celestial)

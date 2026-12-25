@@ -12,8 +12,7 @@ type Planet = { name: string; ephemeris?: ExoticEphemeris };
 const text = (value: unknown, max: number): value is string =>
   typeof value === "string" && value.trim().length > 0 && value.length <= max && !/[\u0000-\u001f\u007f]/.test(value);
 
-// The transits EXOTIC would predict for a listed target: one planet, or each
-// transiting planet of a named host.
+//transits exotic predicts for listed target
 async function transitingPlanets(target: string): Promise<Planet[]> {
   const names = (await planetIdentities(target)).map(planet => planet.name).slice(0, 12);
   if (!names.length) return [];
@@ -40,7 +39,7 @@ export async function POST(request: Request) {
     const listed = runs as Run[];
     const names = [...new Set(listed.map(run => run.target.trim()))];
     if (names.length > 40) return NextResponse.json({ error: "Too many targets." }, { status: 422 });
-    // A lookup failure leaves that target without notes rather than failing the listing.
+    //lookup failure leaves target without notes
     const planets = new Map(await Promise.all(names.map(async name => [name, await transitingPlanets(name).catch(() => [])] as const)));
     const fallbackHost = (run: Run) => /(?:[\d\s][b-z]|\.\d{2})$/.test(run.target.trim()) ? undefined : run.host?.trim();
     const missingHosts = [...new Set(listed.filter(run => !planets.get(run.target.trim())?.length)

@@ -18,23 +18,20 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
     }
     const owned = await query<{ state: string; error: string | null }>("SELECT state, error FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
     if (!owned.rows[0]) return NextResponse.json({ error: "Observation not found." }, { status: 404, headers });
-    // A run that stopped because no predicted transit fell in the frames keeps
-    // this attempt's preliminary light curve for its failure page. Each run
-    // deletes the previous preview first; other ended runs never show one.
+    //keep preliminary curve for failure page
     const { state, error } = owned.rows[0];
     const stoppedAtFit = state === "failed" && Boolean(error?.includes("predicted mid-transit is outside these frames"));
     if (state !== "running" && !stoppedAtFit) return NextResponse.json({ preview: null }, { headers });
     const folder = join((process.env.EXOPLANET_WORLD_WORK_ROOT ?? process.env.EXORELAY_WORK_ROOT) ?? join(process.cwd(), "runtime", "work"), id);
-    // EXOTIC's preliminary fit when it exists; while a run is still registering
-    // frames, its growing display of the aperture sums so far.
+    //preliminary fit or growing aperture sums
     for (const name of state === "running" ? ["quick-look.json", "quick-look.registration.json"] : ["quick-look.json"]) {
       const file = join(folder, name);
       try {
-        if ((await stat(/* turbopackIgnore: true */ file)).size > 4 * 1024 * 1024) continue;
-        const preview = parseQuickLook(JSON.parse(await readFile(/* turbopackIgnore: true */ file, "utf8")));
+        if ((await stat(/*stops turbopack tracing this path*/ file)).size > 4 * 1024 * 1024) continue;
+        const preview = parseQuickLook(JSON.parse(await readFile(/*stops turbopack tracing this path*/ file, "utf8")));
         if (preview) return NextResponse.json({ preview }, { headers });
       } catch {
-        // The preview is optional and is atomically replaced by the worker.
+        //preview is optional and replaced atomically
       }
     }
     return NextResponse.json({ preview: null }, { headers });

@@ -25,7 +25,7 @@ async function* chunks(files: readonly ZipSource[]) {
     const raw = await file.read();
     total += raw.length;
     if (raw.length > ZIP_LIMITS.fileBytes || total > ZIP_LIMITS.totalBytes) throw new Error("ZIP download is too large.");
-    // PNG/JPEG pixels are already compressed. Store their exact bytes directly.
+    //png and jpeg stored as is
     const compressed = /\.(?:png|jpe?g)$/i.test(file.name) ? raw : await compress(raw);
     const method = compressed.length < raw.length ? 8 : 0;
     const data = method === 8 ? compressed : raw, name = Buffer.from(file.name), checksum = crc32(raw);
@@ -49,7 +49,7 @@ async function* chunks(files: readonly ZipSource[]) {
   yield central; yield end;
 }
 
-/** Read and compress one file at a time, with backpressure and no disk copy. */
+//one file at a time with backpressure
 export function zipStream(files: readonly ZipSource[]): ReadableStream<Uint8Array> {
   if (!files.length || files.length > ZIP_LIMITS.entries) throw new Error("Unsupported ZIP file count.");
   const names = new Set<string>();

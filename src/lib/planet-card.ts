@@ -1,22 +1,22 @@
 import { nasaPlanetId, planetFactRows, planetScale, significant, unitSymbol, type PlanetFacts } from "./planet-fact-text.ts";
 
-/** One rendition of a NASA image, hot-linked from NASA with its pixel size. */
+//one nasa image size, hot linked
 export type PlanetImageSize = { url: string; width: number; height: number };
-/** NASA's artwork for a planet. `generic` marks a rendering NASA uses for every planet of the type. */
+//nasa artwork, generic means shared by type
 export type PlanetImage = { hero: PlanetImageSize; grid: PlanetImageSize; credit: string; generic: boolean };
-/** What a planet card shows beyond the gallery's own counts. Plain JSON, so it passes from server pages to the browser. */
+//card extras as plain json
 export type PlanetCatalogEntry = { facts: PlanetFacts | null; type?: string; subtitle?: string; description?: string; image?: PlanetImage };
-/** A saved catalog entry. `complete` is false when a source failed, so the entry is asked for again sooner. */
+//saved entry, incomplete ones retry sooner
 export type StoredPlanet = { saved: number; complete: boolean; entry: PlanetCatalogEntry };
 
 export const CATALOG_KEEP = 7 * 86_400_000, CATALOG_RETRY = 900_000;
-/** The saved file's format. Version 2 added the orbit's eccentricity, inclination and argument of periastron to the facts. */
+//saved file format version
 export const CATALOG_VERSION = 3;
 const EARTH_RADII_PER_JUPITER = 11.209, LIGHT_YEARS_PER_PARSEC = 3.26156;
 const PLANET_TYPES = ["Gas Giant", "Neptune-like", "Super Earth", "Terrestrial"];
 const ENTITIES: Record<string, string> = { amp: "&", quot: "\"", apos: "'", lt: "<", gt: ">", nbsp: " ", ndash: "–", mdash: "—", rsquo: "’", lsquo: "‘", rdquo: "”", ldquo: "“", hellip: "…" };
 
-/** Plain text from a catalog field: tags removed, entities decoded, spaces collapsed. Undefined when empty, too long or holding markup after decoding. */
+//clean plain text from catalog field
 export function catalogText(value: unknown, max: number): string | undefined {
   if (typeof value !== "string" || value.length > max * 4) return undefined;
   const text = value.replace(/<[^>]*>/g, " ")
@@ -26,16 +26,13 @@ export function catalogText(value: unknown, max: number): string | undefined {
   return text && text.length <= max && !/[\u0000-\u001f\u007f<>]/.test(text) ? text : undefined;
 }
 
-/** A saved entry is used for seven days. One saved while a source was failing is asked for again after 15 minutes. */
+//entries last a week, failures 15 minutes
 export function catalogEntryFresh(stored: Pick<StoredPlanet, "saved" | "complete"> | undefined, now: number) {
   if (!stored || !Number.isFinite(stored.saved) || stored.saved > now + 60_000) return false;
   return now - stored.saved < (stored.complete ? CATALOG_KEEP : CATALOG_RETRY);
 }
 
-/**
- * The entries in a saved catalog file. Anything that is not a saved entry is dropped; a damaged file gives an empty catalog.
- * Entries from an older format are kept so cards still show, and are dated at zero so each is looked up again.
- */
+//drop bad entries, old format dated zero
 export function storedCatalog(raw: unknown): Map<string, StoredPlanet> {
   const found = new Map<string, StoredPlanet>();
   if (!raw || typeof raw !== "object" || ![1, 2, CATALOG_VERSION].includes((raw as { version?: unknown }).version as number)) return found;
@@ -52,7 +49,7 @@ export function storedCatalog(raw: unknown): Map<string, StoredPlanet> {
   return found;
 }
 
-/** NASA's catalog text for a planet, with the id of its picture. Empty when the reply does not hold the planet. */
+//nasa catalog text and picture id
 export function nasaPlanetEntry(name: string, reply: unknown): { type?: string; subtitle?: string; description?: string; media?: number } {
   const id = nasaPlanetId(name);
   if (!Array.isArray(reply)) return {};
@@ -71,12 +68,7 @@ const RESTRICTED = /©|\(c\)|copyright|rights reserved|permission|licen[cs]|non-
 
 const CATALOG_ART = /^https:\/\/assets\.science\.nasa\.gov\/dynamicimage\/assets\/science\/astro\/exo-explore\//;
 
-/**
- * The credit line for a NASA media record's image, or null. A record's own credit is
- * used; a record without one gives null unless the picture is from NASA's Exoplanet
- * Catalog. A credit that names a rights holder or a licence condition gives null. A caption's credit is
- * everything after "Credit:", and one too long to show whole is not cut short.
- */
+//credit line for a nasa image
 export function nasaImageCredit(media: unknown): string | null {
   if (!media || typeof media !== "object") return null;
   const record = media as Record<string, unknown>;
@@ -87,7 +79,7 @@ export function nasaImageCredit(media: unknown): string | null {
     .map(value => catalogText(value, 120)?.replace(/^(?:image\s+)?credits?:\s*/i, "").replace(/[\s.]+$/, "")).find(value => value && value.length >= 2);
   if (caption && RESTRICTED.test(caption)) return null;
   if (stated) return RESTRICTED.test(stated) ? null : stated;
-  // NASA's Exoplanet Catalog pictures carry no credit in their records. The catalog is produced at JPL.
+  //catalog pictures lack credit, made at jpl
   return typeof record.source_url === "string" && CATALOG_ART.test(record.source_url) ? "NASA/JPL-Caltech" : null;
 }
 
@@ -102,7 +94,7 @@ function rendition(value: unknown): PlanetImageSize | null {
   } catch { return null; }
 }
 
-/** The picture in a NASA media record at the sizes the cards use, or null when it has no usable credit, is not an image or is not served by NASA. */
+//nasa picture at card sizes, or null
 export function nasaImage(media: unknown): PlanetImage | null {
   const credit = nasaImageCredit(media);
   if (!credit) return null;
@@ -115,7 +107,7 @@ export function nasaImage(media: unknown): PlanetImage | null {
   return { hero, grid, credit, generic: /\/assets\/content\/planets\//.test(hero.url) };
 }
 
-/** "Artist's rendering of WASP-12 b. Credit: NASA." A rendering shared by a planet type says so. */
+//alt text for planet image
 export function planetImageAlt(name: string, image: Pick<PlanetImage, "credit" | "generic">, type?: string) {
   const subject = image.generic ? `${type ? `a ${type.toLowerCase()} planet` : "a planet"}, used by NASA for ${name}` : name;
   return `Artist's rendering of ${subject}. Credit: ${image.credit}.`;
@@ -123,7 +115,7 @@ export function planetImageAlt(name: string, image: Pick<PlanetImage, "credit" |
 
 export type PlanetStat = { key: "radius" | "year" | "temperature" | "distance"; label: string; value: string; unit: string; detail?: string };
 
-/** The few facts a card shows large, in order: size, length of year, temperature, distance. Missing facts are skipped. */
+//few big facts, missing ones skipped
 export function planetStats(facts: PlanetFacts | null | undefined, limit = 4): PlanetStat[] {
   if (!facts) return [];
   const stats: PlanetStat[] = [];
@@ -139,7 +131,7 @@ export function planetStats(facts: PlanetFacts | null | undefined, limit = 4): P
   return stats.slice(0, limit);
 }
 
-/** The archive rows that the large stats do not already show. */
+//archive rows not in the big stats
 export function remainingFactRows(facts: PlanetFacts, shownName?: string) {
   const shown = new Set(planetStats(facts).flatMap(stat => stat.key === "radius" ? ["Radius"] : stat.key === "year" ? ["Orbital period"] : stat.key === "temperature" ? ["Equilibrium temperature"] : []));
   return planetFactRows(facts, shownName).filter(([label]) => !shown.has(label));
@@ -148,7 +140,7 @@ export function remainingFactRows(facts: PlanetFacts, shownName?: string) {
 type Rgb = [number, number, number];
 const rgb = (hex: string): Rgb => [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16)) as Rgb;
 const hex = (color: Rgb) => `#${color.map(part => Math.round(Math.min(255, Math.max(0, part))).toString(16).padStart(2, "0")).join("")}`;
-/** A colour part of the way from one hex colour to another. */
+//mix two hex colors
 export function mixColor(from: string, to: string, amount: number) {
   const a = rgb(from), b = rgb(to), t = Math.min(1, Math.max(0, amount));
   return hex([0, 1, 2].map(part => a[part] + (b[part] - a[part]) * t) as Rgb);
@@ -165,16 +157,16 @@ const PLANET_RAMP: [number, string][] = [[150, "#8ea6c4"], [450, "#9aa9b8"], [80
 const STAR_RAMP: [number, string][] = [[2600, "#ff8a4d"], [3500, "#ffac6b"], [4500, "#ffcf9a"], [5800, "#fff1dc"], [6600, "#f7f5ff"], [8000, "#d5e0ff"], [11000, "#b4c8ff"]];
 export const UNKNOWN_PLANET_COLOR = "#8b96a8";
 
-/** A planet's colour from its equilibrium temperature: cool blue-grey, warm amber, hot red, then red-white. Grey when the temperature is unknown. */
+//planet color from equilibrium temperature
 export function temperatureColor(kelvin: number | undefined) {
   return kelvin === undefined || !Number.isFinite(kelvin) ? UNKNOWN_PLANET_COLOR : ramp(PLANET_RAMP, kelvin);
 }
-/** The colour of a star's light from its effective temperature: orange for cool stars, white near the Sun's, blue-white for hot ones. */
+//star color from effective temperature
 export function starColor(kelvin: number | undefined) {
   return kelvin === undefined || !Number.isFinite(kelvin) ? "#fff1dc" : ramp(STAR_RAMP, kelvin);
 }
 
-/** How the generated planet is drawn: its colour, its star's light, cloud bands for giants and a number that varies the texture by planet. */
+//how the generated planet is drawn
 export function planetLook(name: string, entry: Pick<PlanetCatalogEntry, "facts" | "type"> | null | undefined) {
   const facts = entry?.facts, radius = facts?.radiusEarth ?? (facts?.radiusJupiter === undefined ? undefined : facts.radiusJupiter * EARTH_RADII_PER_JUPITER);
   const banded = entry?.type ? entry.type === "Gas Giant" || entry.type === "Neptune-like" : radius !== undefined && radius >= 3.5;
@@ -184,7 +176,7 @@ export function planetLook(name: string, entry: Pick<PlanetCatalogEntry, "facts"
     glow: facts?.temperatureK === undefined ? 0 : Math.min(1, Math.max(0, (facts.temperatureK - 1200) / 1500)) };
 }
 
-/** Background stars for the generated picture, from the planet's number, so a planet always gets the same sky. */
+//seeded background stars, same sky per planet
 export function planetSky(seed: number, count = 44) {
   const sky: { x: number; y: number; r: number; o: number }[] = [];
   let state = Math.max(1, Math.floor(seed));
@@ -193,7 +185,7 @@ export function planetSky(seed: number, count = 44) {
   return sky;
 }
 
-/** The planet's disc beside Earth's or Jupiter's, whichever is nearer in size. The larger disc is 1 and the other is its true fraction. */
+//planet disc beside earth or jupiter
 export function sizeComparison(facts: PlanetFacts | null | undefined): { body: "Earth" | "Jupiter"; planet: number; reference: number } | null {
   const radius = facts?.radiusEarth ?? (facts?.radiusJupiter === undefined ? undefined : facts.radiusJupiter * EARTH_RADII_PER_JUPITER);
   if (radius === undefined) return null;
@@ -202,13 +194,13 @@ export function sizeComparison(facts: PlanetFacts | null | undefined): { body: "
   return { body, planet: radius / largest, reference: reference / largest };
 }
 
-/** "5 verified light curves from 3 observers, 2017-02-25 to 2026-07-22": what the gallery holds for a planet, in one line. */
+//one line of what gallery holds
 export function contributionLine(lightCurves: number, observers: number, first?: string | null, last?: string | null) {
   const dates = !first ? "" : !last || first === last ? `, ${first}` : `, ${first} to ${last}`;
   return `${counted(lightCurves, "verified light curve")} from ${counted(observers, "observer")}${dates}`;
 }
 
-/** "5 light curves", "1 observer". */
+//count with plural noun
 export function counted(count: number, noun: string) {
   return `${count.toLocaleString("en-US")} ${noun}${count === 1 ? "" : "s"}`;
 }

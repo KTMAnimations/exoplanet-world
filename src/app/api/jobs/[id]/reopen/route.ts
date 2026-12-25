@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 type Context = { params: Promise<{ id: string }> };
 const UNSENT = "(submission IS NULL OR submission->>'state' IN ('failed', 'removed'))";
 
-/** Return a finished, unsubmitted observation to its review so it can run again at the same address. */
+//return finished run to review
 export async function POST(request: Request, context: Context) {
   try {
     assertSameOrigin(request);
@@ -24,7 +24,7 @@ export async function POST(request: Request, context: Context) {
       return NextResponse.json({ error: "A submitted observation cannot be run again." }, { status: 409 });
     }
     if (job.source_name.toLowerCase().endsWith(".txt")) return NextResponse.json({ error: "This observation has no frames to run again." }, { status: 409 });
-    // Claim first: a submission that starts now must not race the reopened review.
+    //claim first so submissions cannot race
     const claim = await query<JobRow>(`UPDATE jobs SET state = 'ready', progress = 19, message = 'Ready to edit observation', error = NULL,
       artifacts = '[]'::jsonb, quality = NULL, submission = NULL, execution = NULL, updated_at = now()
       WHERE id = $1 AND user_id = $2 AND state = 'succeeded' AND ${UNSENT} RETURNING *`, [id, user.id]);

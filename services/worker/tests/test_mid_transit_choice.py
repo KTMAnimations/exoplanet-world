@@ -41,14 +41,14 @@ class MidTransitChoiceTests(unittest.TestCase):
         self.assertEqual(argv[3], "-ov")
         parameters = inits["planetary_parameters"]
         self.assertEqual((parameters["Published Mid-Transit Time (BJD-UTC)"], parameters["Mid-Transit Time Uncertainty"]), (2457634.577744, 0.00043249))
-        # Everything else is what EXOTIC's own lookup returned, under EXOTIC's own names.
+        #rest is exotic lookup under its names
         self.assertEqual((parameters["Planet Name"], parameters["Orbital Period (days)"], parameters["Orbital Inclination (deg)"]), ("TRAPPIST-1 f", 9.20754, 89.74))
         self.assertEqual(parameters["Ratio of Distance to Stellar Radius (a/Rs)"], 69.543)
-        self.assertEqual(parameters["Star Distance (pc)"], 0)  # the pinned CLI's handling of an absent optional value
+        self.assertEqual(parameters["Star Distance (pc)"], 0)  #pinned cli handling of absent optional value
         self.assertEqual(inits[mid_transit_choice.KEY]["catalog_mid_transit"], 2457671.3737299)
 
     def test_a_period_published_with_the_chosen_time_replaces_the_catalog_period(self):
-        # L 98-59 b: NASA's newest row gives only a period rounded to 2.25 d, which EXOTIC pairs with an older paper's time.
+        #nasa newest row gives rounded period only
         choice = {**CHOICE, "bjd_tdb": 2460700.39702, "uncertainty": 0.00031, "period": 2.25311419, "period_uncertainty": 1.8e-07,
                   "source": "Schwarz et al. 2026 (NASA Exoplanet Archive)"}
         changed, argv, inits = self.run_choice({mid_transit_choice.KEY: choice})
@@ -87,7 +87,7 @@ class MidTransitChoiceTests(unittest.TestCase):
         self.assertIsNone(ReductionSelection(**base).mid_transit)
         with self.assertRaises(ValueError):
             ReductionSelection(**base, mid_transit=2457634.577744)
-        # A period comes only with the time published beside it, and with its own uncertainty.
+        #period needs its time and uncertainty
         time = dict(mid_transit=2457634.577744, mid_transit_uncertainty=0.00043249, mid_transit_source=CHOICE["source"])
         paired = ReductionSelection(**base, **time, mid_transit_period=9.2, mid_transit_period_uncertainty=1e-5)
         self.assertEqual((paired.mid_transit_period, paired.mid_transit_period_uncertainty), (9.2, 1e-5))

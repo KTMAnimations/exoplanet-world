@@ -10,8 +10,7 @@ const usage = () => {
 };
 
 if (mode === "--read") {
-  // On the host. Observer codes arrive on stdin, which keeps them out of the remote
-  // command line and the service environment. Only the requested accounts' rows cross SSH.
+  //codes come via stdin not command line
   const codes = readFileSync(0, "utf8").toUpperCase().split(/\s+/).filter(Boolean);
   if (value !== undefined || !codes.length || !codes.every(validCode)) usage();
   const { signInHistory } = await import("../src/lib/sign-in-audit.ts");
@@ -36,7 +35,7 @@ if (mode === "--read") {
     return result.stdout.split("\n").filter(Boolean);
   };
 
-  // Every account's code and AAVSO sign-in email, needed to read all accounts or to name the ones behind an address.
+  //needed to read all accounts
   const emails = new Map(single ? [] : onHost(["sudo -n -u postgres psql -X -At -d exorelay -c",
     "'SELECT a.observer_code, u.aavso_email FROM aavso_accounts a JOIN users u ON u.id = a.user_id ORDER BY 1'",
   ]).map(line => line.split("|")).filter(([code]) => validCode(code)));

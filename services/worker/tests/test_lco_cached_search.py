@@ -20,8 +20,7 @@ class CachedSearchTests(unittest.TestCase):
             frames = [frame_record(raw_frame(i), search) for i in range(1, 8)]
             run = group_runs(frames)[0]
             index.sequences[sequence_key(search)] = dict(query=search, checked=time.time(), retry_after=0, runs=[run], excluded=0, latest=run['end'])
-            # An unfinished sequence and an expired refresh deadline must not
-            # turn a search into upstream work, even after loading from disk.
+            #unfinished sequence causes no upstream work
             pending = {**search, 'request_id':'124'}
             index.sequences[sequence_key(pending)] = dict(query=pending, checked=0, retry_after=0, runs=None, excluded=0, latest='')
             index._save()

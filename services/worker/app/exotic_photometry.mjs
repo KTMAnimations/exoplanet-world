@@ -4,19 +4,17 @@ import { readFileSync } from "node:fs";
 import { loadRuntime } from "./exotic_runtime.mjs";
 
 function availableMemory() {
-  // Linux's free pages exclude reclaimable filesystem cache. Use the kernel's
-  // actual allocation estimate so a warm FITS cache cannot disable both CPUs.
+  //use kernel estimate for available memory
   if (process.platform === "linux") {
     try {
       const match = readFileSync("/proc/meminfo", "utf8").match(/^MemAvailable:\s+(\d+) kB$/m);
       if (match) return Number(match[1]) * 1024;
-    } catch { /* Fall back conservatively on other hosts. */ }
+    } catch { /*fall back conservatively on other hosts*/ }
   }
   return freemem();
 }
 
-// Two kernels fit the production host's two CPUs. No native numerical library
-// participates: every interpreter verifies and loads the same scientific bundle.
+//two kernels fit the two cpus
 export class SharedWasmPhotometry {
   constructor(runtime, cache, sourceSha256, report = () => {}) {
     this.runtime = runtime; this.cache = cache; this.report = report;
@@ -61,8 +59,7 @@ export class SharedWasmPhotometry {
         worker.postMessage({ image, stars, grid, result, signal, index, spec });
         buffers.push({ signal, startup });
       }
-      // The caller is synchronous Python. Shared signals let worker threads
-      // finish while the main JS event loop is occupied by that Python call.
+      //shared signals let threads finish during python
       const deadline = performance.now() + 300_000;
       for (const { signal, startup } of buffers) {
         const status = new Int32Array(signal);
@@ -71,8 +68,7 @@ export class SharedWasmPhotometry {
         }
         if (Atomics.load(status, 0) === 1 || Atomics.load(new Int32Array(startup), 0) === -1) throw Error("Photometry worker stopped responding");
       }
-      // A warned/failed trial runs again on the main interpreter in the
-      // original order, preserving all upstream warning and exception behavior.
+      //failed trials rerun on main interpreter
       if (buffers.some(({ signal }) => Atomics.load(new Int32Array(signal), 0) !== 2)) return null;
       const bytes = Uint8Array.from(new Uint8Array(result));
       this.statistics.parallel_frames++;

@@ -1,4 +1,4 @@
-"""Correct documented LCO passbands using saved photometry and original priors."""
+"""correct lco passbands from saved photometry"""
 import hashlib
 import ast
 import importlib.util
@@ -21,7 +21,7 @@ from .mid_transit_choice import labelled_parameters
 
 
 def copy_field_of_view(source: Path, output: Path) -> bool:
-    """EXOTIC normally writes its field images inside output/temp."""
+    """exotic writes field images in output temp"""
     copied = False
     for image in source.rglob("FOV_*"):
         if not image.is_file() or image.suffix.lower() not in {".png", ".pdf"}:
@@ -35,11 +35,7 @@ def copy_field_of_view(source: Path, output: Path) -> bool:
 
 
 def restore_filter_refit_field(root: Path) -> bool:
-    """Recover field images omitted by the first filter-refit release.
-
-    Only a verified, preserved original from this observation can supply them.
-    The fitted report and measurements are never replaced.
-    """
+    """recover field images missing from first refit"""
     output = root / "output"
     current = _native_output(output, "AAVSO_*.txt")
     if current is None:
@@ -84,8 +80,7 @@ def original_parameters(root: Path, parsed: dict) -> dict:
     identity = {"planet_name": parsed["planet_name"], "host_name": parsed["host_star"]}
     if not valid_rows(rows, identity):
         raise ValueError("The original fit's verified NASA parameter snapshot is missing or incomplete.")
-    # Use EXOTIC's own conversion of its saved selection (including radius and
-    # uncertainty calculations), without constructing a client or querying NASA.
+    #use exotic conversion, no nasa query
     archive = object.__new__(NASAExoplanetArchive)
     archive._get_params(dict(rows[0]))
     return labelled_parameters(archive.pl_dict)
@@ -124,8 +119,7 @@ def prepare_filter_refit(root: Path, observer_code: str, expected_revision: str)
     if initialization["user_info"]["AAVSO Observer Code (blank if none)"] != observer_code:
         raise ValueError("The original settings belong to a different AAVSO account.")
     initialization["planetary_parameters"] = original_parameters(root, parsed)
-    # These stellar/orbital values already produced the original completed fit;
-    # keep them, including their uncertainties. No new NASA lookup is required.
+    #keep values from original completed fit
     workspace = root / "filter-refits" / uuid4().hex
     output = workspace / "output"
     output.mkdir(parents=True)
@@ -134,7 +128,7 @@ def prepare_filter_refit(root: Path, observer_code: str, expected_revision: str)
     copy_field_of_view(root / "output", output)
     info = initialization["user_info"]
     info["Directory to Save Plots"] = str(output)
-    # A custom passband must not be overridden by an EXOTIC standard alias.
+    #custom passband beats standard alias
     info["Filter Name (aavso.org/filters)"] = "Custom"
     info["Observing Notes"] = (info.get("Observing Notes", "") +
         f" Filter refit with saved photometry; {review['filter']} bounds corrected from "
@@ -154,7 +148,7 @@ def prepare_filter_refit(root: Path, observer_code: str, expected_revision: str)
 
 
 def publish_filter_refit(root: Path, workspace: Path, initialization: dict, review: dict):
-    """Keep the old result until a complete new plot/report/package exists."""
+    """keep old result until new one complete"""
     previous = root / "previous-attempts" / str(time.time_ns())
     previous.mkdir(parents=True)
     metadata_files = [name for name in ("inits.json", "reduction-selection.json") if (root / name).is_file()]
@@ -188,8 +182,7 @@ def run_filter_refit(root: Path, observer_code: str, revision: str, metadata: Ob
     refit_metadata = metadata.model_copy(update={"initialization_path": str(workspace / "inits.json")})
     progress(16, f"Refitting {review['points']} saved measurements with the documented filter", None)
     result = run_initialized(workspace, refit_metadata, True, progress, cancelled, log_path=root / "exotic.log")
-    # Verify the newly fitted report, not just its initialization, before replacing
-    # anything the user can submit. A native alias/units regression fails closed.
+    #verify new report before replacing old
     report = _native_output(workspace / "output", "AAVSO_*.txt")
     parsed = parse_report(report)
     if parsed["observer_code"] != observer_code or parsed["planet_name"] != review["planet_name"]:

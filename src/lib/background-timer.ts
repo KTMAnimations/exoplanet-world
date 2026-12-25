@@ -1,7 +1,4 @@
-// Browsers slow page timers in hidden tabs: Chrome runs them once a second,
-// then once a minute after five minutes. Timers inside a dedicated worker are
-// not throttled that way, and their messages are not timer tasks, so work paced
-// by them keeps its rate while the observer uses another tab.
+//worker timers dodge hidden tab throttling
 export const TICKER_SOURCE = "const timers=new Map();onmessage=({data:[id,delay]})=>{clearTimeout(timers.get(id));timers.delete(id);"
   + "if(delay>=0)timers.set(id,setTimeout(()=>{timers.delete(id);postMessage(id)},delay))}";
 
@@ -22,12 +19,12 @@ function startTicker() {
     };
     ticker = worker;
   } catch {
-    // Page timers still work in a visible tab.
+    //visible tabs keep normal timers
   }
   return ticker;
 }
 
-/** setTimeout that keeps its delay in a background tab. Returns a cancel function. */
+//timeout that survives background tabs
 export function backgroundTimeout(run: () => void, delay: number): () => void {
   const worker = startTicker();
   if (!worker) {

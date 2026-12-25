@@ -1,9 +1,4 @@
-"""Real Chromium/WASM science and browser recovery tests; no native job service.
-
-Default tests are independent of live science catalogues. --live additionally
-runs the full unmodified EXOTIC workflow against public NASA/PHOENIX data and
-validates the generated result bundle with the native importer.
-"""
+"""chromium wasm science and recovery tests"""
 import argparse
 import asyncio
 import base64
@@ -116,8 +111,7 @@ def server_for(directory, native_aperture, *, port=0):
             url = urllib.parse.urlparse(self.path)
             if url.path == "/browser/worker.js":
                 type(self).legacy_worker_reads += 1
-                # Reproduce an older worker cached under the former stable URL.
-                # Its generic JSON reply lacks solve-export's binary image.
+                #simulate an older cached worker
                 source = (ROOT / "public/browser/worker.js").read_text()
                 source, removed = re.subn(r'  if \(command === "solve-export"(?: \|\| command === "solve-copy")?\) \{.*?\n  \}\n', "", source, count=1, flags=re.S)
                 assert removed == 1
@@ -153,7 +147,7 @@ python.FS.filesystems.WORKERFS.reader={readAsArrayBuffer(){throw new DOMExceptio
                 try:
                     self.wfile.write(asset.read_bytes())
                 except (BrokenPipeError, ConnectionResetError):
-                    pass  # Cancellation deliberately terminates in-flight workers.
+                    pass  #cancel stops in flight workers
                 return
             if url.path == "/api/finder-chart":
                 if urllib.parse.parse_qs(url.query).get("format") == ["metadata"]:
@@ -169,8 +163,7 @@ python.FS.filesystems.WORKERFS.reader={readAsArrayBuffer(){throw new DOMExceptio
                 return self.reply((directory / "fixture.zip").read_bytes(), content_type="application/zip", headers={
                     "X-Observation-Name": "fixture.zip", "X-Browser-Source-Receipt": "synthetic-owner-bound-transfer"})
             if url.path == "/test-harness.js":
-                # Test-only access to the initialized interpreter; never packaged
-                # in production. The production worker exposes JSON commands only.
+                #test only interpreter access
                 return self.reply(b"""importScripts('/browser/worker.js');
 const original=globalThis.onmessage;
 globalThis.onmessage=async event=>{if(event.data.command==='source-read-failure'){
@@ -225,7 +218,7 @@ else original(event);};""", content_type="text/javascript")
             data = self.rfile.read(length)
             url = urllib.parse.urlparse(self.path)
             if url.path == "/api/planet-transit-window":
-                # Public ephemeris lookup is allowed during Local frame review.
+                #ephemeris lookup allowed during review
                 return self.reply({"planet": None, "candidates": [], "reason": "No published timing in this fixture."})
             if url.path.startswith("/api/browser/jobs/") and url.path.endswith("/solve"):
                 context = json.loads(urllib.parse.parse_qs(url.query)["context"][0])
@@ -366,8 +359,7 @@ async def tests(directory, handler, origin, expected):
         if args.browser == "webkit" and os.environ.get("EXOPLANET_TEST_WEBKIT"):
             options["executable_path"] = os.environ["EXOPLANET_TEST_WEBKIT"]
         if args.browser == "webkit":
-            # WebKit's ephemeral Playwright sessions cannot persist File/Blob
-            # values. Use an isolated disk profile, as a normal Safari window does.
+            #webkit needs a disk profile
             context = await playwright.webkit.launch_persistent_context(str(directory / "webkit-profile"), **options)
             browser = context.browser
         else:
@@ -376,8 +368,7 @@ async def tests(directory, handler, origin, expected):
         page = await context.new_page()
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
-        # Start with a real pre-upgrade record. Opening the new workspace must
-        # retain its source without trying to copy/rewrite it during upgrade.
+        #start from a pre upgrade record
         legacy_id = "44444444-4444-4444-8444-444444444444"
         await page.goto(origin + "/")
         await page.evaluate("""async ({id,user})=>{
@@ -396,7 +387,7 @@ async def tests(directory, handler, origin, expected):
         assert await page.get_by_role("radio", name="Local", exact=True).is_checked()
         assert await page.get_by_role("link", name="Run on the server").get_attribute("href") == "/observations/new?execution=server"
         if not args.workspace_only:
-            # Use the real shipped worker and exact source bundle in a test wrapper.
+            #uses the shipped worker and bundle
             await page.evaluate("""async ({job,fileUrl})=>{
               const worker=new Worker('/test-harness.js');window.scienceWorker=worker;
               let id=0;const pending=new Map();window.scienceLogs=[];
@@ -458,8 +449,7 @@ async def tests(directory, handler, origin, expected):
     json.dumps({'masked':target_result,'healthy':target_healthy,'review':target_review,
                 'source':base64.b64encode(target_original).decode()},allow_nan=False)
     '''))
-            # Feed those exact browser-written FITS bytes through the native host's
-            # production entry point, which must use WASM rather than native SciPy.
+            #browser fits go through host entry point
             from unittest.mock import patch
             from app.exotic_reduction import TargetCheckBusy, reference_target_check
             target_host = directory / "target-host"
@@ -468,7 +458,7 @@ async def tests(directory, handler, origin, expected):
             (target_host / "observation-review.json").write_text(json.dumps(target_measurements["review"]))
             with patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": str(directory / "target-runtime")}):
                 for label, pixel in (("masked", (16, 16)), ("healthy", (48, 48))):
-                    # Checks run in the background; callers poll the same task until it completes.
+                    #checks run in background polling
                     for _ in range(1200):
                         try:
                             portable = reference_target_check(target_host / "dataset", "reference.fits.fz", pixel, target_measurements[label]["revision"])
@@ -490,8 +480,7 @@ async def tests(directory, handler, origin, expected):
             }""")
             assert analysis["suggestions"] >= 2 and analysis["measured"] == [45, 45] and analysis["failures"] == 0, analysis
             print("Browser comparison detection and 45-frame tracking: PASS", analysis, flush=True)
-            # Import a completed plate solution and exclusions into the real WASM
-            # filesystem, then export them through the same handoff used by the UI.
+            #import a solved plate into wasm
             handoff_review = await page.evaluate("scienceRPC('review')")
             wcs = WCS(naxis=2)
             wcs.wcs.crpix = [64.5, 64.5]; wcs.wcs.cdelt = [-.001, .001]
@@ -522,13 +511,9 @@ async def tests(directory, handler, origin, expected):
             await page.evaluate("scienceRPC('source-read-failure',{enabled:false})")
             print("Missing source surfaces as a file error without fatally poisoning Pyodide: PASS", flush=True)
             await page.evaluate("window.scienceWorker.terminate()")
-        # Exercise the actual UI's local fetch adapter and IndexedDB, not mocks
-        # of those components. The test host has no /api/jobs service at all.
-        # The website's default intake streams originals to OPFS, then opens
-        # a separate document. Exercise that exact helper and fresh-page recovery.
+        #uses real fetch adapter and indexeddb
         await page.add_script_tag(url=origin + "/stage-browser.js")
-        # Use an actual disk File, as the upload picker does. WebKit cannot
-        # reliably read a large synthetic Blob assembled from repeated buffers.
+        #uses a real disk file
         original = (directory / "fixture.zip").read_bytes()
         end = bytearray(original[-22:])
         offset = struct.unpack_from('<I', end, 16)[0]
@@ -559,7 +544,7 @@ async def tests(directory, handler, origin, expected):
         assert large_size == {"declared": 257 * 1024**2, "saved": 257 * 1024**2}, large_size
         assert not handler.native_job_calls, handler.native_job_calls
         print("Browser streams inputs above 256 MiB to OPFS with small IndexedDB references and no server upload: PASS", flush=True)
-        # The standalone workspace holds the account gate; an isolated profile has no open observation.
+        #standalone workspace holds the account gate
         release_context = await playwright.webkit.launch_persistent_context(str(directory / "webkit-release-profile"), **options) if args.browser == "webkit" else await browser.new_context()
         release_page = await release_context.new_page()
         await release_page.goto(origin + "/")
@@ -598,8 +583,7 @@ async def tests(directory, handler, origin, expected):
         review = await page.evaluate("async id=>(await fetch('/api/jobs/'+id+'/review')).json()", job_id)
         assert "frames" in review, (job_id, review, await page.locator("body").inner_text())
         assert len(review["frames"]) == 45 and review["on_demand_calibration"], review
-        # Opening a review does not wait for all frame checks. The same checks
-        # proceed independently of polling, yielding to foreground actions.
+        #review opens before frame checks finish
         preparation = review["frame_preparation"]
         assert preparation["completed"] < 45, preparation
         for _ in range(900):
@@ -627,8 +611,7 @@ async def tests(directory, handler, origin, expected):
         assert recovered["excluded_frames"] == [review["frames"][1]["path"]]
         await page.get_by_role("img", name="Review frame 1", exact=True).wait_for(timeout=180000)
         assert not errors, errors
-        # Frame browsing intentionally preempts optional analysis. Drain the
-        # viewer's overview preloads before testing the analysis lifecycle.
+        #browsing preempts optional analysis
         await page.evaluate("""async id=>{
           for(const index of [0,1,2,3,4,5,6,7,8,42,43,44]){
             const response=await fetch('/api/jobs/'+id+'/frames/'+index+'?view=calibrated&resolution=preview');
@@ -743,8 +726,7 @@ async def tests(directory, handler, origin, expected):
             assert failed['error'] == 'Original file unavailable. Reconnect it.' and 'fatally' not in failed['logTail'], failed
             assert 'NotFoundError' in failed['logTail']
             assert "The object can not be found here." in failed["logTail"], failed["logTail"]
-            # UI updates precede the queued IndexedDB commit. Wait for its
-            # durable state rather than racing the earlier raw-error record.
+            #wait for durable state not raw error
             await page.wait_for_function("""async ({id,expected})=>{
               const db=await new Promise((resolve,reject)=>{const r=indexedDB.open('exoplanet-browser-workspace',3);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
               const record=await new Promise((resolve,reject)=>{const r=db.transaction('observation-state').objectStore('observation-state').get(id);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});db.close();return record.job.error===expected;
@@ -758,7 +740,7 @@ async def tests(directory, handler, origin, expected):
             assert failure_review["excluded_frames"] == recovered["excluded_frames"]
             print("Safari missing-object error stays recoverable; Restore remounts the saved source with its original review and attempt: PASS", flush=True)
             await page.evaluate("async id=>fetch('/api/jobs/'+id+'/cancel',{method:'POST'})", job_id)
-            # Reconnection is offered for unreadable input, not healthy Stop.
+            #reconnect offered only for unreadable input
             handler.fail_next_source_read = True
             await page.get_by_role("button", name="Restore observation and edit").click()
             try:
@@ -797,7 +779,7 @@ async def tests(directory, handler, origin, expected):
         await page.evaluate("""async({id,selection})=>{const r=await fetch('/api/jobs/'+id+'/run',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({selection})});
           if(!r.ok)throw Error(await r.text());}""", {"id": job_id, "selection": selection})
         await page.locator('.run-log__head').get_by_text('EXOTIC 4.3.1', exact=True).wait_for()
-        # The first render can precede the worker's first measured phase.
+        #first render can precede first phase
         status, bars = await page.locator('.single-task--run').evaluate("""section => [
           section.querySelector('h2').textContent,
           [...section.querySelectorAll('[role="progressbar"]')].map(bar => bar.getAttribute('aria-valuenow'))
@@ -862,9 +844,7 @@ async def tests(directory, handler, origin, expected):
             assert protocol['max_ncalls'] == 200000
             assert protocol['fits'] and all(fit['state'] == 'succeeded' for fit in protocol['fits'])
             print("Full live EXOTIC browser reduction, outputs and native bundle validation: PASS", handler.published, flush=True)
-            # Exercise the publication path as well as ZIP validation. Finished
-            # browser fits must expose the same metrics the server saves, and
-            # publication must preserve scientific files byte for byte.
+            #exercise publication as well as zip checks
             from app.local_results import import_bundle
             imported_root = directory / 'imported-result'
             imported = import_bundle(directory / 'browser-result.zip', imported_root,

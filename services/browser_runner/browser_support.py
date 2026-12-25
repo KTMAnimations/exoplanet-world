@@ -1,4 +1,4 @@
-"""Browser transports and serial adapters. Scientific functions stay upstream."""
+"""browser transports and serial adapters"""
 from contextlib import contextmanager, nullcontext
 import io
 import json
@@ -11,7 +11,7 @@ import urllib.parse
 
 @contextmanager
 def browser_progress(root):
-    """Observe native completed work; never alter samples, trials or fit bounds."""
+    """watch native work without altering it"""
     from app import exotic_fitting
     import engine
     original_reporting = exotic_fitting.reporting_candidates
@@ -28,13 +28,13 @@ def browser_progress(root):
 
 
 def njit(function=None, **_options):
-    """Run the original NumPy body without Numba's optional native compiler."""
+    """run numpy body without numba"""
     return function if callable(function) else lambda function: function
 
 
 @contextmanager
 def serial_photometry(namespace, _entry):
-    """Reuse exact masks while retaining every upstream pixel/background trial."""
+    """reuse masks keep every trial"""
     from app.exotic_aperture_cache import cached_aperture_kernel
     from app.exotic_host_photometry import HostPhotometry, host_measure
     original = namespace.get("aperPhot")
@@ -54,11 +54,7 @@ REFUSAL_RETRIES = 6
 
 
 def install_transport(origin):
-    """Synchronous worker HTTP, through a bounded catalogue/model CORS relay.
-
-    Only the worker blocks. The UI remains responsive. No observation file or
-    user credentials are accepted by this relay. Native tests inject requests.
-    """
+    """sync worker http through cors relay"""
     import requests
     import urllib.request
     import js
@@ -71,7 +67,7 @@ def install_transport(origin):
         if params:
             url += ("&" if "?" in url else "?") + urllib.parse.urlencode(params)
         method = method.upper()
-        # NASA's saved table is served by this site itself, never relayed.
+        #nasa table served by this site
         address = origin + "/api/nasa-ps" if url == SAVED_URL else origin + "/api/browser/catalog?" + urllib.parse.urlencode({"url": url})
         data = options.get("data")
         if isinstance(data, dict):
@@ -87,8 +83,7 @@ def install_transport(origin):
             xhr = js.XMLHttpRequest.new()
             xhr.open(method, address, False)
             xhr.responseType = "arraybuffer"
-            # Synchronous XHR permits timeout inside a dedicated Worker. Keep
-            # the entire retry sequence bounded, including response-body stalls.
+            #sync xhr timeout keeps retries bounded
             xhr.timeout = max(1, int(remaining * 1000))
             if data is not None:
                 xhr.setRequestHeader("Content-Type", "application/x-www-form-urlencoded")
@@ -100,9 +95,7 @@ def install_transport(origin):
                     continue
                 raise requests.ConnectionError(f"Reference download from {host} failed or timed out. Retry this observation.") from error
             if int(xhr.status) == 429 and refusals < REFUSAL_RETRIES:
-                # This site's relay refuses before it asks the catalogue: the
-                # account's other observations have downloads open. Nothing was
-                # sent, so any method is asked again once they have had a moment.
+                #relay refuses when downloads are open
                 refusals += 1
                 time.sleep(max(0, min(refusals, deadline - time.monotonic())))
                 continue
@@ -154,19 +147,16 @@ def install_transport(origin):
         return Response(result)
 
     urllib.request.urlopen = urlopen
-    # Astropy deliberately creates its own urllib opener. Route its public-data
-    # downloads through the same browser HTTPS transport rather than sockets.
+    #route astropy downloads through browser transport
     from astropy.utils import data as astropy_data
     astropy_data._try_url_open = lambda source_url, **_options: urlopen(source_url)
 
 
 def install_serial_runtime(*, frame_preparation_only=False):
-    """Disable only native process/thread accelerators in this isolated worker."""
+    """disable native accelerators in this worker"""
     from app import file_lock, storage
     import shutil
-    # MEMFS has symbolic links but no hard-link syscall. Calibration masters are
-    # immutable content-addressed files; private cache aliases read identical
-    # bytes without copying a large master into every frame's cache directory.
+    #memfs has no hard links
     def link(source, destination, **_options):
         try:
             os.symlink(os.fspath(source), os.fspath(destination))
@@ -174,7 +164,7 @@ def install_serial_runtime(*, frame_preparation_only=False):
             shutil.copyfile(source, destination)
     os.link = link
     file_lock.exclusive_file_lock = lambda _path: nullcontext()
-    # MEMFS has no OS free-disk statistic; JavaScript checks persistence.
+    #memfs has no free disk stat
     storage.require_space = lambda *_args, **_kwargs: None
     if frame_preparation_only:
         return
@@ -182,25 +172,22 @@ def install_serial_runtime(*, frame_preparation_only=False):
 
 
 def install_reduction_adapters():
-    """Configure EXOTIC's serial photometry and alignment in the fitting interpreter."""
+    """configure serial photometry and alignment"""
     import sys
     from types import ModuleType
-    # Keep geometry reuse when native process pools are unavailable. The
-    # original EXOTIC arithmetic still runs serially for every trial.
+    #keep geometry reuse without process pools
     photometry = ModuleType("app.exotic_photometry")
     photometry.parallel_photometry = serial_photometry
     sys.modules[photometry.__name__] = photometry
     from app import exotic_process
     from app.exotic_alignment import accelerated_alignment
-    # Keep bounded exact median windows in WASM too. Disabling the whole
-    # adapter allocates ~800 MiB per 2048-square alignment fallback; only its
-    # optional thread pool is incompatible with the shared serial runtime.
+    #keep bounded median windows in wasm
     exotic_process.accelerated_alignment = lambda namespace: accelerated_alignment(namespace, workers=1)
     exotic_process.parallel_photometry = serial_photometry
 
 
 def install_host_transport(callback):
-    """The native host downloads reference bytes; all numerical work stays WASM."""
+    """host downloads bytes wasm does the math"""
     import base64
     import requests
     import urllib.request
@@ -252,7 +239,7 @@ def install_host_transport(callback):
 
 
 def install_phoenix_transport():
-    """The observatory's HTTPS mirror serves the same PHOENIX FITS as FTP."""
+    """https mirror serves phoenix fits"""
     import requests
     import tqdm
     tqdm.tqdm.monitor_interval = 0
@@ -324,9 +311,6 @@ def initialize(origin=None, *, frame_preparation_only=False, defer_fit=False, pr
         if progress:
             progress(2 if defer_fit else 3, "Starting frame registration")
     else:
-        # This interpreter only calibrates pixels and screens backgrounds. It
-        # never converts exposure times or sky coordinates, so parsing the full
-        # Earth-orientation table here adds startup work with no consumer. The
-        # owning interpreter retains the pinned table for every scientific run.
+        #skip time and coordinate parsing here
         from astropy.utils import iers
         iers.conf.auto_download = False

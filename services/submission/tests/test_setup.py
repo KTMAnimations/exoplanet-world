@@ -25,7 +25,7 @@ class MatchHintTests(unittest.TestCase):
         restore_matches(second, {**saved, "not json": ["1", True], '["elsewhere", "x"]': ["1", True], '["sites", 5]': ["1", True],
                                  '["sites", "a"]': ["../7", True], '["sites", "b"]': "7", '["sites", "c"]': [7, True], "[]": ["1", True]})
         self.assertEqual(_last_matches[second], {match_key(setup): ("42", True), match_key(setup, "42"): ("84", False)})
-        # What this page matched itself is newer than a saved hint.
+        #page match beats saved hint
         remember_match(second, match_key(setup), "43")
         restore_matches(second, saved)
         self.assertEqual(_last_matches[second][match_key(setup)][0], "43")
@@ -355,7 +355,7 @@ class SetupNavigationTests(unittest.IsolatedAsyncioTestCase):
         with patch("app.setup.require_aavso_navigation", new_callable=AsyncMock):
             await open_settings(page, "sites")
         page.wait_for_url.assert_awaited_once()
-        # A page that opens directly never waits.
+        #direct page never waits
         page.wait_for_url.reset_mock()
         await_free = MagicMock(); await_free.url = "https://apps.aavso.org/v2/accounts/settings/equipment/"; await_free.goto = AsyncMock()
         await_free.wait_for_url = AsyncMock()

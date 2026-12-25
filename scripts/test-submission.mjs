@@ -14,7 +14,7 @@ import { supportUrl, SUPPORT_EMAIL } from "../src/lib/support.ts";
 import * as reductionExecution from "../src/lib/reduction-execution.ts";
 import * as aavsoReceipt from "../src/lib/aavso-receipt.ts";
 import * as archiveProviders from "../src/lib/archive-providers.ts";
-// Compiled routes and components import the shared archive registry unmocked.
+//compiled routes import real archive registry
 const archiveRegistry = name => /^(?:@\/lib\/|\.\/)archive-providers(?:\.ts)?$/.test(name) ? archiveProviders : undefined;
 
 test("support requests include the correct observation and stage without account data", () => {
@@ -32,7 +32,7 @@ function compile(path, mocks, globals = {}) {
   const source = ts.transpileModule(readFileSync(new URL(path, import.meta.url), "utf8"), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
   }).outputText;
-  // Pure shared helpers run unmocked.
+  //pure shared code runs unmocked
   vm.runInNewContext(source, { exports, require: name => mocks[name] ?? archiveRegistry(name) ?? (name === "@/lib/aavso-receipt" ? aavsoReceipt : undefined), Response, Request, URL, ...globals });
   return exports;
 }
@@ -137,7 +137,7 @@ test("web-owned ZIP cleanup preserves reports, other jobs and symlink targets", 
     await removeSubmittedArchive(id);
     await assert.rejects(readFile(join(root, id, "input.zip")), { code: "ENOENT" });
     assert.equal(await readFile(join(root, id, "input.txt"), "utf8"), "report");
-    await removeSubmittedArchive(id); // Retry after a partial worker/web cleanup.
+    await removeSubmittedArchive(id); //retry after partial cleanup
   } finally {
     if (previous === undefined) delete process.env.EXORELAY_DATA_ROOT;
     else process.env.EXORELAY_DATA_ROOT = previous;
@@ -559,7 +559,7 @@ function dashboard(initial, fetcher, windowMocks = {}) {
       useState: value => {
         const name = names[index++];
         if (!(name in states)) states[name] = typeof value === 'function' ? value() : value;
-        // Stable across renders, as React's setters are.
+        //stable across renders like react setters
         setters[name] ??= next => { states[name] = typeof next === 'function' ? next(states[name]) : next; };
         return [states[name], setters[name]];
       },
@@ -667,7 +667,7 @@ test('a refresh that returns the list the page already holds leaves the page alo
   }, { setInterval: (callback, delay) => { callbacks.set(delay, callback); return delay; }, clearInterval() {}, addEventListener() {}, removeEventListener() {},
     setSiteUpdating: value => updating.push(value) });
   const flush = () => new Promise(resolve => setImmediate(resolve));
-  // Each render lets the page note the list it now holds, as React does after a state change.
+  //each render lets page see its list
   const settle = async () => { await flush(); await flush(); d.render(); d.flushEffects(); await flush(); await flush(); };
   d.render(); d.flushEffects(); await flush();
   d.states.jobs = [job]; d.render();
@@ -678,7 +678,7 @@ test('a refresh that returns the list the page already holds leaves the page alo
   callbacks.get(30_000)(); await settle();
   assert.ok(requests.filter(url => url === '/api/jobs').length > asked, 'The list is still asked for');
   assert.equal(d.states.jobs, applied, 'The same list does not replace the page state');
-  // The list also says whether a deployment is waiting for running work, so auto mode starts nothing new.
+  //list says if deployment waits for work
   assert.equal(updating.at(-1), false);
 });
 
@@ -696,7 +696,7 @@ test('submitted observations refresh on the 30-second timer and returning to the
   d.render();
   const flush = () => new Promise(resolve => setImmediate(resolve));
   d.flushEffects();
-  // The initial account/page requests are independent of the periodic check.
+  //initial requests are independent of periodic check
   await flush();
   d.states.jobs = [job];
   d.render();
@@ -1042,7 +1042,7 @@ test('settings lets a signed-in person save a name that only they see', () => {
   assert.equal(form.props.name, 'Jane');
   form.props.onSaved('Jane Doe');
   assert.deepEqual(saved, ['Jane Doe']);
-  // The heading says what the name is for. It no longer claims that only the account holder sees it.
+  //heading says what name is for
   assert.match(JSON.stringify(settings), /Name for scientific publication/);
   assert.doesNotMatch(JSON.stringify(settings), /Only you see/);
   assert.equal(d.nodes(d.exports.settings({ user: null, onSignOut() {} })).some(node => node.type === 'AccountNameForm'), false);
@@ -1063,7 +1063,7 @@ test('an account without a name is asked for one and cannot dismiss the request'
     assert.equal(form.props.name, null);
     assert.ok(nodes.some(node => node.type === 'h2' && node.props.children === 'Name for scientific publication'));
     assert.doesNotMatch(JSON.stringify(nodes.filter(node => node.type === 'p').map(node => node.props.children)), /Only you see/);
-    // No close button, no backdrop dismissal and no "Later": the only other way out is signing out.
+    //no way out except signing out
     const modal = nodes.find(node => typeof node.type === 'function' && d.nodes(node.props.children).includes(form));
     assert.equal(modal.type.name, 'Modal');
     assert.equal(modal.props.onClose, undefined);
@@ -1071,7 +1071,7 @@ test('an account without a name is asked for one and cannot dismiss the request'
     assert.equal(shown.some(node => node.props?.['aria-label'] === 'Close'), false);
     shown[0].props.onMouseDown({ target: shown[0], currentTarget: shown[0] });
     assert.deepEqual(d.nodes(form.props.children).filter(node => node.type === 'button').map(node => node.props.children), ['Sign out']);
-    // It is asked on every load, not only at sign-in, until a name is saved.
+    //asked on every load until name saved
     d.states.toast = '';
     assert.ok(d.render().some(node => node.type === 'AccountNameForm'));
     form.props.onSaved('Jane Doe');
@@ -1096,7 +1096,7 @@ test('a saved name is tidied, bounded and stored only for the signed-in account'
   assert.deepEqual(await (await put({ name: 'Alex Blake Smith' })).json(), { name: 'Alex Blake Smith' });
   assert.equal(writes.at(-1)[1], 'Alex Blake Smith');
   assert.deepEqual(await (await put({ name: 'Vaid' })).json(), { name: 'Vaid' });
-  // A name typed without capitals gets them. One typed with any capital is the person's own spelling.
+  //capitals added only if none typed
   const rules = compile('../src/lib/account-name.ts', {});
   for (const [typed, saved] of [['agent meow', 'Agent Meow'], ['mary-jane o\'brien', 'Mary-Jane O\'Brien'], ['élodie d’arcy', 'Élodie D’Arcy'],
     ['Ludwig van Beethoven', 'Ludwig van Beethoven'], ['Ronald McDonald', 'Ronald McDonald'], ['jane Doe', 'jane Doe'], ['JANE DOE', 'JANE DOE'], ['李 娜', '李 娜']]) {
@@ -1128,7 +1128,7 @@ test('the name field opens with the complete saved name for editing', () => {
   const input = tree => tree.find(node => node.type === 'input');
   assert.equal(input(render('Alex Blake Smith')).props.value, 'Alex Blake Smith');
   assert.equal(input(render(null)).props.value, '');
-  // The name goes on publications, so the field asks for every name written out and shows one, not initials.
+  //publication name field asks for full name
   const label = render(null).find(node => node.type === 'label');
   assert.equal([].concat(label.props.children).find(part => typeof part === 'string'), 'Full name, including middle names');
   assert.equal(input(render(null)).props.placeholder, 'Jane Marie Doe');
@@ -1311,7 +1311,7 @@ test("checking a never-uploaded attempt confirms a record or leaves it ready to 
   assert.equal(r.job.submission.message, NO_MATCHING_RECORD);
   assert.equal((await r.post(true)).status, 202, "The observation can be submitted after a negative check");
   assert.equal(r.input().verifyOnly, false);
-  // An immediate service answer follows the same rule, and a found record is still confirmed.
+  //immediate service answer follows same rule
   for (const [result, state] of [[{ status: "uncertain", message: "No AAVSO record confirmed." }, "failed"],
     [{ status: "interaction_required", message: "Sign in to AAVSO again." }, "failed"],
     [{ status: "submitted", message: "Matching report", receipt_url: "https://apps.aavso.org/exosite/g/18650" }, "submitted"]]) {
@@ -1395,7 +1395,7 @@ function reloadDashboard(savedJobs, { openJobId, verification = false, reconnect
     }
     const state = verification ? 'submitting' : resultState;
     const checked = { ...job, submission: { state, checking: true, message: resultMessage } };
-    // Submission checks persist their outcome before subsequent account polls.
+    //checks save outcome before later polls
     serverJobs = serverJobs.map(item => item.id === id ? checked : item);
     return Response.json({ job: checked, progress: { percent: 8, interaction_required: verification } });
   });
@@ -1412,10 +1412,10 @@ test('reload rechecks only unconfirmed submissions once, serially, without uploa
     { id: 'rejected', state: 'succeeded', submission: { state: 'failed' } },
   ];
   const r = reloadDashboard(jobs);
-  await r.tick(); // Load the account and take the reload snapshot.
-  await r.tick(); // Start the first read-only check.
+  await r.tick(); //load account and take reload snapshot
+  await r.tick(); //start first read only check
   assert.deepEqual(r.requests.filter(request => request.method === 'POST').map(request => request.url), ['/api/jobs/first/submit']);
-  await r.tick(); // Poll that check to completion before checking the next job.
+  await r.tick(); //poll check to end before next job
   await r.tick();
   await r.tick();
   for (let i = 0; i < 3; i++) await r.tick();
@@ -1487,7 +1487,7 @@ test('an AAVSO rejection stays next to submit after polling, toast expiry and re
     assert.equal(children[alertIndex + 1].type, 'button', 'Error is directly beside the submission action');
     assert.equal(children[alertIndex + 1].props.disabled, false, 'A confirmed rejection remains retryable');
   };
-  r.d.states.toast = ''; // Clearing transient notifications cannot remove the rejection.
+  r.d.states.toast = ''; //clearing notifications cannot remove rejection
   verify(r.d);
   const reloaded = reloadDashboard([r.d.states.activeJob], { openJobId: job.id });
   for (let i = 0; i < 3; i++) await reloaded.tick();
@@ -1502,7 +1502,7 @@ test('opening an observation with a stale status cannot interrupt its reload che
   const job = { id: 'job', state: 'succeeded', submission: { state: 'uncertain' } };
   const r = reloadDashboard([job], { resultState: 'submitted' });
   await r.tick(); await r.tick();
-  // A concurrent observation fetch can arrive with the pre-check snapshot.
+  //concurrent fetch can bring pre check snapshot
   r.d.states.jobs = [job];
   r.d.navigate('/observations/job');
   await r.tick(); await r.tick();
@@ -1739,8 +1739,7 @@ test('Submit all offers only runs held by the account, not a copy left in this b
   const offered = account => d.exports.submitAllJobs([run('account'), run('browser-only')], account.map(run)).map(job => job.id);
   assert.deepEqual(offered(['account']), ['account']);
   assert.deepEqual(offered([]), []);
-  // The Observations page only holds the place for the button. The queue is mounted with the dashboard,
-  // so moving to another page does not stop it.
+  //page holds button place and queue stays
   const page = d.nodes(d.exports.index({ loading: false, user: { id: 'owner', observerCode: 'ABC' }, jobs: [run('account')], onNew() {}, onSignIn() {}, onReconnect() {} }));
   assert.ok(page.some(node => node.props?.className === 'submit-all-slot'));
   assert.ok(!page.some(node => node.type === 'SubmitAll'));
@@ -1926,7 +1925,7 @@ test('an observation the auto queue will run locally opens in this browser witho
   };
   assert.deepEqual(await open({ autoMode: true, autoQueue: queued('waiting') }), { awaiting: false, card: false, opened: ['archive'] });
   assert.deepEqual(await open({ autoMode: true, autoQueue: queued('working') }), { awaiting: false, card: false, opened: ['archive'] });
-  // A queue entry auto mode has stopped on, a server entry, and auto mode switched off all leave the choice to the person.
+  //stopped or server entry or auto off
   assert.deepEqual(await open({ autoMode: true, autoQueue: queued('review') }), { awaiting: true, card: true, opened: [] });
   assert.deepEqual(await open({ autoMode: true, autoQueue: [{ ...queued('waiting')[0], execution: 'server' }] }), { awaiting: true, card: true, opened: [] });
   assert.deepEqual(await open({ autoMode: false, autoQueue: queued('waiting') }), { awaiting: true, card: true, opened: [] });
@@ -1942,13 +1941,13 @@ test('auto mode drives the normal review page while it is open, and hands it bac
   const review = tree => tree.find(node => node.props && 'onStart' in node.props && 'connected' in node.props);
   const text = tree => tree.map(node => typeof node.props?.children === 'string' ? node.props.children : Array.isArray(node.props?.children) ? node.props.children.filter(child => typeof child === 'string').join('') : '').join(' ');
 
-  // Not the queue's current observation: the ordinary review, with nothing taken for the person.
+  //not current queue observation so ordinary review
   const plain = stage({});
   assert.equal(review(plain).props.auto, false);
   assert.ok(plain.some(node => node.type === 'AutoHost' && node.props.id === 'night'), 'The page tells the queue its review is on screen');
   assert.doesNotMatch(text(plain), /Auto mode/);
 
-  // The queue's turn, page open: the same review page, taking its own steps and reporting them to the queue.
+  //queue turn with page open
   const driven = stage({ autoDriving: 'night', autoStage: { userId: 'user', elsewhere: false, lanes: [{ id: 'night', message: 'Excluding flagged frames', percent: null, reviewing: true, headless: false }] } });
   assert.equal(review(driven).props.auto, true);
   assert.notEqual(review(driven).props.headless, true);
@@ -1958,7 +1957,7 @@ test('auto mode drives the normal review page while it is open, and hands it bac
   driven.find(node => node.type === 'button' && node.props.children === 'Review it myself').props.onClick();
   assert.deepEqual(released, [['user', 'night']]);
 
-  // The queue's hidden copy still holds the review: the page offers no steps until it has let go.
+  //hidden copy holds review so no steps
   const handing = stage({ autoStage: { userId: 'user', elsewhere: false, lanes: [{ id: 'night', message: 'Checking frames', percent: null, reviewing: true, headless: true }, { id: 'other', message: 'Registered 4 of 75 frames', percent: 12, reviewing: false, headless: false }] } });
   assert.equal(review(handing), undefined);
   assert.ok(handing.some(node => node.type === 'AutoHost' && node.props.id === 'night'), 'The page still announces itself so the hidden copy lets go');
@@ -1970,7 +1969,7 @@ test('a deleted observation leaves the list at once, deletions do not wait for o
   const fetcher = (url, options = {}) => {
     if (options.method !== 'DELETE') return Promise.resolve(Response.json({ jobs: [] }));
     requests.push(String(url));
-    // The server answers each deletion only when the test says so.
+    //server answers deletions only when test says
     return new Promise(resolve => { answers[String(url)] = resolve; });
   };
   const d = dashboard({ jobs: [run('a'), run('b'), run('c')], user: { id: 'user', observerCode: 'DOEJ' }, loading: false }, fetcher);
@@ -1978,25 +1977,25 @@ test('a deleted observation leaves the list at once, deletions do not wait for o
   const listed = () => index().props.jobs.map(job => job.id);
   const turn = async () => { for (let i = 0; i < 6; i++) await new Promise(setImmediate); };
   assert.deepEqual(listed(), ['a', 'b', 'c']);
-  // No answer from the server yet, and the row is already gone.
+  //row already gone before server answers
   index().props.onDelete(d.states.jobs[0]);
   await turn();
   assert.deepEqual(listed(), ['b', 'c']);
   assert.deepEqual(requests, ['/api/jobs/a']);
   assert.equal(d.states.jobAction, null, 'Nothing else on the page is held up');
-  // A second deletion starts while the first is still under way. The archive import is marked as bad data.
+  //second deletion starts while first runs
   index().props.onDelete(d.states.jobs[1]);
   await turn();
   assert.deepEqual(listed(), ['c']);
   assert.deepEqual(requests, ['/api/jobs/a', '/api/jobs/b?badData=true']);
-  // Pressing delete again on one already going sends nothing more.
+  //repeat delete on running one sends nothing
   index().props.onDelete(d.states.jobs[0]);
   await turn();
   assert.equal(requests.length, 2);
-  // A list read that still holds both does not bring either back.
+  //list holding both restores neither
   assert.deepEqual(d.states.jobs.map(job => job.id), ['a', 'b', 'c']);
   assert.deepEqual(listed(), ['c']);
-  // The second finishes first; the first is refused and its row returns with the reason.
+  //second finishes first and first row returns
   answers['/api/jobs/b?badData=true'](Response.json({ removed: true }));
   await turn();
   assert.deepEqual(d.states.jobs.map(job => job.id), ['a', 'c']);
@@ -2005,7 +2004,7 @@ test('a deleted observation leaves the list at once, deletions do not wait for o
   await turn();
   assert.deepEqual(listed(), ['a', 'c']);
   assert.equal(d.states.toast, 'WASP-a b: Cancel the reduction before deleting it.');
-  // It can be deleted again after the refusal.
+  //can delete again after refusal
   index().props.onDelete(d.states.jobs[0]);
   await turn();
   assert.deepEqual(listed(), ['c']);
@@ -2015,7 +2014,7 @@ test('a deleted observation leaves the list at once, deletions do not wait for o
 test('a deletion the server refuses as busy is asked for again while its row stays out of the list', async () => {
   const run = id => ({ id, state: 'failed', progress: 100, sourceName: `Liverpool-HAT-P-1-2012-05-${id}.zip`, target: 'HAT-P-1', createdAt: '2026-12-17T00:00:00Z', updatedAt: '2026-12-17T00:00:00Z', artifacts: [] });
   const requests = [];
-  // The worker is busy with its storage upkeep for the first three tries.
+  //worker busy with storage upkeep
   const fetcher = (url, options = {}) => {
     if (options.method !== 'DELETE') return Promise.resolve(Response.json({ jobs: [] }));
     requests.push(String(url));
@@ -2032,7 +2031,7 @@ test('a deletion the server refuses as busy is asked for again while its row sta
     const delay = d.advanceTimer();
     if (delay >= 5_000) pauses.push(delay);
     await turn();
-    // While it is asked again, the row stays out and nothing is said about it.
+    //row stays hidden while asked again
     assert.deepEqual(listed(), ['keep']);
   }
   assert.equal(requests.length, 4);
@@ -2056,15 +2055,15 @@ test('deleting many observations at once hides them all immediately and asks the
   const turn = async () => { for (let i = 0; i < 6; i++) await new Promise(setImmediate); };
   index().props.onDeleteAll(d.states.jobs.filter(job => job.id !== 'keep'));
   await turn();
-  // Every row is gone before the account has answered anything, and each archive dataset is marked as bad.
+  //rows vanish before account answers
   assert.deepEqual(listed(), ['keep']);
   assert.deepEqual(requests, ['10', '11', '12', '13'].map(id => `/api/jobs/${id}?badData=true`));
-  // Each answer lets the next one start.
+  //each answer lets next one start
   answers['/api/jobs/11?badData=true'](Response.json({ removed: true }));
   await turn();
   assert.equal(requests.at(-1), '/api/jobs/14?badData=true');
   assert.equal(requests.length, 5);
-  // One the account refuses comes back; the rest carry on.
+  //refused one returns and rest continue
   answers['/api/jobs/10?badData=true'](Response.json({ error: 'Could not delete this observation.' }, { status: 502 }));
   for (const id of ['12', '13', '14']) answers[`/api/jobs/${id}?badData=true`](Response.json({ removed: true }));
   await turn();
@@ -2102,11 +2101,11 @@ test('a run that failed because of its data is labelled bad data with the reason
   assert.deepEqual(row(failed('No usable target measurement was found in any retained frame.')), ['bad data', 'Target not measurable', 'Target not measurable']);
   assert.deepEqual(row(failed('The browser science worker stopped. Retry to restore the observation.')), ['failed', undefined, null]);
   assert.deepEqual(row({ ...failed(null), state: 'ready' }), ['ready', undefined, null]);
-  // Back in the auto queue to be run again: the row stops saying failed, whatever its last error was.
+  //back in queue so stops saying failed
   queue.autoRetrying = new Set(['night']);
   assert.deepEqual(row(failed('This complete sequence needs about 1.5 GB free for import, review and reduction; 1.4 GB is available.')), ['ready', undefined, null]);
   assert.deepEqual(row({ ...failed(null), state: 'succeeded' }), ['succeeded', undefined, null]);
-  // Auto mode is opening it in this tab: the pill shows it running, not ready or failed.
+  //auto opening it so pill shows running
   queue.autoOpening = new Set(['night']);
   assert.deepEqual(row({ ...failed(null), state: 'ready' }), ['running', undefined, null]);
   assert.deepEqual(row(failed('The browser science worker stopped. Retry to restore the observation.')), ['running', undefined, null]);

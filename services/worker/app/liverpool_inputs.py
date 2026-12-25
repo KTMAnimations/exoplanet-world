@@ -1,4 +1,4 @@
-"""Verify native Liverpool originals without copying or re-calibrating them."""
+"""verify native liverpool originals without copying"""
 from .archive_providers import archive_dataset
 
 

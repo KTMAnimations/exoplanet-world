@@ -1,9 +1,4 @@
-"""Reuse byte-identical transit models in the pinned, serial fitting engine.
-
-EXOTIC's finite-difference Jacobian also varies the airmass coefficients. Those
-coefficients do not enter its transit model. Keep the original model, all model
-parameters, timestamp bytes and numerical policies; never round a cache key.
-"""
+"""reuse identical transit models in fitting"""
 from collections import OrderedDict
 from contextlib import contextmanager
 import struct
@@ -23,8 +18,7 @@ class ExactTransitModels:
         self.bytes = self.hits = self.misses = 0
 
     def __call__(self, times, values):
-        # Other dtypes or scalar classes may have different promotion rules.
-        # They still run upstream and cannot supply/reuse a float64 receipt.
+        #other dtypes run upstream, no reuse
         parameters = [values[name] for name in PARAMETERS]
         if (type(times) is not np.ndarray or times.ndim != 1 or times.dtype != np.dtype('float64')
                 or any(type(value) not in (float, np.float64) for value in parameters)):
@@ -34,7 +28,7 @@ class ExactTransitModels:
         if key in self.cache:
             self.hits += 1
             self.cache.move_to_end(key)
-            # EXOTIC multiplies this array in place by its airmass model.
+            #exotic multiplies array by airmass model
             return self.cache[key].copy()
         self.misses += 1
         emitted = False

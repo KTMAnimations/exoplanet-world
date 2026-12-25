@@ -4,7 +4,7 @@ import { reportClientProblem } from "@/lib/client-log";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { AUTO_LANES_LIMIT, addAutoImport, autoCapacity, autoImportKey, autoReviewStop, autoStopPaused, parseAutoImports, parseAutoQueue, removeAutoImport, updateAutoItem, type AutoCapacity, type AutoImport, type AutoImportProvider, type AutoQueueItem } from "./auto-queue";
 
-// Kept in this browser: whether auto mode is on, and each account's queue.
+//auto mode and queue stay in browser
 const ENABLED = "exoplanet-world:auto-mode";
 const queueKey = (userId: string) => `exoplanet-world:auto-queue:2:${userId}`;
 
@@ -21,11 +21,11 @@ function write(key: string, value: string | null) {
   try {
     if (value === null) window.localStorage.removeItem(key);
     else window.localStorage.setItem(key, value);
-  } catch { /* Without storage the setting lasts until the page closes its listeners; nothing else depends on it. */ }
+  } catch { /*setting lasts until page closes without storage*/ }
   for (const listener of [...listeners]) listener();
 }
 
-/** Auto mode is on in each browser until it is switched off there. */
+//auto mode on until switched off
 export function useAutoMode() {
   const enabled = useSyncExternalStore(subscribe, () => read(ENABLED) !== "0", () => false);
   const setEnabled = useCallback((value: boolean) => write(ENABLED, value ? "1" : "0"), []);
@@ -35,7 +35,7 @@ export function useAutoMode() {
 export function useAutoQueue(userId: string | undefined) {
   const text = useSyncExternalStore(subscribe, () => userId ? read(queueKey(userId)) : null, () => null);
   const items = useMemo(() => parseAutoQueue(text), [text]);
-  /** Applies a change to the saved queue, so two changes in one tick both land. */
+  //apply changes so same tick both land
   const change = useCallback((update: (items: AutoQueueItem[]) => AutoQueueItem[]) => {
     if (!userId) return;
     const current = parseAutoQueue(read(queueKey(userId)));
@@ -45,7 +45,7 @@ export function useAutoQueue(userId: string | undefined) {
   return { items, change };
 }
 
-/** Archive datasets picked for the queue and not yet imported. */
+//archive datasets picked but not imported
 const importsKey = (userId: string) => `exoplanet-world:auto-imports:${userId}`;
 export function useAutoImports(userId: string | undefined) {
   const text = useSyncExternalStore(subscribe, () => userId ? read(importsKey(userId)) : null, () => null);
@@ -59,7 +59,7 @@ export function useAutoImports(userId: string | undefined) {
   return { items, change };
 }
 
-// Observations the queue imported in this tab, by archive dataset, so the archive lists can link to them.
+//observations queue imported in this tab
 const importedRuns = new Map<string, string>();
 let importedVersion = 0;
 export function noteAutoImported(userId: string, key: string, jobId: string) {
@@ -68,12 +68,12 @@ export function noteAutoImported(userId: string, key: string, jobId: string) {
   for (const listener of [...stageListeners]) listener();
 }
 
-/** What the archive lists need from the queue: whether a dataset is picked, and how to pick or drop it. */
+//what archive lists need from queue
 export type AutoPicks = {
   find(provider: AutoImportProvider, runId: string): AutoImport | undefined;
-  /** The observation the queue made from this dataset, once it is imported. */
+  //observation made from this dataset
   job(provider: AutoImportProvider, runId: string): string | undefined;
-  /** Whether any of these observations is in the queue, waiting to run or running. */
+  //any observation waiting or running
   queued(ids: string[]): boolean;
   add(provider: AutoImportProvider, run: { runId: string; name: string; query?: unknown; night?: string; frames?: number }): void;
   remove(provider: AutoImportProvider, runId: string): void;
@@ -91,24 +91,21 @@ export function useAutoPicks(userId: string | undefined): AutoPicks {
   }), [items, queue, change, version, userId]);
 }
 
-/** The id this browser's local runs are registered under, once it has made one. */
+//id this browser registers local runs under
 export function useBrowserDevice(userId: string | undefined) {
   return useSyncExternalStore(subscribe, () => userId ? read(`exoplanet-browser-device:${userId}`) : null, () => null);
 }
 
-/** Hands an observation back to the person. It stays marked so auto mode does not take it again. */
+//hand observation back so auto skips it
 export function releaseAutoItem(userId: string, id: string) {
   const current = parseAutoQueue(read(queueKey(userId)));
   const next = updateAutoItem(current, id, { state: "review", note: "Left for you to review." });
   if (next !== current) write(queueKey(userId), JSON.stringify(next));
 }
 
-/** What the queue is doing now, published by the tab that runs it. Not saved: it describes live work.
- *  `lanes` are the observations being worked on. For each, `reviewing` means auto mode is taking its review's
- *  steps, and `headless` that it takes them out of sight, on a hidden copy of the review; otherwise the
- *  observation's own page takes them, in view. `elsewhere` means another tab holds the queue. */
+//live queue state published by running tab
 export type AutoLaneStage = { id: string; message: string; percent: number | null; reviewing: boolean; headless: boolean };
-/** The import step: the dataset the server is being asked for now, and why the last request was put off. */
+//import step shown to the user
 export type AutoImportStage = { importing: { name: string; night?: string } | null; note: string | null };
 export type AutoStage = { userId: string; elsewhere: boolean; lanes: AutoLaneStage[]; imports: AutoImportStage };
 let stage: AutoStage | null = null;
@@ -127,13 +124,13 @@ export function setAutoImportStage(next: Partial<AutoImportStage>) {
   importStage = merged;
   publishStage();
 }
-/** The queue itself: whose it is and whether this tab runs it. Null while auto mode is off. */
+//queue owner and whether tab runs it
 export function setAutoQueueStage(next: Pick<AutoStage, "userId" | "elsewhere"> | null) {
   if (queueStage === next || queueStage && next && queueStage.userId === next.userId && queueStage.elsewhere === next.elsewhere) return;
   queueStage = next;
   publishStage();
 }
-/** One observation being worked on; null once the queue has let go of it. */
+//one observation being worked on
 export function setAutoLaneStage(id: string, next: AutoLaneStage | null) {
   const current = laneStages.get(id);
   if (!next) {
@@ -150,14 +147,13 @@ const subscribeStage = (listener: () => void) => { stageListeners.add(listener);
 export function useAutoStage() {
   return useSyncExternalStore(subscribeStage, () => stage, () => null);
 }
-/** What the queue is doing with one observation, or null when it is not working on it in this tab. */
+//queue state for one observation here
 export function useAutoLane(id: string | undefined) {
   const current = useAutoStage();
   return id && current?.lanes.find(lane => lane.id === id) || null;
 }
 
-// How many observations this browser works on at once. A number saved under this key replaces the count
-// taken from the computer's cores, for a test or a computer that should be left some room.
+//saved lane count overrides core count
 const LANES = "exoplanet-world:auto-lanes";
 const SERIAL: AutoCapacity = { lanes: 1, memory: Infinity };
 let capacity: { key: string; value: AutoCapacity } | null = null;
@@ -173,8 +169,7 @@ export function useAutoCapacity(): AutoCapacity {
   return useSyncExternalStore(subscribe, readCapacity, () => SERIAL);
 }
 
-// The observation whose review page is on screen in this tab. Auto mode takes that review's steps on the page
-// itself, where they can be watched, and only one copy of a review may take steps at a time.
+//review page on screen takes steps itself
 let host: string | null = null;
 export function setAutoHost(id: string | null) {
   if (host === id) return;
@@ -185,7 +180,7 @@ export function useAutoHost() {
   return useSyncExternalStore(subscribeStage, () => host, () => null);
 }
 
-// True while a deployment is letting running work finish. The job list reports it, and the queue starts nothing new until it clears.
+//queue starts nothing during deployment
 let updating = false;
 export function setSiteUpdating(value: boolean) {
   if (updating === value) return;
@@ -196,7 +191,7 @@ export function useSiteUpdating() {
   return useSyncExternalStore(subscribeStage, () => updating, () => false);
 }
 
-/** The release this page's code came from, and the one the server now runs, as its health check reports it. */
+//page release and the server release
 export const PAGE_BUILD = process.env.EXOPLANET_WORLD_BUILD ?? null;
 let siteBuild: string | null = null;
 export function setSiteBuild(value: string | null) {
@@ -204,11 +199,10 @@ export function setSiteBuild(value: string | null) {
   siteBuild = value;
   for (const listener of [...stageListeners]) listener();
 }
-/** True once the server runs a newer release than this page. */
+//true when server is newer than page
 export const siteOutdated = () => Boolean(PAGE_BUILD && siteBuild && siteBuild !== PAGE_BUILD);
 export const currentSiteBuild = () => siteBuild;
-// Set while auto mode waits to reload this page onto a newer release: the queue starts nothing new meanwhile, so
-// the runs in hand can finish and the page can go between them.
+//queue waits to reload onto newer release
 let moving = false;
 export function setAutoMoving(value: boolean) {
   if (moving === value) return;
@@ -219,25 +213,25 @@ export function useAutoMoving() {
   return useSyncExternalStore(subscribeStage, () => moving, () => false);
 }
 
-/** What the review being driven for an observation last reported, for its row's progress line. */
+//last message from driven review
 export function useAutoReviewMessage(id: string | undefined) {
   return useSyncExternalStore(subscribeStage, () => id ? reviewMessages.get(id) ?? null : null, () => null);
 }
-/** Records what a driven review reports: its current step, a choice it made, or that it needs a person. */
+//record what a driven review reports
 const loggedChoices = new Set<string>();
 
 export function reportAutoReview(userId: string, id: string, status: { state: "working" | "blocked"; message: string; note?: string; bad?: string }) {
   const current = parseAutoQueue(read(queueKey(userId)));
   const item = current.find(entry => entry.id === id);
-  // A report may arrive in the render before the queue marks the observation as the one it is working on.
+  //report may arrive before queue marks it
   if (!item || item.state !== "working" && item.state !== "waiting") return;
   let next = current;
   if (status.state === "blocked") {
-    // The review stays on screen for a moment after a stop sends the entry round again; its repeat is not a second stop.
+    //repeat is not a new stop
     if (autoStopPaused(item)) return;
     const stop = autoReviewStop(status, item);
     next = updateAutoItem(current, id, stop);
-    // Every stop is written to the service log with its reason, so one seen in a single browser can be diagnosed.
+    //log every stop with its reason
     reportClientProblem({ kind: "auto-stop", jobId: id, message: status.message.slice(0, 300), detail: `${stop.state}${stop.bad ? `: ${stop.bad}` : ""}` });
   }
   else {
@@ -245,8 +239,7 @@ export function reportAutoReview(userId: string, id: string, status: { state: "w
       reviewMessages.set(id, status.message);
       for (const listener of [...stageListeners]) listener();
     }
-    // A choice auto mode made, such as accepting a target warning, goes to the service log once. The row shows
-    // only the step it is on.
+    //log auto mode choices once
     if (status.note && !loggedChoices.has(`${id}:${status.note}`)) {
       if (loggedChoices.size >= 2000) loggedChoices.clear();
       loggedChoices.add(`${id}:${status.note}`);

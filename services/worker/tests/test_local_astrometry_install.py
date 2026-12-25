@@ -1,4 +1,4 @@
-"""Operator index installer checks; these never need root or real sky catalogs."""
+"""operator index installer checks without root"""
 import contextlib
 import hashlib
 import importlib.util
@@ -25,8 +25,7 @@ class LocalAstrometryInstallTests(unittest.TestCase):
         self.source = self.root / "source"
         self.source.mkdir()
         self.manifest = self.source / "SHA256SUMS"
-        # Valid minimal FITS primary HDU, with no image or catalog data. The
-        # installer checks packaging/hashes; scientific validation is separate.
+        #minimal fits primary hdu
         cards = ["SIMPLE  =                    T", "BITPIX  =                    8",
                  "NAXIS   =                    0", "END"]
         self.content = b"".join(card.encode().ljust(80) for card in cards).ljust(2880)
@@ -71,7 +70,7 @@ class LocalAstrometryInstallTests(unittest.TestCase):
         for scale in range(4107, 4120):
             with self.subTest(scale=scale):
                 self.assertEqual(installer.index_names([scale]), {f"index-{scale}.fits"})
-        # Twelve tiles suffice for legacy 4205, but never for Gaia/Tycho 5205.
+        #twelve tiles fit legacy but not gaia
         twelve = sorted(installer.index_names([5205]))[:12]
         self.manifest.write_text("".join(f"{self.digest}  {name}\n" for name in twelve))
         with self.assertRaisesRegex(ValueError, "Incomplete all-sky.*missing 36 files"):

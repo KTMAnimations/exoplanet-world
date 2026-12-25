@@ -1,4 +1,4 @@
-"""Owner-controlled interaction with the SAME browser that encountered a challenge."""
+"""owner handles challenge in same browser"""
 from __future__ import annotations
 
 import asyncio
@@ -57,7 +57,7 @@ class VerificationGate:
         self.deadline = 0.0
         self.event = asyncio.Event()
         self.cancelled = False
-        # A new account's own steps (the emailed link, AAVSO's profile form) rather than a security check.
+        #new account steps are not security checks
         self.account = False
         self.input_lock = asyncio.Lock()
         _gates[page] = self
@@ -79,7 +79,7 @@ class VerificationGate:
         except TimeoutError as exc:
             raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED, "AAVSO verification expired. Sign in again.") from exc
         finally:
-            # Serialise the last human action before automation resumes.
+            #serialise last human action
             async with self.input_lock:
                 self.active = False
                 self.on_change(False)
@@ -97,7 +97,7 @@ class VerificationGate:
         async with self.input_lock:
             self.require_active()
             await require_aavso_navigation(self.page)
-            # Password inputs on Auth0 must not be visible in snapshots.
+            #hide password inputs from snapshots
             return await self.page.screenshot(type="jpeg", quality=75, full_page=False,
                 mask=[self.page.locator('input[type="password"]')])
 
@@ -113,7 +113,7 @@ class VerificationGate:
                     raise SubmissionError(SubmissionStatus.REJECTED, "Complete the AAVSO check in the screen below before continuing.")
                 self.event.set()
             elif command.action == "open":
-                # Only AAVSO's own emailed link, opened in the browser that created the account.
+                #only the emailed link in this browser
                 target = urlparse(command.url.strip())
                 host = (target.hostname or "").lower()
                 if not self.account or target.scheme != "https" or not (host == "aavso.org" or host.endswith((".aavso.org", ".auth0.com"))):
@@ -160,7 +160,7 @@ async def verify_if_needed(page: Page) -> bool:
 
 
 async def account_step(page: Page) -> bool:
-    """Hand a new account's own steps to its owner; False when no one is watching this browser."""
+    """hand account steps to the owner"""
     gate = _gates.get(page)
     if not gate:
         return False

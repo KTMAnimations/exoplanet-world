@@ -1,4 +1,4 @@
-"""Numerical policy shared by browser and server reductions."""
+"""shared numerical policy for browser and server"""
 import hashlib
 import json
 import sys
@@ -12,27 +12,22 @@ PROTOCOL = "exotic-4.3.1-full-wasm-v2"
 
 @lru_cache(maxsize=1)
 def _library_versions():
-    # Each lookup parses the package's installed metadata, and frame checks ask
-    # three times per frame. A running interpreter's libraries do not change.
+    #cache library versions since they never change
     return tuple((name, version(name)) for name in ("numpy", "astropy", "ccdproc"))
 
 
 def calibration_runtime():
-    # A native preview cache must not supply pixels to a WASM reduction (or
-    # vice versa). Keep old caches intact, but never reuse them across engines.
+    #never reuse preview cache across engines
     return {"platform": "wasm" if sys.platform == "emscripten" else "native", **dict(_library_versions())}
 
 
 def configure():
     from astropy.utils import iers
-    # The same pinned IERS tables ship with both hosts. Download timing or a
-    # machine's existing Astropy cache must not change the exposure timestamps.
+    #same pinned iers tables on both hosts
     iers.conf.auto_download = False
     iers.conf.auto_max_age = None
     iers.conf.iers_degraded_accuracy = "error"
-    # Astropy 6.0's offline IERS_Auto returns only B (historical measurements).
-    # Select the bundled A table explicitly: it merges final B values with A
-    # measurements/predictions and raises outside the available date range.
+    #select bundled iers a table explicitly
     iers.earth_orientation_table.set(bundled_earth_orientation())
 
 
@@ -43,13 +38,7 @@ def bundled_earth_orientation():
 
 
 def seeded_registration(seed):
-    """For comparisons only: give Astroalign's RANSAC a repeatable trial order.
-
-    Reductions use Astroalign exactly as upstream EXOTIC does: 2.6 creates
-    default_rng() without a seed, which np.random.seed does not control. A test
-    comparing two runs can seed that generator here, scoped to the single RANSAC
-    function instead of NumPy's random API for the interpreter.
-    """
+    """repeatable ransac order for comparisons only"""
     import astroalign
     import numpy as np
     from functools import wraps

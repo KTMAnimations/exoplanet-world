@@ -36,8 +36,7 @@ export async function GET(_request: Request, context: Context) {
       [id, user.id],
     );
     const allowed = result.rows[0]?.artifacts?.some((item) => item.path === relative);
-    // A local result can be requested before its account upload completes.
-    // Never retain that temporary miss after the result has been published.
+    //never cache temporary miss after publishing
     if (!allowed) return NextResponse.json({ error: "Artifact not found." }, { status: 404, headers: noStore });
     if (relative === "submission.zip") await workerAction(id, "package", "POST");
 
@@ -48,7 +47,7 @@ export async function GET(_request: Request, context: Context) {
     }
     let stream: ReadableStream | ArrayBuffer, size: number;
     try {
-      const file = await open(/* turbopackIgnore: true */ absolute, "r");
+      const file = await open(/*stops turbopack tracing this path*/ absolute, "r");
       size = (await file.stat()).size;
       stream = Readable.toWeb(file.createReadStream()) as ReadableStream;
     } catch (error) {

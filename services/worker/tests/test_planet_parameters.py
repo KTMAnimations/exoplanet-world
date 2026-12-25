@@ -1,4 +1,4 @@
-"""Synthetic priors test observer input; these are not real candidate parameters."""
+"""synthetic priors for observer input"""
 import json
 from pathlib import Path
 import tempfile

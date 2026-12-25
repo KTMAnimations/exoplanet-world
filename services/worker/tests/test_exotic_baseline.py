@@ -6,8 +6,7 @@ from app.exotic_baseline import likelihood_baseline
 
 
 def test_profiled_baseline_and_uncertainty_use_joint_posterior():
-    # With a frozen X, slope and normalization trade off exactly. Check the
-    # reported scale at the best point and its spread over *paired* samples.
+    #frozen x trades slope and normalization
     x = np.full(7, 1.0069)
     shape = np.array([0., .5, 1., 1., 1., .5, 0.])
     data = 1.2 * (1. - .02 * shape)
@@ -35,7 +34,7 @@ def test_serialized_report_crosscheck_and_legacy_offset(tmp_path):
     curve_path = tmp_path / "curve.csv"
     t = 2455524.39 + np.arange(5) / 1000
     transit = np.array([1., .985, .98, .985, 1.])
-    # The normalized median must hold even for a partial transit.
+    #median holds for partial transit
     flux = transit * [1.001, .999, 1., 1.002, .998]
     correction = np.linspace(.98, 1.02, 5)
     err = np.full(5, .0048)

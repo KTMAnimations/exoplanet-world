@@ -1,4 +1,4 @@
-/* Emscripten FS bridge: filenames and bytes live on disk, science is unchanged. */
+//emscripten fs bridge stores bytes on disk
 export function createDiskFilesystem(fs, store, onError = () => {}) {
   const nodes = new Map();
   const fail = number => { throw new fs.ErrnoError(number); };
@@ -8,12 +8,12 @@ export function createDiskFilesystem(fs, store, onError = () => {}) {
       if (error instanceof fs.ErrnoError) throw error;
       store.failed = true;
       onError(error);
-      fail(29); // EIO: never substitute pixels after a failed storage operation.
+      fail(29); //eio so pixels never substitute
     }
   };
   const touch = node => store.update(node.diskId, { timestamp: Date.now() });
   const forget = node => {
-    // POSIX permits a reader to finish using a file after unlink/replace.
+    //readers may finish after unlink
     if (node.diskOpens) {
       store.rename(node.diskId, null, `.unlinked-${node.diskId}`);
       node.diskUnlinked = true;
@@ -116,7 +116,7 @@ export function createDiskFilesystem(fs, store, onError = () => {}) {
     },
     mmap(stream, length, position, prot, flags) {
       if (!fs.isFile(stream.node.mode)) fail(43);
-      // Mappings inherently occupy working memory. They never map a sequence.
+      //mappings use working memory so cap them
       if (length > 512 * 1024 ** 2) fail(48);
       const contents = new Uint8Array(length);
       store.read(stream.node.diskId, contents, 0, length, position);
@@ -130,7 +130,7 @@ export function createDiskFilesystem(fs, store, onError = () => {}) {
   }).map(([name, operation]) => [name, guarded(operation)]));
   return {
     mount() { return nodeFrom(store.entry(1), null); },
-    // Exposed for integration tests and diagnostics; no file payloads are cached.
+    //exposed for tests with no cached payloads
     nodes,
   };
 }

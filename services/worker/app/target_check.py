@@ -1,10 +1,4 @@
-"""Run EXOTIC's actual reference-target initialization as an advisory.
-
-Production callers execute this in the shared WASM reduction runtime. BANZAI
-pixels are decoded with the same mask reader used by EXOTIC's science inputs.
-The pinned fitting bodies and initialization decision are shared with reduction;
-mask counts only explain failures and never supply a separate quality threshold.
-"""
+"""run exotic target initialization as advisory"""
 from pathlib import Path
 import sys
 
@@ -21,21 +15,13 @@ SATURATED = 2
 
 
 def sampled_target_frames(dataset: Path, files, reference_file: str, target) -> list[dict]:
-    """LCO's own flags at the target in frames spread across the observation.
-
-    The reference check covers one frame. A star that saturates when the seeing
-    sharpens is unmeasurable in the other frames, which leaves a light curve
-    with few points. Each frame's own astrometric solution places the target,
-    so drift between frames is followed. Frames without a solution, or with the
-    target off the detector, are left out. This reads masks only and never
-    changes a pixel or decides what EXOTIC measures.
-    """
+    """lco flags at target across sampled frames"""
     import warnings
     from astropy.wcs import WCS
 
     def solution(header):
         if str(header.get("WCSERR", 0)).strip() not in {"0", "0.0"}:
-            return None  # BANZAI records a failed solution here.
+            return None  #banzai records failed solution here
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             wcs = WCS(header)
@@ -72,7 +58,7 @@ def sampled_target_frames(dataset: Path, files, reference_file: str, target) -> 
                 core = np.asarray(hdus["BPM"].section[y-2:y+3, x-2:x+3]).astype(np.int64)
                 frames.append({"file": name, "saturated": bool(np.count_nonzero(core & SATURATED)), "masked": bool(np.count_nonzero(core))})
         except Exception:
-            continue  # The frame review reports unreadable frames.
+            continue  #frame review reports unreadable frames
     return frames
 
 
@@ -93,8 +79,7 @@ def check_reference_target(dataset: Path, reference_file: str, target, revision=
             raise ValueError("Select target coordinates inside the reference image.")
         from .color_camera import bayer_pattern
         if bayer_pattern(header):
-            # This advisory currently covers monochrome BANZAI inputs only.
-            # Do not substitute an image-processing approximation for EXOTIC.
+            #monochrome banzai only for now
             return result
         core_mask = mask.section[max(0, y-2):y+3, max(0, x-2):x+3]
         core = image.section[max(0, y-2):y+3, max(0, x-2):x+3]

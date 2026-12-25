@@ -137,7 +137,7 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
 
     @app.middleware("http")
     async def local_security(request: Request, call_next):
-        # Loopback binding alone does not stop DNS rebinding or cross-site requests.
+        #blocks dns rebinding and cross site calls
         if request.headers.get("host") != f"127.0.0.1:{port}":
             return JSONResponse({"error": "Invalid local host."}, status_code=403)
         if request.url.path.startswith("/api/"):
@@ -305,13 +305,12 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
         name = request.query_params.get("name", "").strip()
         if len(name) > 80 or not is_candidate(name):
             raise HTTPException(422, "Enter a complete TOI, KOI or EPIC candidate designation.")
-        # All compute locations use one catalog mapping; only public metadata
-        # goes through the website, never local images or observation settings.
+        #one catalog mapping only metadata leaves
         return await asyncio.to_thread(cloud.request, "GET", "/api/candidate-parameters?" + urlencode({"name": name}), authenticated=False, timeout=25)
 
     @app.get("/api/planet-identity")
     async def planet(request: Request):
-        # Public catalog metadata only; image data never passes through the website.
+        #public catalog metadata only
         name = request.query_params.get("name", "")
         if not 1 <= len(name) <= 80 or re.search(r"[\x00-\x1f/\\]", name):
             raise HTTPException(422, "Enter a planet or host name.")
@@ -423,7 +422,7 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
             action_path = "/jobs"
         else:
             action_path = f"/jobs/{job_id}/{action}"
-        # Serialize attempt changes with the outbound result packager.
+        #serialize attempt changes with packager
         starting = action in {"run", "refit", "refit-filter", "retry"} and request.method == "POST"
         if starting:
             await asyncio.to_thread(cloud.lock.acquire)

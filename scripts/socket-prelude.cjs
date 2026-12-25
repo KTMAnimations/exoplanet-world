@@ -1,12 +1,6 @@
-// Prepended to the standalone Next.js server when packaging a release.
-// When systemd passes an already-listening socket (socket activation), the
-// server accepts on it instead of binding its own port, so a restart during a
-// release queues connections in the kernel instead of refusing them. On
-// SIGTERM, idle keep-alive connections are closed so the old process exits in
-// seconds; Next's own shutdown only waits for them, which left the queue
-// waiting until systemd's stop timeout.
+//restarts queue connections instead of refusing
 {
-  // eslint-disable-next-line @typescript-eslint/no-require-imports -- Prepended to Next's CommonJS server before it loads.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
   const http = require("node:http");
   const servers = new Set();
   const activated = process.env.LISTEN_FDS && (!process.env.LISTEN_PID || Number(process.env.LISTEN_PID) === process.pid);
@@ -18,7 +12,7 @@
     return listen.call(this, { fd: 3 }, callback);
   };
   process.on("SIGTERM", () => {
-    // Registering a handler cancels Node's default exit, so exit ourselves when no other handler (Next's cleanup) will.
+    //exit ourselves when no other handler will
     const alone = process.listenerCount("SIGTERM") === 1;
     const idle = setInterval(() => servers.forEach((server) => server.closeIdleConnections()), 200);
     idle.unref();

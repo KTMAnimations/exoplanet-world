@@ -21,12 +21,9 @@ from .verification import VerificationGate, verify_if_needed
 VIEWPORT = {"width": 1280, "height": 800}
 IDLE_SECONDS = 4 * 60 * 60
 MAX_SECONDS = 12 * 60 * 60
-# The live token check runs before every action; the observer-code lookup it
-# gates is reused for the session's life, also after the service restarts.
+#reuse observer lookup for the session
 OBSERVER_CACHE_SECONDS = MAX_SECONDS
-# A queue of submissions checks the account and each observing setup once. A check
-# made in this browser stands for this long; whatever AAVSO then refuses before an
-# upload is checked again in full.
+#reuse checks for fifteen minutes
 REUSE_SECONDS = 15 * 60
 
 
@@ -41,7 +38,7 @@ class VerifiedObserver:
 
 @dataclass
 class RecentChecks:
-    """What one signed-in browser last verified at AAVSO, with monotonic times."""
+    """what this browser last verified"""
     account: tuple[float, dict] | None = None
     setups: dict[str, tuple[float, object]] = field(default_factory=dict)
 
@@ -105,7 +102,7 @@ class BrowserSessions:
         self.checks: dict[str, RecentChecks] = {}
 
     def recent_profile(self, session: ConnectedBrowser) -> dict | None:
-        """The account as verified in this browser within REUSE_SECONDS."""
+        """account verified within reuse window"""
         checks = self.checks.get(session.token)
         if not checks or not checks.account:
             return None
@@ -114,7 +111,7 @@ class BrowserSessions:
         return profile if fresh and profile.get("observerCode") == session.observer_code else None
 
     def recent_setup(self, session: ConnectedBrowser, key: str):
-        """What was remembered when this exact setup was verified within REUSE_SECONDS."""
+        """setup verified within reuse window"""
         checks = self.checks.get(session.token)
         checked_at, setup = checks.setups.get(key, (None, None)) if checks else (None, None)
         return setup if checked_at is not None and 0 <= time.monotonic() - checked_at < REUSE_SECONDS else None
@@ -193,7 +190,7 @@ class BrowserSessions:
         age = time.monotonic() - session.created_at
         state = await session.context.storage_state()
         identity = session.observer_identity
-        # A digest of the live token, never the token itself.
+        #store token digest never the token
         lookup = {"token_sha256": identity.token_digest.hex(), "code": identity.code, "payload": identity.payload,
                   "checked_at": time.time() - (time.monotonic() - identity.checked_at)
                   } if identity and identity.code == session.observer_code else None
@@ -210,10 +207,10 @@ class BrowserSessions:
         try:
             credentials.save_device(session.owner_id, state, lookup)
         except (OSError, ValueError):
-            pass  # A remembered device is a convenience; the session itself is saved.
+            pass  #remembered device is optional convenience
 
     async def restore(self, token: str, owner_id: UUID) -> tuple[ConnectedBrowser, dict | None]:
-        # Warm sessions need neither a disk read nor a wait behind Chromium startup.
+        #warm sessions skip disk and startup
         if token in self.sessions:
             session = self.get(token, owner_id)
             return session, session.saved_profile
@@ -259,11 +256,10 @@ class BrowserSessions:
     async def api_request(self, session: ConnectedBrowser, url: str, *, method: str = "GET",
                           progress: ProgressReporter | None = None, percent: int = 65,
                           message: str = "Contacting AAVSO", **kwargs):
-        # AAVSO's documented API request interval is ten seconds.
+        #aavso api interval is ten seconds
         if self.api_lock.locked():
             report_progress(progress, percent, "Waiting for another AAVSO request to finish")
-        # API pacing is independent of portal work. Drop the API lock
-        # before rejoining the portal queue so the two locks cannot cycle.
+        #drop api lock before portal queue
         async with portal_idle(), stage("api_queue"), self.api_lock, stage("api_spacing"):
             delay = self.next_api_at - time.monotonic()
             while progress and delay > 0:
@@ -281,9 +277,7 @@ class BrowserSessions:
 
     @stage("exosite_login")
     async def renew_exosite_login(self, session: ConnectedBrowser, credentials: dict | None, *, progress=None) -> None:
-        # Stale Auth0/portal state can send Exosite login into /v2/error/.
-        # Complete app1's login in an isolated context, then bring back cookies.
-        # No report or equipment is posted from this temporary browser page.
+        #renew exosite login in isolated context
         report_progress(progress, 60, "Renewing AAVSO submission sign-in")
         context = await self.browser.new_context(
             viewport=VIEWPORT,
@@ -293,8 +287,7 @@ class BrowserSessions:
         gate = None
         try:
             await restrict_browser_network(context)
-            # Remembered credentials permit a fully clean sign-in: even Auth0
-            # cookies can contain the stale cross-application login state.
+            #saved credentials allow clean sign in
             cookies = [] if credentials else [cookie for cookie in await session.context.cookies()
                        if cookie["domain"].lstrip(".") == "auth.aavso.org"]
             if cookies:
@@ -337,11 +330,7 @@ class BrowserSessions:
     @stage("portal_account")
     async def profile(self, session: ConnectedBrowser, *, include_equipment: bool = True, after_login: bool = False,
                       progress: ProgressReporter | None = None) -> dict:
-        # Exosite uses app1_session; the v2 portal/API uses app2_session.
-        # Following the normal portal SSO flow establishes its cookie in this
-        # context before we ask the API for a token. Exosite login alone cannot.
-        # authenticate() already navigated here. Reuse only that immediate
-        # return, with the settings controls present and a fresh token check below.
+        #exosite and portal use different cookies
         self.checks.setdefault(session.token, RecentChecks()).account = None
         if after_login and await account_settings_ready(session.page):
             await verify_if_needed(session.page)
@@ -357,8 +346,7 @@ class BrowserSessions:
         except PlaywrightTimeoutError as exc:
             raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED,
                                   "AAVSO account settings did not finish loading. Reconnect AAVSO and try again.") from exc
-        # API requests use this browser context's live AAVSO cookies. The token
-        # never leaves this service and is not persisted.
+        #api uses live browser cookies
         response = await self.api_request(session, "https://apps.aavso.org/v2/api/token/", headers={"Accept": "application/json"},
                                           progress=progress, percent=68, message="Confirming your AAVSO account")
         try:
@@ -373,9 +361,7 @@ class BrowserSessions:
             session.observer_identity = None
             raise SubmissionError(SubmissionStatus.REJECTED, "AAVSO returned no usable API token. Try again later.")
         headers = {"Authorization": f"Token {token}", "Accept": "application/json"}
-        # Keep the live token check above: cached identity must never authorize
-        # an expired login or a different account. Only its observer lookup is
-        # reused, within this browser, for a bounded time; no token is persisted.
+        #live token check always runs first
         token_digest = hashlib.sha256(token.encode()).digest()
         identity = session.observer_identity
         if identity and identity.token_digest == token_digest and 0 <= time.monotonic() - identity.checked_at < identity.max_age:
@@ -390,8 +376,7 @@ class BrowserSessions:
                 observer = await observer_response.text()
             code = read_observer_code(observer) if observer_response.ok else None
             if not code and not session.expected_code and observer_response.status in {200, 404}:
-                # Connect account authorizes registration of an observer code for
-                # a new AAVSO observer through AAVSO's documented endpoint.
+                #connect account registers observer code
                 created = await self.api_request(session, "https://apps.aavso.org/v2/api/accounts/obscode", method="POST", headers=headers,
                                                  progress=progress, percent=75, message="Requesting your observer code")
                 if created.ok:

@@ -1,8 +1,4 @@
-"""Validate namespace compatibility against NASA's full confirmed-planet table.
-
-Run with --refresh to replace the public reference fixture from NASA, then run
-npm test to check the frontend against that same snapshot. No user data is read.
-"""
+"""checks namespaces against nasa confirmed planets"""
 import argparse
 from collections import defaultdict
 from datetime import datetime, timezone

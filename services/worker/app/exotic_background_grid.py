@@ -1,15 +1,11 @@
-"""Prove which background modes survive clipping across a frame's aperture grid."""
+"""prove which modes survive clipping"""
 import numpy as np
 
 from .exotic_background_prefixes import PrefixStatistics
 
 
 class FrameGrid:
-    """One immutable image and the exact radii from the pinned EXOTIC loop.
-
-    Keep just the proven (mode, count) pairs. A missing result takes the
-    original per-annulus path, including its diagnostics and warning behavior.
-    """
+    """one image with radii from exotic loop"""
     def __init__(self, mesh, radii, widths):
         self.mesh = mesh
         self.inner, self.widths = radii + 2, widths
@@ -21,8 +17,7 @@ class FrameGrid:
 
     @classmethod
     def from_frame(cls, mesh, local):
-        # The browser iterates the grid in its main loop. The server worker
-        # receives the identical flattened pairs for its own batch.
+        #browser and server get same flattened pairs
         apers, annuli, pairs = local.get("apers"), local.get("annuli"), local.get("pairs")
         if (type(apers) is np.ndarray and type(annuli) is np.ndarray
                 and apers.shape == (20,) and annuli.shape == (19,)
@@ -56,14 +51,12 @@ class FrameGrid:
     def _measure(self, data, xc, yc):
         xv, yv = self.mesh([xc, yc], self.capacity, maxx=data.shape[1], maxy=data.shape[0])
         rv = ((xv - xc) ** 2 + (yv - yc) ** 2) ** 0.5
-        # Only finite samples take part in nanpercentile and mode. Keep the
-        # full pixel count for EXOTIC's separate Nbg return value.
+        #only finite samples used for mode
         valid = ~np.isnan(data[yv, xv])
         stats = PrefixStatistics.build(data, xc, yc, self.capacity, xv[valid], yv[valid])
         if stats is None:
             return {}
-        # Verify that no pixel outside each rounded square could be included
-        # in its strict annulus. Use the original float64 distances throughout.
+        #check no outside pixel enters annulus
         ring = np.maximum(abs(xv - int(np.round(xc))), abs(yv - int(np.round(yc))))
         outside = np.full(self.capacity + 2, np.inf)
         np.minimum.at(outside, ring.ravel(), rv.ravel())
@@ -77,9 +70,7 @@ class FrameGrid:
         total = counts(rv)
         finite = total if valid.all() else counts(rv[valid])
         modes, _, below = stats[self.boxes].T
-        # Same sufficient rank bound as FrameBackground.retained_mode.
-        # Even if every low pixel in the box is in the annulus, the 99th
-        # percentile still retains the mode, including the original tie rule.
+        #same rank bound as retained_mode
         rank = np.maximum(0, (99 * (finite - 1)) // 100 - 1)
         proven = ((self.outer <= outside[self.boxes + 1]) & (finite > 0)
                   & np.isfinite(modes) & (below <= rank))

@@ -4,7 +4,7 @@ export function scienceRuntimeNeedsReload(message: string): boolean {
   return /Science download returned HTTP 404|Scientific files unavailable\. Reload this page\.|The browser science download failed its integrity check/.test(message);
 }
 
-/** Keep the full failure in logs; show its actionable cause in the interface. */
+//keep full failure in logs
 export function conciseErrorMessage(message: string, context = "Could not complete this action"): string {
   let text = message.trim();
   if (/Science download returned HTTP 404|Scientific files unavailable\. Reload this page\./.test(text)) return "Scientific files unavailable. Reload this page.";
@@ -72,8 +72,7 @@ export async function readApiPayload<T>(response: Response, context: string): Pr
   } catch {
     if (response.status === 204 && !body.trim()) return {} as T;
     if (response.status === 401 || response.status === 403) throw responseError(response, context, body);
-    // Session/origin checks can return a short plain-text explanation. Do not
-    // turn these expected failures into misleading JSON parser errors.
+    //short plain text errors stay readable
     if (response.status >= 400 && response.status < 500 && response.headers.get("content-type")?.startsWith("text/plain")
       && body.trim().length > 0 && body.trim().length <= 160 && !/[<>\n{}]/.test(body)) {
       throw new ApiResponseError(response.status, conciseErrorMessage(body, context), body);

@@ -20,7 +20,7 @@ class DeleteWhileBusyTest(unittest.TestCase):
             folder.mkdir(parents=True)
             (folder / "FinalLightCurve.png").write_bytes(b"plot")
             with patch.object(main, "store", store), patch.object(main, "DELETE_WAITS", (0.05, 0.05)):
-                # The site gives up on a deletion that waits too long, so the worker must not carry it out afterwards.
+                #worker skips deletions the site abandoned
                 for busy in (main.job_lock, main.preview_lock):
                     with busy, self.assertRaises(main.HTTPException) as refused:
                         main.delete_upload(JOB, None)
@@ -32,7 +32,7 @@ class DeleteWhileBusyTest(unittest.TestCase):
                 self.assertFalse((Path(tmp) / JOB).exists())
                 self.assertIsNone(store.get(JOB))
                 self.assertFalse(main.job_lock.locked() or main.preview_lock.locked())
-                main.delete_upload(JOB, None)  # Asking again for something already gone is not an error.
+                main.delete_upload(JOB, None)  #repeat deletes are not errors
 
 
 if __name__ == "__main__":

@@ -1,9 +1,4 @@
-"""Browser regressions using sanitized forms inspected in AAVSO's v2 portal.
-
-All requests are intercepted. These tests never sign in, edit an AAVSO account,
-or upload an observation. Unlike the old mocks, selector values are navigation
-paths, while the IDs used by Exosite are numbers.
-"""
+"""browser tests on sanitized forms"""
 import asyncio
 import html
 import json
@@ -126,8 +121,7 @@ class SetupPortalTests(unittest.IsolatedAsyncioTestCase):
         if route.request.method == "POST":
             fields = {key: values[0] for key, values in parse_qs(route.request.post_data or "").items() if not key.startswith("_")}
             self.posts.append((kind, entry_id, fields))
-            # AAVSO enforces the camera's limit on the server, although that
-            # input has no maxlength attribute. Browser-only validation misses it.
+            #server enforces camera limit
             limits = {"equipment_name": 45, "imaging_camera": 45, "filter": 100, "comments": 1023}
             if kind == "equipment":
                 for name, maximum in limits.items():
@@ -142,8 +136,7 @@ class SetupPortalTests(unittest.IsolatedAsyncioTestCase):
             entries[entry_id] = fields
             if kind == "equipment":
                 self.hidden_equipment_reads = self.equipment_visibility_delay
-            # Return the saved document directly: Playwright routes do not
-            # intercept a fulfilled HTTP redirect's subsequent request.
+            #return saved document directly
             await route.fulfill(content_type="text/html", body=self.form(kind, entry_id))
             return
         if kind == "equipment" and self.hidden_equipment_reads > 0:
@@ -155,7 +148,7 @@ class SetupPortalTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 self.equipment = saved
             return
-        # Selection is a document navigation, not an in-place numeric-ID edit.
+        #selection is a document navigation
         await asyncio.sleep(0.1)
         await route.fulfill(content_type="text/html", body=self.form(kind, entry_id))
 
@@ -193,7 +186,7 @@ class SetupPortalTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((result["siteId"], result["equipmentId"]), ("42", "84"))
             self.assertEqual(len(reads), expected_reads)
         self.assertEqual(reads, [SETTINGS + "sites/42/", SETTINGS + "equipment/84/"])
-        # The user changes two same-name entries in the portal between observations.
+        #user edits same name entries
         self.sites["41"], self.sites["42"] = self.sites["42"], self.sites["41"]
         self.equipment["83"], self.equipment["84"] = self.equipment["84"], self.equipment["83"]
         result = await ensure_observing_setup(self.page, self.setup)
@@ -218,7 +211,7 @@ class SetupPortalTests(unittest.IsolatedAsyncioTestCase):
         self.page.on("request", lambda r: reads.append(r.url) if r.method == "GET" else None)
         result = await ensure_observing_setup(self.page, self.setup)
         for kind in ("sites", "equipment"):
-            # Open inventory, explicitly select New, then re-open to verify the save.
+            #select new then reopen to verify
             self.assertEqual(reads.count(f"{SETTINGS}{kind}/"), 3)
         self.assertEqual((result["siteId"], result["equipmentId"]), ("42", "84"))
         self.assertEqual([(kind, entry_id) for kind, entry_id, _fields in self.posts], [("sites", ""), ("equipment", "")])
@@ -229,7 +222,7 @@ class SetupPortalTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_new_sign_in_opens_the_records_matched_last_time_and_still_verifies_them(self):
         from app.setup import restore_matches, saved_matches
-        # Several same-named sites at other coordinates, as an account that has used many telescopes holds.
+        #many same named sites elsewhere
         for index in range(3):
             self.sites[str(10 + index)] = {**self.saved_site(), "site_lat": str(10 + index)}
         self.sites["42"] = self.saved_site()
@@ -250,13 +243,13 @@ class SetupPortalTests(unittest.IsolatedAsyncioTestCase):
         result = await ensure_observing_setup(page, self.setup)
         self.assertEqual((result["siteId"], result["equipmentId"]), ("42", "84"))
         self.assertEqual(reads, ["sites/42/", "equipment/84/"])
-        # The remembered site now has other coordinates: its fields decide, and a matching site is created.
+        #remembered site moved so fields decide
         self.sites["42"]["site_lat"] = "12.5"
         page, reads = await signed_in_again()
         result = await ensure_observing_setup(page, self.setup)
         self.assertNotEqual(result["siteId"], "42")
         self.assertEqual(self.sites[result["siteId"]], self.saved_site())
-        # A remembered record that AAVSO no longer has falls back to the full list.
+        #missing record falls back to list
         del self.equipment["84"]
         page, reads = await signed_in_again()
         result = await ensure_observing_setup(page, self.setup)

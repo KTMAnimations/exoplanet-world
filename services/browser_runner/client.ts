@@ -33,7 +33,7 @@ export type BrowserJob = JobRecord & { attempt: string; recoveryKey: string; met
   pendingInspection?: boolean; adoptReceipt?: string; serverMode?: boolean; handoff?: Json | null; sourceUnavailable?: boolean; storageKey?: string;
   originalsReleased?: string; localGeneration?: string; takeControl?: boolean; accountResults?: boolean;
   preparedOnly?: boolean; preparedAt?: number;
-  // EXOTIC's preliminary light curve from a run whose final fit did not finish.
+  //exotic preview curve when fit unfinished
   quickLook?: unknown };
 export type BrowserUser = { id: string; observerCode: string | null };
 type Saved = { id: string; userId: string; job: BrowserJob; file?: File; source?: LocalSource; directory?: LocalDirectory; snapshot?: Blob };
@@ -57,8 +57,7 @@ function currentRecord<T>(value: T): T {
   return (record.id === currentGeneration(record.job.id) ? { ...record, id: record.job.id } : undefined) as T;
 }
 
-// A legacy tab can keep writing its old IDB record after losing a Web Lock.
-// Recovery uses a different record and OPFS namespace, leaving that copy intact.
+//legacy tab recovery uses separate record
 function observationStore(store: IDBObjectStore): IDBObjectStore {
   return new Proxy(store, { get(target, property) {
     if (property === "get" || property === "delete") return (key: IDBValidKey) => target[property](typeof key === "string" ? currentGeneration(key) : key);
@@ -73,8 +72,7 @@ type Reply = { id?: number; event?: string; error?: string; fatal?: boolean; sou
   progress?: number; completed?: number; total?: number; quickLook?: unknown };
 const json = (body: unknown, status = 200) => Response.json(body, { status });
 
-// Keep the notification on this exact response. The worker can finish while
-// React is still reading JSON, or after the user has moved to a different job.
+//keep notification tied to this response
 function localSnapshot(body: unknown, changed: AbortSignal, status = 200): ObservationResponse {
   const response: ObservationResponse = json(body, status);
   response.whenUpdated = (lifetime, refresh, fallbackMs) => {
@@ -98,30 +96,28 @@ function localSnapshot(body: unknown, changed: AbortSignal, status = 200): Obser
 }
 const randomKey = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 const detail = (error: unknown) => apiErrorMessage(error, "Local computation failed");
-// The reduction keeps running here when the account cannot be reached; only the progress shown on other devices lags.
+//reduction continues when account unreachable
 const syncDetail = (error: unknown) => {
   const text = apiErrorMessage(error, "Could not reach your account");
   return /timed out/i.test(text) ? "Your account did not answer in time. Work in this browser continues, and progress syncs when it responds." : text;
 };
-// A finished fit that could not be stored or uploaded is a save problem, not a failed calculation.
+//save failures are not calculation failures
 const saveDetail = (error: unknown) => apiErrorMessage(error, "Could not save the results");
-// Waits between automatic attempts to save a finished fit: about half an hour in total.
+//retry delays total about half hour
 const SAVE_RETRY_SECONDS = [10, 20, 40, 80, 160, 300, 300, 300, 300, 300];
 const originalsReleasedMessage = "This result is saved to your account, so its original frames were removed from this browser. Results and plots are read from your account.";
-// Saved results, reports and review choices do not read the original frames.
+//saved results do not need original frames
 const releasedActions = new Set(["cancel", "stop-and-edit", "transit-model", "report", "quick-look"]);
 
 function restoredBrowserJob(job: BrowserJob): BrowserJob {
-  // Older completed browser runs saved the worker's snake_case metrics.
-  // Translate those on read so their fitted values survive without a rerun.
+  //convert old snake_case metrics on read
   return { ...job, quality: serializeQuality(job.quality) };
 }
 
 const PROGRESS_NOTICE_MS = 250;
-// A worker that stopped without a reason. Pages older than the reload check saved this for a worker file a site update
-// had replaced, so a freshly loaded page opens the observation again instead of showing the old failure.
+//matches stopped worker message from old pages
 const WORKER_STOPPED = /^The browser science worker (?:stopped|could not start)\. Retry to restore the observation\.$/;
-// Matched by scienceRuntimeNeedsReload, which offers a reload instead of a retry.
+//matched by scienceRuntimeNeedsReload for reload offer
 const WORKER_REPLACED = "Scientific files unavailable. Reload this page.";
 const REDUCTION_PREPARATION_IDLE_MS = 4000;
 const STORAGE_OPEN_ATTEMPTS = 6;
@@ -129,11 +125,7 @@ const STORAGE_WRITE_ATTEMPTS = 3;
 const STORAGE_LATE_MS = 2_000;
 const STORAGE_LATE_WAITS = 3;
 
-/**
- * A deadline for browser storage. A timer that fires late means this tab was paused: the computer slept,
- * or the page was too busy to run. The answer from storage may be waiting behind that pause, so wait again
- * instead of reporting a failure storage never had.
- */
+//wait again if storage timer fires late
 function storageDeadline(ms: number, expire: () => void): () => void {
   let timer: ReturnType<typeof setTimeout>, waits = 0;
   const arm = () => {
@@ -147,22 +139,20 @@ function storageDeadline(ms: number, expire: () => void): () => void {
   return () => clearTimeout(timer);
 }
 
-/** Finish a transaction without waiting for this tab to answer each request, so a busy tab never holds storage other tabs need. */
+//commit early so tabs never block storage
 function commitNow(transaction: IDBTransaction) {
-  try { transaction.commit?.(); } catch { /* Already finished or aborted. */ }
+  try { transaction.commit?.(); } catch { /*already finished or aborted*/ }
 }
 
 const STORAGE_READ_ATTEMPTS = 4;
 const STORAGE_BUSY = "Browser storage is busy. Close other Exoplanet World tabs and retry.";
 const STORAGE_SILENT = "Browser storage did not respond. Reload and retry.";
 
-// One connection per tab, reused by every read and save. Opening a connection
-// for each operation left Chrome's browser process with thousands of them
-// during a long reduction, and it crashed.
+//one shared database connection per tab
 let sharedDatabase: Promise<IDBDatabase> | null = null;
 function database(onBlocked?: () => void): Promise<IDBDatabase> {
   if (sharedDatabase) return sharedDatabase;
-  // A busy computer can take longer than one wait to open the store. Ask again before reporting it.
+  //retry opening store before reporting failure
   const opening = (async () => {
     for (let attempt = 1; ; attempt++) {
       try { return await openDatabase(onBlocked); }
@@ -177,18 +167,17 @@ function database(onBlocked?: () => void): Promise<IDBDatabase> {
   const forget = () => { if (sharedDatabase === opening) sharedDatabase = null; };
   sharedDatabase = opening;
   opening.then(db => {
-    // Another tab is upgrading the store, or the browser closed it: release
-    // this connection at once and open a fresh one on the next operation.
+    //release connection when store upgrades or closes
     db.onversionchange = () => { forget(); db.close(); };
     db.onclose = forget;
   }, forget);
   return opening;
 }
 
-/** After a failed or stalled transaction, drop the connection so the retry opens a fresh one. */
+//drop connection after failed transaction
 function discardDatabase(db: IDBDatabase) {
   sharedDatabase = null;
-  try { db.close(); } catch { /* Already closed. */ }
+  try { db.close(); } catch { /*close ignored if already closed*/ }
 }
 
 async function openDatabase(onBlocked?: () => void): Promise<IDBDatabase> {
@@ -220,11 +209,11 @@ function transactionResult<T>(transaction: IDBTransaction, result: () => T, mess
   return new Promise((resolve, reject) => {
     const cancel = storageDeadline(30_000, () => {
       reject(new Error(STORAGE_BUSY));
-      try { transaction.abort(); } catch { /* The transaction may have just ended. */ }
+      try { transaction.abort(); } catch { /*abort ignored if already ended*/ }
     });
     transaction.oncomplete = () => {
       cancel();
-      // A result that cannot be read must fail the call, never leave it waiting for ever.
+      //unreadable result must fail the call
       try { resolve(result()); } catch (error) { reject(new Error(message, { cause: error })); }
     };
     transaction.onerror = transaction.onabort = () => {
@@ -235,22 +224,21 @@ function transactionResult<T>(transaction: IDBTransaction, result: () => T, mess
 }
 
 async function stored<T>(mode: IDBTransactionMode, operation: (store: IDBObjectStore) => IDBRequest<T>, name = "observations", onBlocked?: () => void): Promise<T> {
-  // Another tab's long save can hold this past one wait. The stalled attempt is aborted, so asking again repeats nothing.
+  //retry after another tab holds storage
   const attempts = mode === "readonly" ? STORAGE_READ_ATTEMPTS : STORAGE_WRITE_ATTEMPTS;
   for (let attempt = 1; ; attempt++) {
     const db = await database(onBlocked);
     try {
       const transaction = db.transaction(name, mode);
       const request = operation(observationStore(transaction.objectStore(name)));
-      // Only a write is finished early. Chrome can complete an early-finished read before it has
-      // delivered a large record, and the record is then unreadable.
+      //only commit writes early
       if (mode !== "readonly") commitNow(transaction);
       let value: T | undefined, delivered = false;
       request.onsuccess = () => { value = request.result; delivered = true; };
       return await transactionResult(transaction, () => currentRecord(delivered ? value as T : mode === "readonly" ? request.result : undefined as T),
         mode === "readonly" ? "Could not read browser data. Try again." : "Could not save browser data. Try again.");
     } catch (error) {
-      // A new record refused as already present on a second try was stored by the first.
+      //already present on retry means stored
       if (attempt > 1 && error instanceof Error && (error.cause as { name?: string } | undefined)?.name === "ConstraintError") return undefined as T;
       discardDatabase(db);
       if (attempt >= attempts || !(error instanceof Error) || error.message !== STORAGE_BUSY) {
@@ -262,7 +250,7 @@ async function stored<T>(mode: IDBTransactionMode, operation: (store: IDBObjectS
   }
 }
 
-/** Run one write across both stores with the same deadline, early commit and retry as every other save. */
+//write both stores with same retry rules
 async function storedTogether(write: (transaction: IDBTransaction) => void, message: string) {
   for (let attempt = 1; ; attempt++) {
     const db = await database();
@@ -279,8 +267,7 @@ async function storedTogether(write: (transaction: IDBTransaction) => void, mess
 }
 
 function deleteStored(id: string) {
-  // The caller captures its physical record before awaiting cleanup. Never
-  // redirect a superseded tab's delayed deletion into the new generation.
+  //capture record before awaiting cleanup
   return storedTogether(transaction => { for (const name of transaction.objectStoreNames) transaction.objectStore(name).delete(id); },
     "Could not delete browser data. Try again.");
 }
@@ -302,8 +289,7 @@ function releaseOriginalRecord(record: Saved, state: SavedState | undefined, job
 }
 
 async function releaseOriginals(userId: string, id: string): Promise<boolean> {
-  // An open workspace holds its observation lock. Never remove files beneath it;
-  // a later dashboard refresh retries once that tab has closed.
+  //never remove files under open workspace
   return navigator.locks.request(`exoplanet-browser:${userId}`, { mode: "shared", ifAvailable: true }, account => !account ? false
     : navigator.locks.request(`exoplanet-browser:${userId}:${id}`, { mode: "exclusive", ifAvailable: true }, async observation => {
       if (!observation) return false;
@@ -311,11 +297,10 @@ async function releaseOriginals(userId: string, id: string): Promise<boolean> {
       if (record?.userId !== userId) return true;
       const state = await stored<SavedState | undefined>("readonly", store => store.get(id), "observation-state");
       const job = state?.userId === userId ? state.job : record.job;
-      // Reports are the input for refits. Only a completed or server-owned result is released.
+      //only completed results release their reports
       if (!job.storageKey || job.storageKey !== await localStorageKey(userId, job.localGeneration ?? id) || job.sourceName.toLowerCase().endsWith(".txt")
         || !job.serverMode && job.state !== "succeeded") return true;
-      // The account already holds a result that was uploaded or reduced on the server. Keep no
-      // copy here: frames, working files and results all go, and views read from the account.
+      //account copy means keep nothing local
       const accountHeld = Boolean(job.serverMode || job.synced || job.accountResults);
       const readFromAccount = accountHeld && !job.serverMode && !job.accountResults;
       const changed = !job.originalsReleased || Boolean(record.source || record.directory || record.file) || readFromAccount;
@@ -329,7 +314,7 @@ async function releaseOriginals(userId: string, id: string): Promise<boolean> {
         const channel = new BroadcastChannel(`exoplanet-browser-control:${userId}`);
         channel.postMessage({ type: "changed", id }); channel.close();
       }
-      // A result still uploading keeps its working files; this runs again once it is saved to the account.
+      //uploading results keep working files
       return accountHeld;
     }));
 }
@@ -337,10 +322,10 @@ async function releaseOriginals(userId: string, id: string): Promise<boolean> {
 const releasing = new Map<string, Promise<void>>();
 const released = new Set<string>();
 
-/** Once the account holds a finished result, or the observation moved to the server, this browser keeps no copy of it. */
+//drop local copy once account holds result
 export function releaseSubmittedOriginals(userId: string, jobs: readonly Pick<JobRecord, "id" | "state" | "execution">[]): Promise<void> {
   if (!browserDiskAvailable() || !navigator.locks || !globalThis.indexedDB) return Promise.resolve();
-  // An observation the account no longer assigns to a browser is checked too: its local copy is left over.
+  //also check observations no longer browser-assigned
   return Promise.allSettled(jobs.filter(job => job.state === "succeeded" || !job.execution && ["ready", "failed", "cancelled"].includes(job.state))
     .map(job => {
       const key = `${userId}:${job.id}`;
@@ -363,11 +348,11 @@ async function checkBrowserStorage(size: number, expanded = size) {
 }
 
 let unreferencedSwept = false;
-/** Once per page load, remove observation folders left behind by deleted observations and replaced copies. */
+//sweep leftover observation folders once per load
 export async function removeUnreferencedStorage(): Promise<string[]> {
   if (unreferencedSwept || !browserDiskAvailable() || !globalThis.indexedDB) return [];
   unreferencedSwept = true;
-  // Every account on this browser, every saved observation, transfer and prefetch: any of them may hold files.
+  //every account record may hold files
   const records = [...await stored<unknown[]>("readonly", store => store.getAll()),
     ...await stored<unknown[]>("readonly", store => store.getAll(), "observation-state")];
   const known = new Set<string>();
@@ -389,14 +374,14 @@ export async function savedBrowserJobs(userId: string, id?: string): Promise<Bro
     const state = await stored<SavedState | undefined>("readonly", store => store.get(id), "observation-state");
     return [restoredBrowserJob(state?.userId === userId && state.job?.id === id ? state.job : record.job)];
   }
-  // Two reads for the whole list, not one per observation.
+  //two reads for the whole list
   const records = await stored<Saved[]>("readonly", store => store.index("userId").getAll(userId));
   const states = new Map((await stored<SavedState[]>("readonly", store => store.getAll(), "observation-state"))
     .filter(state => state?.job && state.userId === userId).map(state => [state.id, state]));
   return records.filter(record => record.userId === userId).map(record => restoredBrowserJob(states.get(record.id)?.job ?? record.job));
 }
 
-/** Save the selected File before navigating away from the website. No upload or science request. */
+//save file before leaving the site
 export async function stageBrowserUpload(user: BrowserUser, file: File, imported?: { id: string; receipt: string; source?: LocalSource; preparedOnly?: boolean }, onProgress?: (percent: number) => void) {
   if (!user.observerCode) throw new Error("Connect your AAVSO observer code first.");
   if (!globalThis.Worker || !globalThis.WebAssembly || !globalThis.indexedDB) throw new Error("Local execution unavailable in this browser. Choose Server.");
@@ -433,7 +418,7 @@ export async function stageBrowserUpload(user: BrowserUser, file: File, imported
     await stored("readwrite", store => store.add({ id: job.id, userId: user.id, job,
       ...(source ? { source } : { file }) } satisfies Saved));
   } catch (error) { if (source && !imported?.source) await removeLocalSource(source).catch(() => {}); throw error; }
-  // Lists of this browser's observations show a saved upload before anything opens it.
+  //lists show saved upload right away
   if (!job.preparedOnly && globalThis.BroadcastChannel) {
     const channel = new BroadcastChannel(`exoplanet-browser-control:${user.id}`);
     channel.postMessage({ type: "changed", id: job.id }); channel.close();
@@ -441,7 +426,7 @@ export async function stageBrowserUpload(user: BrowserUser, file: File, imported
   return job;
 }
 
-/** Cancel in the tab holding the workspace lock, with an explicit acknowledgement. */
+//cancel in tab holding the lock
 export async function requestBrowserStop(userId: string, id: string): Promise<boolean> {
   if (!globalThis.BroadcastChannel) return false;
   const channel = new BroadcastChannel(`exoplanet-browser-control:${userId}`);
@@ -466,7 +451,7 @@ export async function requestBrowserStop(userId: string, id: string): Promise<bo
   } finally { clearTimeout(timeout); channel.close(); }
 }
 
-/** Ask the owning tab to stop writing and release this observation's locks. */
+//ask owning tab to release locks
 export class BrowserControlUnavailable extends Error {}
 async function requestBrowserControl(userId: string, id: string, requester: string, signal: AbortSignal): Promise<void> {
   if (!globalThis.BroadcastChannel) throw new BrowserControlUnavailable("Recover the saved observation in this tab.");
@@ -496,8 +481,7 @@ async function requestBrowserControl(userId: string, id: string, requester: stri
 }
 
 export class BrowserWorkspace {
-  // A server-assisted plate solve does not move the browser reduction. Keep
-  // the execution choice stable; the plate-solver panel reports its own host.
+  //plate solve leaves execution choice stable
   executionLocation(id: string): "browser" | "server" { return !this.importing.has(id) && this.jobs.get(id)?.serverMode ? "server" : "browser"; }
   readonly network = globalThis.fetch.bind(globalThis);
   readonly jobs = new Map<string, BrowserJob>();
@@ -552,7 +536,7 @@ export class BrowserWorkspace {
   private resultUploads = new Map<string, Promise<void>>();
   private deviceId = "";
   private checkpointing: Promise<void> = Promise.resolve();
-  // Observations being deleted here: a save still queued for one must not write it back.
+  //observations being deleted must not be rewritten
   private deleting = new Set<string>();
   private releaseLocks: (() => void)[] = [];
   private lockAbort = new AbortController();
@@ -598,9 +582,7 @@ export class BrowserWorkspace {
     setStoredItem(recoveryTicket, generation, id);
     const record = await stored<Saved | undefined>("readonly", store => store.get(id));
     if (record?.userId !== this.user.id) {
-      // A frozen tab may own only an early archive transfer. There is no
-      // scientific workspace yet; reopen the authenticated server source in
-      // a fresh namespace instead of waiting for that tab's pending copy.
+      //reopen server source for frozen tabs
       this.lockAbort.signal.throwIfAborted();
       if (localStorage.getItem(recoveryTicket) !== generation) throw new Error("Control moved to another tab.");
       setStoredItem(generationKey(id), generation, id);
@@ -629,7 +611,7 @@ export class BrowserWorkspace {
         recovered.directory = { ...record.directory, key: storageKey!, files };
       }
       this.lockAbort.signal.throwIfAborted();
-      // Commit the complete saved copy before publishing the generation pointer.
+      //commit saved copy before publishing pointer
       await replaceOriginal(recovered);
       this.lockAbort.signal.throwIfAborted();
       if (localStorage.getItem(recoveryTicket) !== generation) throw new Error("Control moved to another tab.");
@@ -658,9 +640,7 @@ export class BrowserWorkspace {
           this.waitingForLock = true;
           this.message = "This observation is open in another tab.";
           this.onChange();
-          // Closing a tab releases its Web Locks asynchronously. Queue this
-          // opening instead of leaving a permanent error after the owner exits.
-          // Ordinary openings wait; explicit recovery uses an isolated copy.
+          //queue opening until closed tab releases locks
           void navigator.locks.request(name, { mode, signal: this.lockAbort.signal }, hold).catch(failed);
           return;
         }
@@ -677,8 +657,7 @@ export class BrowserWorkspace {
     if (!globalThis.Worker || !globalThis.WebAssembly || !globalThis.indexedDB) throw new Error("Local execution unavailable in this browser. Choose Server.");
     if (forceControl && !recoveryPrepared) {
       if (!this.observationId || !navigator.locks) throw new Error("This browser cannot recover observation control.");
-      // Do not wait on another recovery lock: its owner could be frozen too.
-      // Independent copies plus the ticket above make the latest request win.
+      //skip waiting on other recovery locks
       await this.recoverSavedObservation();
       return this.initialize({ waitForLock, forceControl, recoveryPrepared: true });
     }
@@ -691,9 +670,7 @@ export class BrowserWorkspace {
     this.generation = this.observationId ? currentGeneration(this.observationId) : null;
     globalThis.addEventListener?.("storage", this.generationChanged);
     this.listenForStop();
-    // New workspaces share the account gate and own only their observation.
-    // Older/standalone runtimes still take the exclusive account gate: respect
-    // their active runs rather than silently writing the same storage beside them.
+    //older runtimes still take exclusive gate
     try {
       if (!this.generation?.startsWith("recovered:")) await this.lock(`exoplanet-browser:${this.user.id}`, this.observationId ? "shared" : "exclusive",
         "An older browser workspace is open. Close it after its run finishes.", waitForLock);
@@ -705,8 +682,7 @@ export class BrowserWorkspace {
     const blocked = () => {
       if (!this.disposed) { this.message = "Close older workspace tabs to update browser storage."; this.onChange(); }
     };
-    // Dashboard controllers own a single observation. Avoid cloning the
-    // account's other source directories, files and snapshots in every tab.
+    //controllers own one observation only
     const id = this.observationId;
     const records = id
       ? [await stored<Saved | undefined>("readonly", store => store.get(id), "observations", blocked)]
@@ -716,14 +692,13 @@ export class BrowserWorkspace {
       const state = await stored<SavedState | undefined>("readonly", store => store.get(record.id), "observation-state");
       const saved = state?.userId === this.user.id ? state : record;
       const job = restoredBrowserJob(saved.job);
-      // Reloading obtains the current worker URL. Retry only a runtime failure
-      // before inspection; never restart a fit or replace any saved results.
+      //reload for fresh worker then retry
       if (this.observationId === job.id && !job.serverMode && job.state === "failed" && job.progress < 18
         && !job.artifacts?.length && !job.originalsReleased && (scienceRuntimeNeedsReload(job.error ?? "") || WORKER_STOPPED.test(job.error ?? ""))
         && (record.file || record.source || record.directory)) {
         Object.assign(job, { state: "queued", pendingInspection: true, error: null, progress: 0, message: "Loading scientific libraries…" });
       }
-      // This page now has the current files. A failure that only asked for a reload must offer the retry that restores the observation.
+      //page has current files so offer retry
       if (job.state === "failed" && scienceRuntimeNeedsReload(job.error ?? "")) {
         job.message = "Browser science stopped";
         job.error = "The site was updated while this observation was open. Try again to restore it.";
@@ -749,10 +724,10 @@ export class BrowserWorkspace {
       this.deviceId = saved || crypto.randomUUID();
       if (!saved) setStoredItem(key, this.deviceId, this.observationId ?? undefined);
     };
-    // Two different observations can be the browser's first runs simultaneously.
+    //two first runs can start together
     if (navigator.locks) await navigator.locks.request(key, identify); else identify();
     if (!this.hasControl()) throw new Error("Browser workspace closed");
-    // Fence the old attempt before allowing this recovered copy to compute.
+    //fence old attempt before recovered compute
     for (const job of this.jobs.values()) if (job.takeControl && job.checksumSha256) await this.register(job);
     this.listenForStop();
     this.message = "Ready";
@@ -760,14 +735,11 @@ export class BrowserWorkspace {
       if (!this.hasControl()) return;
       for (const job of this.jobs.values()) {
         if (job.serverMode || job.preparedOnly) continue;
-        // A new run gets a new attempt and clears registered. Retry its initial
-        // registration as well as later heartbeats, including after an outage.
+        //retry registration and heartbeats after outages
         if (!job.synced && (job.registered || job.checksumSha256)) void this.syncStatus(job);
-        // A finished result that never reached the account (a long outage, a full disk) is offered again
-        // for as long as this tab is open, not only for the first half hour.
+        //offer unsaved results again while tab open
         if (job.state === "succeeded" && !job.synced && !job.accountResults && !this.finishing.has(job.id) && !this.active) void this.saveFinished(job);
-        // A solve can finish after its review tab unmounts. Keep activity current
-        // so the execution choice unlocks without returning to the star tab.
+        //keep activity current after review unmounts
         for (const [key, value] of this.cache) {
           if (key.startsWith(`${job.id}/plate:`) && !this.plateOperations.has(key)
             && ["queued", "uploading", "solving"].includes(String((value as Json)?.state))) {
@@ -789,8 +761,7 @@ export class BrowserWorkspace {
         && typeof data.requester === "string" && data.requester !== this.instanceId && !this.disposed
         && (!this.observationId || this.observationId === data.id)) {
         const reply = (result: Json) => {
-          // Disposing releases the lock and closes the listener. A separate
-          // short-lived channel acknowledges only after saving has finished.
+          //dispose releases lock and closes listener
           const response = new BroadcastChannel(`exoplanet-browser-control:${this.user.id}`);
           response.postMessage({id:data.id, request:data.request, ...result}); response.close();
         };
@@ -884,9 +855,7 @@ export class BrowserWorkspace {
 
   private save(job: BrowserJob) {
     if (!this.hasControl()) return Promise.resolve();
-    // Keep the original File's record stable. In particular, reporting a
-    // missing backing Blob must not attempt to serialize that Blob again.
-    // Legacy records stay readable without a destructive data migration.
+    //keep original file record stable
     const record: SavedState = { id: job.id, userId: this.user.id, job: structuredClone(job), snapshot: this.snapshots.get(job.id) };
     this.checkpointing = this.checkpointing.catch(() => {}).then(async () => {
       if (this.hasControl() && this.jobs.has(job.id) && !this.deleting.has(job.id)) {
@@ -897,14 +866,12 @@ export class BrowserWorkspace {
     return this.checkpointing;
   }
 
-  // EXOTIC prints many lines a second while it measures and fits. Each one updates the saved state at
-  // once, but the page, the other tabs and the progress window are told at most four times a second.
+  //throttle progress notices to four per second
   private progressNotice: ReturnType<typeof setTimeout> | null = null;
   private progressNotified = 0;
   private progressChanged() {
     const wait = PROGRESS_NOTICE_MS - (Date.now() - this.progressNotified);
-    // Hidden tabs may defer a pending timer for a minute. A newer worker
-    // message can deliver the current snapshot as soon as the interval passes.
+    //hidden tabs may delay timers
     if (wait <= 0) {
       if (this.progressNotice) clearTimeout(this.progressNotice);
       this.progressNotice = null;
@@ -938,7 +905,7 @@ export class BrowserWorkspace {
     this.pending.clear();
   }
 
-  /** This page is older than the site's files. Once the failure is saved, reload; opening again then continues with the current files. */
+  //reload after saving failure on old page
   private reloadOutdatedPage() {
     setTimeout(() => { if (!this.disposed) reloadForUpdateOnce(); }, 1500);
   }
@@ -957,8 +924,7 @@ export class BrowserWorkspace {
     await analysis.ready;
     signal?.throwIfAborted();
     if (this.backgroundAnalysis !== analysis) return;
-    // Analysis has a saved checkpoint. Foreground work can restore it without
-    // waiting for optional measurements or discarding the user's selections.
+    //restore checkpoint without discarding user selections
     this.operation++; this.stopWorker(); this.active = null; this.backgroundAnalysis = null;
     this.cache.set(analysis.key, { ...(this.cache.get(analysis.key) as Json), state: "cancelled", message: "Comparison check stopped" });
     this.onChange();
@@ -981,8 +947,7 @@ export class BrowserWorkspace {
       };
       worker.onerror = event => {
         if (event.message || answered) { stopped(`The browser science worker stopped${event.message ? `: ${event.message}.` : "."}`); return; }
-        // A worker that never answered and gives no reason usually could not be loaded. After a site update this
-        // page still names the previous version's file, which is gone: only a reload can continue.
+        //missing worker file after update needs reload
         void fetch(this.workerURL, { method: "HEAD", cache: "no-store" }).then(response => response.status === 404 || response.status === 410, () => false)
           .then(missing => {
             if (!missing) { stopped("The browser science worker could not start."); return; }
@@ -991,8 +956,7 @@ export class BrowserWorkspace {
           });
       };
       worker.onmessageerror = () => stopped("The scientific runtime response could not be read.");
-      // Only bound initialization. Long photometry/fitting operations have their
-      // own progress and explicit Stop control; they must not be killed by this.
+      //only bound startup not long operations
       const startupProgress = () => {
         if (this.startupTimer) clearTimeout(this.startupTimer);
         this.startupTimer = setTimeout(() => stopped("The scientific runtime timed out waiting for startup progress."), 180_000);
@@ -1016,8 +980,7 @@ export class BrowserWorkspace {
             startupProgress();
           }
           const current = this.active ? this.jobs.get(this.active) : null;
-          // Interpreter start-up runs beside a transfer of the originals; the
-          // transfer is what the person is waiting for, so its count stays shown.
+          //keep transfer count shown during startup
           if (data.message && (this.active || !this.importing.size)) this.message = data.message;
           const analysis = this.backgroundAnalysis;
           const analysisStatus = analysis ? this.cache.get(analysis.key) as Json | undefined : undefined;
@@ -1087,7 +1050,7 @@ export class BrowserWorkspace {
           signal?.throwIfAborted();
           const mounted = await this.rpc<true | { inspected: true }>("mount", job, { file: this.files.get(job.id), storageKey: job.storageKey,
             directory: directory?.descriptor, directoryFiles,
-            // Each saved frame's SHA-256, computed and checked against the manifest as it was written.
+            //sha256 per frame checked against manifest
             directoryHashes: directory?.files.map(file => file.sha256 ?? null),
             expectedSha256: job.checksumSha256,
             report: job.sourceName.toLowerCase().endsWith(".txt"), snapshot: this.snapshots.get(job.id) });
@@ -1096,8 +1059,7 @@ export class BrowserWorkspace {
         signal?.throwIfAborted();
         this.mounted = job.id;
       }
-      // A mounted ZIP supplies bytes; inspection creates the dataset and review.
-      // A server handoff may have neither a local review nor a saved snapshot.
+      //mounted zip gives bytes and inspection
       if (needsDataset && this.inspected !== job.id) {
         await this.rpc("inspect", job, { observerCode: this.user.observerCode, restore: this.snapshots.has(job.id) });
         signal?.throwIfAborted();
@@ -1108,8 +1070,7 @@ export class BrowserWorkspace {
     return promise;
   }
 
-  // EXOTIC's plotting and photometry tools take tens of seconds to load. Load them while the review is
-  // open and the interpreter has nothing to do, so Start does not begin with that wait.
+  //preload exotic tools while review is open
   private reductionPrepared: Worker | null = null;
   private reductionPreparation: ReturnType<typeof setTimeout> | null = null;
   private prepareReductionWhenIdle(job: BrowserJob, checks = 0) {
@@ -1121,7 +1082,7 @@ export class BrowserWorkspace {
       this.reductionPreparation = null;
       const worker = this.worker;
       if (!worker || this.mounted !== job.id || job.state !== "ready" || this.reductionPrepared === worker || !this.hasControl()) return;
-      // Viewing frames, plate solving and the comparison check come first; ask again once they are quiet.
+      //wait until viewing and solving go quiet
       if (this.active || this.pending.size || this.mounting || this.backgroundAnalysis || this.preparation || this.plateOperations.size) {
         this.prepareReductionWhenIdle(job, checks + 1); return;
       }
@@ -1155,14 +1116,13 @@ export class BrowserWorkspace {
     if (job.pendingInspection && !this.active) void this.inspect(job);
   }
 
-  /** Warm during transfer; inspect privately when the server publishes its source. */
+  //warm during transfer inspect when published
   preparationStatus(id: string): "preparing" | "ready" | undefined {
     if (this.jobs.get(id)?.preparedOnly && this.jobs.get(id)?.state === "ready") return "ready";
     return this.archivePreparation?.id === id ? "preparing" : undefined;
   }
 
-  /** Copies an archive import into this browser ahead of opening it. `downloadOnly` copies the frames and stops
-   *  there, without starting Python: the auto queue uses it for the next night while another one reduces. */
+  //copy archive import before opening it
   async prepareObservation(id: string, sourceReady: boolean, downloadOnly = false) {
     if (!this.hasControl() || this.jobs.get(id) && !this.jobs.get(id)!.preparedOnly) return;
     if (!downloadOnly) this.warmInterpreter(id);
@@ -1173,8 +1133,7 @@ export class BrowserWorkspace {
     task.promise = (async () => {
       if (!sourceReady) await this.prefetchObservation(id);
       signal.throwIfAborted();
-      // Save originals while the interpreter loads. Selecting Local waits for
-      // these inputs, never for optional inspection or frame preparation.
+      //save originals while interpreter loads
       const job = await this.importObservation(id, true, !downloadOnly);
       staged();
       if (downloadOnly) return;
@@ -1193,14 +1152,14 @@ export class BrowserWorkspace {
         if (job.state !== "ready") return;
         const review = await this.fetch(`/api/jobs/${id}/review`).then(response => readApiResponse<ObservationReview>(response, "Could not prepare Local"));
         signal.throwIfAborted();
-        // Pass the lease to the frame runner, avoiding a release/reacquire race.
+        //pass lease to frame runner
         if (review.revision) {
           await this.fetch(`/api/jobs/${id}/review/preparation?${new URLSearchParams({revision:review.revision})}`);
-          // Detached: opening Local never waits for optional images.
+          //detached so local open never waits
           void this.preloadFrames(job, review).catch(() => {});
         }
       } finally { task.release?.(); task.release = null; }
-    })().catch(() => { /* Preserve inputs and retry normally on explicit Local open. */ })
+    })().catch(() => { /*keep inputs and retry on open*/ })
       .finally(() => { staged(); if (this.archivePreparation === task) this.archivePreparation = null; this.onChange(); });
     this.archivePreparation = task;
     return task.promise;
@@ -1214,7 +1173,7 @@ export class BrowserWorkspace {
     return total;
   }
 
-  /** Load prepared images while the Local/Server choice is open, as frame review would after it. */
+  //preload images while choice is open
   private async preloadFrames(job: BrowserJob, review: ObservationReview) {
     const id = job.id, token = this.framePreload = {};
     const statusKey = `${id}/review/preparation:${canonical({revision:review.revision})}`;
@@ -1227,7 +1186,7 @@ export class BrowserWorkspace {
     const first = review.frames.find(frame => !frame.error && status.frames[frame.path]);
     const prepared = first && status.frames[first.path];
     if (!prepared) return;
-    // Frame review shows reduction images when the prepared frame has them.
+    //review shows reduction images when available
     const view = prepared.view === "calibrated" && !prepared.calibration_error ? "calibrated" : "uploaded";
     const release = await claimBackgroundComputation();
     if (!release) return;
@@ -1241,7 +1200,7 @@ export class BrowserWorkspace {
         if (this.cache.has(key)) continue;
         const response = await this.fetch(`/api/jobs/${id}/frames/${index}?${new URLSearchParams(query)}`, {priority:"low"});
         await response.body?.cancel();
-        // A full budget or a failed frame leaves the rest to frame review.
+        //full budget leaves rest to review
         if (!this.cache.has(key)) return;
       }
     } finally { unwatch(); release(); if (this.framePreload === token) this.framePreload = null; }
@@ -1257,9 +1216,7 @@ export class BrowserWorkspace {
     const previous = this.files.get(job.id)!;
     this.active = job.id; this.stopWorker();
     try {
-      // Verify bytes before replacing IndexedDB's original input or restoring
-      // the review snapshot. Hashing streams through WORKERFS, without copying
-      // the whole archive into the interpreter's heap.
+      //verify bytes before replacing original input
       await this.rpc("mount", job, { file, report: job.sourceName.toLowerCase().endsWith(".txt"),
         storageKey: job.storageKey, expectedSha256: job.checksumSha256, snapshot: this.snapshots.get(job.id) });
       if (operation !== this.operation) return;
@@ -1287,7 +1244,7 @@ export class BrowserWorkspace {
       this.warmedFor = id;
       const warming = this.rpc("warmup", {id}).then(() => {});
       this.warming = warming;
-      // This work is optional. Opening Local retains its normal retry path.
+      //optional work with normal retry path
       void warming.catch(() => {});
     }
   }
@@ -1313,7 +1270,7 @@ export class BrowserWorkspace {
             this.warmedSources.add(identity);
           }
         }
-      } catch { /* The completed manifest still follows the ordinary verified preparation path. */ }
+      } catch { /*manifest still takes verified preparation path*/ }
       finally { release?.(); }
     };
     return {
@@ -1354,7 +1311,7 @@ export class BrowserWorkspace {
         download: async (query, name, transferSignal, bytes, checksum) => {
           if (!this.hasControl()) throw new Error("Control moved to another tab.");
           if (bytes) await checkBrowserStorage(bytes,0);
-          // Bulk inputs go after everything the page itself asks for, such as plots and the observation list.
+          //bulk inputs go after page requests
           const response = await this.network(`${url}?${query}`, {cache:"no-store",signal:transferSignal,priority:"low"});
           if (!response.ok) { await readApiResponse(response,"Could not copy downloaded inputs"); throw new Error("Archive input unavailable"); }
           return writeLocalSource(key,name,response.body!,bytes,transferSignal,checksum,true);
@@ -1372,7 +1329,7 @@ export class BrowserWorkspace {
           if (signal.aborted) abort();
         }),
       }).finally(preparation.close);
-    })().catch(() => { /* Optional overlap: the normal verified transfer remains available. */ })
+    })().catch(() => { /*optional overlap with normal transfer available*/ })
       .finally(() => { if (this.archivePrefetch === task) this.archivePrefetch = null; });
     this.archivePrefetch = task;
     return task.promise;
@@ -1437,7 +1394,7 @@ export class BrowserWorkspace {
     const sourceParams = new URLSearchParams({...(browserDiskAvailable() ? {disk:"true"} : {}), ...(preparedOnly ? {prepare:"true"} : {})});
     const sourceUrl = `/api/jobs/${id}/browser-source${sourceParams.size ? `?${sourceParams}` : ""}`;
     const cachedQuery = cachedAvailable && saved?.checksumSha256 ? `${sourceUrl.includes("?") ? '&' : '?'}cached=${saved.checksumSha256}&size=${saved.sourceSize}` : '';
-    // The observation's own bytes are bulk: plots and page requests on the same connection go first.
+    //observation bytes go after plots and pages
     let response = await this.network(sourceUrl + cachedQuery + (!cachedQuery && prefetch?.zip ? `${sourceUrl.includes("?") ? "&" : "?"}metadata=true` : ""), { cache: "no-store", signal, priority: "low" });
     if (cachedQuery && response.status === 409 && (await response.clone().json().catch(() => null))?.cacheMiss) {
       await response.body?.cancel(); response = await this.network(sourceUrl, { cache: 'no-store', signal, priority: "low" });
@@ -1462,7 +1419,7 @@ export class BrowserWorkspace {
     let handoff: Json | null = null;
     let savedReviewFallback = false;
     if (!name.toLowerCase().endsWith(".txt")) {
-      // Transfer the review choices and the authoritative handoff concurrently.
+      //transfer review choices and handoff concurrently
       const reviewTransfer = this.network(`/api/jobs/${id}/review?prepare=false`, {cache:"no-store",signal})
         .then(response => readApiResponse<ObservationReview>(response, "Could not transfer the saved frame review"))
         .then(review => { if (!signal.aborted && this.hasControl()) seedReviewSession(id, review); })
@@ -1472,9 +1429,7 @@ export class BrowserWorkspace {
         if (state.busy) throw new Error("Wait for the active operation to finish before switching execution.");
         handoff = state.workspace;
       } catch (error) {
-        // The recorded original identity can be reclaimed from a healthy local
-        // copy even if the worker service is unavailable. Never ignore known
-        // active work or authentication/ownership failures.
+        //reclaim local copy if worker down
         if (!usingCachedOriginal || !(error instanceof ApiResponseError) || error.status < 500) {
           await response.body?.cancel(); throw error;
         }
@@ -1503,8 +1458,7 @@ export class BrowserWorkspace {
           sourceUnavailable: false, message: "Restoring this computer’s workspace", handoff,
           ...(refreshed ? { checksumSha256: refreshed.descriptor.source_sha256, sourceName: name } : {}) };
         if (refreshed) {
-          // Download timestamps/transport metadata can change after an archive
-          // restore. Rebind only after proving every ordered FITS hash matches.
+          //rebind only when every fits hash matches
           await this.checkpointing.catch(() => {});
           await replaceOriginal({ id, userId: this.user.id, job: { ...saved, ...changes }, directory: refreshed, snapshot: this.snapshots.get(id) });
           this.directories.set(id, refreshed);
@@ -1520,8 +1474,7 @@ export class BrowserWorkspace {
         signal.throwIfAborted();
         await this.checkpoint(saved);
         signal.throwIfAborted();
-        // Ready mounts the review immediately. Release the worker before that
-        // render can ask for its first frame, rather than after persistence.
+        //release worker before review asks for frame
         this.active = null;
         this.changed(saved, { state: "ready", error: null, progress: 18,
           message: savedReviewFallback ? "Opened saved local review; server review unavailable" : "Ready for review" });
@@ -1561,8 +1514,7 @@ export class BrowserWorkspace {
           : descriptor.files.map(cachedFrame) };
       for (const frame of descriptor.files) transfer.files[frame.index] ??= cachedFrame(frame);
       await checkBrowserStorage(Math.max(0, size - transfer.files.reduce((sum, file) => sum + (file?.size ?? 0), 0)), 0);
-      // Commit each verified original reference. Interrupted transfers resume
-      // without holding a whole sequence in memory or orphaning completed files.
+      //commit each verified original so transfers resume
       const saveTransfer = () => { transfer.updatedAt = Date.now(); return stored("readwrite", store => store.put(transfer), "observation-state"); };
       await saveTransfer();
       {
@@ -1621,7 +1573,7 @@ export class BrowserWorkspace {
         } : undefined);
       file = await readLocalSource(source);
     } else {
-      // Legacy small-input mode. Large observations require disk-backed storage.
+      //legacy small input mode
       file = new File([await response.blob()], name);
     }
     signal.throwIfAborted();
@@ -1647,7 +1599,7 @@ export class BrowserWorkspace {
     try {
       await this.registering.get(job.id)?.catch(() => {});
       await this.checkpointing;
-      // Register metadata if this browser-only input has never reached the account.
+      //register metadata for browser only input
       if (!job.checksumSha256) {
         await this.mount({ ...job, state: "ready" }, false);
         const checksum = await this.rpc<string>("source-checksum", job, { report: job.sourceName.toLowerCase().endsWith(".txt") });
@@ -1658,11 +1610,11 @@ export class BrowserWorkspace {
       await readApiResponse(await this.server(`jobs/${job.id}/status`, this.statusBody(job)), "Could not save the current review status");
       let workspace: Json | null = null;
       if (!job.sourceName.toLowerCase().endsWith(".txt")) {
-        // A failed interpreter can still return to server execution from its original input.
+        //failed interpreter can still return to server
         if (job.state === "ready") { await this.mount(job); workspace = await this.rpc<Json>("workspace-export", job); }
         else if (this.snapshots.has(job.id)) {
           try { await this.mount({ ...job, state: "ready" }); workspace = await this.rpc<Json>("workspace-export", job); }
-          catch { /* A failed inspection may have no review. The original input remains transferable. */ }
+          catch { /*failed inspection may have no review*/ }
         }
       }
       if (job.state === "ready") await this.checkpoint(job);
@@ -1681,11 +1633,10 @@ export class BrowserWorkspace {
         response = await transfer();
       }
       const { job: serverJob } = await readApiResponse<{ job: JobRecord }>(response, "Could not switch to server execution");
-      // A failed transfer keeps its worker and review available for recovery.
+      //failed transfer keeps worker and review
       this.stopWorker(); this.cache.clear();
       this.changed(job, { serverMode: true, registered: false });
-      // The server has acknowledged ownership. A local storage failure cannot
-      // undo that handoff or put this runtime back into browser execution.
+      //local storage failure cannot undo handoff
       await this.save(job).catch(error => this.changed(job, {
         syncError: `The server accepted this observation, but its browser session could not be saved: ${detail(error)}`,
       }));
@@ -1723,8 +1674,7 @@ export class BrowserWorkspace {
     await background?.promise;
     await Promise.allSettled(stops);
     if (job?.registered) {
-      // Publish a later sequence even if an older progress request is in flight.
-      // Immediate deletion must see the stopped state, not stale "running".
+      //publish later sequence over older request
       try { await readApiResponse(await this.server(`jobs/${id}/status`, this.statusBody(job)), "Could not save stopped status"); }
       catch (error) { this.changed(job, { syncError: syncDetail(error) }); }
     }
@@ -1781,9 +1731,7 @@ export class BrowserWorkspace {
       ...(body ? { body: JSON.stringify(body) } : {}), ...extra });
   }
 
-  /** The account can stop listing an observation as this browser's while its files are still here, when a
-   *  hand-back to the server overtakes this tab. Its requests are then refused as "Local observation not found."
-   *  The transfer receipt still binds these files to the observation, so take it back and send the request once more. */
+  //take back files after handback overtakes tab
   private async owned(job: BrowserJob, send: () => Promise<Response>): Promise<Response> {
     const response = await send();
     if (response.status !== 404 || job.serverMode || job.preparedOnly || !job.adoptReceipt || this.jobs.get(job.id) !== job) return response;
@@ -1801,8 +1749,7 @@ export class BrowserWorkspace {
     const existing = this.registering.get(job.id); if (existing) return existing;
     const promise = (async () => {
       try {
-        // A prepared copy may be selected days later. Renew its receipt without
-        // transferring the originals again, and verify it still binds our bytes.
+        //renew receipt of old prepared copy
         if (job.preparedAt && Date.now() - job.preparedAt >= 20 * 60 * 60_000) {
           const source = await this.network(`/api/jobs/${job.id}/browser-source?disk=true&metadata=true`);
           if (!source.ok) await readApiResponse(source, "Could not verify the prepared observation");
@@ -1820,7 +1767,7 @@ export class BrowserWorkspace {
           ...(job.adoptReceipt ? { adoptReceipt: job.adoptReceipt } : {}) }), "Could not sync this browser observation");
         if (result.completed && result.job) this.changed(job, { ...result.job, attempt: result.attempt!, accountResults: true, synced: true, syncError: "" });
         delete job.takeControl;
-        // Subsequent attempts on this registered observation use its recovery key.
+        //later attempts use the recovery key
         delete job.preparedAt;
         this.changed(job, { registered: true, ...(job.state !== "succeeded" ? { syncError: "" } : {}) }); await this.save(job);
       } catch (error) {
@@ -1839,7 +1786,7 @@ export class BrowserWorkspace {
     try {
       await this.register(job);
       const reply = await readApiResponse<{ accepted?: boolean; sequence?: number }>(await this.owned(job, () => this.server(`jobs/${job.id}/status`, this.statusBody(job))), "Could not sync browser progress");
-      // The account has seen later reports than this browser remembers sending. Continue from its count.
+      //continue from the account report count
       if (reply?.accepted === false && Number.isSafeInteger(reply.sequence) && reply.sequence! >= job.sequence) job.sequence = reply.sequence!;
       if (job.attempt === attempt && this.jobs.get(job.id) === job && job.state !== "succeeded" && job.syncError) {
         this.changed(job, { syncError: "" }); await this.save(job);
@@ -1890,7 +1837,7 @@ export class BrowserWorkspace {
     }
   }
 
-  /** Store a finished fit in this browser and the account, retrying while storage or the account is busy. */
+  //save finished fit with retries
   private finishing = new Set<string>();
   private async saveFinished(job: BrowserJob) {
     if (this.finishing.has(job.id)) return;
@@ -1907,7 +1854,7 @@ export class BrowserWorkspace {
       } catch (error) {
         if (current()) this.changed(job, { syncError: saveDetail(error) });
       }
-      // Previews load after the first save attempt, so a slow image never delays the upload.
+      //load previews after first save attempt
       if (round === 0) await this.loadArtifacts(job).catch(() => {});
       if (!current() || job.synced || job.accountResults || round >= SAVE_RETRY_SECONDS.length) return;
       this.onChange();
@@ -1936,13 +1883,11 @@ export class BrowserWorkspace {
       const inferred = await this.rpc<number | null>("image-scale", job, { reference_file: reference });
       if (job.pixelScaleSource !== "manual" && typeof inferred === "number" && Number.isFinite(inferred) && inferred > 0 && inferred < 1000) this.changed(job, { pixelScale: inferred });
       if (!job.pixelScale || !Number.isFinite(job.pixelScale) || job.pixelScale <= 0 || job.pixelScale >= 1000) throw new Error("Image scale is unavailable. Plate solve the reference frame or enter its arcseconds per pixel.");
-      // Persist the resolved value as the same explicit reduction setting sent
-      // to the server. A separate browser-only override can drift on handoff.
+      //persist resolved pixel scale as setting
       body = { ...body, selection: { ...selection, pixel_scale: job.pixelScale } };
     }
     await this.checkpoint(job);
-    // A completed result is immutable in the website workflow. A new attempt
-    // gets a new local observation instead of replacing a submitted result.
+    //completed result is immutable so new attempt
     ensureUnfinished();
     if (this.registering.has(job.id)) await this.registering.get(job.id)?.catch(() => {});
     ensureUnfinished();
@@ -1960,8 +1905,7 @@ export class BrowserWorkspace {
       this.changed(job, { state: "ready", message: "Ready to retry EXOTIC", error: detail(error) });
       throw error;
     }
-    // Publish running ownership immediately. Waiting until result upload hides
-    // the browser run from the account and the deployment idle guard.
+    //publish running ownership right away
     void this.syncStatus(job);
     void (async () => {
       try {
@@ -1974,16 +1918,13 @@ export class BrowserWorkspace {
         if (operation !== this.operation) return;
         this.active = null;
         this.changed(job, { state: "succeeded", progress: 100, message: "EXOTIC completed" });
-        // Publishing the finished fit must not depend on displaying every
-        // preview. A missing diagnostic image can be retried independently.
+        //publishing fit must not depend on previews
         await this.saveFinished(job);
-        // The interpreter's memory only grows while it works, to gigabytes on a long night. Once the
-        // result is on the account nothing needs it; anything later mounts the observation again.
+        //stop worker to free memory after sync
         if (operation === this.operation && job.synced && !this.active && !this.pending.size && !this.mounting
             && !this.backgroundAnalysis && this.mounted === job.id) this.stopWorker();
       } catch (error) { if (operation === this.operation) {
-        // Saving/displaying a finished fit can fail independently of the fit.
-        // Retain its result in memory and offer result-sync retry, not a rerun.
+        //save failure offers retry not rerun
         if (job.state === "succeeded") {
           this.changed(job, { syncError: `EXOTIC completed, but saving its results needs retry: ${saveDetail(error)}` });
           await this.loadArtifacts(job).catch(() => {});
@@ -2072,7 +2013,7 @@ export class BrowserWorkspace {
       solver: request.solver ?? "auto" };
     const key = `${job.id}/plate:${canonical({ ...context, solver: undefined })}`;
     const pendingPlate = this.localPlates.get(key);
-    // Status and Stop must bypass the awaited Python/WASM computation.
+    //status and stop bypass running computation
     if (pendingPlate && method === "GET") return Promise.resolve({ ...pendingPlate.status, last_checked_at: Date.now() / 1000 });
     if (pendingPlate && method === "POST") return Promise.reject(new Error("Plate solving is already in progress."));
     if (pendingPlate && method === "DELETE") {
@@ -2085,8 +2026,7 @@ export class BrowserWorkspace {
       }).then(response => readApiResponse<Json>(response, "Could not stop plate solving")).then(result => {
         this.cache.set(key, result); this.onChange(); return result;
       }).catch(error => {
-        // The browser stopped, but assistance may still be running. Resume
-        // server status checks rather than claiming that cancellation succeeded.
+        //resume server status checks after stop
         this.cache.set(key, { ...pendingPlate.status, state: "solving", message: "Checking server plate-solving status…" });
         throw error;
       });
@@ -2103,8 +2043,7 @@ export class BrowserWorkspace {
     }
     const abort = () => {
       controller.abort();
-      // An abandoned preload can be resumed when this reference is selected
-      // again. A deliberate Stop still keeps its cancelled status.
+      //abandoned preload resumes when selected again
       if (plate && request.background === true && this.localPlates.get(key) === plate) this.cache.delete(key);
     };
     if (externalSignal?.aborted) controller.abort(); else externalSignal?.addEventListener("abort", abort, { once: true });
@@ -2145,7 +2084,7 @@ export class BrowserWorkspace {
             if (solved.state === "idle") this.cache.set(key, { ...idle, exhausted_match_scale: matchScale });
           }
           if (this.active || this.mounted !== job.id || this.operation !== generation) return idle;
-          // While previews are loading, limit background work to the isolated local match.
+          //limit background work to local match
           if (!idleReview || !cached?.astap_configured && !cached?.local_astrometry_configured) return idle;
         }
         if (!idleReview) await this.stopAnalysis(job.id, undefined, signal);
@@ -2156,7 +2095,7 @@ export class BrowserWorkspace {
         if (!idleReview) { plate!.generation = generation; this.active = job.id; }
         try {
           await this.register(job);
-          // Inspection may have just completed, before the periodic metadata sync.
+          //inspection may finish before metadata sync
           await readApiResponse(await this.server(`jobs/${job.id}/status`, this.statusBody(job)), "Could not sync browser readiness");
           signal?.throwIfAborted();
           if (generation !== this.operation) throw new Error("Reference-frame upload stopped.");
@@ -2165,8 +2104,7 @@ export class BrowserWorkspace {
           const requestedScale = request.pixel_scale;
           const scale = typeof requestedScale === "number" && Number.isFinite(requestedScale) && requestedScale > 0 && requestedScale < 1000
             ? requestedScale : job.pixelScale && Number.isFinite(job.pixelScale) && job.pixelScale > 0 && job.pixelScale < 1000 ? job.pixelScale : null;
-          // A header-only preview still needs an independent match. Prefer an
-          // available installed solver over repeating a costly browser search.
+          //prefer installed solver over browser search
           const nativeHeaderSolve = cached?.solver === "header" && (cached.astap_configured || cached.local_astrometry_configured);
           const alreadyMatched = cached?.exhausted_match_scale === matchScale && request.force !== true;
           if (!idleReview && context.solver === "auto" && !nativeHeaderSolve && !alreadyMatched) {
@@ -2183,8 +2121,7 @@ export class BrowserWorkspace {
             } catch (error) {
               signal?.throwIfAborted();
               if (generation !== this.operation) throw error;
-              // A constrained solve can fail when pointing/scale or catalogs
-              // are unavailable. Retain the approved one-frame fallback.
+              //keep one frame fallback on failure
             }
           }
           this.plateProgress(plate!, "Preparing image for installed solver…");
@@ -2205,7 +2142,7 @@ export class BrowserWorkspace {
           signal?.throwIfAborted();
           if (generation !== this.operation) throw new Error("Plate solving stopped.");
           if (result.state === "succeeded") {
-            // An installed solver can return an existing WCS directly from POST.
+            //installed solver can return existing wcs
             const adopted = await this.rpc<Json>("solve-adopt", job, { ...context, solution: result, status_only: false });
             signal.throwIfAborted();
             if (generation !== this.operation) throw new Error("Plate solving stopped.");
@@ -2226,7 +2163,7 @@ export class BrowserWorkspace {
           })), "Could not check plate solving");
         } catch (error) {
           if (method === "DELETE" || cached && ["queued", "uploading", "solving"].includes(String(cached.state))) throw error;
-          // Header WCS and saved transforms remain usable if assistance is offline.
+          //header wcs works if assistance offline
         }
       }
       this.onChange();
@@ -2238,7 +2175,7 @@ export class BrowserWorkspace {
       let result: Json;
       if (remote?.state === "succeeded") {
         result = await this.rpc<Json>("solve-adopt", job, { ...context, solution: remote, status_only: quickStatus });
-        // Invalidate image-only candidate results now that catalog scoring is possible.
+        //invalidate image only candidate results
         for (const analysisKey of this.cache.keys()) if (analysisKey.startsWith(`${job.id}/selection/suggestions`)) this.cache.delete(analysisKey);
         await this.checkpoint(job);
       } else result = await this.rpc<Json>("solve", job, { ...context, status_only: quickStatus });
@@ -2265,7 +2202,7 @@ export class BrowserWorkspace {
   readonly fetch: typeof globalThis.fetch = async (input, init) => {
     const address = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, location.origin);
     if (address.origin !== location.origin || !address.pathname.startsWith("/api/jobs")) return this.network(input, init);
-    // Fail closed: observation data can never fall through to a server worker.
+    //fail closed never fall to server worker
     try {
       if (!this.hasControl() || this.handingOff) return json({error:"Control moved to another tab. Use this tab to take it back."}, 409);
       const method = init?.method ?? (input instanceof Request ? input.method : "GET");
@@ -2273,7 +2210,7 @@ export class BrowserWorkspace {
       if (!id) return json({ jobs: [...this.jobs.values()] });
       const job = this.jobs.get(id); if (!job) return json({ error: "Browser observation not found" }, 404);
       const action = parts.join("/");
-      // A submitted result held by the account has no files here; every request for it goes to the account.
+      //submitted results come from the account
       if (job.accountResults && action && (method === "GET" || job.originalsReleased)) return this.network(input, init);
       const body: Json = typeof init?.body === "string" ? JSON.parse(init.body) : {};
       const parameters = Object.fromEntries(address.searchParams);
@@ -2308,7 +2245,7 @@ export class BrowserWorkspace {
       }
       if (!action && method === "DELETE") {
         if (this.active === id) throw new Error("Stop this observation before deleting browser files.");
-        // Saves queued behind other tabs can take minutes. Deleting needs none of them: wait briefly, then go on.
+        //wait briefly for queued saves then delete
         this.deleting.add(id);
         try {
           await Promise.race([this.checkpointing.catch(() => {}), new Promise(resolve => setTimeout(resolve, 5000))]);
@@ -2332,7 +2269,7 @@ export class BrowserWorkspace {
       }
       if (action === "retry") {
         await this.stopAnalysis(id);
-        // Opening this observation's worker finishes first. Any other calculation answers busy, and the caller asks again.
+        //other calculations answer busy and retry
         if (this.mounting) await this.mounting.promise.catch(() => {});
         if (this.active || this.mounting) return json({ error: "Wait for the current calculation to finish before restoring an observation." }, 409);
         this.stopWorker();
@@ -2359,8 +2296,7 @@ export class BrowserWorkspace {
             current: () => this.preparation?.runner === runner && !this.disposed && !this.active && !this.mounting,
             progress: status => { this.cache.set(key, status); },
             cores: coresPerObservation,
-            // A review nobody is watching (auto mode's hidden one) shows no frames. It says so in a plain header
-            // object; anything else keeps the playback images.
+            //hidden auto mode review shows no frames
             playback: (init?.headers as Record<string, string> | undefined)?.["x-frame-playback"] !== "none",
           });
           const preparation = this.preparation = {jobId:id, revision, runner, done: Promise.resolve()};
@@ -2374,18 +2310,17 @@ export class BrowserWorkspace {
         }
         return json(this.cache.get(key));
       }
-      // These POSTs read immutable reference pixels. Reuse an exact, revision-scoped
-      // result before checking worker availability or interrupting comparison work.
+      //reuse revision scoped result for reference reads
       const referenceRead = method === "POST" && body.reference_file && body.revision
         && (action === "selection/target-check" || action === "selection/calibrate");
       if ((method === "GET" || referenceRead) && this.cache.has(key)) {
         const cached = this.cache.get(key);
-        // Frame review keeps its own bounded image cache; hand a preloaded image over once.
+        //hand preloaded image over once
         if (!job.preparedOnly && this.framePreloads.delete(key)) this.cache.delete(key);
         return json(cached);
       }
       if (action === "transit-model") {
-        // The model is read after the running calculation, not refused because of it.
+        //read model after running calculation finishes
         const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
         while (this.active || this.mounting) {
           signal?.throwIfAborted();
@@ -2462,27 +2397,22 @@ export class BrowserWorkspace {
       if (command === "target-check" && this.active) return localSnapshot({ retry: true }, this.operationFinished.signal, 409);
       const preloadingPixels = init?.priority === "low" && (command === "frame" || command === "calibrate");
       if (!preloadingPixels && (command === "frame" || command === "calibrate" || command === "review" && method === "PATCH")) {
-        // Comparison checks outlive their controls when returning to frame
-        // review. Give viewing and editing priority, restoring the saved review
-        // rather than leaving the viewer stuck on a generic busy error.
+        //viewing and editing take priority over checks
         const signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
         await this.stopAnalysis(id, undefined, signal);
         signal?.throwIfAborted();
       }
-      // Speculative reads share the serial queue with checks on this mounted
-      // observation. Only a user-initiated view/edit may interrupt those checks.
+      //only user views may interrupt checks
       const queuedBehindCheck = preloadingPixels && this.backgroundAnalysis?.jobId === id && this.mounted === id;
       if (this.active && !queuedBehindCheck) throw new Error("The browser is computing. Wait for this operation to finish.");
       await this.mount(job);
       const result = await this.rpc(command, job, { ...parameters, ...body,
         ...(command === "frame" ? { index: Number(parts[1]) } : {}),
         ...(command === "solve" ? { calibrated: body.calibrated ?? parameters.calibrated === "true" } : {}) });
-      // The review is open and has just been served. Load EXOTIC's tools once it has been quiet for a while;
-      // never during opening, where they would hold up the first screen.
+      //load exotic tools after review is quiet
       this.prepareReductionWhenIdle(job);
       if (command === "review" && method === "PATCH") {
-        // Exclusions affect the review and across-frame screening, not the
-        // reference pixels, plate solution, target check or frame preparation.
+        //exclusions do not affect reference pixels
         for (const held of this.cache.keys()) {
           if (held.startsWith(`${id}/review:`) || held.startsWith(`${id}/selection/suggestions:`)
               || held.startsWith(`${id}/diagnostics:`)) this.cache.delete(held);
@@ -2491,7 +2421,7 @@ export class BrowserWorkspace {
       }
       else if (command !== "frame") this.cache.set(key, result);
       else if (!job.preparedOnly && parameters.resolution === "preview") {
-        // Frame review chose another image view; its own cache replaces these.
+        //frame review cache replaces these
         const suffix = key.slice(key.indexOf(":"));
         for (const held of this.framePreloads.keys()) {
           if (held.startsWith(`${id}/frames/`) && !held.endsWith(suffix)) { this.framePreloads.delete(held); this.cache.delete(held); }

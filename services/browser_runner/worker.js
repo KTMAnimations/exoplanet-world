@@ -1,4 +1,4 @@
-/* A dedicated worker owns the interpreter, input files and serial science jobs. */
+//dedicated worker owns interpreter and files
 let python;
 let boot;
 let initialized = false;
@@ -9,7 +9,7 @@ let diskFailure;
 let diskRoot;
 let inspectionVersion;
 let mountedZip = false;
-// Whether Python holds original frames this browser verified while saving them.
+//python holds browser verified original frames
 let browserVerifiedFrames = false;
 function forgetBrowserVerifiedFrames() {
   if (!browserVerifiedFrames) return;
@@ -74,11 +74,9 @@ function protectSourceReads() {
     try { return read.apply(this, args); }
     catch (error) {
       if (!(error instanceof DOMException)) throw error;
-      // FileReaderSync can lose a File/Blob's backing object (notably in
-      // Safari). Let Python handle an ordinary I/O error; a DOMException
-      // escaping through the WASM syscall fatally poisons the interpreter.
+      //avoid domexception poisoning the interpreter
       sourceReadFailure = sourceError(error);
-      throw new fs.ErrnoError(29); // EIO, using the pinned Emscripten errno table.
+      throw new fs.ErrnoError(29); //eio from pinned emscripten errno table
     }
   };
 }
@@ -89,8 +87,7 @@ async function loadAnalysisBundle(manifest, cache, key, onBytes) {
   let data = saved ? await saved.arrayBuffer().then(bytes => new Uint8Array(bytes)).catch(() => null) : null;
   if (!data || await checksum(data) !== manifest.pythonSha256) {
     await cache?.delete(key).catch(() => {});
-    // The manifest size describes decoded ZIP bytes. Content-Length may count
-    // compressed transport bytes and cannot safely be used for this progress.
+    //content length may count compressed bytes
     const total = manifest.pythonBytes;
     data = await download(key, 60_000, Number.isSafeInteger(total) && total > 0 ? onBytes : undefined);
     if (await checksum(data) !== manifest.pythonSha256) throw new Error("The browser science download failed its integrity check. Reload and try again.");
@@ -104,8 +101,7 @@ async function initialize(origin, framePreparationOnly = false, colorFrames = fa
   const step = (completed, detail) => send({event:"progress",message:`Preparing Local · ${completed} of ${totalSteps} steps · ${detail}`});
   step(0, "Reading runtime settings");
   const manifestURL = globalThis.browserRuntimeManifestURL ?? "/browser/runtime.json";
-  // Older workers prune every other v1 entry. Keep the pinned manifest/source
-  // pairs separate so an older open tab cannot erase a newer runtime's files.
+  //keep pinned manifest pairs for older tabs
   const cache = await globalThis.caches?.open("exoplanet-science-v2").catch(() => null);
   const pinnedManifest = /\/runtime-[a-f0-9]{16}\.json$/.test(manifestURL);
   let manifestBytes = pinnedManifest ? await cache?.match(manifestURL).then(response => response?.arrayBuffer()).catch(() => null) : null;
@@ -126,7 +122,7 @@ async function initialize(origin, framePreparationOnly = false, colorFrames = fa
     }
   };
   const bundle = loadAnalysisBundle(manifest, cache, key, reportBytes);
-  void bundle.catch(() => {}); // Library startup and the verified transfer finish independently.
+  void bundle.catch(() => {}); //startup and transfer finish independently
   step(1, "Loading Python");
   const base = new URL(manifest.indexURL, origin).href;
   globalThis.importScripts(`${base}pyodide.js`);
@@ -136,9 +132,7 @@ async function initialize(origin, framePreparationOnly = false, colorFrames = fa
   });
   protectSourceReads();
   step(2, "Loading scientific libraries");
-  // Monochrome calibration uses NumPy/SciPy/Astropy, not plotting, catalogue
-  // tables or registration libraries. Bayer images retain the complete set
-  // used by colour-demosaicing and its optional imports.
+  //monochrome calibration skips plotting libraries
   needsPlotting = !framePreparationOnly && manifest.packages.includes("bokeh");
   const packages = framePreparationOnly && !colorFrames
     ? [...manifest.packages.filter(name => !['pandas', 'matplotlib', 'pillow', 'scikit-image', 'bokeh'].includes(name)), 'python-dateutil']
@@ -154,8 +148,7 @@ async function initialize(origin, framePreparationOnly = false, colorFrames = fa
   const data = await bundle;
   step(4, "Unpacking analysis files");
   if (cache) {
-    // Other open observations may still need their pinned runtime after a
-    // deployment. Keep four manifest/source pairs instead of erasing them.
+    //keep four manifest pairs for open observations
     const current = new Set([new URL(key, origin).href, new URL(manifestURL, origin).href]);
     const previous = (await cache.keys().catch(() => [])).filter(request => !current.has(request.url));
     for (const request of previous.slice(0, -6)) await cache.delete(request).catch(() => {});
@@ -177,7 +170,7 @@ import engine
 engine.emit_callback = _emit
 engine.runtime_sha256 = _runtime_digest
 `);
-  // Bundled into the pinned worker; unsupported SIMD keeps the SciPy selector.
+  //unsupported simd keeps scipy selector
   if (!framePreparationOnly) await globalThis.AlignmentMedianKernel?.installAlignmentMedian(python);
   initialized = true;
   step(totalSteps, "Ready");
@@ -193,7 +186,7 @@ async function mountFileSource(message, root) {
     catch (error) { sourceReadFailure = sourceError(error); throw new Error(sourceReadFailure); }
     const source = `${root}/source`;
     python.FS.mkdirTree(source);
-    try { python.FS.unmount(source); } catch { /* First mount. */ }
+    try { python.FS.unmount(source); } catch { /*ignore error on first mount*/ }
     python.FS.mount(python.FS.filesystems.WORKERFS, { blobs: [{ name: message.report ? "input.txt" : "input.zip", data: message.file }] }, source);
     if (message.expectedSha256) {
       if (!/^[a-f0-9]{64}$/.test(message.expectedSha256)) throw new Error("Invalid saved observation checksum");
@@ -212,8 +205,7 @@ _source_checksum
 
 async function loadDiskRuntime() {
   const wasm = globalThis.browserDiskWasmURL;
-  // The site restarts for a few seconds on each release and a connection can drop. Ask again before
-  // reporting it; a retried module gets a fresh address because a browser remembers a failed import.
+  //retry module load after release restarts
   for (let attempt = 0; ; attempt++) {
     let timer;
     const address = attempt ? `${globalThis.browserDiskRuntimeURL}${globalThis.browserDiskRuntimeURL.includes('?') ? '&' : '?'}retry=${attempt}` : globalThis.browserDiskRuntimeURL;
@@ -240,12 +232,11 @@ async function execute(message) {
     boot = initialize(message.origin, preparationOnly, message.review?.frames?.some(frame => frame.bayer_pattern));
   }
   if (preparationOnly && !['preparation-setup', 'preparation-measure'].includes(command)) throw new Error('This interpreter only prepares frames.');
-  // Compile SQLite alongside Python. Acquire the OPFS handles after Python's
-  // own startup I/O finishes, so the two runtimes do not compete for disk.
+  //compile sqlite alongside python
   const opensDisk = (command === 'mount' || command === 'warm-archive-frame') && message.storageKey;
   const disk = opensDisk && !diskRoot ? loadDiskRuntime() : undefined;
   const [, storage] = await Promise.all([boot, disk]);
-  // Load the interpreter while immutable originals are still downloading.
+  //load interpreter while originals download
   if (command === 'warmup') return send({id, result:true});
   const root = `/observations/${jobId}`;
   python.FS.mkdirTree(root);
@@ -281,7 +272,7 @@ async function execute(message) {
     fs.symlink(`${inputs}/current`, preparationInput);
   }
   if (command === 'preparation-commit') {
-    // Validate the observation/frame identity before writing disposable pixels.
+    //validate identity before writing disposable pixels
     const {files, ...request} = message;
     python.globals.set('_request_json', JSON.stringify({...request, command:'preparation-validate'}));
     python.runPython('engine.dispatch(json.loads(_request_json))');
@@ -298,8 +289,7 @@ async function execute(message) {
     if (diskRoot) throw new Error('Reopen the worker before opening another local filesystem.');
     send({ event: 'progress', message: 'Opening local disk storage…' });
     diskStore = await storage.mountDisk(python, root, message.storageKey, globalThis.browserDiskWasmURL, error => {
-      // The first failure is the cause. A full disk makes SQLite roll back, and
-      // later reads of the files it discarded would otherwise replace the message.
+      //first failure is the real cause
       if (diskFailure) return;
       const reason = String(error?.message || '');
       diskFailure = /SQLITE_FULL|disk is full|QuotaExceeded|quota/i.test(reason)
@@ -335,16 +325,14 @@ _warm_result
   }
   if (command === "mount") {
     mountedZip = false;
-    // The interpreter is ready; what follows can take a while on a large night, so each part is named.
+    //name each slow step for users
     send({ event: "progress", message: "Opening this observation's saved files" });
     if (message.resultsOnly) {
       forgetBrowserVerifiedFrames();
-      // AAVSO confirmed this result and its original frames were released.
-      // Outputs, review choices and settings remain on the disk-backed filesystem.
+      //released originals keep outputs and settings
       if (!diskStore) throw new Error('Saved browser results need local disk storage. Reload this observation.');
     } else if (message.directory) {
-      // The build prepends src/lib/archive-providers.ts as ArchiveProviders: each
-      // provider's original filenames and the role folders its directory holds.
+      //build prepends archive providers module
       const archives = globalThis.ArchiveProviders;
       const provider = archives?.directoryProvider(message.directory.kind);
       if (!diskStore || !provider || message.directory.version !== 1
@@ -353,8 +341,7 @@ _warm_result
         throw new Error('Invalid disk-backed original sequence');
       }
       const fs = python.FS;
-      // Science frames, and a raw archive's bias, dark and flat frames, are each
-      // read-only mounts of the original blobs at their dataset-relative paths.
+      //read only mounts of original blobs
       const folders = new Map();
       message.directory.files.forEach((frame, index) => {
         if (typeof frame.path !== 'string' || !archives.archiveFramePath(provider, frame.path)
@@ -366,7 +353,7 @@ _warm_result
         folders.get(folder).push({ name: archives.archiveFrameName(frame.path), data: message.directoryFiles[index] });
       });
       for (const folder of Object.values(archives.ROLE_FOLDERS)) {
-        try { fs.unmount(`${root}/dataset/${folder}`); } catch { /* Not mounted. */ }
+        try { fs.unmount(`${root}/dataset/${folder}`); } catch { /*ignore error when not mounted*/ }
       }
       for (const [folder, blobs] of folders) {
         fs.mkdirTree(`${root}/dataset/${folder}`);
@@ -381,8 +368,7 @@ _warm_result
     }
     const diskMarker = `${root}/.browser-disk-workspace-v1`;
     if (message.snapshot && (!diskStore || !python.FS.analyzePath(diskMarker).exists)) {
-      // Snapshots originate only from this app; never load arbitrary user ZIPs
-      // as interpreter source or as a persisted session.
+      //only load snapshots from this app
       send({ event: "progress", message: "Restoring the saved review" });
       python.unpackArchive(new Uint8Array(await message.snapshot.arrayBuffer()), "zip", { extractDir: root });
     }
@@ -390,7 +376,7 @@ _warm_result
       send({ event: "progress", message: `Checking ${message.directory.files.length.toLocaleString()} original frames` });
       python.globals.set('_directory_root', root);
       python.globals.set('_directory_provider', globalThis.ArchiveProviders.directoryProvider(message.directory.kind));
-      // A frame whose SHA-256 this browser computed while saving it, equal to the manifest's, is not hashed again.
+      //skip rehashing frames verified while saving
       const hashes = Array.isArray(message.directoryHashes) ? message.directoryHashes : [];
       const verified = {};
       message.directory.files.forEach((frame, index) => {
@@ -415,9 +401,7 @@ _warm_result
     const data = python.FS.readFile(`${root}/${path}`);
     return globalThis.postMessage({ id, result: data }, [data.buffer]);
   }
-  // Binary inputs travel as transferable arrays/Blobs, never JSON byte lists.
-  // What EXOTIC needs before its first frame. The review asks for it while the reviewer is choosing
-  // stars, without messages, so pressing Start goes straight to EXOTIC.
+  //load exotic prerequisites before pressing start
   if ((command === "reduce" || command === "prepare-reduce") && !fitReady) {
     const announce = command === "reduce";
     if (needsPlotting) {
@@ -450,7 +434,7 @@ _warm_result
   }
   if (command === 'preparation-measure') {
     const files = result.artifacts.map(path => ({path, data:python.FS.readFile(`${root}/${path}`)}));
-    // The side worker retains calibration inputs, not a growing image sequence.
+    //side worker keeps calibration inputs only
     python.globals.set('_preparation_root', root);
     python.runPython("__import__('shutil').rmtree(__import__('pathlib').Path(_preparation_root) / 'preview-calibration', ignore_errors=True)\n__import__('shutil').rmtree(__import__('pathlib').Path(_preparation_root) / 'previews', ignore_errors=True)");
     return globalThis.postMessage({id, result:{...result,files}}, files.map(file => file.data.buffer));

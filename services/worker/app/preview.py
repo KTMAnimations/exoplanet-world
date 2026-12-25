@@ -1,4 +1,4 @@
-"""Display-only FITS pixels and public catalog lookup, never photometry."""
+"""display only pixels and catalog lookup"""
 import base64
 import json
 import re
@@ -29,13 +29,12 @@ def _image_statistics(data: np.ndarray, _header: fits.Header, *, analysis=None) 
 
 
 def _overview_pixels(data: np.ndarray, stride: int) -> np.ndarray:
-    """Average finite pixels in each display block, including partial edges."""
+    """average finite pixels per display block"""
     if stride == 1:
         return data
     rows, columns = np.arange(0, data.shape[0], stride), np.arange(0, data.shape[1], stride)
     valid = np.isfinite(data)
-    # Sum within each contiguous row first; the second pass visits a smaller
-    # array. Only the display overview changes summation order.
+    #sum rows first for smaller second pass
     sums = np.add.reduceat(np.add.reduceat(np.where(valid, data, 0.), columns, axis=1), rows, axis=0)
     counts = np.add.reduceat(np.add.reduceat(valid, columns, axis=1), rows, axis=0)
     return np.divide(sums, counts, out=np.full(sums.shape, np.nan), where=counts > 0)
@@ -47,8 +46,7 @@ def _encoded_pixels(pixels, *, overview=False, lossless_full=True):
         return {'encoding': 'base64', 'dtype': 'float64-le', 'data': base64.b64encode(original.tobytes()).decode()}
     with np.errstate(over='ignore', invalid='ignore'):
         compact = original.astype('<f4')
-        # Full-detail transport is lossless, including signed zero and NaN
-        # payloads. Keep float64 whenever any bit cannot make the round trip.
+        #full detail transport is lossless
         exact = overview or np.array_equal(compact.astype('<f8').view('<u8'), original.view('<u8'))
     encoded = compact if exact else original
     return {'encoding': 'base64', 'dtype': 'float32-le' if exact else 'float64-le',
@@ -74,8 +72,7 @@ def _pixel_preview(data: np.ndarray, header: fits.Header, *, max_size: int | Non
     pixels = _overview_pixels(data, stride)
     sampling = {"resolution": "preview", "sample_method": "mean", "sample_stride": stride,
                 "source_width": data.shape[1], "source_height": data.shape[0]} if max_size else {}
-    # Only block-averaged playback may round values. Full detail must reproduce
-    # the original float64 values exactly after the browser decodes them.
+    #only block averaged playback may round
     overview = bool(max_size and max(abs(low), abs(high)) <= np.finfo(np.float32).max)
     return {"width": pixels.shape[1], "height": pixels.shape[0], **statistics, **sampling,
             "pixels": _encoded_pixels(pixels, overview=overview, lossless_full=lossless_full),
@@ -88,8 +85,7 @@ def _pixel_preview(data: np.ndarray, header: fits.Header, *, max_size: int | Non
 
 
 def warm_lco_preview(file: Path, cache_root: Path, data: np.ndarray, header: fits.Header, statistics: dict, *, analysis=None):
-    # Background screening already decoded and BPM-masked these exact pixels.
-    # Keep only the display overview, never another full-sized FITS image.
+    #keep only display overview of screened pixels
     path = preview_cache_path(cache_root, file, True, 512)
     if read_preview(path) is None:
         save_preview(path, _pixel_preview(data, header, max_size=512, statistics=statistics, analysis=analysis))
@@ -101,9 +97,7 @@ def _image_preview(file: Path, *, calibrated: bool = False, max_size: int | None
     cached = read_preview(path) if path is not None else None
     if cached is not None:
         return cached
-    # A prepared overview carries statistics of the full original image, not
-    # its averaged display blocks. Reuse them for full detail while continuing
-    # to decode every original pixel. Exact file identity invalidates reuse.
+    #reuse full image statistics from overview
     overview_path = preview_cache_path(cache_root, file, calibrated, 512) if cache_root is not None and not max_size else None
     overview = read_preview(overview_path) if overview_path is not None else None
     data, header = read_image(file, calibrated=calibrated)
@@ -130,15 +124,13 @@ def calibrated_selection_preview(dataset: Path, reference: dict | None = None, *
     if prepared is None:
         file, report = calibrate_reference(dataset, review)
     else:
-        # Preparation already content-identified these immutable upload files.
-        # Do not hash the entire calibration inventory again on every seek.
+        #skip rehashing calibration inventory on seek
         key = prepared.get("cache_key", "")
         if not re.fullmatch(r"[a-f0-9]{64}", key) or prepared.get("reference_file") != review["reference_file"] or prepared.get("frame_review_revision") != review["revision"]:
             raise ValueError("Frame calibration changed. Reload its review.")
         cache = dataset.parent / "preview-calibration" / key
         if not (cache / "report.json").is_file() or (not prepared.get("on_demand") and not prepared.get("unchanged_pixels") and not (cache / "reference.fits").is_file()):
-            # Eviction is allowed; regenerate the exact content-addressed pixels.
-            # The existing comparison below still rejects changed calibration.
+            #regenerate evicted content addressed pixels
             _, report = calibrate_reference(dataset, review)
         else:
             report = json.loads((cache / "report.json").read_text())
@@ -150,12 +142,12 @@ def calibrated_selection_preview(dataset: Path, reference: dict | None = None, *
             "frame_review_revision": review["revision"], "calibration": report}
 
 
-# AAVSO lists positions for epoch 2000; NASA's composite table uses Gaia's 2015.5.
+#aavso uses epoch 2000 nasa uses 2015.5
 AAVSO_EPOCH, NASA_EPOCH = 2000., 2015.5
 
 
 def _with_motion(chart: dict, planet_name, epoch: float) -> dict:
-    """Record the host's proper motion beside a catalog position; absent when NASA cannot be asked."""
+    """add proper motion beside catalog position"""
     if planet_name:
         try:
             motion = planet_proper_motion(planet_name)
@@ -166,7 +158,7 @@ def _with_motion(chart: dict, planet_name, epoch: float) -> dict:
 
 
 def position_at(chart: dict, year) -> dict:
-    """The catalog target moved to a Julian year. TRAPPIST-1 drifts 1 arcsecond a year."""
+    """move catalog target to julian year"""
     if year is None or "proper_motion" not in chart or chart.get("ra") is None or chart.get("dec") is None:
         return chart
     motion = chart["proper_motion"]
@@ -187,10 +179,10 @@ def position_at(chart: dict, year) -> dict:
 
 
 def observation_year(dataset: Path):
-    """Julian year of the reference frame, or None when its header has no usable date."""
+    """julian year of reference frame"""
     from astropy.time import Time
     try:
-        # The frame review records each frame's time, including for Local observations whose pixels stay in the browser.
+        #review records frame times for local runs
         for frame in json.loads((dataset.parent / "observation-review.json").read_text())["frames"]:
             if frame.get("observed_at"):
                 year = float(Time(str(frame["observed_at"])).jyear)
@@ -217,7 +209,7 @@ def _bare(position: dict) -> dict:
 
 
 def reference_position(dataset: Path, planet_name: str, *, timeout_seconds: float = 2) -> dict:
-    """A bounded pointing hint, independent of comparison catalog availability."""
+    """bounded pointing hint without catalog"""
     try:
         cached = json.loads((dataset.parent / "reference-chart.json").read_text())
         if cached.get("planet_name") == planet_name:
@@ -242,14 +234,14 @@ def reference_position(dataset: Path, planet_name: str, *, timeout_seconds: floa
 
 
 def reference_chart(dataset: Path, host: str, planet_name: str | None = None) -> dict:
-    # Resolve the exact chosen planet; never invent a suffix or use FITS pointing.
+    #resolve exact chosen planet no invented suffix
     path = dataset.parent / "reference-chart.json"
     if path.exists():
         try:
             cached = json.loads(path.read_text())
             if cached.get("host") == host and cached.get("planet_name") == planet_name:
                 chart = cached.get("chart", {})
-                # Ask NASA for the motion again an hour after a failed lookup.
+                #retry nasa motion lookup after an hour
                 if (chart.get("ra") is not None and chart.get("dec") is not None and chart.get("comparison_catalog_state") != "unavailable"
                         and ("proper_motion" in chart or time.time() - cached.get("motion_checked_at", 0) < 3600)):
                     return position_at(chart, observation_year(dataset))
@@ -265,7 +257,7 @@ def reference_chart(dataset: Path, host: str, planet_name: str | None = None) ->
 
 
 def aavso_reference_chart(host: str, planet_name: str | None = None) -> dict:
-    """AAVSO's comparison sequence for the chosen target, without caching."""
+    """aavso comparison sequence for target uncached"""
     params = {"star": host, "scale": "D", "orientation": "CCD", "fov": 56.44,
               "maglimit": 15, "resolution": 150, "north": "down", "east": "left", "format": "json"}
 
@@ -273,8 +265,7 @@ def aavso_reference_chart(host: str, planet_name: str | None = None) -> dict:
         with urllib.request.urlopen("https://apps.aavso.org/vsp/api/chart/?" + urllib.parse.urlencode(params), timeout=8) as response:
             return json.load(response)
 
-    # An unavailable VSP service must not discard a NASA-resolved target.
-    # Solvers determine WCS; these independent catalogs identify sky positions.
+    #vsp outage must not drop nasa target
     try:
         chart = request_chart()
         if isinstance(chart, dict) and chart.get("ra") is not None and chart.get("dec") is not None:

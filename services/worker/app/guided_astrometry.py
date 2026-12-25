@@ -1,8 +1,4 @@
-"""Catalog-guided plate solving, shared by browser and server execution.
-
-Pointing/scale hints only select the catalog field. A solution is accepted only
-after matching detected stars and validating independent held-out positions.
-"""
+"""catalog guided plate solving for both hosts"""
 from datetime import datetime
 from threading import Event
 
@@ -128,8 +124,7 @@ def solve(data, header, planet_name, event=None, *, hints=None, catalog=None, pr
                 timestamp = Time(value)
             except (ValueError, TypeError):
                 try:
-                    # MicroObservatory FITS timestamps include UTC offsets,
-                    # which Astropy's string parser does not accept directly.
+                    #strip utc offsets astropy cannot parse
                     timestamp = Time(datetime.fromisoformat(str(value).replace('Z', '+00:00')))
                 except (ValueError, TypeError):
                     continue

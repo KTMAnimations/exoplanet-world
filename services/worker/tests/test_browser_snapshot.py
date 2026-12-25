@@ -10,7 +10,7 @@ SKIPPED = {"source", "dataset", "science-input", "preview-calibration", "calibra
 
 
 def walk_everything(root, destination):
-    """The previous snapshot: list the whole observation, then drop what is never archived."""
+    """older snapshot lists whole observation"""
     with zipfile.ZipFile(destination, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for path in sorted(root.rglob("*")):
             relative = path.relative_to(root)
@@ -24,7 +24,7 @@ class BrowserSnapshotTests(unittest.TestCase):
         self.root = Path(self.temporary.name) / "observation"
         files = [
             "observation-review.json", "frame-preparation.json", ".browser-disk-workspace-v1",
-            # Names that sort between a folder and its contents when compared as plain text.
+            #names that sort between folder and contents
             "reference/solution.json", "reference/nested/chart.json", "reference.json", "reference-aids/markers.json",
             "output/result.json", "dataset.json", "previews.json",
             "source/input.zip", "dataset/science/000.fits", "dataset/science/001.fits", "science-input/000.fits",

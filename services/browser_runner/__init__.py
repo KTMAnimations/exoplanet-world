@@ -1,1 +1,1 @@
-"""No-install, WebAssembly execution of the EXOTIC pipeline."""
+"""wasm run of the exotic pipeline"""

@@ -7,9 +7,7 @@ import { exoticEphemeris, publishedTransit } from "@/lib/transit-window";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-/** Published times for one planet's transit inside a light curve (BJD_TDB). `events`: per-transit forecasts.
- * `paired`: set when EXOTIC pairs a period and a transit time from different publications and so searches
- * away from the transit that one publication's own period and time predict. */
+//published transit times for one planet
 export async function GET(request: Request) {
   try {
     await requireUser();
@@ -21,7 +19,7 @@ export async function GET(request: Request) {
     const events = ((table.planets as Record<string, number[][]>)[planet] ?? [])
       .map(([midpoint, uncertainty]) => ({ midpoint: midpoint + table.offset, uncertainty }))
       .filter(event => event.midpoint >= start && event.midpoint <= end);
-    // A forecast of the individual transit is the better source; without one, compare EXOTIC's search with NASA's rows.
+    //prefer event forecast over nasa rows
     const rows = events.length ? [] : await transitEphemerides([planet]).catch(() => []);
     const ephemeris = exoticEphemeris(rows, planet), transit = publishedTransit(ephemeris, start, end);
     const paired = transit?.missed ? { midpoint: transit.mid, uncertainty: transit.uncertainty, inside: transit.inside, searched: transit.searched,

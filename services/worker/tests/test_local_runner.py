@@ -1,4 +1,4 @@
-"""Exercise the real loopback API and scientific preparation, without external catalog/fitting calls."""
+"""loopback api and preparation without catalogs"""
 import io
 import json
 import os

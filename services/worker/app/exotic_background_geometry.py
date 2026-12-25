@@ -1,4 +1,4 @@
-"""Bounded copies of the pinned background grid and its exact radial distances."""
+"""bounded copies of background grid and distances"""
 import ast
 from collections import OrderedDict
 import hashlib
@@ -48,8 +48,7 @@ class BackgroundGeometry:
             self.unindexed.discard(previous_key)
 
     def get(self, shape, xc, yc, r, dr):
-        # Bounds prevent warnings from the extra pixels in the expanded grid.
-        # All unsupported calls retain the original body and numerical policy.
+        #bounds prevent warnings from extra pixels
         if (len(shape) != 2 or not all(0 < size <= 65536 for size in shape)
                 or any(type(value) not in (float, np.float64) for value in (xc, yc, r, dr))
                 or not np.isfinite([xc, yc, r, dr]).all()
@@ -80,13 +79,7 @@ class BackgroundGeometry:
         return xv[region], yv[region], rv[region]
 
     def annulus_count(self, shape, xc, yc, r, dr):
-        """Count the strict annulus after a successful get with these arguments.
-
-        Use the original, already evaluated distances, not an analytic area or
-        rearranged distance formula. An exact lower bound on excluded grid
-        points proves that searching the expanded grid counts only points in
-        the original rounded box. Inconclusive bounds retain the original mask.
-        """
+        """count strict annulus after successful get"""
         key = (float(xc).hex(), float(yc).hex(), *shape)
         entry = self.cache.get(key)
         if entry is None or key in self.unindexed:
@@ -103,8 +96,7 @@ class BackgroundGeometry:
                 for array in (ordered, outside):
                     array.flags.writeable = False
             except MemoryError:
-                # Optional indexing must not fail a run or retry an allocation
-                # on every trial. Growth, eviction and frame changes reset it.
+                #failed indexing must not retry every trial
                 self.unindexed.add(key)
                 return None
             self._store(key, (capacity, xv, yv, rv, ordered, outside))

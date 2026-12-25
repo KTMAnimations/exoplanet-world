@@ -1,18 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readFileSync, readSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 
-// Large nights exceed the OS page cache. Reuse verified bytes only while the
-// native identity and nanosecond change timestamps still match. The server can
-// checkpoint these receipts outside the uploaded dataset for retries.
+//reuse verified bytes while identity matches
 const verified = new WeakMap();
 const checkpoints = new WeakMap();
 const identityFields = ["dev", "ino", "size", "mtimeNs", "ctimeNs"];
-// Complete supported nights can contain 10,000 originals plus derived inputs.
-// A smaller LRU would evict each next-needed file on sequential second passes.
+//big lru fits full nights
 const maxEntries = 32768;
 const digest = value => createHash("sha256").update(value).digest("hex");
 
-/** The caller supplies a private, job-specific path outside uploaded data. */
+//private job specific path outside uploads
 export function configureFileIntegrityCache(fs, pathname) {
   const cache = verified.get(fs) ?? new Map();
   let fd;
@@ -28,7 +25,7 @@ export function configureFileIntegrityCache(fs, pathname) {
           || typeof entry[1] !== "string" || !/^[a-f0-9]{64}$/.test(entry[1]))) throw Error("Invalid checksum cache");
     for (const [key, checksum] of saved.entries) if (!cache.has(key)) cache.set(key, checksum);
     while (cache.size > maxEntries) cache.delete(cache.keys().next().value);
-  } catch { /* A missing or invalid cache requires normal full-byte verification. */ }
+  } catch { /*invalid cache means full verification*/ }
   finally { if (fd !== undefined) closeSync(fd); }
   verified.set(fs, cache);
   checkpoints.set(fs, { pathname, pending: 0, writable: true });
@@ -47,17 +44,16 @@ export function flushFileIntegrityCache(fs) {
     renameSync(temporary, checkpoint.pathname);
     checkpoint.pending = 0;
   } catch {
-    // Cache availability must never determine whether a scientific run works.
+    //cache problems never break science runs
     checkpoint.writable = false;
     process.stderr.write("Checksum receipts could not be saved; a restart may recheck unchanged files.\n");
   } finally {
     if (fd !== undefined) closeSync(fd);
-    try { unlinkSync(temporary); } catch { /* Atomically published, or never created. */ }
+    try { unlinkSync(temporary); } catch { /*published atomically or never created*/ }
   }
 }
 
-// NODEFS.nfd is the open descriptor in the pinned Pyodide 0.26.4 runtime.
-// Hash that descriptor, not a reopened pathname that could have been replaced.
+//hash the open descriptor not pathname
 export function fileSha256(fs, descriptor, offset) {
   const stream = fs.getStream(descriptor);
   if (!stream || stream.node?.mount?.type !== fs.filesystems.NODEFS || !Number.isInteger(stream.nfd)) return null;

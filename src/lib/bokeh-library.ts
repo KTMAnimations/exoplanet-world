@@ -9,7 +9,7 @@ const wheelHash = "815c7170b446bf2d22d85b93fc13616b467c0387312af0aa0d8cc3eceddd4
 const allowed = new Set(["bokeh.min.js", "bokeh-api.min.js", "LICENSE.txt"]);
 let library: Promise<Map<string, Buffer>> | undefined;
 
-/** Reuse the verified Bokeh already shipped with Pyodide; no second disk copy. */
+//reuse bokeh shipped with pyodide
 export async function bokehAsset(file: string): Promise<Buffer | null> {
   if (!allowed.has(file)) return null;
   library ??= load().catch(error => { library = undefined; throw error; });
@@ -25,8 +25,7 @@ async function load() {
     wheel = await decompress(await readFile(asset + ".gz"), { maxOutputLength: 40 * 1024 ** 2 });
   }
   if (createHash("sha256").update(wheel).digest("hex") !== wheelHash) throw new Error("Bokeh package checksum failed.");
-  // This exact pinned wheel uses stored ZIP entries, without data descriptors.
-  // Verify the archive before reading any entry; accept only the three assets.
+  //verify wheel before reading three assets
   const assets = new Map<string, Buffer>();
   for (let offset = 0; wheel.readUInt32LE(offset) === 0x04034b50;) {
     const size = wheel.readUInt32LE(offset + 18);

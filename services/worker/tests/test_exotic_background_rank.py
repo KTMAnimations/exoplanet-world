@@ -1,4 +1,4 @@
-"""Compare the conservative rank proof against the original percentile/kernel."""
+"""compare rank proof with original percentile"""
 import unittest
 import warnings
 from unittest.mock import patch
@@ -76,8 +76,7 @@ class BackgroundRankTests(unittest.TestCase):
 
     def test_non_native_float64_keeps_special_bits_warnings_and_fallbacks(self):
         base = np.random.default_rng(76).integers(90, 110, (64, 64)).astype(float)
-        # Include signed zeros, signed quiet/signalling NaN payloads and the
-        # proof's magnitude boundaries. Construct bits without FP arithmetic.
+        #signed zeros and nan payload edge cases
         bits = [0, 0x8000000000000000, 0x7ff8000000000042, 0xfff8000000000042,
                 0x7ff0000000000042, 0xfff0000000000042, 0x7ff0000000000000,
                 0xfff0000000000000, np.float64(2**30).view(np.uint64),
@@ -132,8 +131,7 @@ class BackgroundRankTests(unittest.TestCase):
         self.assertGreater(proven, 20)
 
     def test_inconclusive_whole_box_bound_still_uses_the_annulus_proof(self):
-        # A narrow annulus is too small for the whole-box bound, even though
-        # its own 99th percentile retains the mode. Keep that useful fallback.
+        #narrow annulus keeps the useful fallback
         pixels = np.random.default_rng(43).integers(90, 110, (64, 64)).astype(float)
         self.assertEqual(self.signature(self.cached, pixels, (10.,), (1.,)),
                          self.signature(self.original, pixels, (10.,), (1.,)))

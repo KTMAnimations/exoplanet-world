@@ -1,4 +1,4 @@
-"""Background preparation for frame review using the reduction's CCDProc pixels."""
+"""background preparation for frame review"""
 import hashlib
 import json
 import logging
@@ -12,15 +12,14 @@ from .frame_checks import FRAME_CHECKS_VERSION, frame_warning, image_statistics
 from .image_analysis import ImageAnalysis
 from .sequence_screening import VERSION as SCREENING_VERSION, measure_background, measure_background_pixels, screen_sequence
 
-# 4: LCO frames whose BANZAI astrometry failed are flagged.
+#v4 flags lco frames with failed astrometry
 VERSION = 4
 BATCH_FRAMES = 8
 
 
 @lru_cache(maxsize=2)
 def _read_preparation(path, identity):
-    # Frame navigation and status polling share a multi-megabyte checkpoint
-    # on long nights. Atomic writes change its identity; retain only two reads.
+    #keep only two reads of big checkpoint
     saved = json.loads(path.read_text())
     if (not isinstance(saved, dict) or not isinstance(saved.get("state"), str)
             or saved["state"] not in {"queued", "preparing", "succeeded", "failed"}
@@ -38,9 +37,7 @@ ASTROMETRY_FAILED = "LCO's astrometry failed for this frame."
 
 
 def lco_astrometry_warning(path):
-    """BANZAI records a failed astrometric fit as a nonzero WCSERR and leaves the pointing WCS in place.
-
-    EXOTIC places the target from each frame's own WCS, so such a frame points it at the wrong pixels."""
+    """banzai failed astrometric fit leaves wcserr nonzero"""
     from astropy.io import fits
     from .lco_pixels import is_banzai
     try:
@@ -71,8 +68,7 @@ class FramePreparation:
         temporary.replace(path)
 
     def identity(self, session, revision):
-        # Calibration changes must invalidate screening even if science metadata
-        # hasn't changed. Uploads are immutable; each new session verifies bytes.
+        #calibration changes invalidate screening
         sources = [(file.relative_to(session.dataset).as_posix(), session.digest(file)) for file in session.files]
         from .science_protocol import calibration_runtime
         return hashlib.sha256(json.dumps([VERSION, SCREENING_VERSION, FRAME_CHECKS_VERSION,
@@ -93,9 +89,7 @@ class FramePreparation:
         key = report.get("cache_key", "")
         if not isinstance(key, str) or len(key) != 64 or any(c not in "0123456789abcdef" for c in key):
             return False
-        # These checks measured immutable originals, not generated FITS pixels.
-        # Evicting their disposable preview/report does not invalidate the
-        # measurements; the selected preview regenerates and verifies its report.
+        #evicting preview does not invalidate measurements
         if report.get("on_demand") or report.get("unchanged_pixels"):
             return True
         cache = dataset.parent / "preview-calibration" / key
@@ -113,8 +107,7 @@ class FramePreparation:
             if saved.get("revision") != revision or saved.get("version") != VERSION or saved.get("screening_version") != SCREENING_VERSION:
                 return {"state": "idle", "revision": revision, "completed": 0, "total": 0, "frames": {}}
             if saved["state"] == "succeeded":
-                # Navigation needs only the selected frame's cache. Full review,
-                # progress and reduction admission continue checking every frame.
+                #navigation needs selected frame cache only
                 frames = saved.get("frames", {})
                 selected = frames.values() if reference_file is None else (frames.get(reference_file),)
                 for frame in selected:
@@ -150,8 +143,7 @@ class FramePreparation:
                        "state": "queued", "message": "Preparing calibrated frames…", "completed": len(frames),
                        "total": len(review["frames"]), "frames": frames, "_measurements": measurements}
             self.write(path, payload)
-            # Hold the lock through task registration so a fast worker cannot
-            # finish before its Future is recorded.
+            #hold lock until task registered
             cancelled = Event()
             self.cancelled[path] = cancelled
             self.tasks[path] = self.pool.submit(self._run_batch, dataset, review, session, payload, cancelled)
@@ -160,15 +152,13 @@ class FramePreparation:
     def _run_batch(self, dataset, review, session, payload, cancelled, identity=None):
         path = self.path(dataset)
         try:
-            # The immutable session's calibration hashes are checked once, not
-            # again for every turn through the shared queue.
+            #calibration hashes checked once per session
             identity = identity or self.identity(session, payload["revision"])
             payload = self.run(dataset, review, session, payload, cancelled, max_frames=BATCH_FRAMES, identity=identity)
             with self.lock:
                 if not cancelled.is_set() and payload["state"] == "preparing":
                     if len(self.tasks) > 1:
-                        # Waiting observations retain metadata, not full-sized
-                        # calibration arrays while another dataset takes a turn.
+                        #waiting observations keep metadata only
                         session.read.cache_clear()
                     self.tasks[path] = self.pool.submit(self._run_batch, dataset, review, session, payload, cancelled, identity)
                     return
@@ -179,7 +169,7 @@ class FramePreparation:
                 self.write(path, payload)
         finally:
             with self.lock:
-                # A rescheduled batch owns this entry until its final turn.
+                #rescheduled batch owns entry until last turn
                 if cancelled.is_set() or payload["state"] != "preparing":
                     session.read.cache_clear()
                     self.tasks.pop(path, None)
@@ -196,17 +186,12 @@ class FramePreparation:
                 self.tasks.pop(path, None)
                 self.cancelled.pop(path, None)
                 return
-        # Wait before deleting an upload so in-flight cache writes cannot
-        # recreate its directories after the owned data has been removed.
+        #wait so cache writes cannot recreate directories
         future.result()
 
     @staticmethod
     def measure(frame, session, revision, *, overview=None, playback=True):
-        """One independent frame; sequence screening runs only after collection.
-
-        With playback off, `overview` stays empty. The checks read the same
-        pixels; the playback image is made when a viewer first asks for it.
-        """
+        """one independent frame, screening runs later"""
         info = {"view": "uploaded", "warning": frame.get("warning"), "uploaded_warning": frame.get("warning")}
         if frame.get("error"):
             return {**info, "error": frame["error"]}, {"unavailable": frame["error"]}
@@ -216,8 +201,7 @@ class FramePreparation:
             file, report = session.prepare(reference, decoded=decoded) if overview is not None else session.prepare(reference)
             pixels = None
             if report.get("on_demand") or (overview is not None and report.get("applied")):
-                # The same masked or calibrated pixels supply the warning,
-                # playback image and background measurement.
+                #same pixels feed warning, playback and background
                 pixels, header = decoded.pop() if decoded else read_image(file, calibrated=True)
                 from .color_camera import identification_pixels
                 from .preview import _pixel_preview, warm_lco_preview
@@ -232,10 +216,10 @@ class FramePreparation:
                         overview.update(_pixel_preview(display_pixels, header, max_size=512, statistics=statistics,
                                                        analysis=analysis, lossless_full=True))
                 except (OSError, ValueError):
-                    pass  # A disposable preview must not stop scientific checks.
+                    pass  #preview failure must not stop checks
                 del display_pixels, analysis
             else:
-                # Warnings for unchanged pixels use the original FITS dtype.
+                #warnings use original fits dtype
                 warning = frame_warning(file)
                 if overview is not None:
                     from .color_camera import identification_pixels
@@ -253,7 +237,7 @@ class FramePreparation:
             except (OSError, ValueError, TypeError) as exc:
                 measured = {"unavailable": str(exc)}
             if "unavailable" not in measured:
-                # Never mix different calibration steps in the sequence baseline.
+                #never mix calibration steps in baseline
                 basis = [report.get("applied", []), report.get("existing_steps", []), bool(report.get("approximate"))]
                 measured["group"] = json.dumps([measured["group"], basis])
                 measured["pixel_basis"] = info["view"]

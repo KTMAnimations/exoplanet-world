@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""One-time ASTAP dependency installation, separate from application releases.
-
-Run as root on the ARM64 production host. Downloads official CLI/D50 assets;
-never touches the deployment receiver, service configuration or runtime data.
-"""
+"""one time astap install"""
 import hashlib
 import os
 import platform

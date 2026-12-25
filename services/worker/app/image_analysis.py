@@ -1,4 +1,4 @@
-"""Frame-local statistics shared by advisory checks and display generation."""
+"""frame statistics for checks and display"""
 from functools import cached_property
 
 import numpy as np
@@ -18,7 +18,7 @@ class ImageAnalysis:
 
     @cached_property
     def sky(self):
-        # Preserve the warning algorithm's original dtype and float64 MAD.
+        #keep original dtype and float64 mad
         median = float(np.median(self.finite))
         sigma = float(1.4826 * np.median(np.abs(self.finite.astype(float, copy=False) - median)))
         return median, sigma

@@ -1,4 +1,4 @@
-"""Portable result bundles. Raw observations and executable formats never cross this boundary."""
+"""portable result bundles without raw observations"""
 from __future__ import annotations
 
 import hashlib
@@ -24,7 +24,7 @@ OUTPUT_SUFFIXES = {".png", ".jpg", ".jpeg", ".json", ".txt", ".csv", ".pdf"}
 
 
 def report_identity(path: Path) -> tuple[str, str]:
-    """Check a completed report's transport/identity, without applying refit eligibility rules."""
+    """check report identity without refit rules"""
     if path.stat().st_size > 5_000_000:
         raise ValueError("The result report exceeds 5 MB.")
     headers, times = {}, []
@@ -130,12 +130,7 @@ def validate_bundle(archive: Path, staging: Path, *, job_id: str, attempt: str,
             raise ValueError("Result package does not match this observation.")
         if manifest.get("version") != BUNDLE_VERSION or manifest.get("exotic_version") != "4.3.1":
             raise ValueError("Unsupported result format. Keep this tab open and contact support.")
-        # The bundle version defines the import contract. A worker hash records
-        # which code produced the results; it is not a compatibility version or
-        # an authenticity check (the producer supplies it). Comparing it with
-        # today's source invalidates completed runs whenever we deploy even an
-        # unrelated worker fix. Preserve the original hash as provenance and
-        # validate the actual report, identity, files and checksums below.
+        #bundle version defines import contract
         producer = manifest.get("worker_sha256")
         if not isinstance(producer, str) or not re.fullmatch(r"[a-f0-9]{64}", producer):
             raise ValueError("Missing or invalid result engine identifier. Keep this tab open and contact support.")
@@ -182,7 +177,7 @@ def validate_bundle(archive: Path, staging: Path, *, job_id: str, attempt: str,
         value = setup.get(key)
         if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value) or not lower <= value <= upper:
             raise ValueError(f"Invalid observing setup {key}.")
-    # Absolute paths on another computer are never valid server inputs.
+    #absolute paths from other computers invalid
     (staging / "inits.json").write_text(json.dumps({"planetary_parameters": {"Planet Name": metadata.target},
                                                     "user_info": {}, "optional_info": {}}))
     return {"metadata": metadata, "provenance": {key: manifest[key] for key in
@@ -190,7 +185,7 @@ def validate_bundle(archive: Path, staging: Path, *, job_id: str, attempt: str,
 
 
 def import_bundle(archive: Path, root: Path, **expected):
-    """Validate privately before publishing. Retries of the same transfer are idempotent."""
+    """validate privately then publish idempotently"""
     from .runner import _artifacts, quality_from_output, _create_submission_package
     from .models import ReductionResult
     from .storage import require_space
@@ -203,7 +198,7 @@ def import_bundle(archive: Path, root: Path, **expected):
         if any(isinstance(value, (float, int)) and not math.isfinite(value) for value in quality.model_dump().values()):
             raise ValueError("Non-finite result metrics.")
         (staging / "local-execution.json").write_text(json.dumps(result["provenance"]))
-        # Rebuild the download package from the verified native report and plot.
+        #rebuild package from verified report
         (staging / "submission.zip").unlink(missing_ok=True)
         _create_submission_package(staging / "output")
         root.mkdir(parents=True, exist_ok=True)

@@ -30,8 +30,7 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     const disk = params.get("disk") === "true";
     const metadata = params.get("metadata") === "true" && !params.has("frame");
     const submissionProtected = job.submission && !["failed", "removed"].includes(job.submission.state);
-    // Older tabs renew the original receipt before registering a new attempt,
-    // even after adoption. The account already holds the verified source identity.
+    //older tabs renew original receipt
     if (disk && metadata && !prepare && !params.has("cached") && job.execution?.kind === "local"
         && job.execution.runtime === "browser" && job.state !== "deleting" && !submissionProtected) {
       const name = job.source_name.trim(), size = Number(job.source_size), checksum = job.checksum_sha256;

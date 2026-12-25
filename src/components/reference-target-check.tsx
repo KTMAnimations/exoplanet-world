@@ -8,9 +8,9 @@ import type { Pixel } from "@/lib/reduction-selection";
 import { nightTargetNotice, targetCheckIdentity, targetFrameFlags, type TargetCheckNotice, type TargetCheckResult, type TargetFrameFlag } from "@/lib/target-check";
 
 const AUTOMATIC_RETRIES = 3;
-const REQUEST_TIMEOUT = 90_000;   // One request; the route allows the worker 75 s.
-const DECISION_AFTER = 210_000;   // How long a busy engine is awaited before asking.
-const QUIET_RETRY = 15_000;       // Spacing of attempts after the decision is on screen.
+const REQUEST_TIMEOUT = 90_000;   //route allows worker 75 s
+const DECISION_AFTER = 210_000;   //wait this long before asking
+const QUIET_RETRY = 15_000;       //retry spacing after decision shown
 
 const NONE: string[] = [];
 
@@ -22,7 +22,7 @@ export function ReferenceTargetCheck({ jobId, reference, revision, target, exclu
   const identity = targetCheckIdentity(jobId, reference, revision, target);
   const [attempt, setAttempt] = useState(0);
   const [notice, setNotice] = useState<TargetCheckNotice | null>(null);
-  // The service's answer, kept so the night-wide warning follows later frame exclusions without another check.
+  //keep answer so warning follows exclusions
   const [answer, setAnswer] = useState<{ identity: string; state: TargetCheckResult["state"]; message: string; frames: TargetFrameFlag[] } | null>(null);
   useEffect(() => {
     if (!target || paused || disabled) return;
@@ -31,11 +31,10 @@ export function ReferenceTargetCheck({ jobId, reference, revision, target, exclu
     let failures = 0, reported = false;
     const publish = (next: TargetCheckNotice) => { setNotice(next); onCheck(next); };
     publish({ identity, state: "checking", message: "Checking target star…" });
-    // Paced from a worker: a hidden tab holds a page timer back to the next whole second.
+    //paced from worker so hidden tabs work
     let cancel = () => {};
     const later = (delay: number) => { if (!controller.signal.aborted) cancel = backgroundTimeout(() => void check(), delay); };
-    // Ask for a decision once, then keep trying quietly: the engine was usually
-    // busy or starting, and the answer arrives without anyone pressing Retry.
+    //ask once then keep retrying quietly
     const report = (reason: unknown) => {
       if (reported) return;
       reported = true;
@@ -48,8 +47,7 @@ export function ReferenceTargetCheck({ jobId, reference, revision, target, exclu
           headers: { "Content-Type": "application/json" }, cache: "no-store",
           body: JSON.stringify({ reference_file: reference, revision, target, calibrated: false }),
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(REQUEST_TIMEOUT)]) });
-        // A serial browser worker may still be completing another aid. Wait
-        // quietly without cancelling it or presenting a stale computation error.
+        //wait quietly while worker finishes another aid
         if (response.status === 409 && (await response.clone().json().catch(() => null))?.retry === true) {
           if (Date.now() - started >= DECISION_AFTER) report({ name: "TimeoutError" });
           const delay = reported ? QUIET_RETRY : 1500;
@@ -59,7 +57,7 @@ export function ReferenceTargetCheck({ jobId, reference, revision, target, exclu
         }
         const result = await readApiResponse<TargetCheckResult>(response, "Could not check the target pixels");
         if (controller.signal.aborted) return;
-        conclusive = true;  // The service answered; a retry would repeat it.
+        conclusive = true;  //service answered so retry would repeat
         if (!["clear", "warning", "not_applicable"].includes(result.state) || result.scope !== "reference" || result.blocking !== false
           || result.reference_file !== reference || result.revision !== revision
           || JSON.stringify(result.target) !== JSON.stringify(target)) throw new Error("The target selection changed. Retry the target check.");
@@ -77,7 +75,7 @@ export function ReferenceTargetCheck({ jobId, reference, revision, target, exclu
       } catch (reason) {
         if (controller.signal.aborted) return;
         if (conclusive) { reported = false; report(reason); return; }
-        // A cold engine or brief outage usually clears; retry before asking.
+        //retry before asking on brief outages
         if (!reported && ++failures <= AUTOMATIC_RETRIES) { later(2000 * failures); return; }
         report(reason);
         later(QUIET_RETRY);
@@ -85,7 +83,7 @@ export function ReferenceTargetCheck({ jobId, reference, revision, target, exclu
     };
     later(350);
     return () => { controller.abort(); cancel(); };
-    // The stable serialized identity includes the target coordinates.
+    //identity includes target coordinates
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetch, identity, paused, disabled, attempt, onCheck]);
 
@@ -93,7 +91,7 @@ export function ReferenceTargetCheck({ jobId, reference, revision, target, exclu
   useEffect(() => {
     if (!answer || answer.identity !== identity || !answer.frames.length) return;
     onCheck(nightTargetNotice(answer, excluded));
-    // The serialized exclusions stand in for the array.
+    //serialized exclusions stand in for array
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [answer, excludedKey, identity, onCheck]);
 

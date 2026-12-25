@@ -180,7 +180,7 @@ class FormTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.status, SubmissionStatus.SUBMITTED)
 
     async def test_exosite_upload_successful_notice_confirms_acceptance(self):
-        # Exosite returns to a fresh upload form; its notice must win over any form text.
+        #notice wins over form text
         self.page.locator(".alert-success, [role='alert']").all_inner_texts.return_value = ["Upload Successful"]
         self.page.locator("form[enctype='multipart/form-data']").evaluate_all.return_value = ['This field is required']
         result = await self.run_form()
@@ -585,7 +585,7 @@ class SubmissionHardeningTests(unittest.IsolatedAsyncioTestCase):
         self.directory = tempfile.TemporaryDirectory()
         self.report = Path(self.directory.name) / 'report.txt'
         self.report.write_text('#OBSCODE=REAL\n')
-        # Each test has its own event loop; asyncio primitives bind to one.
+        #each test has its own loop
         self.settings = [patch.object(main, 'PAGE_RETRY_SECONDS', 0), patch.object(main, 'CONFIRM_DELAYS', (0, 0, 0, 0)),
                          patch.object(main, 'submission_lock', asyncio.Semaphore(1))]
         for setting in self.settings:
@@ -717,7 +717,7 @@ class SubmissionHardeningTests(unittest.IsolatedAsyncioTestCase):
         self.form.assert_not_awaited()
 
     def recently_checked(self, *, account=True, setup=True):
-        """This browser verified the account and this observation's setup a moment ago."""
+        """browser verified account moments ago"""
         import time
         from app.browser import RecentChecks
         sessions = self.main.browser_sessions
@@ -743,7 +743,7 @@ class SubmissionHardeningTests(unittest.IsolatedAsyncioTestCase):
             profile = self.main.browser_sessions.submission_profile
             self.assertEqual((await self.main.submit(self.req)).status, SubmissionStatus.SUBMITTED)
             self.assertEqual((profile.await_count, setup.await_count), (1, 1))
-            # The same browser and the same setup, moments later: the second run reads only its own report at AAVSO.
+            #second run reads only its report
             self.recently_checked(setup=False)
             self.req.attempt_id = uuid4()
             with patch.object(self.main.submission_progress, 'set', wraps=self.main.submission_progress.set) as snapshots:
@@ -754,7 +754,7 @@ class SubmissionHardeningTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn('Verified observer code REAL', completed)
             self.assertEqual(completed.count('Verified observing site: MicroObservatory'), 1)
             self.assertEqual((self.form.await_args.args[1].site_id, self.form.await_args.args[1].equipment_id), ('42', '84'))
-            # A different telescope's setup is verified at AAVSO even inside the same queue.
+            #different setup is verified again
             stack.enter_context(patch('app.main.setup_for_job', return_value={'site_name': 'Elsewhere'}))
             self.req.attempt_id = uuid4()
             self.assertEqual((await self.main.submit(self.req)).status, SubmissionStatus.SUBMITTED)
@@ -793,18 +793,18 @@ class SubmissionHardeningTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_only_a_refused_reuse_is_checked_again_and_never_after_the_upload_started(self):
         refused = SubmissionError(SubmissionStatus.SETUP_MISMATCH, 'Exoplanet World could not identify the matching AAVSO site.')
-        # Nothing was reused: the full check already ran, so its failure stands.
+        #nothing reused so failure stands
         result, _ = await self.run_flow(find=[None], form=[refused])
         self.assertEqual(result.status, SubmissionStatus.SETUP_MISMATCH)
         self.form.assert_awaited_once()
-        # A rejection says nothing about the reused checks.
+        #rejection says nothing about reuse
         self.main.submission_progress.clear()
         self.req.attempt_id = uuid4()
         self.recently_checked()
         result, _ = await self.run_flow(find=[None], form=[SubmissionError(SubmissionStatus.REJECTED, 'Check AAVSO submission fields.')])
         self.assertEqual(result.status, SubmissionStatus.REJECTED)
         self.form.assert_awaited_once()
-        # Once the final click may have happened the form is never sent again.
+        #never resend after final click
         self.main.submission_progress.clear()
         self.req.attempt_id = uuid4()
         self.recently_checked()
@@ -844,7 +844,7 @@ class SubmissionHardeningTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.status, SubmissionStatus.SUBMITTED)
         self.assertIn("AAVSO's page did not finish loading. Retrying (2 of 3)", messages)
         self.form.assert_awaited_once()
-        # Persistent page failures still stop before any upload.
+        #page failures stop before upload
         self.main.submission_progress.clear()
         failure = PlaywrightError('net::ERR_TIMED_OUT')
         result, _ = await self.run_flow(find=[None] * 3, profile=[failure] * 3)
@@ -884,7 +884,7 @@ class SubmissionHardeningTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('has not listed a matching report yet', result.message)
         self.assertFalse(result.upload_acknowledged)
         self.assertEqual(self.form.await_count, 1)
-        # An explicit acceptance that search has not listed yet says so, and still blocks another upload.
+        #acceptance not listed still blocks upload
         self.main.submission_progress.clear()
         result, _ = await self.run_flow(find=[None] * 5)
         self.assertEqual(result.status, SubmissionStatus.UNCERTAIN)
@@ -1004,7 +1004,7 @@ class SubmissionHardeningTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse((Path(directory) / 'submission-reports').exists() and any((Path(directory) / 'submission-reports').iterdir()),
                              "The prepared copy is removed after the attempt")
         self.assertIn("#FILTER=CBB", self.report.read_text(), "EXOTIC's output is not modified")
-        # An accepted label is uploaded from EXOTIC's own report.
+        #accepted label uploads from report
         self.report.write_text("#OBSCODE=REAL\n#FILTER=V\n#FILTER-XC={\"name\": \"V\", \"desc\": \"Johnson V\", \"fwhm\": []}\n")
         result, _ = await self.run_flow(find=[None, self.receipt], form=accepted_form)
         self.assertEqual(uploaded["path"], self.report)

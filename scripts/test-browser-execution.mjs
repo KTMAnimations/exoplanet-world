@@ -20,7 +20,7 @@ import { createHash } from "node:crypto";
 import { reductionProgress } from "../src/lib/reduction-progress.ts";
 import { backgroundTimeout, resetBackgroundTimerForTests, TICKER_SOURCE } from "../src/lib/background-timer.ts";
 import * as archiveProviders from "../src/lib/archive-providers.ts";
-// Modules the observation workspace imports that its tests do not replace.
+//modules workspace imports that tests keep
 const workspaceStubs = { '@/lib/archive-providers': archiveProviders, '@/components/latest-frame': { LatestFrame: 'LatestFrame', latestFrameIndex: () => null } };
 
 test('artificial Chromium estimates do not impose a false 10 GiB cap, while actual budgets remain checked', () => {
@@ -173,7 +173,7 @@ test("a browser keeps a complete PHOENIX model spectrum and asks again for anyth
   const spectrum = allowedBrowserCatalog(library + "Z-0.0/lte06000-4.00-0.0.PHOENIX-ACES-AGSS-COND-SPECINT-2011.fits", "GET");
   const kept = "private, max-age=31536000, immutable", day = "private, max-age=86400";
   assert.equal(browserCatalogCacheControl(spectrum, "334080"), kept);
-  // An answer of unknown length, or one that is not whole FITS blocks, is not a complete spectrum.
+  //unknown length or partial blocks are incomplete
   for (const length of [null, "", "0", "334081", "1272", "-2880", "2880.5", "abc"]) assert.equal(browserCatalogCacheControl(spectrum, length), day, String(length));
   for (const address of [library, library + "Z-0.0/", "https://exoplanetarchive.ipac.caltech.edu/TAP/sync?query=select+pl_name+from+ps",
     "https://apps.aavso.org/vsp/api/chart/?ra=12&dec=3", "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de430.bsp",
@@ -296,7 +296,7 @@ function browserAdapter({ storage, diagnosticsStatus = { state: "idle" }, timers
   const job = { id: 'job', state: 'ready', registered: true, sourceName: file.name, sourceSize: file.size, checksumSha256: 'a'.repeat(64), sequence: 0, attempt: 'attempt' };
   workspace.jobs.set(job.id, job); workspace.files.set(job.id, file);
   const originalSave = workspace.save.bind(workspace);
-  workspace.save = async () => {}; // Persistence itself is covered with real IndexedDB in test-browser-runtime.py.
+  workspace.save = async () => {}; //persistence tested with real indexeddb elsewhere
   return { workspace, workers, commands, networkCalls, job, file, releaseSolve, originalSave, persistence: exports, useSavedRecords: exports.useSavedRecords, requestBrowserStop: exports.requestBrowserStop, restoredBrowserJob: exports.restoredBrowserJob,
     waitForSolve: async () => { for (let i = 0; i < 30 && !solveStarted; i++) await new Promise(resolve => setImmediate(resolve)); assert.ok(solveStarted); } };
 }
@@ -393,11 +393,11 @@ test('an observation the account handed back while its files are here is taken b
   await h.workspace.syncStatus(h.job);
   assert.deepEqual(calls, [['status', false], ['register', 'receipt', 'attempt'], ['status', true]]);
   assert.deepEqual([h.job.registered, h.job.syncError], [true, '']);
-  // Still this browser's: nothing is taken back and the request is sent once.
+  //still this browser's so request goes once
   calls.length = 0;
   await h.workspace.syncStatus(h.job);
   assert.deepEqual(calls, [['status', true]]);
-  // The receipt no longer holds, another refusal, or a copy moved to the server: the refusal stands.
+  //expired receipt or new refusal keeps refusal
   assigned = false; calls.length = 0; h.job.adoptReceipt = 'expired';
   await h.workspace.syncStatus(h.job);
   assert.deepEqual(calls.map(call => call[0]), ['status', 'register']);
@@ -582,7 +582,7 @@ test('Restore starts a fresh interpreter using the same source, checkpoint and a
 test('Restore and source reconnection cannot interrupt another active browser calculation', async () => {
   const h = browserAdapter(); h.workspace.active = 'another-job'; h.job.state = 'failed';
   const response = await h.workspace.fetch('/api/jobs/job/retry', { method: 'POST' });
-  // Busy, not refused: auto mode asks again once the other calculation is done.
+  //busy not refused so auto retries later
   assert.equal(response.status, 409); assert.match((await response.json()).error, /calculation to finish/);
   await assert.rejects(h.workspace.reconnectSource(h.job, h.file), /calculation to finish/);
   assert.equal(h.workers.length, 0); assert.equal(h.workspace.active, 'another-job');
@@ -1073,7 +1073,7 @@ test('a hidden review has frames checked without playback images, under the same
     const h=browserAdapter();
     assert.equal((await h.workspace.fetch(url,headers?{headers}:undefined)).status,200);
     for(let i=0;i<30&&h.workspace.preparation;i++)await new Promise(resolve=>setImmediate(resolve));
-    // A request without the header reads the status the hidden review's request started.
+    //request without header reads hidden review status
     assert.equal((await(await h.workspace.fetch(url)).json()).state,'succeeded');
     assert.deepEqual(h.commands.filter(item=>item.command==='preparation-local').map(item=>item.playback),playback);
     assert.equal(h.commands.filter(item=>item.command==='preparation-plan').length,1);
@@ -1142,7 +1142,7 @@ test('returning to an observation while its source is opening reattaches its exi
 
 test('the active executor overrides a contradictory saved preference', async () => {
   const { runningExecution } = await import('../src/lib/reduction-execution.ts');
-  // Browser records intentionally have no cloud execution metadata.
+  //browser records have no cloud metadata
   assert.equal(runningExecution({ state: 'running' }, 'server', true), 'browser');
   assert.equal(runningExecution({ state: 'queued', execution: { runtime: 'browser' } }, 'server'), 'browser');
   assert.equal(runningExecution({ state: 'running' }, 'browser'), 'server');
@@ -1226,7 +1226,7 @@ test("with auto mode on, a ZIP too large for the browser is uploaded and queued 
   await finished;
   assert.deepEqual(queued, [["server-job", "large.zip", "server"]]);
   assert.deepEqual(calls, []);
-  // The next file is checked on its own: this one does not switch the page to Server.
+  //next file checked alone without switching page
   assert.deepEqual(selected, []);
 });
 
@@ -1252,7 +1252,7 @@ test('with auto mode on, an archive import joins the queue and its review is not
   assert.deepEqual(added.routes, []);
   assert.deepEqual(added.toasts, ['Added to the auto queue.']);
   assert.equal(added.jobs[0].id, 'imported');
-  // A full queue leaves the import to open the usual way.
+  //full queue leaves import to open normally
   const refused = run(false);
   assert.equal(refused.routes.length, 1);
 });
@@ -1356,28 +1356,28 @@ test('Deleting a finished browser run stops only an outstanding server sync befo
       fetch: async (url, init) => { calls.push([init.method, url]); return Response.json({ removed: true }); },
     };
     vm.createContext(context); vm.runInContext(body + '\nglobalThis.remove = stopObservation;', context);
-    // Whether the observation is hidden: true once deletion starts, false again only if it was not deleted.
+    //hidden once deletion starts unless not deleted
     const shown = [];
     let hidden = new Set();
     context.setHiddenJobs = update => { const next = update(hidden); if (next.has('job') !== hidden.has('job')) shown.push(next.has('job')); hidden = next; };
     await context.remove(job, true, true);
     return { calls, notice: notices.at(-1), remaining, shown: shown.slice(1), hidden: hidden.has('job') };
   };
-  // Another browser, such as a second device, has no local copy to stop or remove.
+  //other browser has no local copy
   let result = await run({ localPresent: false });
-  // The page is left at once, before the account has answered.
+  //page leaves before the account answers
   assert.deepEqual(result.calls, [['route', '/observations'], ['DELETE', '/api/jobs/job?badData=true']]);
   assert.equal(result.remaining.length, 0); assert.match(result.notice, /marked as bad/);
-  // This browser's copy is removed without cancelling the finished result.
+  //local copy removed without cancelling finished result
   result = await run({ localPresent: true });
   assert.deepEqual(result.calls.slice(0, 3), [['route', '/observations'], ['DELETE', '/api/jobs/job?badData=true'], ['discard', 'job']]);
-  // An open tab keeps its copy; the account record is still removed.
+  //open tab keeps copy but record goes
   result = await run({ localPresent: true, otherTab: true });
   assert.equal(result.remaining.length, 0); assert.match(result.notice, /Close its other tab/);
-  // A browser-only result has no account record to delete.
+  //browser only result has no account record
   result = await run({ localPresent: true, serverRecord: false });
   assert.deepEqual(result.calls.slice(0, 2), [['route', '/observations'], ['discard', 'job']]);
-  // EXOTIC is complete but the account still has the 98% syncing snapshot.
+  //exotic done but account shows syncing snapshot
   result = await run({ localPresent: true, serverState: 'running' });
   assert.deepEqual(result.calls.slice(0, 4), [['route', '/observations'], ['stop', 'job'], ['DELETE', '/api/jobs/job?badData=true'], ['discard', 'job']]);
   assert.equal(result.remaining.length, 0);
@@ -1782,17 +1782,17 @@ test('an open, idle review loads what EXOTIC needs before Start, once, never dur
   const sent = () => h.commands.filter(message => message.command === 'prepare-reduce').length;
   await h.workspace.mount(h.job); await Promise.resolve();
   assert.equal(idle().length, 0, 'Opening an observation schedules nothing');
-  // The review asks for something: once that is served, the load is scheduled for when it is quiet.
+  //review request schedules load for quiet time
   await h.workspace.fetch(`/api/jobs/${h.job.id}/review`);
   assert.equal(idle().length, 1);
-  // Something else is using the interpreter: wait and ask again.
+  //interpreter busy so wait and ask again
   h.workspace.active = h.job.id;
   let [id, timer] = idle()[0]; scheduled.delete(id); timer.callback();
   assert.equal(sent(), 0); assert.equal(idle().length, 1);
   h.workspace.active = null;
   [id, timer] = idle()[0]; scheduled.delete(id); timer.callback();
   assert.equal(sent(), 1);
-  // Later requests do not ask a second time for the same interpreter.
+  //later requests skip asking for interpreter again
   await h.workspace.fetch(`/api/jobs/${h.job.id}/review`);
   for (const [key, pending] of idle()) { scheduled.delete(key); pending.callback(); }
   assert.equal(sent(), 1);
@@ -2066,7 +2066,7 @@ test('a finished result the account holds keeps no local files, submitted or not
   assert.ok(h.states.busy.job.originalsReleased, 'The reference is released before its files');
   assert.deepEqual(h.messages.map(message => message.id).sort(), ['foreign', 'server', 'submitted', 'uncertain']);
   assert.ok(h.messages.every(message => message.channel === 'exoplanet-browser-control:owner' && message.type === 'changed'));
-  // A closed tab or a busy file system is retried; finished observations are not revisited.
+  //retry closed tab or busy file system
   h.blocked.clear(); h.removed.length = 0;
   await h.release('owner', jobs);
   assert.deepEqual(h.removed.sort(), [h.key('open'), h.key('busy')].sort());
@@ -2307,7 +2307,7 @@ test('browser frame preparation is paced by worker messages that hidden tabs do 
     assert.deepEqual(runs, ['first'], 'Each timeout runs once and cancellation wins a race');
   } finally { delete globalThis.Worker; resetBackgroundTimerForTests(); }
 
-  // Without workers the page timer is used, so visible tabs behave as before.
+  //no workers so page timer is used
   const ran = await new Promise(resolve => backgroundTimeout(() => resolve(true), 1));
   assert.equal(ran, true);
 });
@@ -2322,7 +2322,7 @@ function progressChannels() {
 
 function progressWindowHarness({ active = true, supported = true, deferred = false, denied = false, blocked = false, channels, dark, clock = false } = {}) {
   const pendingEffects=[],slots=[],windows=[];let cursor=0,requests=0,release;
-  // A manual clock makes the idle close deterministic without waiting for real seconds.
+  //manual clock makes idle close deterministic
   const timers=[];let now=0;
   const fakeTimers={setTimeout(callback,ms=0){const timer={callback,at:now+ms};timers.push(timer);return timer;},clearTimeout(timer){const index=timers.indexOf(timer);if(index>=0)timers.splice(index,1);}};
   const activation={isActive:active};
@@ -2478,7 +2478,7 @@ test('adding and updating a second task preserves the first row and scroll posit
 });
 
 const settle=(ms=5)=>new Promise(resolve=>setTimeout(resolve,ms));
-// Tabs wait for an existing window's owner to answer before opening one.
+//tabs wait for window owner first
 const connected=()=>settle(120);
 const titles=win=>win.document.getElementById('tasks').children.map(row=>row.children[0].textContent);
 
@@ -2645,7 +2645,7 @@ test('mounting tells Python which frames were verified as they were saved, and f
   vm.runInNewContext(readFileSync(new URL('../services/browser_runner/worker.js', import.meta.url), 'utf8') + '\nglobalThis.testExecute = execute; globalThis.testDisk = root => { python = testPython; boot = Promise.resolve(); initialized = true; diskStore = { checkpoint() {} }; diskRoot = root; };', scope);
   const root = '/observations/00000000-0000-4000-8000-000000000003';
   scope.testDisk(root);
-  // The second saved frame has no recorded hash, so Python still hashes it.
+  //second frame lacks hash so python hashes
   await scope.testExecute({ id: 1, command: 'mount', jobId: root.slice(14), storageKey: 'c'.repeat(64), expectedSha256: checksum,
     directory: { version: 1, kind: 'lco-directory', source_sha256: checksum, manifest_json: 'manifest', provenance_json: 'provenance', files },
     directoryFiles: blobs, directoryHashes: [files[0].sha256, null] });
@@ -2687,7 +2687,7 @@ test('raw archive originals mount each role folder and place every frame at its 
   }
   assert.equal(written.get(`${root}/eso-source.json`), 'manifest');
   assert.equal(written.get(`${root}/dataset/eso-provenance.json`), 'provenance');
-  // A calibration frame outside the provider's folders, or a calibrated archive given a calibration folder, is refused.
+  //refuse calibration frames outside provider folders
   for (const [kind, path] of [['eso-directory', 'arcs/SPECU1.2025-03-04T01-00-00.000.fits.fz'], ['lco-directory', 'bias/test-0-e91.fits.fz'],
     ['eso-directory', 'bias/../SPECU1.2025-03-04T01-00-00.000.fits.fz'], ['noirlab-directory', files[2].path]]) {
     mounts.length = 0;
@@ -2804,7 +2804,7 @@ test('a frame that fails while the site restarts is tried again instead of endin
   const tries = new Map();
   h.options.download = async frame => {
     const n = (tries.get(frame.index) ?? 0) + 1; tries.set(frame.index, n);
-    // Frame 1 meets the restart, then a connection cut mid-stream, then arrives.
+    //frame one hits restart then dropped connection
     if (frame.index === 1 && n === 1) throw restart;
     if (frame.index === 1 && n === 2) throw new TypeError('network error');
     return h.source(frame);
@@ -2814,7 +2814,7 @@ test('a frame that fails while the site restarts is tried again instead of endin
   assert.equal(tries.get(1), 3);
   assert.equal(passingTransferFailure(Object.assign(Error('busy'), { status: 503 })), true);
   assert.equal(passingTransferFailure(Object.assign(Error('timed out'), { status: 504 })), true);
-  // A refusal, a failed integrity check or a cancelled transfer is not a passing failure.
+  //refusal or failed integrity is not passing
   assert.equal(passingTransferFailure(Object.assign(Error('Only an observation waiting for review can move to this browser.'), { status: 409 })), false);
   assert.equal(passingTransferFailure(Error('An original frame failed its integrity check.')), false);
   assert.equal(passingTransferFailure(new DOMException('stopped', 'AbortError')), false);

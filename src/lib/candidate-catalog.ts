@@ -57,7 +57,7 @@ async function lookup(planet: string): Promise<CandidateCatalog> {
   const koi = mission === "koi";
   quantity("Orbital Period (days)", "Orbital Period Uncertainty", koi ? "koi_period" : "pl_orbper", koi ? "koi_period_err2" : undefined, koi ? "koi_period_err1" : undefined);
   if (koi) {
-    // BKJD is BJD_TDB minus 2454833; avoid the rounded absolute koi_time0 value.
+    //bkjd is bjd minus 2454833
     put("Published Mid-Transit Time (BJD-UTC)", number(row.koi_time0bk) ? row.koi_time0bk + 2454833 : null, "koi_time0bk", source, "BJD_TDB = BKJD + 2454833.");
     if (number(row.koi_time0bk_err1) && number(row.koi_time0bk_err2)) put("Mid-Transit Time Uncertainty", Math.max(Math.abs(row.koi_time0bk_err1), Math.abs(row.koi_time0bk_err2)), "koi_time0bk_err1, koi_time0bk_err2");
   } else if (mission === "toi" || /BJD[ _-]*TDB/i.test(String(row.pl_tsystemref))) {
@@ -97,7 +97,7 @@ async function lookup(planet: string): Promise<CandidateCatalog> {
           const upper = `${name} (+) Uncertainty`, lower = `${name} (-) Uncertainty`;
           if ([full, upper, lower].every(field => result.values[field] != null)) continue;
           const value = star[key], error = star[`e_${key}`];
-          // Replace a partial triplet together; never attach a different measurement's error bar.
+          //replace partial triplet together
           if (number(value) && number(error) && error > 0 && validParameterValue(parameterFields.find(field => field.name === full)!, value)) {
             put(full, value, key, origin); put(upper, error, `e_${key}`, origin); put(lower, error, `e_${key}`, origin);
           } else if (result.values[full] == null) put(full, value, key, origin);
@@ -116,7 +116,7 @@ export async function candidateCatalogParameters(planet: string): Promise<Candid
   if (!task) {
     if (pending.size >= 8) throw new Error("Candidate lookup is busy; retry shortly.");
     task = lookup(planet).then(value => {
-      // Don't cache transient MAST failures as permanent missing stellar data.
+      //skip caching transient mast failures
       if (!value.warnings.some(warning => warning.includes("could not be checked"))) {
         if (cache.size >= 256) cache.delete(cache.keys().next().value!);
         cache.set(key, { value, expires: Date.now() + 6 * 60 * 60 * 1000 });

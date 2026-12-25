@@ -46,8 +46,7 @@ def image_data(frame, bad=True, **changes):
 
 class LcoTests(unittest.TestCase):
     def setUp(self):
-        # These retry/admission cases exercise the serial fallback. Dedicated
-        # prefetch tests cover parallel completion, failure and cancellation.
+        #serial fallback covered here
         serial = patch('app.lco_resources.download_workers', return_value=1)
         serial.start(); self.addCleanup(serial.stop)
         aliases = patch("app.lco.provider_target_aliases", return_value=[])
@@ -192,7 +191,7 @@ class LcoTests(unittest.TestCase):
         refined = partial["refine_query"]
         self.assertEqual(refined, {"target": "HAT-P-32", "start": "2020-11-13", "end": "2020-11-13", "request_id": "123",
                                    "camera": "kb92", "filter": "V", "site": "elp", "telescope_id": "0m4a"})
-        # Even a partial result with fewer than five frames can be completed.
+        #partial results under five frames complete
         self.assertEqual(partial["frames"], 3)
         with patch("app.lco.api_json", return_value={"results": [*self.raw, raw_frame(7, request_id=999)], "next": None}) as api:
             complete = archive.listing(**refined)
@@ -247,8 +246,7 @@ class LcoTests(unittest.TestCase):
             self.assertEqual(refined["filter"], cameras[run["camera"]])
             self.assertEqual((refined["site"], refined["telescope_id"]), ("ogg", "2m0a"))
             self.assertNotEqual(refined, scoped)
-            # Enforce the scope locally even if the upstream response includes
-            # other camera streams from the same request.
+            #enforce scope locally for other streams
             with patch("app.lco.api_json", return_value={"results": rows, "next": None}) as api:
                 complete = archive.listing(**refined)
             self.assertEqual(api.call_args.kwargs["params"]["INSTRUME"], run["camera"])
@@ -334,7 +332,7 @@ class LcoTests(unittest.TestCase):
         archive = Archive(api=page, remember=False, page_size=3)
         listing = archive.listing(**search)
         self.run = archive.select(listing["runs"][0]["id"], search)
-        self.assertEqual(calls, [0, 3, 6])  # A full last page still needs its short terminator.
+        self.assertEqual(calls, [0, 3, 6])  #full last page needs terminator
         self.assertNotIn("X-Amz", json.dumps([listing, self.run]))
         session = self.import_run()
         with patch("app.lco.archive", archive), patch("app.lco.api_json", side_effect=AssertionError("duplicate scan")), \
@@ -384,7 +382,7 @@ class LcoTests(unittest.TestCase):
         clock = [0.]
         def validate(data, frame):
             dimensions = validate_image(data, frame)
-            clock[0] += 300  # Total elapsed import time exceeds twenty minutes.
+            clock[0] += 300  #import time passes twenty minutes
             return dimensions
         with patch('app.lco.api_json', return_value={'results': self.raw}), \
              patch('app.lco.requests.Session', return_value=session), \
@@ -475,7 +473,7 @@ class LcoTests(unittest.TestCase):
         session = self.import_run()
         cancel = Event()
         def stop(progress, message):
-            if message == 'Downloading LCO FITS 1 of 6':  # One completed, validated original.
+            if message == 'Downloading LCO FITS 1 of 6':  #one completed validated original
                 cancel.set()
         with patch('app.lco.api_json', return_value={'results': self.raw}), \
              patch('app.lco.requests.Session', return_value=session):
@@ -483,7 +481,7 @@ class LcoTests(unittest.TestCase):
                 import_archive(self.root, stop, cancel)
         cached = self.root / ('.lco-downloading-' + self.run['id']) / 'science' / self.raw[0]['filename']
         data = bytearray(cached.read_bytes())
-        data[-1] ^= 1  # Preserve length and headers; the stored checksum must catch this.
+        data[-1] ^= 1  #stored checksum must catch this
         cached.write_bytes(data)
         session.get.reset_mock()
         with patch('app.lco.api_json', return_value={'results': self.raw}), \
@@ -603,7 +601,7 @@ class LcoTests(unittest.TestCase):
         staged = list(Path(info["Directory with FITS files"]).glob("*.fits"))
         self.assertEqual(len(staged), 1)
         with self.assertRaises(IndexError):
-            fits.getdata(staged[0])  # A missing child adapter must fail closed.
+            fits.getdata(staged[0])  #missing child adapter fails closed
         with native_lco_inputs(self.root):
             data = fits.getdata(staged[0])
         self.assertTrue(np.isnan(data[2, 3]))

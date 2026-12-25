@@ -25,7 +25,7 @@ export async function pendingLogin(): Promise<Login | null> {
   try {
     const login = JSON.parse(Buffer.from(payload, "base64url").toString()) as Login;
     if (!(login.expires > Date.now() && /^[a-f0-9-]{36}$/.test(login.owner) && /^[a-zA-Z0-9_-]{40,100}$/.test(login.session))) return null;
-    // Only the email that produced this owner is saved with the account.
+    //save only the email that made owner
     return typeof login.email === "string" && loginOwner(login.email) === login.owner ? login : { ...login, email: undefined };
   } catch { return null; }
 }

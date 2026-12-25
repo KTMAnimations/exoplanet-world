@@ -123,8 +123,7 @@ class PortalQueueTests(IsolatedAsyncioTestCase):
         async with self.turn(uuid4(), "OB2"):
             fetch.assert_not_awaited()
             browsers.api_lock.release()
-            # While the first task is waiting to rejoin, another API request
-            # must be able to acquire the independent pacing lock.
+            #other api request must get pacing lock
             await asyncio.wait_for(browsers.api_lock.acquire(), 1)
             browsers.api_lock.release()
             fetch.assert_awaited_once()

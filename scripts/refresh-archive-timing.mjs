@@ -1,8 +1,8 @@
-// Compact NASA PS snapshot for archive browsing, using the same row selection as EXOTIC.
+//compact nasa snapshot using exotic row selection
 import { writeFileSync, renameSync } from "node:fs";
 import { exoticEphemeris, isTransitTimeSystem } from "../src/lib/transit-window.ts";
 
-// EXOTIC's own query order: newest publication first.
+//same query order as exotic
 const query = "select pl_name,hostname,default_flag,pl_pubdate,pl_refname,pl_orbper,pl_tranmid,pl_trandur,ttv_flag,pl_orbpererr1,pl_orbpererr2,pl_orbperlim,pl_tranmiderr1,pl_tranmiderr2,pl_tranmidlim,pl_tsystemref,pl_trandurerr1,pl_trandurerr2 from ps where tran_flag=1 order by pl_pubdate desc";
 const url = new URL("https://exoplanetarchive.ipac.caltech.edu/TAP/sync");
 url.search = new URLSearchParams({ query, format: "json" });
@@ -17,7 +17,7 @@ const planets = [];
 for (const [name, rows] of groups) {
   const fit = exoticEphemeris(rows.map(row => ({ ...row, tran_flag: 1 })), name);
   const epoch = fit && rows.find(row => row.pl_tranmid === fit.tranmid);
-  // The error published with the value EXOTIC reads, which can differ from the one EXOTIC pairs with it.
+  //published error can differ from exotic pairing
   const error = (field, value) => {
     const r = rows.find(row => row[field] === value);
     const a = r?.[field + "err1"], b = r?.[field + "err2"];
@@ -27,7 +27,7 @@ for (const [name, rows] of groups) {
     fit ? error("pl_orbper", fit.period) : null, fit ? error("pl_tranmid", fit.tranmid) : null, rows.some(row => row.ttv_flag === 1),
     Boolean(epoch && isTransitTimeSystem(epoch.pl_tsystemref)), fit ? error("pl_trandur", fit.duration) : null,
     fit?.periodUncertainty ?? null, fit?.tranmidUncertainty ?? null,
-    // Only where EXOTIC pairs a period and a time from different publications: the newest one giving both.
+    //only when exotic mixes publications
     fit?.published ? [fit.published.period, fit.published.tranmid, fit.published.periodError, fit.published.tranmidError,
       fit.published.reference, fit.periodReference ?? null, fit.tranmidReference ?? null] : null]);
 }

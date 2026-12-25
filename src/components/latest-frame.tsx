@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { displayLimits, displayRgba, pixelsForFrame, DEFAULT_FITS_DISPLAY, type ViewerFrame } from "@/lib/fits-display";
 
-/** The frame a download or frame check has reached, read from its progress message. */
+//frame a download or check has reached
 export function latestFrameIndex(message: string | null | undefined) {
   const found = /^(?:Downloading frames|Verifying imported FITS|Reading FITS headers) (\d+) of (\d+)/.exec(message ?? "");
   return found && Number(found[1]) > 0 ? Number(found[1]) - 1 : null;
@@ -11,7 +11,7 @@ export function latestFrameIndex(message: string | null | undefined) {
 
 const INTERVAL = 8_000;
 
-/** The newest original frame of an archive import while the night is still arriving, so the run can be watched. */
+//newest original frame of an archive import
 export function LatestFrame({ jobId, frame }: { jobId: string; frame: number }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const last = useRef(0);
@@ -34,7 +34,7 @@ export function LatestFrame({ jobId, frame }: { jobId: string; frame: number }) 
         displayRgba(pixelsForFrame(preview), preview.width, preview.height, black, white, "linear", false, image.data);
         context.putImageData(image, 0, 0);
         setShown(frame);
-      } catch { /* The progress above still reports the step; the picture is optional. */ }
+      } catch { /*picture is optional*/ }
     }, Math.max(0, last.current + INTERVAL - Date.now()));
     return () => { cancelled = true; controller.abort(); window.clearTimeout(timer); };
   }, [jobId, frame]);

@@ -1,4 +1,4 @@
-"""Measured, advisory frame flags. Never select stars or exclude FITS files."""
+"""advisory frame flags, never exclude files"""
 from __future__ import annotations
 
 import json
@@ -14,7 +14,7 @@ FRAME_CHECKS_VERSION = 3
 
 
 def _sparse_peak_indices(data, center, peaks):
-    """Keep the same strict maxima while comparing only threshold candidates."""
+    """same maxima, compare threshold candidates only"""
     if data.dtype.kind != 'f' or data.dtype.itemsize not in (4, 8) or peaks.size < 65536:
         return None
     try:
@@ -25,8 +25,7 @@ def _sparse_peak_indices(data, center, peaks):
             return None
         words = data[invalid].view(np.dtype('u' + str(data.dtype.itemsize)).newbyteorder(data.dtype.byteorder))
         quiet = 1 << (51 if data.dtype.itemsize == 8 else 22)
-        # Extra comparisons involving signalling NaNs can emit warnings even
-        # when their center is below the threshold. Keep the original path.
+        #keep original path for signalling nans
         if np.any((words & quiet) == 0):
             return None
         ys, xs = np.nonzero(peaks)
@@ -38,20 +37,12 @@ def _sparse_peak_indices(data, center, peaks):
                     retained &= values > data[ys+3+dy, xs+3+dx]
         return ys[retained], xs[retained]
     except MemoryError:
-        # Optional indexing never makes an otherwise usable frame fail.
+        #optional indexing never fails a frame
         return None
 
 
 def _single_pixel_warning(data: np.ndarray, finite: np.ndarray, *, sky=None) -> str | None:
-    """Warn about isolated spikes only when no resolved source is detected.
-
-    Ranking raw maxima by brightness preferentially selects hot pixels, not
-    stars. First inspect every significant local maximum for a coherent
-    multi-pixel profile. Detector spikes elsewhere do not make an otherwise
-    visible star field unverified. If no such profile is present, require
-    eight peaks and an 80% majority among the brightest twenty before warning.
-    This is advisory morphology, not a diagnosis of hot pixels or validity.
-    """
+    """warn about spikes when no source found"""
     data = np.asarray(data)
     if data.ndim != 2 or min(data.shape) < 7:
         return None
@@ -78,8 +69,7 @@ def _single_pixel_warning(data: np.ndarray, finite: np.ndarray, *, sky=None) -> 
     indices = np.argpartition(values, -20)[-20:] if len(xs) > 20 else np.arange(len(xs))
     measured = single_pixel = 0
     brightest = set(int(index) for index in indices)
-    # Check sources outside the brightness shortlist too: real stars can be
-    # fainter than detector defects that the supplied darks will subtract.
+    #check sources beyond brightness shortlist
     for index in range(len(xs)):
         x, y = int(xs[index])+3, int(ys[index])+3
         patch = np.asarray(data[y-3:y+4, x-3:x+4], dtype=float)
@@ -119,8 +109,7 @@ def image_statistics(data: np.ndarray, *, analysis=None) -> dict:
         warning = f"{maximum_percent:.1f}% of finite pixels share the image's maximum value; check the star field."
     else:
         warning = _single_pixel_warning(data, finite, sky=analysis.sky)
-    # An observed peak is not a detector saturation limit. EXOTIC 4.3.1 does
-    # not provide the later saturation helpers used by the older review UI.
+    #observed peak is not saturation limit
     return {"minimum": low, "maximum": high, "constant": low == high,
             "maximum_percent": maximum_percent, "warning": warning, "overexposed_percent": None}
 
@@ -140,12 +129,7 @@ def frame_warning(file: Path) -> str | None:
 
 
 def add_cached_frame_warnings(dataset: Path, review: dict, revision: str) -> dict:
-    """Enrich pre-existing reviews without rewriting their identity or inputs.
-
-    New uploads already have these flags from inspection. Old ready jobs are
-    checked once, with only derived warnings cached beside the original review.
-    The caller serializes cache writes with the preview lock.
-    """
+    """enrich old reviews, keep identity and inputs"""
     if review.get("frame_checks_version") == FRAME_CHECKS_VERSION and all("warning" in frame for frame in review["frames"]):
         return review
     path = dataset.parent / "frame-checks.json"

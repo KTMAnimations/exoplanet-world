@@ -9,8 +9,7 @@ export type FinderChart = {
 type SkyCoordinates = { ra: number; dec: number };
 type CatalogCoordinates = SkyCoordinates & { planet_name: string; host_name?: string };
 
-// Ignore formatting only, retaining digits, component letters, planet suffixes,
-// decimal points and coordinate signs. A unique catalog match is still required.
+//ignore formatting when matching catalog names
 export function planetCatalogKey(name: string): string {
   return name.trim().toLowerCase().replace(/[\u2010-\u2015]/g, "-")
     .replace(/([jb]\d{4,}(?:\.\d+)?)-(?=\d)/g, "$1−")
@@ -37,8 +36,7 @@ export function finderChartBackupUrl(jobId: string, planetName: string): string 
   return `/api/jobs/${encodeURIComponent(jobId)}/chart?${new URLSearchParams({ planet_name: planetName, source: "skyview" })}`;
 }
 
-// AAVSO's chart renderer can fail while its sequence API answers. Draw the
-// chart from that sequence over DSS2 (public data; same origin in every host).
+//draw chart from sequence over dss2
 export function finderChartImageUrl(planetName: string): string {
   return `/api/finder-chart?${new URLSearchParams({ planet_name: planetName })}`;
 }
@@ -51,9 +49,7 @@ export function nextFinderOpenUrl(jobId: string, planetName: string): string {
   return `/api/jobs/${encodeURIComponent(jobId)}/chart?${new URLSearchParams({ planet_name: planetName, source: "nextfinder" })}`;
 }
 
-// NextAstro's NextFinder draws Gaia charts with optional camera footprints. It
-// has north-up views only; open the same field and magnitude limit. Verified
-// coordinates skip its name lookup, which does not know every survey alias.
+//nextfinder opens same field and magnitude
 export function nextFinderUrl(host: string, coordinates?: SkyCoordinates): string {
   const params = new URLSearchParams({ target: host.trim(), fov: (56.44 / 60).toFixed(6), mag: "15" });
   if (coordinates) {
@@ -74,7 +70,7 @@ export async function readFinderChartPayload(response: Response): Promise<Finder
     payload = await response.json();
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("Invalid chart response");
   } catch {
-    // Gateways can return HTML instead of the API's provider-specific error.
+    //gateways may return html errors
     throw new Error(fallback);
   }
   if (response.status >= 500) {
@@ -92,7 +88,7 @@ export function finderChartPageUrl(host: string): string {
   return `https://apps.aavso.org/vsp/?${chartParameters(host)}`;
 }
 
-// A direct Portal link stays usable even when our chart/catalog requests fail.
+//direct portal link survives chart failures
 export function mastFinderUrl(host: string, coordinates?: SkyCoordinates): string {
   if (coordinates) {
     coordinateString(coordinates.ra, true);
@@ -104,8 +100,7 @@ export function mastFinderUrl(host: string, coordinates?: SkyCoordinates): strin
   })}`;
 }
 
-// A direct DSS image centered only on verified catalog coordinates. SkyView's
-// size is in degrees; match the AAVSO field and mark the target at image center.
+//dss image centered on verified coordinates
 export function skyViewFinderUrl(coordinates: SkyCoordinates): string {
   const position = `${coordinateString(coordinates.ra, true)},${coordinateString(coordinates.dec)}`;
   return `https://skyview.gsfc.nasa.gov/cgi-bin/images?${new URLSearchParams({
@@ -150,10 +145,9 @@ export function normalizeFinderChart(payload: unknown, host: string): FinderChar
   return { host, chart_id: chart.chartid };
 }
 
-/** The TAP condition matching a planet's name however it is spaced or hyphenated. Check the returned pl_name against planetCatalogKey. */
+//tap condition matching any name spacing
 export function planetNameCondition(planetName: string): string {
-  // TAP's broad formatting search is checked against the stricter key above,
-  // so dropping a coordinate's minus sign can never identify a different star.
+  //strict key check keeps stars distinct
   const name = planetCatalogKey(planetName).replaceAll("−", "").replaceAll("'", "''");
   return `lower(replace(replace(replace(pl_name,'-',''),' ',''),'_','')) = '${name}'`;
 }
@@ -189,15 +183,14 @@ export async function resolvePlanetCoordinates(planetName: string, fetcher: type
   const direct = await coordinates(planetName);
   if (direct) return direct;
   const aliasUrl = new URL("https://exoplanetarchive.ipac.caltech.edu/cgi-bin/Lookup/nph-aliaslookup.py");
-  // NASA alias lookup does not accept MicroObservatory's compact HATP prefix.
+  //nasa alias lookup rejects compact hatp prefix
   const aliasName = planetName.trim().replace(/^hat[\s_-]*p[\s_-]*(?=\d)/i, "HAT-P-");
   aliasUrl.searchParams.set("objname", aliasName);
   const aliases = await request(aliasUrl.href);
   if (aliases?.manifest?.lookup_status === "System Not Found") throw missing();
   const planets = aliases?.system?.objects?.planet_set?.planets;
   if (aliases?.manifest?.lookup_status !== "OK" || !planets || typeof planets !== "object" || Array.isArray(planets)) throw unavailable();
-  // Accept only an alias explicitly attached to one planet, never a system's
-  // first planet or a guessed suffix (including in multi-planet systems).
+  //accept only aliases tied to one planet
   const matches = Object.values(planets).filter((planet): planet is { alias_set: { default_name: string; aliases: string[] } } => {
     if (!planet || typeof planet !== "object" || !("alias_set" in planet)) return false;
     const set = planet.alias_set as { default_name?: unknown; aliases?: unknown } | null;
@@ -210,8 +203,7 @@ export async function resolvePlanetCoordinates(planetName: string, fetcher: type
   return resolved;
 }
 
-// Chart sequences contain only public catalog data. Both display routes reuse
-// concurrent lookups, and an unavailable service can be retried immediately.
+//cache public chart lookups, retry outages immediately
 const chartsByFetcher = new WeakMap<typeof fetch, Map<string, { expires: number; result: Promise<FinderChartSequence> }>>();
 export function cachedFinderChart(host: string, fetcher: typeof fetch, planet: string) {
   const charts = chartsByFetcher.get(fetcher) ?? new Map<string, { expires: number; result: Promise<FinderChartSequence> }>();
@@ -235,13 +227,11 @@ export async function fetchFinderChart(host: string, fetcher: typeof fetch = fet
   }
   try {
     let response = await request(finderChartApiUrl(host));
-    // Some real exoplanet hosts (e.g. K2-31) are absent from VSX. Resolve the
-    // chosen planet in NASA's catalog, never a guessed suffix or FITS pointing.
+    //some hosts like k2-31 missing from vsx
     if (response.status === 400 && planetName) {
       coordinates = await resolvePlanetCoordinates(planetName, fetcher, signal);
       const canonicalHost = coordinates.host_name ?? coordinates.planet_name.replace(/ [b-z]$/, "").replace(/\.\d{2}$/, "");
-      // Named charts may already exist at AAVSO even when generating a new
-      // coordinate chart is slow. Use only the host verified by NASA's planet row.
+      //named charts may already exist at aavso
       if (canonicalHost !== coordinates.planet_name && canonicalHost !== host) {
         response = await request(finderChartApiUrl(canonicalHost));
       }
@@ -254,8 +244,7 @@ export async function fetchFinderChart(host: string, fetcher: typeof fetch = fet
     return coordinates ? { ...chart, atlas_url: skyViewFinderUrl(coordinates), mast_url: mastFinderUrl(host, coordinates) } : chart;
   } catch (error) {
     if (error instanceof FinderChartServiceError && error.service === "aavso") {
-      // AAVSO may have exhausted its timeout. Give the independent lookup its
-      // own short budget and reuse coordinates if we already resolved the target.
+      //give fallback lookup its own budget
       if (!coordinates && planetName) {
         coordinates = await resolvePlanetCoordinates(planetName, fetcher, AbortSignal.timeout(5_000)).catch(() => null);
       }

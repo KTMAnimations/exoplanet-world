@@ -12,7 +12,7 @@ concurrency:
 
 jobs:
   web:
-    # Match the Oracle host, including traced native Node dependencies.
+    #match oracle host and native deps
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     steps:
@@ -32,7 +32,7 @@ jobs:
           retention-days: 3
 
   worker-tests:
-    # Resolve and test the native dependency set on the production architecture.
+    #test native deps on production arch
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 20
     steps:

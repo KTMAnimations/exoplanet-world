@@ -2,8 +2,7 @@ import type { ArchiveProvider } from "./archive-providers.ts";
 
 type Phase = "access" | "listing" | "flags" | "submitted" | "reviews" | "receipts" | "worker";
 
-/** Measure elapsed time, including failed attempts. Parallel phases may overlap.
- * No request data or error messages are included in the log. */
+//measure elapsed time including failures
 export class ArchiveTiming {
   private readonly started = performance.now();
   private readonly phases: Partial<Record<Phase, number>> = {};

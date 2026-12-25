@@ -60,8 +60,7 @@ export async function POST(request: Request, context: Context) {
     const updated = await query<JobRow>("SELECT * FROM jobs WHERE id=$1 AND user_id=$2", [job.id, user.id]);
     return NextResponse.json({ job: serializeJob(updated.rows[0]) }, { status: 202 });
   } catch (error) {
-    // A definite worker rejection has not started a fit. Preserve the old result
-    // and its submission message; transport failures are reconciled by polling.
+    //worker rejection keeps old result and message
     if (claimed && error instanceof Response) {
       await query(`UPDATE jobs SET state='succeeded', progress=100, message=$2, updated_at=now()
         WHERE id=$1 AND state='queued' AND message='Queued for filter refit'`, [claimed.id, claimed.message]);

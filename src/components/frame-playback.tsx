@@ -27,12 +27,12 @@ export function FramePlayback({ frames, frameIndices, index, ready, disabled, pa
   const pump = useRef<() => void>(() => {});
   const indices = useMemo(() => frameIndices ?? frames.map((_, i) => i), [frameIndices, frames]);
   const position = indices.indexOf(index);
-  // Excluded frames can still be inspected explicitly from the review list.
+  //excluded frames still open from review list
   const anchor = position >= 0 ? position : indices.findLastIndex(i => i < index);
   const nextIndex = indices[anchor + 1] ?? indices[0];
   const lastIndex = indices.at(-1);
   const playing = session === pauseKey && !disabled;
-  // Normal shows eight frames a second; Fast shows each frame as soon as it is ready.
+  //normal is eight frames a second
   const frameDelay = speed === "fast" ? 0 : 125;
   const loadableIndices = indices.filter(i => !frames[i].error);
   const loadedCount = loadableIndices.filter(i => buffer.frames.has(i)).length;
@@ -63,7 +63,7 @@ export function FramePlayback({ frames, frameIndices, index, ready, disabled, pa
         void loadFrame(next).then(() => {
           buffer.frames.add(next);
         }).catch(reason => {
-          // Playback retries a missing preview when it reaches that frame.
+          //retry missing preview when playback reaches it
           if (reason?.name !== "AbortError") buffer.failed.add(next);
         }).finally(() => {
           buffer.pending.delete(next);
@@ -73,7 +73,7 @@ export function FramePlayback({ frames, frameIndices, index, ready, disabled, pa
         });
       }
     };
-    // Keep background work bounded so the selected frame has network capacity.
+    //cap background work for network capacity
     pump.current = preload; preload();
     return () => { cancelled = true; pump.current = () => {}; };
   }, [ready, disabled, frames, indices, position, anchor, index, preloadable, loadFrame, buffer, preloadAttempt]);

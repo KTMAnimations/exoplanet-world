@@ -7,9 +7,7 @@ declare global { var __exoplanetJobSync: ReturnType<typeof setInterval> | undefi
 const LONG_QUIET_MS = 30 * 60_000;
 const reported = new Set<string>();
 
-/** Copies the worker's status into the database for server runs it still lists as queued or running.
- *  An open page does this while it watches. Without the sweep a run whose page was closed stays "running"
- *  after the worker finished it, and a release waits on it for its full half hour, holding every queue. */
+//sweep stale running jobs from worker status
 export async function syncServerJobs(now = Date.now()): Promise<{ checked: number; changed: number }> {
   const quiet = await query<JobRow>(
     `SELECT * FROM jobs WHERE execution IS NULL AND state IN ('queued', 'running')
@@ -18,7 +16,7 @@ export async function syncServerJobs(now = Date.now()): Promise<{ checked: numbe
   for (const job of quiet.rows) {
     const result = await refreshWorkerJob(job);
     if (result.refreshed) { changed += 1; reported.delete(job.id); continue; }
-    // Still listed as active with no change from the worker for half an hour: say so once, since a release waits on it.
+    //report long quiet jobs once
     const since = new Date(job.updated_at).getTime();
     if (now - since >= LONG_QUIET_MS && !reported.has(job.id)) {
       reported.add(job.id);

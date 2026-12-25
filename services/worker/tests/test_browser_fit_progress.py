@@ -12,13 +12,13 @@ class BrowserFitProgressTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder, patch.object(engine, "emit", lambda **values: sent.append(values)):
             log = engine.Log(Path(folder) / "exotic.log")
             status = lambda percent: f"Z=-297.8({percent}%) | Like=-290.16..-290.16 | it/evals=4360/7886 eff=58.2421% N=400\n"
-            log.write(status(41.2))  # a trial fit while photometry combinations are still being tested
+            log.write(status(41.2))  #trial fit while testing photometry
             log.write("Fitting a Light Curve Model to Your Data\n")
             for percent in (12.4, 12.9, 57.0, 96.16):
                 log.write(status(percent))
-            log.write(status(8.0))   # the next pass starts low
+            log.write(status(8.0))   #next pass starts low
             log.write("FINAL PLANETARY PARAMETERS\n")
-            log.write(status(99.0))  # nothing after the fit is reported as fit progress
+            log.write(status(99.0))  #nothing after fit counts as fit progress
             log.file.close()
         fit = [(item["progress"], item["message"]) for item in sent if "message" in item]
         self.assertEqual(fit, [

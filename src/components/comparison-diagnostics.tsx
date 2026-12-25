@@ -19,11 +19,11 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
   jobId: string; reference: string; revision: string; target: Pixel | null; comparisons: Pixel[]; excluded: string[]; disabled: boolean;
   comparisonLabels?: string[]; onActivity?: (activity: ReferenceActivity | null) => void;
   onCull?: (retained: Pixel[]) => void;
-  /** Auto mode checks a spread of frames whatever this browser's choice. */
+  //auto mode checks a spread of frames
   auto?: boolean;
 }) {
   const fetch = useObservationFetch();
-  // The same frames the suggestions were checked on, so their measurements are reused.
+  //reuse frames the suggestions were checked on
   const { spreadFrames } = useSpreadFrames(auto);
   const selection = JSON.stringify({ reference_file: reference, revision, target, comparisons, excluded_frames: [...excluded].sort(), ...(spreadFrames ? { spread_frames: true } : {}) });
   const scope = JSON.stringify({ jobId, reference, revision, target, excluded: [...excluded].sort(), spreadFrames });
@@ -46,7 +46,7 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
     if (disabled || !exact || current?.state !== "succeeded" || !screening || !onCull
       || !screening.removed.length || !screening.retained.length || identity.current !== selection
       || appliedChecks.current.has(`${scope}:${selection}`)) return;
-    // Only apply a nonempty subset of the exact selection that was checked.
+    //apply only nonempty subset of checked selection
     if (screening.retained.length >= comparisons.length || !screening.retained.every(pixel => comparisons.some(point => point[0] === pixel[0] && point[1] === pixel[1]))) return;
     appliedChecks.current.add(`${scope}:${selection}`);
     onCull(screening.retained);
@@ -70,7 +70,7 @@ export function ComparisonDiagnostics({ jobId, reference, revision, target, comp
         if (!controller.signal.aborted) { setError(apiErrorMessage(reason, "Could not check comparisons")); timer = setTimeout(poll, 6000); }
       }
     };
-    // Only debounce edits. A started local check can notify us directly.
+    //debounce edits only
     const pending = started.current;
     if (!starting && pending?.selection === selection && pending.whenUpdated) {
       started.current = null;

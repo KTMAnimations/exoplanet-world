@@ -26,7 +26,7 @@ def field(mirrored=False):
         image += (1800-index*30)*np.exp(-((xx-x)**2+(yy-y)**2)/(2*1.4**2))
     coordinates = wcs.pixel_to_world(points[:, 0], points[:, 1])
     catalog = [{'ra': ra, 'dec': dec, 'phot_g_mean_mag': 10+index/10} for index, (ra, dec) in enumerate(zip(coordinates.ra.deg, coordinates.dec.deg))]
-    # No WCS is supplied: pointing and scale alone cannot pass the assertions.
+    #no wcs so pointing alone fails
     header = {'PIXSCALE': 1.3}
     hints = {'center_ra': 82.1, 'center_dec': 24.3, 'scale_est': 1.3}
     return image, header, hints, catalog, points, coordinates

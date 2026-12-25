@@ -1,4 +1,4 @@
-"""Keep optional diagnostic renderers from discarding a valid reduction."""
+"""diagnostic renderers cannot discard reduction"""
 from contextlib import contextmanager
 from functools import wraps
 

@@ -1,4 +1,4 @@
-"""Read AAVSO stage timings from stdin, or from the operator host with --live."""
+"""reads aavso stage timings from stdin"""
 import argparse
 from collections import defaultdict
 import json
@@ -17,7 +17,7 @@ def live_entries(days):
                           "--grep", "AAVSO_TIMING "])
     result = subprocess.run(["ssh", "-i", operator["identity"], "-o", "BatchMode=yes", "-o", "ConnectTimeout=8",
                              operator["host"], command], text=True, capture_output=True, timeout=45)
-    # journalctl also returns 1 for no matches. Do not mask permission errors.
+    #journalctl exits 1 on no matches
     if result.returncode == 1 and not result.stdout and not result.stderr:
         return []
     result.check_returncode()

@@ -1,7 +1,7 @@
 import { archivePriority, compareArchiveObservations, type ArchiveRun } from "./microobservatory.ts";
 import { ARCHIVE_NAME, ARCHIVE_SOURCE_PREFIX } from "./archive-providers.ts";
 
-/** Public archives that serve raw frames with their own bias, dark and flat frames. */
+//public archives serving raw frames
 export type RawArchiveProvider = "eso" | "noirlab";
 
 export type RawArchiveQuery = { target: string; night: string; instrument: string; telescope?: string };
@@ -87,8 +87,7 @@ export function rawArchiveQuery(provider: RawArchiveProvider, value: unknown): R
   return { target, night, instrument, telescope };
 }
 
-/** Observing conditions that make a clean light curve less likely, as a count of problems.
- *  It orders nights that the transit prediction ranks equally; it never hides one. */
+//count of problems that hurt light curves
 export function rawArchiveQuality(run: Pick<RawArchiveRun, "frames" | "airmass_max" | "seeing">) {
   let problems = 0;
   if (run.frames < 50) problems++;
@@ -111,7 +110,7 @@ export function rawArchiveSpanMinutes(run: Pick<RawArchiveRun, "start" | "end">)
   return Number.isFinite(minutes) ? Math.max(0, minutes) : 0;
 }
 
-/** Source name of an imported observation, e.g. ESO-WASP-46-2021-07-15.zip. */
+//source name of imported observation
 export function rawArchiveSourceName(provider: RawArchiveProvider, run: Pick<RawArchiveRun, "target" | "night">) {
   return `${RAW_ARCHIVES[provider].prefix}${run.target}-${run.night}.zip`;
 }

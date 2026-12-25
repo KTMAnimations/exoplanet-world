@@ -16,11 +16,11 @@ export async function expireUploadedInputs() {
       if (!job || ["queued", "running", "uploading", "deleting"].includes(job.state) || job.submission?.state === "submitting") return;
       const inputs = await observationInputs(job.id);
       if (!inputs.expired || inputs.expires_at === null || Date.now() < inputs.expires_at * 1000) return;
-      const directory = join(/* turbopackIgnore: true */ root, job.id);
+      const directory = join(/*keep turbopack from tracing this path*/ root, job.id);
       const info = await lstat(directory).catch(() => null);
       if (!info?.isDirectory() || info.isSymbolicLink()) return;
       for (const name of ["input.zip", "input.txt"]) {
-        const file = join(/* turbopackIgnore: true */ directory, name), stat = await lstat(file).catch(() => null);
+        const file = join(/*keep turbopack from tracing this path*/ directory, name), stat = await lstat(file).catch(() => null);
         if (stat?.isFile() && !stat.isSymbolicLink()) { await rm(file); removed += stat.size; }
       }
     });

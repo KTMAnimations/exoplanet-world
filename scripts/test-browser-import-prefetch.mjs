@@ -7,7 +7,7 @@ import {execFileSync} from 'node:child_process';
 import vm from 'node:vm';
 import ts from 'typescript';
 import * as archiveProviders from "../src/lib/archive-providers.ts";
-// Compiled routes and components import the shared archive registry unmocked.
+//compiled routes import real archive registry
 const archiveRegistry = name => /^(?:@\/lib\/|\.\/)archive-providers(?:\.ts)?$/.test(name) ? archiveProviders : undefined;
 
 const selection='a'.repeat(64),digest='b'.repeat(64);
@@ -171,7 +171,7 @@ test('raw archive prefetch copies calibration frames at their role paths and mea
   assert.deepEqual(requested,raw.map((frame,index)=>[index,names[index]]));
   assert.deepEqual(Object.keys(saved.files).sort(),raw.map(frame=>frame.path).sort());
   assert.deepEqual(offered,[],'Raw frames need their calibrations before measurement');
-  // A resumed copy reuses every verified original, calibration frames included.
+  //resumed copy reuses verified originals and calibrations
   await prefetchArchive({...defaults(saved),
     status:async()=>({version:1,provider:'eso',selection,state:'running',total:raw.length,files:raw,complete:true}),
     download:async()=>{throw Error('Verified originals should be reused');}});

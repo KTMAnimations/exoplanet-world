@@ -1,4 +1,4 @@
-"""Exact, frame-at-a-time BANZAI pixels shared by review and the EXOTIC child."""
+"""frame at a time banzai pixels"""
 import numpy as np
 
 
@@ -7,7 +7,7 @@ def is_banzai(header):
 
 
 def banzai_structure(hdus):
-    """Check required science/mask structure without decoding image arrays."""
+    """check science and mask structure only"""
     if "SCI" not in hdus:
         raise ValueError("The LCO image has no BANZAI SCI extension.")
     image = hdus["SCI"]

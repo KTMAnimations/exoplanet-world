@@ -54,7 +54,7 @@ class SubmissionError(Exception):
 
 
 def validation_reason(messages: list[str]) -> str:
-    """Bound portal validation text without returning raw page HTML."""
+    """bound portal validation text"""
     messages = list(dict.fromkeys(re.sub(r"[\s\x00-\x1f]+", " ", message).strip() for message in messages))
     return "; ".join(message for message in messages if message)[:400]
 
@@ -193,8 +193,7 @@ async def authenticate(
     *, create_account: bool = False, account_rounds: int = 0,
 ) -> None:
     report_progress(progress, 22, "Opening AAVSO sign-in")
-    # Exosite exposes its upload form to anonymous visitors too. Authenticate
-    # through the protected account portal; its API then verifies ownership.
+    #sign in through the protected portal
     response = await goto_aavso(page, AAVSO_SETTINGS_URL, wait_until="domcontentloaded", timeout=30_000)
     await require_aavso_navigation(page)
     from .verification import account_step, has_verification_gate, verify_if_needed
@@ -202,7 +201,7 @@ async def authenticate(
         return
 
     async def owner_finishes_account() -> bool:
-        """The emailed link and AAVSO's own profile form are the person's to complete; then sign in from the same browser."""
+        """owner finishes account then signs in"""
         if account_rounds >= 3 or not await account_step(page):
             return False
         if await account_settings_ready(page):
@@ -228,7 +227,7 @@ async def authenticate(
     password_input = page.locator("#password")
     await username_input.wait_for(state="visible", timeout=30_000)
     if create_account:
-        # AAVSO's sign-up form asks for the same two values the person typed here.
+        #sign up asks for typed values
         await page.get_by_role("link", name="Sign up", exact=True).click()
         username_input = page.locator("#email")
         await username_input.wait_for(state="visible", timeout=30_000)
@@ -247,7 +246,7 @@ async def authenticate(
     report_progress(progress, 48, "Waiting for AAVSO sign-in")
     waiting_elsewhere = 0
     for step in range(90):
-        # Continue can finish the redirect before click() returns.
+        #continue may finish redirect early
         if step or not at_account_settings(page.url):
             await asyncio.sleep(0.5)
         await require_aavso_navigation(page)
@@ -259,9 +258,7 @@ async def authenticate(
             continue
         if not has_verification_gate(page) and await visible(page.locator('input[autocomplete="one-time-code"], input[name="code"]')):
             raise SubmissionError(SubmissionStatus.INTERACTION_REQUIRED, "AAVSO requires an additional verification step.")
-        # AAVSO has moved past its sign-in forms without reaching the account: it is waiting for
-        # the emailed link, or showing a new member its profile form. An ordinary sign-in gets
-        # longer, so a slow redirect is not mistaken for one.
+        #aavso is waiting for the email
         location = urlparse(page.url)
         waiting_elsewhere = waiting_elsewhere + 1 if not (
             location.hostname == "auth.aavso.org" and location.path.startswith(("/u/signup", "/u/login"))
@@ -269,11 +266,10 @@ async def authenticate(
         error_text = " ".join(
             await page.locator("#prompt-alert, [role='alert'], .ulp-error-info.ulp-error").all_inner_texts()
         ).lower()
-        # AAVSO's current Auth0 form also renders an unlabelled inline error,
-        # without an alert role or the older ulp-error class combination.
+        #auth0 shows unlabelled inline errors
         inline_text = (await page.locator("body").inner_text()).lower()
         if create_account:
-            # The sign-up page always lists its password rules, so only an alert counts as a password refusal.
+            #only an alert is a password refusal
             problem = signup_problem(error_text) or signup_problem(inline_text, alerts=False)
             if problem:
                 raise problem
@@ -282,8 +278,7 @@ async def authenticate(
                 SubmissionStatus.INVALID_CREDENTIALS,
                 "Incorrect AAVSO email or password. Check both and try again.",
             )
-        # An explicit email step can be handed to the person on the first
-        # check. Leave the original grace period for ambiguous redirects.
+        #hand email step over early
         email_prompt = waiting_elsewhere and re.search(
             r"(?m)^[ \t]*(?:check|verify|confirm) your email(?: address)?[.!]?[ \t]*$", inline_text)
         if email_prompt or waiting_elsewhere >= (8 if create_account or account_rounds else 24):
@@ -302,7 +297,7 @@ async def authenticate(
 
 
 def signup_problem(text: str, *, alerts: bool = True) -> SubmissionError | None:
-    """AAVSO's refusal of a new account, from lower-cased alert text or, with `alerts` off, the whole page."""
+    """aavso refusal of a new account"""
     if re.search(r"already (?:exists|registered|in use|taken|signed up)|user (?:already )?exists", text):
         return SubmissionError(SubmissionStatus.INVALID_CREDENTIALS, "An AAVSO account already uses this email. Sign in instead.")
     if re.search(r"email (?:address )?is (?:not valid|invalid)|(?:not a |in)valid email", text):
@@ -316,12 +311,7 @@ def signup_problem(text: str, *, alerts: bool = True) -> SubmissionError | None:
 async def delete_record(page: Page, record: int, *, credentials: dict[str, str] | None = None,
                         renew_login: Callable[[], Awaitable[None]] | None = None,
                         progress: ProgressReporter | None = None) -> None:
-    """Follow Exosite's own Delete link for one of the signed-in observer's records.
-
-    Exosite's search list gives each of the observer's records `<a href="del/N">Delete</a>`
-    behind a browser confirmation. The caller confirms with the person, checks that
-    record N holds this observation's report, and searches again afterwards.
-    """
+    """follow exosite delete link for a record"""
     report_progress(progress, 45, "Opening AAVSO's exoplanet database")
     await goto_aavso(page, AAVSO_SUBMIT_URL, wait_until="domcontentloaded", timeout=30_000)
     await require_aavso_navigation(page)
@@ -353,9 +343,7 @@ async def find_receipt(page: Page) -> str | None:
 
 async def finish_exosite_sign_in(page: Page, credentials: dict[str, str] | None = None) -> None:
     from .verification import verify_if_needed
-    # Django/allauth can pause at its same-origin POST confirmation form.
-    # Its inline auto-submit script is not guaranteed to run (for example CSP).
-    # Clicking this specific login control completes SSO, never the data upload.
+    #allauth may pause at a confirmation form
     confirmed = False
     signed_in = False
     for _ in range(90):
@@ -390,7 +378,7 @@ async def finish_exosite_sign_in(page: Page, credentials: dict[str, str] | None 
                 try:
                     await button.click(timeout=3000)
                 except PlaywrightTimeoutError:
-                    # The page's auto-submit can win the race with our click.
+                    #auto submit can race click
                     pass
                 continue
         await asyncio.sleep(0.5)
@@ -414,8 +402,7 @@ async def submit_form(
     await goto_aavso(page, AAVSO_SUBMIT_URL, wait_until="domcontentloaded", timeout=30_000)
     await require_aavso_navigation(page)
     if await page.locator('a[href^="/accounts/login/"]').count():
-        # The account portal and Exosite use different application sessions.
-        # Use the normal Exosite login route to complete SSO in this context.
+        #portal and exosite sessions differ
         report_progress(progress, 60, "Finishing AAVSO submission sign-in")
         if renew_login:
             await renew_login()
@@ -478,7 +465,7 @@ async def submit_form(
         success_text = " ".join(await page.locator(".alert-success, [role='alert']").filter(visible=True).all_inner_texts()).lower()
         receipt_url = await find_receipt(page)
         new_receipt = bool(receipt_url) and receipt_url != previous_receipt
-        # Exosite returns to a fresh upload form with an "Upload Successful" notice.
+        #exosite returns fresh form with notice
         success = bool(re.search(r"upload successful|successfully submitted|submission complete|thank you for submitting", success_text))
         if error_text and new_receipt:
             return SubmissionResponse(status=SubmissionStatus.UNCERTAIN,
@@ -491,12 +478,12 @@ async def submit_form(
             return SubmissionResponse(status=SubmissionStatus.SUBMITTED,
                 message="AAVSO accepted the submission.", receipt_url=receipt_url if new_receipt else None)
         if status and 400 <= status < 500:
-            # A client error means AAVSO did not process the upload.
+            #client error means nothing processed
             await save_diagnostic(page, request)
             return SubmissionResponse(status=SubmissionStatus.REJECTED,
                 message=f"AAVSO refused the upload ({await response_summary(page, status)}). No report was submitted.")
         if urlparse(page.url).path.rstrip("/") == "/exosite/submit" and not success_text:
-            # A re-rendered upload form with validation text saved nothing.
+            #form with validation text saved nothing
             reason = await form_errors(page)
             if reason:
                 return SubmissionResponse(status=SubmissionStatus.REJECTED, message=f"AAVSO rejected the submission: {reason}")
@@ -514,7 +501,7 @@ async def submit_form(
 
 
 async def form_errors(page: Page) -> str:
-    """Visible validation text inside a re-rendered upload form, whatever its markup."""
+    """visible validation text in the form"""
     try:
         texts = await page.locator("form[enctype='multipart/form-data']").evaluate_all("""forms => forms.flatMap(form =>
             [...form.querySelectorAll('[class*="error"], [class*="invalid"], [class*="danger"], [role="alert"]')]
@@ -526,7 +513,7 @@ async def form_errors(page: Page) -> str:
 
 
 async def response_summary(page: Page, status: int | None = None) -> str:
-    """Describe an unclear AAVSO response from its status, address and visible notices only."""
+    """describe unclear response from status and notices"""
     try:
         notices = await page.locator(".alert, .messages, [role='alert'], h1, h2").filter(visible=True).all_inner_texts()
     except PlaywrightError:
@@ -537,7 +524,7 @@ async def response_summary(page: Page, status: int | None = None) -> str:
 
 
 async def save_diagnostic(page: Page, request: SubmissionRequest) -> None:
-    """Keep a private screenshot of an unclear AAVSO response for the operator; never affects the outcome."""
+    """private screenshot for the operator"""
     from .session_storage import root
     try:
         image = await page.screenshot(type="jpeg", quality=70, full_page=True, mask=[page.locator('input[type="password"]')])

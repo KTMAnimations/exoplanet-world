@@ -4,7 +4,7 @@ export function framePreviewKey(jobId: string, revision: string, reload: number,
   return JSON.stringify([jobId, revision, reload, index, view, resolution]);
 }
 
-/** The complete sequence, with forward playback first and the current frame last. */
+//forward playback first, current frame last
 export function allFramePreloadIndices(index: number, count: number) {
   return Array.from({length: count}, (_, offset) => ((index + offset + 1) % count + count) % count);
 }
@@ -19,7 +19,7 @@ export function framePreviewBytes(frame: FramePreview) {
   return frame.pixels.data.length * 2 + frame.width * frame.height * 8 + 1024;
 }
 
-/** Bounded decoded-frame LRU, optionally backed by the review's private disk cache. */
+//bounded lru with optional disk cache
 export class FramePreviewCache {
   private frames = new Map<string, { frame: FramePreview; bytes: number }>();
   private pending = new Map<string, { controller: AbortController; promise: Promise<FramePreview> }>();
@@ -44,7 +44,7 @@ export class FramePreviewCache {
     const bytes = framePreviewBytes(frame);
     this.frames.set(key, { frame, bytes });
     this.bytes += bytes;
-    // Keep the current frame even when it alone exceeds the normal budget.
+    //keep current frame over budget
     while (this.bytes > this.budget && this.frames.size > 1) {
       const oldest = this.frames.keys().next().value!;
       this.bytes -= this.frames.get(oldest)!.bytes;
@@ -52,7 +52,7 @@ export class FramePreviewCache {
     }
   }
 
-  /** A frame already in memory or on disk; never starts a new request. */
+  //memory or disk frame, no new request
   async stored(key: string): Promise<FramePreview | undefined> {
     const cached = this.get(key);
     if (cached || !this.storage) return cached;

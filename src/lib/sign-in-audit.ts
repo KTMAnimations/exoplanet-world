@@ -10,7 +10,7 @@ type SignIn = { at: string; event: "signup" | "login" | "active"; ip: string };
 function directory() {
   const root = process.env.EXOPLANET_WORLD_DATA_ROOT ?? process.env.EXORELAY_DATA_ROOT;
   if (!root) throw new Error("Sign-in storage is not configured.");
-  return join(/* turbopackIgnore: true */ root, "account-settings", "sign-ins");
+  return join(/*keep turbopack from tracing this path*/ root, "account-settings", "sign-ins");
 }
 
 function accountKeys(code: string) {
@@ -21,13 +21,12 @@ function accountKeys(code: string) {
   return { index: derive("index").toString("hex"), key: derive("key") };
 }
 
-// Only the production Cloudflare Tunnel feeds this loopback listener. Never
-// substitute X-Forwarded-For, X-Real-IP or a value supplied in a request body.
+//trust only the cloudflare tunnel address
 function visitorIP(headers: Headers) {
   if (headers.get("host") !== "exoplanet.world") return null;
   const ip = headers.get("cf-connecting-ip");
   if (!ip || ip.includes("%") || !isIP(ip)) return null;
-  // Cloudflare's optional Pseudo IPv4 overwrite uses Class E addresses.
+  //pseudo ipv4 uses class e addresses
   if (isIP(ip) === 4 && Number(ip.split(".")[0]) >= 240) {
     const ipv6 = headers.get("cf-connecting-ipv6");
     return ipv6 && !ipv6.includes("%") && isIP(ipv6) === 6 ? ipv6 : null;
@@ -47,8 +46,7 @@ export async function recordSignIn(headers: Headers, code: string, event: "signu
   await save(code, event, ip);
 }
 
-// Logins never expire, so sign-ins alone say little about where an account is used. Every signed-in
-// request reaches this; it keeps one record per account and address each UTC day.
+//one record per account address per day
 const active = new Map<string, string>();
 export async function recordActivity(headers: Headers, code: string) {
   if (!recording()) return;
@@ -88,8 +86,7 @@ async function entries() {
   }
 }
 
-// Only the operator's command reads these records. The timestamp, account
-// index and nonce are authenticated together to prevent relabeling a file.
+//only operator command reads these records
 export async function signInHistory(code: string): Promise<SignIn[]> {
   const { index, key } = accountKeys(code);
   const cutoff = Date.now() - retention;

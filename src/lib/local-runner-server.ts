@@ -61,8 +61,7 @@ export async function requireLocalDevice(request: Request, pending = false): Pro
   const device = result.rows[0];
   if (!device) fail("This computer's connection expired or was revoked. Connect it again.", 401);
   if (!pending && (!device.user_id || !device.observer_code)) fail("Approve this computer in account settings first.", 428);
-  // Publication holds a shared lock on this device. Presence is best effort:
-  // another slot's heartbeat must not wait for a streaming upload to finish.
+  //heartbeat must not wait on upload
   await query(`UPDATE local_devices SET last_seen_at = now() WHERE id IN (
     SELECT id FROM local_devices WHERE id = $1 FOR UPDATE SKIP LOCKED
   )`, [device.id]);
@@ -153,8 +152,7 @@ async function register(request: Request, device: Device) {
         job = (await client.query<JobRow>("UPDATE jobs SET execution = $2::jsonb WHERE id = $1 RETURNING *", [id, JSON.stringify(rebound)])).rows[0];
       }
       if (job.execution!.attempt !== attempt) {
-        // Recovery must never reset a result that finished while its tab was
-        // unresponsive. Keep the completed attempt and serve its saved artifacts.
+        //recovery keeps finished results
         if (takeControl && (job.state === "succeeded" || job.execution!.phase === "complete")) {
           return NextResponse.json({ job: serializeJob(job), attempt: job.execution!.attempt, completed: true }, { status: 202, headers: noStore });
         }
@@ -179,8 +177,7 @@ async function status(request: Request, device: Device, id: string) {
       || !["ready", "queued", "running", "failed", "cancelled", "succeeded"].includes(String(body.state))) fail("Invalid local progress.");
   const job = await ownedJob(device, id);
   if (job.execution!.attempt !== attempt) fail("This attempt was superseded.", 409);
-  // A browser whose saved count fell behind (a reload after a failed save) is told the account's count,
-  // so its next report is accepted instead of every report being ignored until it catches up.
+  //tell stale browser the account count
   if (["cancelled", "deleting", "uploading"].includes(job.state) || job.execution!.phase === "complete" || job.execution!.sequence >= Number(sequence)) return NextResponse.json({ accepted: false, sequence: job.execution!.sequence }, { headers: noStore });
   const syncing = body.state === "succeeded";
   const syncError = syncing ? job.execution!.syncError || text(body.syncError, 2000) : "";
@@ -210,7 +207,7 @@ async function results(request: Request, device: Device, id: string) {
   const limit = 512 * 1024**2;
   const expectedHash = request.headers.get("x-content-sha256");
   if (!expectedHash || !SHA.test(expectedHash)) fail("The package checksum is missing.");
-  const directory = join(/* turbopackIgnore: true */ (process.env.EXOPLANET_WORLD_DATA_ROOT ?? process.env.EXORELAY_DATA_ROOT) ?? join(process.cwd(), "runtime", "data"), id);
+  const directory = join(/*keep turbopack from tracing this path*/ (process.env.EXOPLANET_WORLD_DATA_ROOT ?? process.env.EXORELAY_DATA_ROOT) ?? join(process.cwd(), "runtime", "data"), id);
   await requireStorageSpace(directory);
   await mkdir(directory, { recursive: true });
   const partial = join(directory, `.local-${randomUUID()}.partial`);
@@ -227,10 +224,9 @@ async function results(request: Request, device: Device, id: string) {
       }
     } finally { await file.close(); }
     if (!size || digest.digest("hex") !== expectedHash) fail("Result package checksum mismatch.");
-    // The worker imports verified archives under a separate service user.
-    // Grant only the private service group read access, regardless of umask.
+    //grant service group read access only
     await chmod(partial, 0o640);
-    // Hold the job lock through publication so revocation, deletion and new attempts cannot race a late upload.
+    //hold job lock through publication
     return await transaction(async client => {
       const current = (await client.query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2 FOR UPDATE", [id, device.user_id])).rows[0];
       const connection = (await client.query("SELECT id FROM local_devices WHERE id = $1 AND revoked_at IS NULL AND expires_at > now() FOR SHARE", [device.id])).rows[0];
@@ -282,7 +278,7 @@ export async function handleLocalRequest(request: Request, action: string[]) {
   }
 }
 
-/** Same-origin browser sessions use the website login, never helper bearer tokens. */
+//browser sessions use website login
 export async function handleBrowserRequest(request: Request, action: string[]) {
   try {
     if (request.method !== "GET") assertSameOrigin(request);
@@ -317,9 +313,7 @@ export async function handleBrowserRequest(request: Request, action: string[]) {
         || typeof context.revision !== "string" || !SHA.test(context.revision)
         || typeof context.planet_name !== "string" || !catalogHost(context.planet_name)
         || typeof context.calibrated !== "boolean" || !["auto", "astap", "local-astrometry.net"].includes(String(context.solver))) fail("Choose a reference frame and full planet name.");
-      // The browser decides when its review is open; this request already proves it holds the current attempt.
-      // The account's own state can trail it: still "queued" while inspection finishes, or still recording how a
-      // stopped run ended. Refuse only what must not change: a run being deleted, or one AAVSO holds or is being sent.
+      //refuse only runs that must not change
       if (request.method === "POST" && (job.state === "deleting" || job.submission && !["failed", "removed"].includes(job.submission.state))) {
         fail("Plate solving is available before starting EXOTIC.", 409);
       }

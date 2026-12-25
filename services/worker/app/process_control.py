@@ -1,4 +1,4 @@
-"""Terminate an entire reduction, including its photometry children, on desktop OSes."""
+"""terminate whole reduction including photometry children"""
 from __future__ import annotations
 
 import os
@@ -16,7 +16,7 @@ def stop_process(process: subprocess.Popen, *, grace_seconds: float = 5) -> None
     if process.poll() is not None:
         return
     if os.name == "nt":
-        # taskkill /T owns the process tree; terminate() would strand pool workers.
+        #taskkill tree avoids stranded pool workers
         subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"],
                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                        timeout=max(10, grace_seconds), check=False)

@@ -10,23 +10,23 @@ import styles from "./planet-orbit.module.css";
 const RADIANS = Math.PI / 180;
 const START: Camera = { azimuth: -32 * RADIANS, elevation: 30 * RADIANS };
 const SKY = "#070b15", LINE = "214, 224, 245", MARKER_RADIUS = 7;
-// The star's disc darkens toward its edge with the same law and coefficients the transit view starts from.
+//limb darkening matches transit view defaults
 const LIMB = { u1: .3, u2: .2 };
 const MERCURY = ringPath(MERCURY_ORBIT_AU);
 const NAME_STAR_BELOW_PX = 6;
 
-/** What the picture shows now. `zoom` multiplies the scale at which the whole orbit fits. */
+//what the picture shows now
 type View = { camera: Camera; zoom: number; follow: "star" | "planet"; days: number; mercury: boolean };
 type Size = { width: number; height: number };
 
 const fit = (system: OrbitSystem, size: Size) => fitScale(apoapsis(system), size.width, size.height);
-/** Zoom limits: out far enough to hold Mercury's orbit, in until the planet (or the star, when the planet has no radius) fills most of the picture. */
+//zoom limits from mercury to planet size
 function zoomRange(system: OrbitSystem, size: Size): [number, number] {
   const most = .4 * Math.min(size.width, size.height) / (system.planetRadiusAu ?? system.starRadiusAu) / fit(system, size);
   return [Math.min(1, apoapsis(system) / MERCURY_ORBIT_AU) * .6, Math.max(most, 1)];
 }
 
-/** Draws one frame. Every length is au × one scale: the star's radius, the orbit and the planet's radius. */
+//draws one frame at one scale
 function draw(context: CanvasRenderingContext2D, size: Size, system: OrbitSystem, view: View, name: string, starName: string) {
   const { width, height } = size, scale = fit(system, size) * view.zoom, basis = cameraBasis(view.camera);
   const E = anomalyAt(system, view.days), planet = planetPosition(system, view.days), seenPlanet = viewPoint(planet, basis);
@@ -35,14 +35,14 @@ function draw(context: CanvasRenderingContext2D, size: Size, system: OrbitSystem
   context.fillStyle = SKY;
   context.fillRect(0, 0, width, height);
 
-  // A line in two passes: the part behind the star's centre is drawn before the star, the rest after it.
+  //two passes so star hides back half
   const line = (points: Vector[], front: boolean, alpha: number, dash: number[]) => {
     const placed = points.map(place);
     context.beginPath();
     for (let index = 1; index < placed.length; index++) {
       const a = placed[index - 1], b = placed[index];
       if ((a.depth + b.depth >= 0) !== front) continue;
-      // Parts outside the picture are skipped, so a deep zoom never asks the canvas for far-off coordinates.
+      //skip offscreen segments at deep zoom
       if (Math.max(a.x, b.x) < -50 || Math.min(a.x, b.x) > width + 50 || Math.max(a.y, b.y) < -50 || Math.min(a.y, b.y) > height + 50) continue;
       context.moveTo(a.x, a.y); context.lineTo(b.x, b.y);
     }
@@ -68,7 +68,7 @@ function draw(context: CanvasRenderingContext2D, size: Size, system: OrbitSystem
     if (!planetDisc) return;
     const radius = planetDisc.radius, color = temperatureColor(system.planetTemperatureK);
     if (body.x + radius < 0 || body.x - radius > width || body.y + radius < 0 || body.y - radius > height) return;
-    // The lit side faces the star. From Earth in transit the viewer sees the night side.
+    //lit side faces the star
     const distance = Math.hypot(planet[0], planet[1], planet[2]), toStar = viewPoint([-planet[0] / distance, -planet[1] / distance, -planet[2] / distance], basis);
     const facing = (toStar.depth + 1) / 2, base = mixColor("#0b0f18", color, .18 + .82 * facing);
     const shade = context.createRadialGradient(body.x + toStar.x * radius * .7, body.y - toStar.y * radius * .7, 0, body.x, body.y, Math.max(radius * 1.5, .01));
@@ -83,7 +83,7 @@ function draw(context: CanvasRenderingContext2D, size: Size, system: OrbitSystem
   lines(true);
   if (body.depth >= 0) drawPlanet();
 
-  // A ring marks a body too small to find. The ring is not the body: the disc inside it stays at true size.
+  //ring marks bodies too small to see
   const marker = (at: { x: number; y: number }, label: string, alpha: number, ring = true, leftward = false) => {
     context.strokeStyle = `rgba(255, 255, 255, ${alpha})`; context.lineWidth = 1;
     context.beginPath(); context.arc(at.x, at.y, MARKER_RADIUS, 0, 2 * Math.PI);
@@ -96,10 +96,10 @@ function draw(context: CanvasRenderingContext2D, size: Size, system: OrbitSystem
   };
   const hidden = body.depth < 0 && Math.hypot(body.x - star.x, body.y - star.y) < starDisc.radius;
   if (!planetDisc || planetDisc.marker) marker(body, name, hidden ? .35 : .85);
-  // A star only a few pixels across is named, on the side away from the planet's name; below the marker size it gets the ring too.
+  //name small stars away from planet name
   if (starDisc.radius < NAME_STAR_BELOW_PX) marker(star, starName, .6, starDisc.marker, true);
   if (view.mercury) {
-    // The name sits above the ring's highest point on screen, clear of the names at the centre.
+    //name sits above the ring top
     const { azimuth, elevation } = view.camera, side = elevation < 0 ? -1 : 1;
     const at = place([side * MERCURY_ORBIT_AU * Math.sin(azimuth), -side * MERCURY_ORBIT_AU * Math.cos(azimuth), 0]);
     context.fillStyle = `rgba(${LINE}, .7)`; context.font = "12px system-ui, sans-serif"; context.textAlign = "center";
@@ -110,10 +110,7 @@ function draw(context: CanvasRenderingContext2D, size: Size, system: OrbitSystem
   return scale;
 }
 
-/**
- * The orbit drawn in three dimensions on a canvas, without perspective, so one au is
- * the same length everywhere. Loaded only when its section nears the screen.
- */
+//orbit drawn in 3d on canvas
 export default function PlanetOrbitViewer({ system, name, star, summaryId }: { system: OrbitSystem; name: string; star: string; summaryId: string }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const view = useRef<View>({ camera: START, zoom: 1, follow: "star", days: -system.periodDays * .3, mercury: false });
@@ -159,7 +156,7 @@ export default function PlanetOrbitViewer({ system, name, star, summaryId }: { s
     return () => { cancelAnimationFrame(frame); resizes.disconnect(); sight.disconnect(); document.removeEventListener("visibilitychange", request); };
   }, [system, name, star, playing, speed]);
 
-  // Drag, pinch, wheel and keys change the view and ask for one frame.
+  //input changes view and requests one frame
   useEffect(() => {
     const element = canvas.current;
     if (!element) return;
@@ -184,7 +181,7 @@ export default function PlanetOrbitViewer({ system, name, star, summaryId }: { s
       pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
     };
     const up = (event: PointerEvent) => { pointers.delete(event.pointerId); };
-    // The wheel zooms once the picture has focus or on a trackpad pinch; otherwise it scrolls the page.
+    //wheel zooms only when focused or pinched
     const wheel = (event: WheelEvent) => {
       if (!event.ctrlKey && document.activeElement !== element) return;
       event.preventDefault();
@@ -213,7 +210,7 @@ export default function PlanetOrbitViewer({ system, name, star, summaryId }: { s
   const fromEarth = () => {
     if (system.inclinationDeg === undefined) return;
     const { width, height } = size.current;
-    // The star's disc takes about half the picture's smaller side. A moving planet starts just before it reaches the disc; a paused one is put at mid-transit.
+    //star disc fills half the picture
     const zoom = .24 * Math.min(width, height) / system.starRadiusAu / fit(system, size.current);
     change({ camera: earthCamera(system.inclinationDeg), follow: "star", zoom: Math.min(zoom, zoomRange(system, size.current)[1]),
       days: transit && playing ? transit.ingressDays * 1.5 : 0 });
@@ -227,7 +224,7 @@ export default function PlanetOrbitViewer({ system, name, star, summaryId }: { s
   const reset = () => { change({ camera: START, follow: "star", zoom: wholeOrbit(mercury) }); setSpeed(speedFor(system.periodDays * 24, 10)); };
   const showMercury = (shown: boolean) => {
     setMercury(shown);
-    // Mercury's orbit is zoomed into view when it is larger than the picture.
+    //zoom to mercury orbit when larger
     change({ mercury: shown, ...(shown && view.current.follow === "star" && view.current.zoom > wholeOrbit(true) ? { zoom: wholeOrbit(true) } : {}) });
   };
 

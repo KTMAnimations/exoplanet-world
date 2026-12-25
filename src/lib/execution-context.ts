@@ -1,12 +1,11 @@
 "use client";
 import { createContext, useContext, useEffect } from "react";
-/** The standalone browser workspace supplies this to shared review controls. */
+//browser workspace supplies review control mode
 export const ExecutionContext = createContext<"server" | "browser">("server");
 export const ObservationLoadingContext = createContext("");
 
-// Only the observation controls use this transport. Account requests, server
-// polling and other observations must continue to use the real network.
-/** Local snapshots can wake a reader as soon as newer data exists. */
+//only observation controls use this transport
+//local snapshots wake readers early
 export type ObservationResponse = Response & {
   whenUpdated?: (lifetime: AbortSignal, refresh: () => void, fallbackMs?: number) => void;
 };

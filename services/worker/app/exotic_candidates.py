@@ -1,4 +1,4 @@
-"""Accelerate only EXOTIC 4.3.1's preliminary aperture search."""
+"""speed up preliminary aperture search only"""
 import ast
 import copy
 from types import CodeType, FunctionType
@@ -12,12 +12,7 @@ except ImportError:
 
 
 def candidate_clip(tree, original):
-    """Batch the original 100 independent 25-element bootstrap samples.
-
-    The legacy NumPy RNG draws the same flat sequence with replacement.
-    Restrict this substitution to the exact pinned expression and plain
-    finite doubles. The final clipping pass still uses the CLI's function.
-    """
+    """batch 100 bootstrap samples of 25"""
     if not isinstance(original, FunctionType):
         return original
     function = next((n for n in tree.body if isinstance(n, ast.FunctionDef)
@@ -42,7 +37,7 @@ def candidate_clip(tree, original):
 
 
 def candidate_fitter(fitter):
-    """Compute only the native quantities used in ranking, then fill in diagnostics on retention."""
+    """compute ranking quantities, fill diagnostics later"""
     if not isinstance(fitter, type) or (fitter.__module__, fitter.__name__) != ("exotic.api.elca", "lc_fitter"):
         return fitter
     elca = fitter.create_fit_variables.__globals__
@@ -59,8 +54,7 @@ def candidate_fitter(fitter):
             self.residuals = self.data - self.model
 
         def __deepcopy__(self, memo):
-            # The CLI takes a deep copy for each new leader and each retained
-            # reference star. Return a fully populated native object in both cases.
+            #deep copy needs fully populated object
             retained = fitter.__new__(fitter)
             memo[id(self)] = retained
             retained.__dict__.update(copy.deepcopy(vars(self), memo))

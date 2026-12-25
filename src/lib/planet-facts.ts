@@ -10,7 +10,7 @@ const DAY = 86_400_000;
 const cache = new Map<string, { expires: number; value: PlanetFacts | null }>();
 const pending = new Map<string, Promise<PlanetFacts | null>>();
 
-/** JSON from a public catalog, refused when it is slow or larger than a planet's row could be. */
+//refuse slow or oversized catalog json
 export async function catalogJson(url: URL, wait: number): Promise<unknown> {
   const response = await fetch(url, { cache: "no-store", signal: AbortSignal.timeout(wait) });
   if (!response.ok || !response.body) throw new Error("Catalog unavailable");
@@ -27,7 +27,7 @@ export async function catalogJson(url: URL, wait: number): Promise<unknown> {
   return JSON.parse(text + decoder.decode());
 }
 
-/** The one composite row whose name is `expected` under the catalog key, or null when the archive has none. */
+//the one composite row matching name
 async function archiveRow(condition: string, expected: string): Promise<PlanetFacts | null> {
   const url = new URL(ARCHIVE);
   url.search = new URLSearchParams({ query: `select ${PLANET_FACT_COLUMNS.join(",")} from pscomppars where ${condition}`, format: "json" }).toString();
@@ -41,14 +41,14 @@ async function archiveRow(condition: string, expected: string): Promise<PlanetFa
 async function lookup(name: string): Promise<{ value: PlanetFacts | null; keep: number }> {
   let facts = await archiveRow(planetNameCondition(name), name);
   if (!facts) {
-    // The gallery may hold a TOI or host-star name. NASA's alias service names the planet; a host with several planets names none.
+    //alias service names planet from host
     let identities;
     try { identities = await planetIdentities(name); } catch { return { value: null, keep: DAY / 24 }; }
     if (identities.length !== 1 || planetCatalogKey(identities[0].name) === planetCatalogKey(name)) return { value: null, keep: DAY / 24 };
     facts = await archiveRow(`pl_name = '${identities[0].name.replace(/'/g, "''")}'`, identities[0].name);
     if (!facts) return { value: null, keep: DAY / 24 };
   }
-  // NASA's catalog and Eyes links are added only when NASA lists the planet. Without them the facts still show.
+  //add nasa links only when listed
   try {
     const url = new URL(NASA_CATALOG);
     url.search = new URLSearchParams({ exo_id: nasaPlanetId(facts.name), _fields: "link,acf.exo_id" }).toString();
@@ -58,11 +58,7 @@ async function lookup(name: string): Promise<{ value: PlanetFacts | null; keep: 
   }
 }
 
-/**
- * Facts about a planet from the NASA Exoplanet Archive composite table, or null when
- * the archive does not know the name, is slow or fails. Never throws. A reply that
- * arrives after the wait is still saved for the next request.
- */
+//archive facts, null on failure, never throws
 export async function planetFacts(name: string): Promise<PlanetFacts | null> {
   try {
     if (typeof name !== "string" || !name.trim() || name.length > 80 || /[\u0000-\u001f\u007f/\\]/.test(name)) return null;

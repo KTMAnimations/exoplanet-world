@@ -69,7 +69,7 @@ export function AavsoConnection({ jobId, onConnected, signIn = false, autoAdvanc
           return;
         }
         if (payload.state === "disconnected") throw new Error("The AAVSO session ended. Sign in again.");
-        // A successful status read counts towards the interval. Keep the full retry delay on errors.
+        //successful read counts toward interval
         delay = remaining();
       } catch (cause) {
         if (!active || generation.current !== currentGeneration) return;

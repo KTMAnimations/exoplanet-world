@@ -1,4 +1,4 @@
-"""Export instrument identity from the original FITS, including older results."""
+"""export instrument identity from original fits"""
 import json
 from pathlib import Path
 
@@ -15,8 +15,7 @@ def lco_metadata(header):
 
 
 def refresh_lco_setup(root: Path) -> dict:
-    # Read only the original header of a retained frame. This never re-inspects,
-    # restages or reduces the night, and never changes a completed job's state.
+    #read original header only
     from .inspector import _image_header
     setup_path = root / "observing-setup.json"
     setup = json.loads(setup_path.read_text())
@@ -24,8 +23,7 @@ def refresh_lco_setup(root: Path) -> dict:
     expired = root / "input-retention.json"
     if (retention.is_file() and json.loads(retention.read_text()).get("completed_at")
             or expired.is_file() and json.loads(expired.read_text()).get("expired_at")):
-        # Verified headers were saved before expiring submitted FITS. Reuse them
-        # for resubmission after an AAVSO removal, without requiring raw images.
+        #reuse saved headers for resubmission
         if setup.get("instrument") != "lco" or not setup.get("lco"):
             raise ValueError("The saved LCO instrument identity is unavailable.")
         return setup

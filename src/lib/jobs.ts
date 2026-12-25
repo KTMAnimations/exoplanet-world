@@ -17,7 +17,7 @@ export type QualityMetrics = {
   transitDepthUncertaintyPercent: number | null;
   radiusRatio: number | null;
   radiusRatioUncertainty: number | null;
-  // EXOTIC predicted no mid-transit within the frames and its fit did not place one there.
+  //no mid transit in the frames
   transitOutsideFrames: boolean;
 };
 
@@ -68,11 +68,11 @@ export type AavsoSubmission = {
   attemptId?: string;
   expiresAt?: string;
   checking?: boolean;
-  /** The outcome a check started from. */
+  //outcome a check started from
   checkedFrom?: SubmissionState;
   searchUnavailable?: boolean;
   uploadAcknowledged?: boolean;
-  /** The web request lost contact before the upload service returned a final outcome. */
+  //request lost contact before final outcome
   outcomePending?: boolean;
   submittedAt?: string;
   receiptUrl?: string;
@@ -85,12 +85,12 @@ export const NO_MATCHING_RECORD = "AAVSO has no matching record for this report.
 export const RECEIPT_PENDING = "AAVSO accepted the upload. The receipt is still pending.";
 
 export function awaitingAavsoReceipt(submission?: AavsoSubmission | null) {
-  // Older outcomes recorded the acknowledgement only in the service message.
+  //older outcomes only had service message
   return submission?.state === "uncertain" && (submission.uploadAcknowledged === true ||
     /^AAVSO (?:accepted|acknowledged) the upload\b/.test(submission.message));
 }
 
-/** A check confirms a receipt or keeps the earlier outcome; it never casts doubt on an attempt that sent nothing. */
+//check never doubts an unsent attempt
 export function unconfirmedState(submission: Pick<AavsoSubmission, "checking" | "checkedFrom">): "failed" | "uncertain" {
   return submission.checking && submission.checkedFrom === "failed" ? "failed" : "uncertain";
 }
@@ -126,16 +126,15 @@ export type JobRecord = {
   inputs?: ObservationInputs | null;
 };
 
-/** Where the signed-in account reads one of a run's result files. */
+//where account reads result files
 export function artifactUrl(job: Pick<JobRecord, "id" | "updatedAt">, artifact: Pick<Artifact, "path">): string {
-  // Publication changes updatedAt: replace any pre-upload cached image miss.
+  //publishing bumps updatedat, busts image cache
   const revision = encodeURIComponent(job.updatedAt);
   return `/api/jobs/${encodeURIComponent(job.id)}/artifacts/${artifact.path.split("/").map(encodeURIComponent).join("/")}?v=${revision}`;
 }
 
 export function jobStatusLabel(job: Pick<JobRecord, "state" | "progress" | "sourceName">): string {
-  // Import/inspection uses the worker's running state too. Explicitly starting
-  // EXOTIC advances progress to 19 before the reduction is queued.
+  //progress 19 means exotic was started
   if (job.state === "running" && job.progress < 19) {
     return isArchiveSource(job.sourceName) ? "importing" : "inspecting";
   }

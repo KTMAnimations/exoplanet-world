@@ -94,9 +94,9 @@ See [architecture](docs/architecture.md) for the trust boundaries and [productio
 
 Production code comes from committed GitHub `main` through the
 [native release command](docs/automatic-deployment.md). GitHub workflows run only
-when manually requested; GitHub CI is not required for native releases. Agents
-should follow the [runnable release instructions](docs/automatic-deployment.md#agent-quick-start),
-which use the ignored operator configuration already on this laptop.
+when manually requested; GitHub CI is not required for native releases. Follow the
+[release quick start](docs/automatic-deployment.md#release-quick-start), which uses the
+ignored operator configuration on the release machine.
 
 ## Development
 
@@ -133,7 +133,7 @@ exoplanet-world/
 
 Exoplanet World orchestrates [EXOTIC](https://github.com/rzellem/EXOTIC), the reduction software used by [NASA Exoplanet Watch](https://science.nasa.gov/citizen-science/exoplanet-watch/), and prepares data for [AAVSO Exosite](https://apps.aavso.org/exosite/submit). Preserve the licenses and attribution requirements of every upstream project and artifact.
 
-Exoplanet World's original code is available under the [MIT License](LICENSE). Third-party software, artifacts, and services retain their own terms.
+Exoplanet World's original code is available under the [MIT License](LICENSE). Third-party software, artifacts, and services retain their own terms. The logos in `public/affiliations` belong to their owners and are not covered by the MIT License.
 
 Plate-solver setup, compatibility and suggestion checks: [docs/plate-solving.md](docs/plate-solving.md).
 

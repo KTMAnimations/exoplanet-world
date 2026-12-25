@@ -1,4 +1,4 @@
-"""Sparse advisory checks retain the original dense maxima and warning rules."""
+"""sparse checks keep dense maxima rules"""
 import json
 import unittest
 import warnings
@@ -33,7 +33,7 @@ class SparseFramePeakTests(unittest.TestCase):
         original = data.tobytes()
         actual = self.signature(data)
         self.assertEqual(data.tobytes(), original)
-        # The unchanged dense branch remains an independent numerical oracle.
+        #dense branch stays as numerical oracle
         with patch.object(frame_checks, '_sparse_peak_indices', return_value=None):
             self.assertEqual(actual, self.signature(data))
         self.assertEqual(data.tobytes(), original)
@@ -81,7 +81,7 @@ class SparseFramePeakTests(unittest.TestCase):
     def test_indices_preserve_row_order_ties_edges_and_strict_neighbor_comparisons(self):
         data = self.spikes.copy()
         data[0, 0] = 9999
-        data[100:102, 100:102] = 5000  # Equal adjacent peaks are not strict maxima.
+        data[100:102, 100:102] = 5000  #equal adjacent peaks are not maxima
         data[170, 170] = np.nan
         center = data[3:-3, 3:-3]
         peaks = np.isfinite(center) & (center > 108)

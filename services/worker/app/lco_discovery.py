@@ -1,10 +1,4 @@
-"""Resumable, time-stratified discovery of public archive OBJECT spellings.
-
-Coarse windows across all years are visited before subdividing busy windows.
-This finds older hosts promptly instead of exhausting thousands of images of
-the newest target first. Every page is metadata only; full dataset counts are
-verified separately. This module does not make requests or own a rate budget.
-"""
+"""time spread discovery of archive object names"""
 from datetime import date, datetime, timedelta, timezone
 
 FIRST_YEAR = 2013
@@ -38,7 +32,7 @@ def valid_window(item, prefixes):
 
 
 def parameters(item, limit=100):
-    # Archive end is inclusive; our saved windows have an exclusive end.
+    #archive end inclusive but saved windows exclusive
     end = datetime.combine(date.fromisoformat(item["end"]), datetime.min.time(), timezone.utc) - timedelta(microseconds=1)
     return {"target_name": item["prefix"], "reduction_level": 91, "configuration_type": "EXPOSE",
             "public": "true", "limit": limit, "offset": item["offset"],
@@ -47,7 +41,7 @@ def parameters(item, limit=100):
 
 
 def advance(item, count, more, now):
-    """Return the updated window and any smaller windows needed for full pages."""
+    """return window plus smaller windows needed"""
     updated = {**item, "checked": now, "retry_after": 0}
     start, end = date.fromisoformat(item["start"]), date.fromisoformat(item["end"])
     if more and (end - start).days > 7:

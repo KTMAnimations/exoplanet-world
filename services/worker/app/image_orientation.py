@@ -1,4 +1,4 @@
-"""Local ICRS east/north directions for the FITS viewer's right/up pixel axes."""
+"""east and north directions for viewer axes"""
 import json
 import warnings
 
@@ -11,7 +11,7 @@ CHART_PIXELS = 900
 
 
 def _sip_projection(wcs, width, height):
-    """Rescale forward FITS SIP coordinates to the drawing's right/up pixel grid."""
+    """rescale sip coordinates to drawing grid"""
     sip = wcs.sip
     if (sip is None or tuple(wcs.wcs.ctype) != ("RA---TAN-SIP", "DEC--TAN-SIP")
             or wcs.wcs.radesys not in ("ICRS", "FK5") or max(sip.a_order, sip.b_order) > 5):
@@ -63,9 +63,7 @@ def image_chart_geometry(header_or_wcs, width, height):
         if abs(np.linalg.det(matrix)) < 0.01:
             return unavailable
         orientation = ",".join(f"{value + 0.:.3f}" for value in matrix.flat)
-        # The chart service draws fields of 0.1 to 60 arcminutes. A wider one, such as a
-        # header WCS left by a failed pipeline fit, keeps its orientation and gets the
-        # target-centred chart instead of no chart.
+        #wide fields get target centred chart
         if not (np.isfinite(span).all() and (.1 <= span).all() and (span <= 60).all() and .1 <= span[0] / span[1] <= 10):
             field = None
         else:
@@ -74,5 +72,5 @@ def image_chart_geometry(header_or_wcs, width, height):
                 field += _sip_projection(wcs, width, height)
         return {"chart_orientation": orientation, "chart_field": field, "chart_nominal": nominal}
     except (ValueError, TypeError, AttributeError, ArithmeticError, RuntimeError):
-        # Missing or unusable astrometry must never block displaying the pixels.
+        #bad astrometry never blocks pixels
         return unavailable

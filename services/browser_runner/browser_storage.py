@@ -1,4 +1,4 @@
-"""Storage-only adapters for the pinned WASM32 Python's 32-bit file seek API."""
+"""storage adapters for 32 bit seek"""
 import io
 import os
 import zipfile
@@ -7,17 +7,12 @@ _wide_file = None
 
 
 def open_source(path):
-    """Read originals in bounded chunks, including archives above 2 GiB."""
+    """reads originals in bounded chunks"""
     return io.BufferedReader(_wide_file(path), buffer_size=1024**2) if _wide_file else open(path, 'rb')
 
 
 def install_large_zip_reader(read, stat):
-    """Keep zipfile's CRC/decompression logic; only transport wide file offsets.
-
-    An individual image still has the existing working-memory guard. A ZIP of
-    many small images may exceed 2 GiB, which this Python build cannot seek
-    through using FileIO. JavaScript FS offsets are exact up to 2**53-1.
-    """
+    """wide offsets only for zipfile"""
     global _wide_file
     if _wide_file is not None:
         return _wide_file
@@ -77,7 +72,7 @@ def install_large_zip_reader(read, stat):
             try:
                 super().__init__(file, mode, *args, **kwargs)
                 if owned is not None:
-                    self._filePassed = 0  # ZipFile owns and closes this adapter.
+                    self._filePassed = 0  #zipfile closes this adapter
             except BaseException:
                 if owned is not None:
                     owned.close()
@@ -89,7 +84,7 @@ def install_large_zip_reader(read, stat):
 
 
 def install_pyodide_files():
-    """Use the same large-file transport with NodeFS, OPFS and WORKERFS."""
+    """same transport for nodefs opfs workerfs"""
     import js
     from pyodide_js import FS
 

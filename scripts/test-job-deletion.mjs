@@ -8,7 +8,7 @@ import { createRequire } from "node:module";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import * as archiveProviders from "../src/lib/archive-providers.ts";
-// Compiled routes and components import the shared archive registry unmocked.
+//compiled routes import real archive registry
 const archiveRegistry = name => /^(?:@\/lib\/|\.\/)archive-providers(?:\.ts)?$/.test(name) ? archiveProviders : undefined;
 const id = "3ac16b2d-5d61-4475-a507-bb07f62a1663";
 function route({ job = { id, state: "succeeded", progress: 100 }, claim = true, workerError = false, workerSilent = false, workerHolds = true, dataset = { target: "WASP-52" }, flagError = false } = {}) {
@@ -59,17 +59,17 @@ test("worker rejection preserves files and restores the original job state", asy
 });
 
 test("a deletion the worker never answered is finished when the worker no longer holds the observation, and kept when it does", async () => {
-  // The worker deleted the files but its answer was lost: the record must go too, or its results can never open.
+  //lost answer means record must go too
   const gone = route({ workerSilent: true, workerHolds: false });
   assert.equal((await gone.remove()).body.removed, true);
   assert.ok(gone.calls.some(c => c.rm) && gone.calls.some(c => c.sql?.startsWith("DELETE FROM jobs")));
   assert.equal(gone.calls.some(c => c.sql?.includes("SET state = $3")), false);
-  // The worker still holds it: nothing was deleted, so the observation is kept for another try.
+  //worker holds it so keep observation
   const kept = route({ workerSilent: true });
   assert.equal((await kept.remove()).status, 502);
   assert.equal(kept.calls.some(c => c.rm || c.sql?.startsWith("DELETE")), false);
   assert.ok(kept.calls.some(c => c.sql?.includes("SET state = $3") && c.values[2] === "succeeded"));
-  // A refusal is an answer: the worker is not asked again whether it still has the observation.
+  //refusal is an answer so no recheck
   const refused = route({ workerError: true, workerHolds: false, job: { id, state: "succeeded", progress: 100, execution: { kind: "local" } } });
   assert.equal((await refused.remove()).status, 409);
   assert.equal(refused.calls.some(c => c.workerGet || c.rm), false);
@@ -124,7 +124,7 @@ test("inactive ready and failed runs delete directly at any progress without can
   }
 });
 
-// Render the actual workbench controls, with scientific child screens stubbed.
+//render real controls with child screens stubbed
 const require = createRequire(import.meta.url);
 const noop = () => null;
 const stubs = new Proxy({}, { get: () => noop });

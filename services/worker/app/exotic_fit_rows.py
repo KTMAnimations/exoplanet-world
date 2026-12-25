@@ -1,4 +1,4 @@
-"""Retain exact row identities through the pinned fitter's own masks."""
+"""keep row identities through fitter masks"""
 import ast
 from pathlib import Path
 from types import CodeType, FunctionType
@@ -47,8 +47,7 @@ def capture_fit_rows(original, *, optimize=False):
     if optimize:
         fitter = namespace["lc_fitter"]
         trial = candidate_fitter(fitter)
-        # Validation stays outside the reuse, so it checks every trial's inputs
-        # and result. Any fitter other than the pinned search class is untouched.
+        #validation stays outside the reuse
         namespace = dict(namespace, sigma_clip=candidate_clip(tree, namespace["sigma_clip"]),
                          lc_fitter=guarded_fitter(trial if trial is fitter else ReusedFits(trial)))
     return wraps(original)(FunctionType(code, namespace, original.__name__, original.__defaults__))

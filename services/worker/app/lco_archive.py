@@ -1,4 +1,4 @@
-"""Verify native LCO originals and legacy ZIP membership against provenance."""
+"""verify lco originals against provenance"""
 import hashlib
 import json
 from pathlib import Path
@@ -12,7 +12,7 @@ METADATA_BYTES = 16 * 1024**2
 
 
 def native_dataset(dataset: Path) -> bool:
-    """Private importer marker; uploaded ZIP contents cannot create this sibling."""
+    """private importer marker uploads cannot fake"""
     source = dataset.parent / "lco-source.json"
     return (dataset.name == "dataset" and not dataset.is_symlink() and source.is_file() and not source.is_symlink()
             and ((dataset / "lco-provenance.json").is_file() or (dataset.parent / "lco.zip").is_file()))
@@ -25,7 +25,7 @@ def is_lco_archive(archive: Path, destination: Path) -> bool:
 
 
 def directory_members(archive: Path, destination: Path, cancelled=None, *, progress=None) -> bool:
-    """Validate atomically published originals without making an extracted copy."""
+    """validate published originals without copying"""
     if archive != destination / "lco-provenance.json" or not is_lco_archive(archive, destination):
         return False
     source = destination.parent / "lco-source.json"

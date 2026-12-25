@@ -1,4 +1,4 @@
-"""Bounded imports of original FITS from the public MicroObservatory directory."""
+"""bounded imports from microobservatory directory"""
 from __future__ import annotations
 
 import hashlib
@@ -28,9 +28,7 @@ FILE_ROOT = "https://mo-www.cfa.harvard.edu/ImageDirectory/"
 MANIFEST = "microobservatory-source.json"
 MAX_FILE = 32 * 1024**2
 MAX_DIRECTORY = 16 * 1024**2
-# File names have whole-second precision and can be assigned just before the
-# exposure header. Allow the adjacent second, including its fractional part.
-# Scientific timing still comes from the unchanged original FITS header.
+#allow adjacent second in file names
 MAX_TIMESTAMP_SKEW = 2.0
 
 
@@ -42,12 +40,7 @@ def safe_file(url: str) -> bool:
 
 
 def frame_time(name: str, listed: datetime) -> datetime:
-    """The frame's UT: the file name's YYMMDDhhmmss when it carries one close to the listed time.
-
-    The directory renders Eastern local time back to UT and misreads the repeated
-    hour when daylight saving ends, listing those frames an hour late. File names
-    and FITS headers keep the true UT second.
-    """
+    """frame ut from file name"""
     digits = re.search(r"(\d{12})$", name)
     if not digits:
         return listed
@@ -109,7 +102,7 @@ class DirectoryParser(HTMLParser):
             self.cells = None
             if len(c) < 12:
                 raise ValueError("MicroObservatory's directory format changed. Try again later.")
-            # Only supported sites have an unambiguous local observing night.
+            #only supported sites have clear local night
             zone = {"AZ": "America/Phoenix", "MA": "America/New_York"}.get(c[9])
             if zone is None:
                 return
@@ -227,13 +220,13 @@ archive = Archive()
 
 
 def import_archive(root: Path, progress, cancelled: Event) -> None:
-    """Keep the selected manifest for retries; publish the ZIP atomically."""
+    """keep manifest for retries publish zip atomically"""
     source = root / MANIFEST
     destination = root / "microobservatory.zip"
     if not source.is_file() or destination.is_file():
         return
     manifest = json.loads(source.read_text())
-    # Manifests saved before the file-name rule may still carry the directory's late hour.
+    #old manifests may carry late hour
     files = [{**image, "observed_at": frame_time(image["url"].rsplit("/", 1)[-1].removesuffix(".FITS"), datetime.fromisoformat(image["observed_at"])).isoformat()}
              for image in manifest["files"]]
     temporary = root / ".microobservatory-downloading"

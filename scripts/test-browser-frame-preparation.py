@@ -1,4 +1,4 @@
-"""Real WASM parallel checks, exact preview parity, and lossless disk replay."""
+"""parallel wasm and replay checks"""
 import asyncio
 import importlib.util
 import json

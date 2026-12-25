@@ -1,15 +1,11 @@
-"""Verify any provider's published archive directory without copying it.
-
-Every original, calibration frames included, must match the SHA-256 its
-provenance recorded, and the directory must hold exactly those files.
-"""
+"""verify archive directory without copying"""
 from .archive_providers import PROVIDERS, archive_dataset
 from .executions import check_cancelled
 from .file_integrity_receipts import VerifiedInputs
 
 
 def directory_members(archive, dataset, cancelled=None, *, progress=None):
-    """True after verifying ``dataset`` in place; False if ``archive`` is not its provenance."""
+    """true when dataset verified in place"""
     provider = archive_dataset(dataset)
     if provider is None or archive != dataset / PROVIDERS[provider]["provenance"]:
         return False

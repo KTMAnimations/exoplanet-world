@@ -128,12 +128,12 @@ class DirectoryTests(unittest.TestCase):
 
 class RepeatedHourTests(unittest.TestCase):
     def test_file_name_time_wins_over_the_listing_during_the_repeated_daylight_saving_hour(self):
-        # On 2026-11-01 the directory listed 06:00-07:00 UT frames an hour late; names and headers kept the true UT.
+        #directory listed frames an hour late
         parsed = parse_directory(directory(row("WASP-52261101055716", "01-Nov-2026 05:57:16"), row("WASP-52261101060016", "01-Nov-2026 07:00:16"),
                                            row("Dark-C-261101121815", "01-Nov-2026 12:18:15", filter="Opaque", target="Calibration"), row("a", "01-Nov-2026 07:03:00")))
         self.assertEqual([item.observed_at for item in parsed], ["2026-11-01T05:57:16+00:00", "2026-11-01T06:00:16+00:00", "2026-11-01T12:18:15+00:00", "2026-11-01T07:03:00+00:00"])
         self.assertEqual({item.night for item in parsed}, {"2026-10-31"})
-        # A name stamp far from the listed time is not trusted over the listing.
+        #distant name stamp loses to listing
         self.assertEqual(parse_directory(directory(row("X-260101000000", "01-Nov-2026 07:03:00")))[0].observed_at, "2026-11-01T07:03:00+00:00")
 
 
@@ -181,8 +181,7 @@ class ImportTests(unittest.TestCase):
             self.assertEqual(bundle.read("science/WASP-52261101060016.FITS"), fits_data(science))
 
     def test_adjacent_filename_second_keeps_the_original_fractional_fits_timestamp(self):
-        # Real WASP-10 exposure: the name ended 261112050315, while UT-OBS
-        # was 2026-11-12T05:03:16.001-0000. The old 1 s check missed by 1 ms.
+        #old one second check missed
         science = image("WASP-10261112050315", "2026-11-12T05:03:15+00:00", target="WASP-10")
         with fits.open(io.BytesIO(fits_data(science))) as hdus:
             hdus[0].header["UT-OBS"] = "2026-11-12T05:03:16.001-0000"
@@ -288,9 +287,9 @@ class ImportLifecycleTests(unittest.TestCase):
             with patch.object(main, "store", store), patch.object(main.microobservatory, "select", return_value=run) as select, \
                     patch.object(main.executions, "submit") as submit, patch.object(main.executions, "count", return_value=0), \
                     patch.object(main.executions, "active", return_value=False), patch.object(main, "require_capacity"):
-                main.create_job(plain, None)  # The web retried a refused import without naming its night.
+                main.create_job(plain, None)  #web retried refused import without night
                 self.assertFalse((root/MANIFEST).exists())
-                # While that attempt is still queued the job is left alone.
+                #queued attempt leaves job alone
                 main.create_job(chosen, None)
                 self.assertFalse((root/MANIFEST).exists())
                 self.assertEqual((select.call_count, submit.call_count), (0, 1))
@@ -305,7 +304,7 @@ class ImportLifecycleTests(unittest.TestCase):
                 self.assertIsNone(store.get(plain.job_id).error)
                 self.assertIs(submit.call_args.kwargs["executor"], main.import_executor)
                 self.assertEqual(submit.call_count, 2)
-                # Its selection is now saved: later retries keep that snapshot.
+                #selection saved so retries keep snapshot
                 store.update(plain.job_id, state=JobState.FAILED)
                 main.create_job(chosen, None)
                 self.assertEqual(select.call_count, 1)

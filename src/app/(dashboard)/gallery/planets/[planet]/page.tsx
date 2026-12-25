@@ -11,24 +11,24 @@ import { publicMetadata, SITE_URL, structuredJson } from "@/lib/public-seo";
 
 type Props = { params: Promise<{ planet: string }> };
 
-// The light curves come from the database, so the page is rendered for each request.
+//render curves page per request
 export const dynamic = "force-dynamic";
 
-/** The planet for a slug. `planet` is null when the gallery could not be read in full, so a missing planet cannot be called unknown. */
+//planet for slug or null when incomplete
 async function planetPage({ params }: Props) {
   const raw = (await params).planet;
   let slug = raw;
-  try { slug = decodeURIComponent(raw); } catch { /* Keep the slug as it was sent. */ }
+  try { slug = decodeURIComponent(raw); } catch { /*keep slug as sent*/ }
   const { cards, complete } = await firstGallery(PLANET_PAGE_WAIT);
   const planet = planetBySlug(galleryPlanets(cards), slug);
   if (!planet && complete) notFound();
   if (!planet) return { slug, planet: null };
-  // Other spellings of a planet's address lead to its one page.
+  //other spellings redirect to one page
   if (planet.slug !== slug) permanentRedirect(`/gallery/planets/${planet.slug}`);
   return { slug, planet };
 }
 
-// The catalog is read once for the page and its metadata. A planet not yet saved waits up to 2.5 seconds; after that the card shows without catalog data.
+//read catalog once per page
 const entryFor = cache((name: string) => planetCatalogEntry(name));
 type Planet = NonNullable<Awaited<ReturnType<typeof planetPage>>["planet"]>;
 const describe = (planet: Planet, facts: PlanetFacts | null | undefined) => planetDescription(planet.cards.length, planet.name, facts)

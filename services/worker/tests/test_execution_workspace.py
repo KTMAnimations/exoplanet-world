@@ -1,4 +1,4 @@
-"""Execution handoffs preserve original-frame identity and solved WCS."""
+"""handoffs keep frame identity and wcs"""
 from copy import deepcopy
 import hashlib
 import json
@@ -153,7 +153,7 @@ class ExecutionWorkspaceTests(unittest.TestCase):
                 self.assertTrue(submit.call_args.args[2].inspect_only)
                 self.assertEqual(json.loads((root / 'execution-handoff.json').read_text()), payload)
                 self.assertEqual((source / 'input.zip').read_bytes(), b'verified original input')
-                # Inspection must install the transferred review before advertising Ready.
+                #install review before reporting ready
                 review = review_at(root)
                 portable = {**export_workspace(root), 'solutions': [solved(review)], 'excluded_frames': ['science/1.fits']}
                 write_json(root / 'execution-handoff.json', portable)

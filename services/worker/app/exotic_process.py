@@ -1,15 +1,7 @@
-"""Run the pinned EXOTIC CLI with validated, bounded NASA catalog requests.
-
-EXOTIC 4.3.1 parses TAP error documents as CSV without checking HTTP status or
-columns. Patch that HTTP boundary in the child only, with NASA's own PS table
-export as a fallback. Native LCO inputs expose the same masked float64 pixels
-and midpoint headers as staged FITS, decoding one original at a time. Parameter
-selection and fitting remain EXOTIC's.
-"""
+"""run exotic cli with validated nasa requests"""
 import sys
 
-# The native CLI only supervises the shared engine. Delegate before importing
-# Pandas, SciPy and EXOTIC's native dependency tree that this process never uses.
+#delegate before importing heavy dependencies
 if __name__ == "__main__" and sys.platform != "emscripten":
     from exotic_reduction import reduce
     sys.exit(reduce())
@@ -52,7 +44,7 @@ try:
     from .exotic_transit_cache import cached_transit_models
     from .quick_look import quick_look
     from .registration_preview import registration_preview
-except ImportError:  # The production runner invokes this file as a child script.
+except ImportError:  #production runner invokes this as child script
     from catalog_targets import resolve_planet_coordinates, planet_catalog_key, planet_host
     from nasa_snapshot import MAX_AGE_SECONDS as SAVED_CATALOG_AGE, SAVED_URL, valid_table
     from lco_inputs import native_lco_inputs
@@ -77,27 +69,25 @@ DOWNLOAD_LIMIT = 32 * 1024 * 1024
 
 
 class _ReferenceStarAbort(BaseException):
-    """Carry a fatal reference error past EXOTIC's catch-all centroid retry."""
+    """carry fatal reference error past retry"""
 
     def __init__(self, error):
         self.error = error
 
 
 class LostTarget(ValueError):
-    """EXOTIC's own target fits show it measuring empty sky for most of the night."""
+    """target fits show empty sky"""
 
 
-# A frame counts as lost when EXOTIC's fitted target peak is under this share of its peak in the starting frame:
-# a transit or thin cloud dims the star by a few percent, an empty patch of sky leaves almost nothing.
+#lost when peak far below start
 LOST_PEAK = 0.1
-# Judged once this many frames are done (or at the last frame of a shorter night), then after every frame.
+#judge after enough frames, then every frame
 LOST_AFTER = 60
 LOST_SHARE = 0.75
 
 
 def lost_target(found, total):
-    """The stop message once the target is lost in most completed frames, else None. `found` holds one bool per
-    completed frame, in order."""
+    """stop message when target mostly lost"""
     done = len(found)
     if done < min(LOST_AFTER, max(total - 1, 1)):
         return None
@@ -109,11 +99,11 @@ def lost_target(found, total):
 
 
 class NasaCatalogError(RuntimeError):
-    """No validated NASA response is available for this reduction."""
+    """no validated nasa response available"""
 
 
 def archive_text(path, params):
-    """Bound reads from the archive's public table export service."""
+    """bound reads from nasa table export"""
     with requests.get(ARCHIVE + path, params=params, timeout=(5, 25), stream=True) as response:
         response.raise_for_status()
         chunks = []
@@ -127,12 +117,7 @@ def archive_text(path, params):
 
 
 class ArchiveDownload:
-    """Read NASA's own PS export when its separate TAP service is unavailable.
-
-    Only the pinned EXOTIC PS queries are supported. Apply their exact filters
-    and publication-date order to the original numeric columns; never use the
-    composite table or the viewer's formatted display values.
-    """
+    """read nasa export when tap is down"""
 
     def __init__(self):
         self.workspace = None
@@ -178,7 +163,7 @@ class ArchiveDownload:
             selected = selected.loc[selected.default_flag == 1]
         if match["planet"] is not None:
             selected = selected.loc[selected.pl_name == match["planet"].replace("''", "'")]
-        # Oracle's DESC default is NULLS FIRST. Ties retain the source row order.
+        #oracle desc default is nulls first
         return selected.sort_values("pl_pubdate", ascending=False, na_position="first", kind="stable")[columns].copy()
 
 
@@ -196,12 +181,7 @@ _saved_catalog = []
 
 
 def saved_catalog():
-    """NASA's PS table as saved by Exoplanet World, used only while NASA is unavailable.
-
-    The server host reads the worker's copy from disk; a browser reduction
-    fetches the same file from its own site. Returns an ArchiveDownload whose
-    table holds the saved rows, so EXOTIC's queries keep NASA's exact filters.
-    """
+    """saved ps table for nasa outages"""
     if _saved_catalog:
         return _saved_catalog[0]
     try:
@@ -226,7 +206,7 @@ def saved_catalog():
 
 
 def saved_catalog_identity(name):
-    """A unique exact NASA planet name from the saved table, without aliases."""
+    """unique exact planet name from saved table"""
     download = saved_catalog()
     if download is None:
         return None
@@ -241,7 +221,7 @@ def saved_catalog_identity(name):
 
 
 def saved_planet_identity(name):
-    """Reuse this job's verified NASA name, never its scientific parameters."""
+    """reuse verified nasa name, not parameters"""
     root = os.environ.get("EXOPLANET_WORLD_JOB_ROOT", os.environ.get("EXORELAY_JOB_ROOT"))
     if not root:
         return None
@@ -270,7 +250,7 @@ def catalog_query(self, base_url, query, dataframe=True):
             try:
                 identity = saved_planet_identity(original) or resolve_planet_coordinates(original)
             except (OSError, ValueError, TypeError, KeyError) as error:
-                # Only an unreachable NASA falls back; a conflicting answer never does.
+                #fall back only when nasa is unreachable
                 identity = saved_catalog_identity(original) if isinstance(error, (OSError, json.JSONDecodeError)) else None
                 if not identity:
                     raise NasaCatalogError("The selected planet's catalog identity could not be verified. Retry the lookup before reducing.") from error
@@ -285,7 +265,7 @@ def catalog_query(self, base_url, query, dataframe=True):
                                    "host_name": identity.get("host_name"), "source": "NASA Exoplanet Archive"}, file)
                     temporary.replace(Path(root) / "planet-identity.json")
                 except OSError:
-                    pass  # A cache-write failure cannot change the verified scientific query.
+                    pass  #cache write failure cannot change query
                 finally:
                     if temporary is not None:
                         temporary.unlink(missing_ok=True)
@@ -313,8 +293,7 @@ def catalog_query(self, base_url, query, dataframe=True):
             reason = "Could not connect to NASA's catalog service."
         else:
             text = response.text
-            # TAP currently reports an internal Oracle outage as HTTP 400.
-            # Retry that specific service failure, rather than every bad query.
+            #retry oracle outage reported as http 400
             if "failed to connect to cx_oracle" in text.lower():
                 reason = "NASA's catalog database is temporarily unavailable."
             elif not response.ok:
@@ -352,9 +331,7 @@ def catalog_query(self, base_url, query, dataframe=True):
 
 
 def run_exotic():
-    # Load the pinned CLI's functions, then call its normal entry point. Its
-    # standalone logger otherwise opens the same file as captured stdout and
-    # overwrites parts of tracebacks with independent file offsets.
+    #load cli functions, call normal entry point
     report_startup(20, "Loading EXOTIC libraries and reference data")
     namespace = runpy.run_module("exotic.exotic", run_name="exotic.exotic")
     report_startup(23, "Loading planet parameters")
@@ -364,15 +341,14 @@ def run_exotic():
     guarded = guarded_centroid(original, globals_["mesh_box"], globals_["plateStatus"])
     initialization = {"skipped_leading_targets": [], "omitted_comparisons": [], "wcs_target_disagreements": []}
     target_validity = {}
-    # The photometry loop's last target fit in each frame, as found or lost; EXOTIC may refit a frame after alignment.
+    #last target fit per frame
     target_found = {}
     starting_peak = []
 
     @wraps(original)
     def fit_centroid(data, pos, starIndex, *args, **kwargs):
         frame = sys._getframe(1)
-        # The parallel adapter adds one wrapper. Locate the pinned main frame
-        # without depending on a wrapper count or source line numbers.
+        #find main frame without wrapper count
         while frame is not None and frame.f_code is not entry.__code__:
             frame = frame.f_back
         local = frame.f_locals if frame is not None else {}
@@ -391,8 +367,7 @@ def run_exotic():
             target_validity[filename] = target_measurement_available(parameters)
             if not initializing and "psf_data" in local and starting_peak:
                 if filename not in target_found:
-                    # A new frame: judge the frames already finished.
-                    # EXOTIC sorts its input names into a NumPy array, which has no truth value.
+                    #new frame, judge finished frames
                     files = local.get("inputfiles")
                     stop = lost_target(list(target_found.values()), 0 if files is None else len(files))
                     if stop:
@@ -441,9 +416,7 @@ def run_exotic():
     if callable(original_prompt):
         @wraps(original_prompt)
         def keep_reviewed_target(input_x, input_y, calculated_x, calculated_y):
-            # EXOTIC's CLI asks whether to replace these pixels when a FITS
-            # header WCS disagrees. The observer already reviewed this target
-            # in our star-selection UI; an unattended run must keep that choice.
+            #keep reviewed target, never prompt unattended
             selected = [float(input_x), float(input_y)]
             predicted = [float(calculated_x), float(calculated_y)]
             initialization["wcs_target_disagreements"].append({"selected_pixel": selected, "header_wcs_pixel": predicted})
@@ -486,8 +459,7 @@ def run_exotic():
 
 @contextmanager
 def captured_logging():
-    # exotic.inputs calls basicConfig(filename='exotic.log') at import time.
-    # Install a stream handler first so that call cannot open a competing writer.
+    #install stream handler before basicconfig
     root = logging.getLogger()
     previous = list(root.handlers), root.level
     handler = logging.StreamHandler(sys.stdout)

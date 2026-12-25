@@ -1,8 +1,4 @@
-"""Read-only reference identity shared by optional image aids.
-
-The canonical review/selection contract remains unchanged. A reference tool may
-inspect any reviewed frame, but never writes exclusions or EXOTIC settings.
-"""
+"""read only reference identity for image aids"""
 import hashlib
 import json
 from pathlib import Path
@@ -14,7 +10,7 @@ from .color_camera import color_review
 
 
 def review_revision(review: dict) -> str:
-    # Advisory flags do not change the FITS/reference identity used by image aids.
+    #advisory flags do not change identity
     frames = [{key: value for key, value in frame.items() if key not in {"warning", "screening"}} for frame in review["frames"]]
     return hashlib.sha256(json.dumps(frames, sort_keys=True).encode()).hexdigest()
 
@@ -24,7 +20,7 @@ def _read_review(dataset: Path) -> dict:
     if path.exists():
         return color_review(dataset, json.loads(path.read_text()))
     else:
-        # Supports read-only diagnostics/tests before an inspection is cached.
+        #supports diagnostics before inspection is cached
         frames = []
         for file in sorted(_science_files(dataset)):
             header = fits.getheader(file)
@@ -35,7 +31,7 @@ def _read_review(dataset: Path) -> dict:
 
 def reference_context(dataset: Path, reference_file: str | None = None, revision: str | None = None,
                       *, review: dict | None = None) -> dict:
-    # Reuse a checked request snapshot instead of parsing the entire night twice.
+    #reuse checked snapshot to parse night once
     review = _read_review(dataset) if review is None else review
     current = review_revision(review)
     if revision is not None and revision != current:

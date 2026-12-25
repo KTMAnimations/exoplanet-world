@@ -1,4 +1,4 @@
-"""Report completed native EXOTIC candidate fits without changing their work."""
+"""report native candidate fits as completed"""
 from functools import wraps
 import json
 import os
@@ -38,14 +38,13 @@ def reporting_candidates(original, observer=None):
             if observer is not None:
                 observer(completed, total)
         except OSError:
-            pass  # Status I/O must not replace a native fitting result/error.
+            pass  #status io must not replace fit result
 
     @wraps(original)
     def fit(*args, **kwargs):
         nonlocal completed, total
         if total is None:
-            # Read the actual pinned CLI's grid after initialization has omitted
-            # unusable comparisons. No assumptions about a fixed star count.
+            #read grid after init drops comparisons
             caller = sys._getframe(1)
             context = {key: caller.f_locals.get(key, caller.f_globals.get(key))
                        for key in ("apers", "annuli", "exotic_infoDict")}

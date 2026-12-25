@@ -27,8 +27,7 @@ class FitBoundaryTests(unittest.TestCase):
     def test_exact_native_masks_keep_fluxes_and_centroids_on_the_same_original_rows(self):
         original=native_fit()
         namespace=original.__globals__
-        # Use the real pinned filtering body, including an unsorted time array,
-        # duplicate timestamps, sigma-clipped flux, and a negative measurement.
+        #real filtering with unsorted duplicate times
         times=np.array([4.,2.,2.,3.,1.,5.])+2450000
         target=np.array([100.,110.,120.,-1.,140.,150.])
         comparison=np.full(6,100.)
@@ -83,16 +82,16 @@ class FitBoundaryTests(unittest.TestCase):
         self.assertIs(original.call_args.args[0],time)
         self.assertIs(original.call_args.args[4],prior)
         self.assertEqual(original.call_args.kwargs,{'mode':'ns'})
-        # A zero-width bound names the parameter whose catalog uncertainty is missing.
+        #zero width bound names missing uncertainty
         with self.assertRaisesRegex(FitSetupError,'no planet-to-star radius ratio uncertainty'):
             guarded_fitter(original)(time,data,errors,airmass,prior,{'rprs':[0.,0.]})
         with self.assertRaisesRegex(FitSetupError,'no mid-transit time uncertainty'):
             guarded_fitter(original)(time,data,errors,airmass,prior,{'tmid':[5.,5.]})
-        # EXOTIC's own reversed range, written for frames before the catalog epoch, is passed through untouched.
+        #exotic reversed range passes through
         reversed_bounds={'tmid':[5.3,4.7]}
         self.assertIs(guarded_fitter(original)(time,data,errors,airmass,prior,reversed_bounds),result)
         self.assertEqual(original.call_args.args[5],{'tmid':[5.3,4.7]})
-        # A malformed (non-finite) bound is reported as missing/invalid catalog values.
+        #non finite bound reported as missing
         with self.assertRaisesRegex(FitSetupError,'missing or invalid'):
             guarded_fitter(original)(time,data,errors,airmass,prior,{'rprs':[0.,np.inf]})
 

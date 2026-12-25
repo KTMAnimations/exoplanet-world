@@ -1,9 +1,4 @@
-"""Keep native finite fits; fit masked wings without inventing detector pixels.
-
-Masked central pixels remain missing measurements. With an intact core, use the
-same Gaussian and bounds on finite samples only. Its fitted center avoids a
-flux-weighted centroid's displacement toward the unmasked side of a window.
-"""
+"""fit masked wings with finite samples only"""
 import ast
 from functools import lru_cache, wraps
 import importlib.util
@@ -46,11 +41,11 @@ def fit_masked_wings(data, pos, xv, yv, box, psf):
 
 
 class NonFiniteReferenceStar(ValueError):
-    """The first image cannot initialize a selected star's photometry."""
+    """first image cannot initialize star photometry"""
 
 
 def initial_target_measurement(centroid, data, position, *args, **kwargs):
-    """The target-initialization attempt shared by reduction and its advisory."""
+    """target initialization shared by reduction and advisory"""
     try:
         return centroid(data, position, 0, *args, **kwargs)
     except (ValueError, RuntimeError, FloatingPointError):
@@ -58,14 +53,13 @@ def initial_target_measurement(centroid, data, position, *args, **kwargs):
 
 
 def target_measurement_available(parameters):
-    # Preserve the pinned CLI's initialization decision, without extra quality
-    # thresholds on flux, SNR, shape, or the remaining fitted parameters.
+    #keep cli init decision, no extra thresholds
     return bool(np.isfinite(parameters[0]))
 
 
 @lru_cache(maxsize=1)
 def _upstream_centroid_code():
-    """Load original pinned bodies without the CLI's catalogue startup I/O."""
+    """load pinned bodies without catalogue startup"""
     source = Path(importlib.util.find_spec("exotic.exotic").origin)
     names = {"gaussian_psf", "mesh_box", "fit_centroid"}
     body = [node for node in ast.parse(source.read_text()).body
@@ -89,7 +83,7 @@ def reference_target_fitter(filename):
 def guarded_centroid(original, mesh_box, status):
     @wraps(original)
     def fit(data, pos, starIndex, *args, **kwargs):
-        # Match the upstream box argument, including its positional form.
+        #match upstream box argument
         box = kwargs.get("box", args[1] if len(args) > 1 else 15)
         xv, yv = mesh_box(pos, box, maxx=data.shape[1], maxy=data.shape[0])
         patch = data[yv, xv]

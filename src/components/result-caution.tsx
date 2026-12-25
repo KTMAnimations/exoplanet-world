@@ -3,20 +3,20 @@
 import { useEffect, useState } from "react";
 import { eclipsingBinaryNote, nearestEclipse, reportSpan, type EclipsingBinary } from "@/lib/eclipsing-binary";
 
-/** The catalogue record of a planet's host star when its two stars eclipse each other. */
+//catalog record for eclipsing host star
 function useEclipsingBinary(planet: string | null | undefined) {
   const [found, setFound] = useState<{ planet: string; binary: EclipsingBinary } | null>(null);
   useEffect(() => {
     if (!planet) return;
     const controller = new AbortController();
-    // A name still being typed is not looked up.
+    //skip lookup while name is typed
     const timer = setTimeout(() => void (async () => {
       try {
-        // "v" keeps a browser from reusing a reply cached before the record carried an eclipse time.
+        //version param busts stale cached reply
         const response = await fetch(`/api/eclipsing-binary?${new URLSearchParams({ planet, v: "2" })}`, { signal: controller.signal });
         const body = response.ok ? await response.json() : null;
         if (body?.binary && !controller.signal.aborted) setFound({ planet, binary: body.binary });
-      } catch { /* The catalogue record is advisory; the page stands without it. */ }
+      } catch { /*catalog record is advisory*/ }
     })(), 300);
     return () => { controller.abort(); clearTimeout(timer); };
   }, [planet]);
@@ -25,11 +25,10 @@ function useEclipsingBinary(planet: string | null | undefined) {
 
 const record = (binary: EclipsingBinary) => binary.url && <><a href={binary.url} target="_blank" rel="noreferrer">Variable star record (AAVSO)</a>. </>;
 
-/** The yellow note on a finished reduction: EXOTIC placed no transit in the frames,
- * or the host star has eclipses of its own that can pass for one. */
+//yellow caution for no transit or eclipses
 export function ResultCaution({ planet, transitOutsideFrames, reportUrl }: { planet?: string | null; transitOutsideFrames: boolean; reportUrl?: string | null }) {
   const binary = useEclipsingBinary(planet);
-  // The report's first and last times place the catalogue's eclipse against this run.
+  //report times place eclipse against this run
   const [span, setSpan] = useState<{ url: string; times: [number, number] } | null>(null);
   const timed = Boolean(binary?.epoch);
   useEffect(() => {
@@ -40,7 +39,7 @@ export function ResultCaution({ planet, transitOutsideFrames, reportUrl }: { pla
         const response = await fetch(reportUrl, { signal: controller.signal });
         const times = response.ok ? reportSpan(await response.text()) : null;
         if (times && !controller.signal.aborted) setSpan({ url: reportUrl, times });
-      } catch { /* Without the times the note still names the binary and its period. */ }
+      } catch { /*caution still names binary without times*/ }
     })();
     return () => controller.abort();
   }, [timed, reportUrl]);
@@ -56,7 +55,7 @@ export function ResultCaution({ planet, transitOutsideFrames, reportUrl }: { pla
 
 const julian = (time: string) => Date.parse(time) / 86_400_000 + 2440587.5;
 
-/** The same note before a run, for the chosen planet and the retained frames' UTC times. */
+//same caution before a run
 export function EclipsingBinaryNote({ planet, times }: { planet: string; times: string[] }) {
   const binary = useEclipsingBinary(planet);
   if (!binary) return null;

@@ -1,4 +1,4 @@
-"""Integration contracts for local-first solving; real-image gates live in the benchmark."""
+"""local first solving integration contracts"""
 import io
 import json
 import tempfile

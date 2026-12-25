@@ -1,19 +1,16 @@
 import type { LocalDirectoryDescriptor, LocalSource } from "./browser-disk-storage";
 import { ARCHIVE_DIRECTORIES, archiveFrameName, archiveFramePath, directoryProvider } from "./archive-providers.ts";
 
-// Each request streams directly to disk. Keep both connections and hashers bounded.
+//bound download connections and hashers
 export const ORIGINAL_DOWNLOAD_CONCURRENCY = 4;
-/** The progress line for original frames arriving in the browser. It changes once per finished frame:
- *  each new line re-renders the page around it. */
+//progress line changes once per frame
 export function frameTransferReport(framesDone: number, frameTotal: number) {
   return `Downloading frames ${framesDone} of ${frameTotal}`;
 }
 type Frame = LocalDirectoryDescriptor["files"][number];
-/** Pauses before each further try of a frame whose download failed for a passing reason. Together about
- *  three minutes: longer than the site takes to restart during a release. */
+//retry delays outlast a site restart
 export const FRAME_RETRY_DELAYS = [2_000, 5_000, 10_000, 20_000, 40_000, 60_000, 60_000];
-/** A failure that passes on its own: the server restarting or busy, or a connection cut mid-transfer. A refusal,
- *  a frame that fails its integrity check, or a full disk does not. */
+//failures that pass on their own
 export function passingTransferFailure(error: unknown) {
   if (!(error instanceof Error) || error.name === "AbortError") return false;
   const status = (error as { status?: unknown }).status;
@@ -37,11 +34,10 @@ export async function downloadDirectoryFrames(options: {
   retryDelays?: number[];
 }) {
   const { descriptor, key, files } = options;
-  // Match the native archive descriptor: each provider has its own filename
-  // convention, and raw archives add bias, dark and flat folders.
+  //match native archive descriptor layout
   const provider = directoryProvider(descriptor.kind);
   if (!provider) throw new Error("Invalid original frame manifest");
-  // Only pipeline-calibrated science frames can be measured before the whole sequence arrives.
+  //only calibrated frames measure early
   const frameReady = ARCHIVE_DIRECTORIES[provider].calibrated ? options.frameReady : undefined;
   const paths = new Set<string>();
   let bytes = 0;
@@ -58,8 +54,7 @@ export async function downloadDirectoryFrames(options: {
   let next = 0, completed = 0, failed = false, failure: unknown;
   let saving = Promise.resolve();
   const delays = options.retryDelays ?? FRAME_RETRY_DELAYS;
-  // One frame failing for a passing reason waits and tries again instead of ending the whole transfer.
-  // Each try writes a new file, and a failed one removes its own partial file.
+  //retry passing frame failures per frame
   const download = async (frame: Frame) => {
     for (let attempt = 0; ; attempt++) {
       try { return await options.download(frame, signal); }
@@ -79,13 +74,12 @@ export async function downloadDirectoryFrames(options: {
         let valid = false;
         if (cached?.key === key && cached.size === frame.bytes && cached.sha256 === frame.sha256
           && cached.name === archiveFrameName(frame.path)) {
-          try { await options.readCached(cached); valid = true; } catch { /* Resume missing or evicted originals. */ }
+          try { await options.readCached(cached); valid = true; } catch { /*resume missing or evicted originals*/ }
         }
         signal.throwIfAborted();
         if (!valid) {
           const file = await download(frame);
-          // Only one checkpoint mutates the saved manifest at a time. A failed
-          // write cannot leak a removed file into another worker's checkpoint.
+          //one checkpoint writes manifest at once
           const commit = saving.then(async () => {
             const previous = files[index];
             files[index] = file;
@@ -104,8 +98,7 @@ export async function downloadDirectoryFrames(options: {
       if (!failed) { failed = true; failure = error; controller.abort(error); }
     }
   };
-  // Wait for every stream and checkpoint to settle before cancellation or
-  // failure returns, so retries cannot race outstanding writes from this run.
+  //wait for writes before returning
   await Promise.all(Array.from({ length: Math.min(ORIGINAL_DOWNLOAD_CONCURRENCY, descriptor.files.length) }, worker));
   if (failed) throw failure;
   signal.throwIfAborted();

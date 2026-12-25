@@ -50,7 +50,7 @@ test('browser preparation progress updates in hidden tabs while server status re
       fetch: async () => Response.json({ revision: 'revision', state: ++calls === 1 ? 'preparing' : 'succeeded', frames: {} }),
       setFramePreparation: state => states.push(state), setPreparationError() {}, readApiResponse, apiErrorMessage,
       setTimeout: (callback, delay) => { next = callback; delays.push(['page', delay]); return 1; }, clearTimeout() {},
-      // Hidden tabs throttle page timers; browser preparation is paced from a worker.
+      //hidden tabs throttle timers so worker paces
       backgroundTimeout: (callback, delay) => { next = callback; delays.push(['worker', delay]); return () => { cancelled++; }; } });
     if (execution === 'browser' && visibilityState === 'visible') {
       assert.equal(calls, 0, 'The first visible preview can enqueue before the preparation poll');
@@ -84,7 +84,7 @@ test('only a hidden Local review asks for frame checks without playback images',
     await new Promise(setImmediate);
     cleanup();
   }
-  // The same address either way: the browser workspace keys a night's check status by it.
+  //same address since workspace keys status
   for (const [url] of Object.values(asked)) assert.equal(url, '/api/jobs/job/review/preparation?revision=revision');
   assert.deepEqual({ ...asked['browser:true'][1] }, { 'x-frame-playback': 'none' });
   assert.equal(asked['browser:false'][1], undefined);
@@ -92,7 +92,7 @@ test('only a hidden Local review asks for frame checks without playback images',
 });
 
 test('the waits before the planet lookup and the other-planet check keep their length in a hidden tab', async () => {
-  // Auto mode reviews in a hidden tab, where Chrome holds page timers back to the next whole second.
+  //hidden tab holds timers to whole second
   const source = readFileSync(new URL('../src/components/observation-selection.tsx', import.meta.url), 'utf8');
   const slice = (from, to) => {
     const start = source.indexOf(from), end = source.indexOf(to, start);
@@ -118,7 +118,7 @@ test('the waits before the planet lookup and the other-planet check keep their l
   lookup.made[0].callback(); await flush();
   assert.deepEqual(requests, ['/api/planet-identity?name=WASP-12+b']);
   assert.deepEqual(lookups.map(state => state.state), ['loading', 'unavailable']);
-  // A failed lookup is asked again after its usual, longer wait.
+  //failed lookup retries after longer wait
   assert.deepEqual(lookup.made.slice(1).map(timer => [timer.kind, timer.delay]), [['page', 5000]]);
   cleanup();
 
@@ -560,7 +560,7 @@ test("NextFinder links open the same field with verified coordinates instead of 
     target: "HAT-P-32", fov: "0.940667", mag: "15", ra: "31.042761", dec: "46.687851", target_ra: "31.042761", target_dec: "46.687851",
   });
   assert.deepEqual(requested.map(url => url.hostname), ["exoplanetarchive.ipac.caltech.edu"]);
-  // Browser reviews have no server observation: link the host by name.
+  //browser reviews have no server observation
   assert.deepEqual(Object.fromEntries(new URL(finderCharts.nextFinderUrl(" WASP-12 ")).searchParams), { target: "WASP-12", fov: "0.940667", mag: "15" });
   assert.throws(() => finderCharts.nextFinderUrl("WASP-12", { ra: 400, dec: 0 }));
 });
@@ -730,7 +730,7 @@ test("unverified backup positions never produce an atlas link or hide the AAVSO 
   for (const catalog of [
     () => new Response("Unavailable", {status:503}),
     () => { throw new DOMException("Timed out", "TimeoutError"); },
-    () => Response.json([{pl_name:"K2-31 b", ra:31, dec:46}]), // Wrong planet.
+    () => Response.json([{pl_name:"K2-31 b", ra:31, dec:46}]), //wrong planet name in lookup
     () => Response.json([{pl_name:"K2-31 c", ra:31, dec:46}, {pl_name:"K231 c", ra:32, dec:47}]),
     () => Response.json([{pl_name:"K2-31 c", ra:31, dec:null}]),
   ]) {
@@ -894,7 +894,7 @@ test('review shows timing advice when no predicted mid-transit falls in the kept
   const { exoticMidpoint, sequenceTooShort } = await import('../src/lib/transit-window.ts');
   const { planetCatalogKey } = await import('../src/lib/finder-chart.ts');
   const source = readFileSync(new URL('../src/components/observation-selection.tsx', import.meta.url), 'utf8');
-  const start = source.indexOf('  // EXOTIC fits a transit near its linear-ephemeris prediction.');
+  const start = source.indexOf('  //warn when no midpoint falls in frames');
   const end = source.indexOf('  const forecastOffset =', start);
   assert.ok(start >= 0 && end > start);
   const code = ts.transpileModule(source.slice(start, end) + '\nglobalThis.result = { transitWarning, transitNote, transitUnusable };',
@@ -910,10 +910,10 @@ test('review shows timing advice when no predicted mid-transit falls in the kept
   };
   const warned = run({});
   assert.match(warned.transitWarning, /^No predicted mid-transit of Kepler-47 b falls in these frames; the nearest is about 4\.7 days after them\./);
-  // The planet's own fit parameters replace NASA's, as they do for EXOTIC.
+  //planet fit parameters replace nasa values
   const inside = run({ settings: { planet_name: 'Kepler-47 b', planetary_parameters: { 'Orbital Period (days)': 49.4643, 'Published Mid-Transit Time (BJD-UTC)': 2460899.65 } } });
   assert.equal(inside.transitWarning, '');
-  // Frames holding the end of a transit get a note.
+  //frames with transit end get a caution
   const egress = run({ planetName: 'TOI-4600 b', settings: { planet_name: 'TOI-4600 b' },
     siblingTiming: { planet: 'TOI-4600 b', match: { ephemerides: { 'TOI-4600 b': { period: 82.6869, tranmid: firstJd - 1.2 / 24, duration: 7.54 } } } } });
   assert.equal(egress.transitWarning, '');
@@ -921,35 +921,34 @@ test('review shows timing advice when no predicted mid-transit falls in the kept
   const ingress = run({ planetName: 'TOI-4600 b', settings: { planet_name: 'TOI-4600 b' },
     siblingTiming: { planet: 'TOI-4600 b', match: { ephemerides: { 'TOI-4600 b': { period: 82.6869, tranmid: lastJd + 2 / 24, duration: 7.54 } } } } });
   assert.match(ingress.transitWarning, /cover only the start of the transit\. EXOTIC fits around the previous predicted transit/);
-  // EXOTIC pairs two publications' values and searches away from the transit one of them puts in these frames.
+  //exotic pairs publications and searches away
   const paired = { midpoint: firstJd + 0.02, uncertainty: 0.0003, inside: true, searched: firstJd + 0.02 - 23.8 / 24, period: 2.25311419, periodUncertainty: 1.8e-7,
     reference: 'Schwarz et al. 2026', url: 'https://example.test/paper', periodReference: 'Weisserman et al. 2026', tranmidReference: 'Schwarz et al. 2026' };
   const choice = { midpoint: paired.midpoint, uncertainty: 0.0003, period: 2.25311419, periodUncertainty: 1.8e-7, source: 'https://example.test/paper', label: 'Schwarz et al. 2026, NASA Exoplanet Archive' };
   const offered = run({ pairedTransit: paired, forecastTransit: choice });
   assert.match(offered.transitWarning, /^EXOTIC will search about 23\.8 hours before this transit: NASA’s entry pairs the period from Weisserman et al\. 2026 with the transit time from Schwarz et al\. 2026\. Schwarz et al\. 2026’s own period puts the mid-transit at \d\d:\d\d UT, in these frames\. Tick “Start EXOTIC’s search at the published time” below\.$/);
-  // Once the published time is chosen, the frames are judged against it.
+  //frames judged against chosen published time
   assert.equal(run({ pairedTransit: paired, forecastTransit: choice,
     settings: { planet_name: 'Kepler-47 b', mid_transit: paired.midpoint, mid_transit_period: 2.25311419 } }).transitWarning, '');
-  // The publication's transit is outside the frames: there is nothing to choose, only another night to use.
+  //publication transit outside frames so another night
   const elsewhere = run({ pairedTransit: { ...paired, midpoint: lastJd + 22.8 / 24, inside: false, searched: firstJd + 0.02 } });
   assert.match(elsewhere.transitWarning, /^NASA’s entry pairs the period from Weisserman et al\. 2026 with the transit time from Schwarz et al\. 2026, so EXOTIC’s predicted time for Kepler-47 b is one no publication gives\. Schwarz et al\. 2026’s own period puts the nearest mid-transit about 22\.8 hours after these frames; use an observation that includes it\.$/);
-  // A few minutes on a planet host show no transit, even when a predicted mid-transit falls inside them.
-  // Liverpool's archive holds dozens of these: 40 frames in two minutes, night after night.
+  //few minutes show no transit
   const minutes = Array.from({ length: 40 }, (_, i) => ({ path: `science/${i}.fits`, time: new Date(Date.parse('2012-05-30T05:08:45Z') + i * 3000).toISOString() }));
   const middle = (Date.parse(minutes[20].time)) / 86400000 + 2440587.5;
   const brief = run({ timedFrames: minutes, planetName: 'HAT-P-1 b', settings: { planet_name: 'HAT-P-1 b' },
     siblingTiming: { planet: 'HAT-P-1 b', match: { ephemerides: { 'HAT-P-1 b': { period: 4.4652968, tranmid: middle, duration: 2.5 } } } } });
   assert.match(brief.transitWarning, /^These frames span 2 minutes; the transit of HAT-P-1 b lasts about 2\.5 hours\. That is too short to show the transit/);
   assert.deepEqual({ ...brief.transitUnusable }, { bad: 'Too short for a transit', note: 'These frames span 2 minutes; the transit of HAT-P-1 b lasts about 2.5 hours.' });
-  // The same two minutes hours from any transit are too short as well; that is the reason given.
+  //same two minutes are also too short
   assert.equal(run({ timedFrames: minutes, planetName: 'HAT-P-1 b', settings: { planet_name: 'HAT-P-1 b' },
     siblingTiming: { planet: 'HAT-P-1 b', match: { ephemerides: { 'HAT-P-1 b': { period: 4.4652968, tranmid: middle + 1, duration: 2.5 } } } } }).transitUnusable.bad, 'Too short for a transit');
-  // Frames covering a good part of the transit are judged on where the mid-transit falls, as before.
+  //good transit coverage judged by mid transit
   assert.equal(sequenceTooShort(timedFrames.map(frame => frame.time), { duration: 7.54 }), null);
   assert.equal(sequenceTooShort(minutes.map(frame => frame.time), { duration: null }), null);
   assert.equal(warned.transitUnusable.bad, 'No transit in these frames');
   assert.equal(inside.transitUnusable, null);
-  // Show no warning without a catalogue answer for this planet.
+  //no warning without catalogue answer
   assert.equal(run({ siblingTiming: null }).transitWarning, '');
   assert.equal(run({ siblingTiming: { planet: 'Kepler-47 c', match: { ephemerides: {} } } }).transitWarning, '');
 });

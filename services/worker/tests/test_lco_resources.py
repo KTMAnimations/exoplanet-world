@@ -65,8 +65,7 @@ class ResourceTests(unittest.TestCase):
                 check_import_space(Path("/unused"), 10, 32, 32, downloaded=2, total_bytes=512 * 1024**2, written_bytes=1024**2)
 
     def test_memory_estimate_grows_with_the_photometry_grid_and_never_blocks(self):
-        # The estimate still rises with frame count, but a tight host no longer
-        # refuses the reduction — it is returned for telemetry, not admission.
+        #estimate returned for telemetry not admission
         with patch("app.lco_resources.available_memory", return_value=GIB):
             small = memory_required(662, 128, 128)
             large = memory_required(9000, 128, 128)
@@ -196,7 +195,7 @@ class NativeLcoTests(unittest.TestCase):
              patch("app.lco.requests.Session") as session, patch("app.lco.download_image") as download:
             with self.assertRaisesRegex(ValueError, "complete LCO sequence"):
                 import_archive(self.root, lambda *_: None, Event())
-        session.assert_called_once()  # The metadata pool closes before any image request.
+        session.assert_called_once()  #metadata pool closes before images
         session.return_value.__exit__.assert_called_once()
         download.assert_not_called()
 
@@ -214,7 +213,7 @@ class NativeLcoTests(unittest.TestCase):
             self.assertEqual(metadata.frame_count, 6)
             self.assertEqual(CalibrationSession(dataset).files, [])
             self.assertEqual(calibration_review(dataset, review["frames"])["counts"], {"darks": 0, "flats": 0, "biases": 0})
-            # A subsequent calibrated seek reads just its chosen original.
+            #calibrated seek reads chosen original
             self.assertEqual(calibrated_selection_preview(dataset, reference_context(dataset))["width"], 14)
         fractions = [update[0] for update in updates]
         self.assertEqual(fractions, sorted(fractions))
@@ -299,7 +298,7 @@ print("native preview ready; ordinary upload preparation guard preserved")
         with patch("app.file_integrity_receipts.sys.platform", "emscripten"), \
                 patch.object(file_integrity.hashlib, "file_digest", side_effect=AssertionError("reread a verified frame")):
             self.assertTrue(directory_members(archive, dataset))
-        # A registered digest that differs from the provenance never passes a frame.
+        #unregistered digest never passes a frame
         first = provenance[0]
         file_integrity.remember_browser_frames({**frames, str(dataset / first["path"]): [first["bytes"], "0" * 64]})
         with patch("app.file_integrity_receipts.sys.platform", "emscripten"):

@@ -1,7 +1,4 @@
-/* Byte storage for a general browser filesystem. Scientific code stays in Python.
- * Fixed-size SQLite BLOB pages keep reads/writes bounded; SQLite owns durable
- * transactions and recovery through its official OPFS SyncAccessHandle pool.
- */
+//byte storage using sqlite opfs pages
 export const DISK_BLOCK_BYTES = 64 * 1024;
 export const DISK_SCHEMA_VERSION = 1;
 
@@ -49,8 +46,7 @@ export class DiskStore {
     `);
   }
 
-  // The receipt commits in the same transaction as the extracted dataset and
-  // its review. Every write, including a same-size rewrite, updates its entry.
+  //receipt commits with dataset and review
   rememberInspection(identity) {
     this.begin();
     this.db.exec("DELETE FROM inspected_zip; DELETE FROM inspected_files;");

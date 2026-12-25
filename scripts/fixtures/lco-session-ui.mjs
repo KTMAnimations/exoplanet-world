@@ -3,7 +3,7 @@ import vm from "node:vm";
 import ts from "typescript";
 import { lcoBandLabel, lcoSessions } from "../../src/lib/lco-sessions.ts";
 
-// Expand the shared stateless controls and session list inside the component harnesses.
+//expand shared stateless controls in harnesses
 const components = new Set();
 export const archiveJsx = (type, props) => components.has(type) ? type(props) : { type, props };
 function renderModule(name) {

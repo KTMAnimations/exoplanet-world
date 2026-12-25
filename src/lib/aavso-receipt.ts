@@ -1,4 +1,4 @@
-/** A confirmed AAVSO Exosite record, or null. Shared by the server and the browser runtime. */
+//confirmed aavso record or null
 export function receiptUrl(receipt: string | null | undefined) {
   if (!receipt) return null;
   try {

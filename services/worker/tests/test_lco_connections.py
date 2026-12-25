@@ -1,4 +1,4 @@
-"""Pagination reuses transport without reusing archive responses or credentials."""
+"""pagination reuses transport not responses"""
 import json
 from threading import Event
 import unittest

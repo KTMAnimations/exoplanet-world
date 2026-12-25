@@ -1,9 +1,4 @@
-"""Fixed-aperture raw-image checks for selection screening, never a fitted curve.
-
-Track the reference field with astroalign. Compare each comparison star only
-against the other comparisons, never against the transiting target. Relative
-scatter includes instrumental effects and does not establish variability.
-"""
+"""fixed aperture raw checks for screening"""
 import hashlib
 import json
 import math
@@ -34,12 +29,11 @@ def cache_key(identity):
 
 
 def subset_result(saved, identity, frames):
-    """Reuse aperture measurements, but recompute ratios for the retained ensemble."""
+    """reuse aperture measurements, recompute ratios"""
     original = saved.get("request", {})
     if not isinstance(original, dict):
         return None
-    # Each frame is tracked directly against the same reference. A different
-    # target, fewer comparison stars or fewer frames need only a new summary.
+    #each frame tracked against same reference
     variable = {"comparisons", "target", "excluded_frames"}
     if {key: value for key, value in original.items() if key not in variable} != {
         key: value for key, value in identity.items() if key not in variable
@@ -55,8 +49,7 @@ def subset_result(saved, identity, frames):
             by_file = {point["file"]: point for point in saved["points"]}
             if len(by_file) != len(saved["points"]):
                 return None
-            # Require complete coverage and preserve review order, including
-            # which frame EXOTIC will use to initialize tracking.
+            #require full coverage, keep review order
             points = []
             for frame in frames:
                 point = by_file[frame["path"]]
@@ -127,13 +120,12 @@ def summarize(points, count):
     for index in range(count):
         ratios = np.full(len(points), np.nan)
         others = [other for other in range(count) if other != index]
-        # At least one independently measured comparison is needed on a frame.
+        #need one measured comparison per frame
         if others:
             available = normalized[:, others]
             valid = np.isfinite(normalized[:, index]) & np.isfinite(available).any(axis=1)
             if valid.any():
-                # Empty rows stay unavailable. Batched medians use the same
-                # finite comparison values without a Python loop per frame.
+                #empty rows stay unavailable
                 ratios[valid] = normalized[valid, index] / np.nanmedian(available[valid], axis=1)
             finite = np.isfinite(ratios)
             if finite.any():
@@ -156,7 +148,7 @@ SPREAD_FRAMES = 100
 
 
 def spread_frames(frames, limit=SPREAD_FRAMES):
-    """An even spread across the night, first and last frames included, in review order."""
+    """even spread across night, ends included"""
     if len(frames) <= limit:
         return list(frames)
     step = (len(frames) - 1) / (limit - 1)
@@ -238,7 +230,7 @@ class DiagnosticsManager:
             frames = spread_frames(frames)
         identity = request.model_dump(mode="json")
         identity["excluded_frames"] = sorted(excluded)
-        # Checks of every frame keep the keys their saved measurements already have.
+        #keep keys from saved measurements
         if not request.spread_frames:
             identity.pop("spread_frames")
         key = cache_key(identity)
@@ -264,7 +256,7 @@ class DiagnosticsManager:
         for candidate in sorted(path.parent.glob("plate-solve-diagnostics-*.json")):
             try:
                 saved = json.loads(candidate.read_text())
-                # Cached files from another measurement algorithm are incompatible.
+                #old algorithm caches are incompatible
                 if candidate.name != f"plate-solve-diagnostics-{cache_key(saved['request'])}.json":
                     continue
                 if saved["state"] != "succeeded" and not (saved["state"] in {"queued", "solving"} and candidate in self.tasks):
@@ -272,8 +264,7 @@ class DiagnosticsManager:
                 result = subset_result(saved, identity, frames)
                 if result is not None:
                     if result["state"] == "succeeded":
-                        # Avoid checkpointing another full copy of the same
-                        # per-frame measurements after every exclusion edit.
+                        #skip extra checkpoint after exclusion edits
                         if saved["request"]["excluded_frames"] == identity["excluded_frames"]:
                             self.write(path, result)
                         return result

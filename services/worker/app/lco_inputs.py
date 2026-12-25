@@ -1,8 +1,4 @@
-"""Read private LCO EXOTIC placeholders as exact masked images, one at a time.
-
-Only the EXOTIC child installs this adapter. Other FITS files keep Astropy's
-ordinary behavior. No scientific image array is retained between calls.
-"""
+"""read lco placeholders as masked images"""
 from contextlib import contextmanager
 import json
 import os
@@ -15,7 +11,7 @@ from astropy.utils.decorators import lazyproperty
 try:
     from .lco_pixels import banzai_pixels
     from .file_integrity import file_sha256
-except ImportError:  # Invoked alongside exotic_process.py as a child script.
+except ImportError:  #runs as child script beside exotic
     from lco_pixels import banzai_pixels
     from file_integrity import file_sha256
 
@@ -23,8 +19,7 @@ except ImportError:  # Invoked alongside exotic_process.py as a child script.
 class _LcoImage(fits.PrimaryHDU):
     @lazyproperty
     def data(self):
-        # Match ordinary Astropy HDUs: inspecting a header does not decode
-        # pixels. The array belongs to this HDU, never to a sequence cache.
+        #match astropy hdus without decoding pixels
         return self._load_pixels()
 
 
@@ -75,7 +70,7 @@ def native_lco_inputs(root):
                     file.seek(0)
                 yield file
         except OSError as exc:
-            # EXOTIC's corruption check otherwise silently skips OSError files.
+            #exotic would silently skip oserror files
             raise ValueError("An original LCO frame could not be read. Retry this observation.") from exc
 
     def load(item):
@@ -93,9 +88,7 @@ def native_lco_inputs(root):
             return original_open(name, *args, **kwargs)
         if (args and args[0] != "readonly") or kwargs.get("mode", "readonly") != "readonly":
             raise ValueError("LCO reduction inputs are read-only")
-        # Verify the original even when EXOTIC only opens/closes the HDU in
-        # corruption_check(). SCI/BPM decompression waits for .data; that read
-        # verifies the source again in case it changed after this open.
+        #verify original even on bare open
         with checked_source(item):
             pass
         image = _LcoImage.fromstring(item["header"].tostring().encode("ascii"))

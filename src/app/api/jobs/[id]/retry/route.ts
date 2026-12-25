@@ -26,7 +26,7 @@ export async function POST(request: Request, context: Context) {
       return NextResponse.json({ error: "Only a stopped observation can be retried." }, { status: 409 });
     }
 
-    // An import the worker never received has nothing to retry from: the night is asked for again.
+    //unreceived import asks for night again
     const unstarted = await unstartedArchiveImport(user.id, id);
     let microObservatoryRun: string | undefined;
     if (unstarted) {

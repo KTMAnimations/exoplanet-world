@@ -1,10 +1,4 @@
-"""A saved copy of NASA's Planetary Systems table for reductions during NASA outages.
-
-The worker downloads the transiting rows of NASA's PS table once a day while
-NASA answers. A reduction reads it only after NASA's catalog service and table
-download have both failed. EXOTIC's queries keep the exact filters used for
-NASA's own table download, and the reduction log names the date of the copy.
-"""
+"""saved nasa table copy for outages"""
 from __future__ import annotations
 
 import hashlib
@@ -18,8 +12,7 @@ import time
 
 VERSION = 1
 ARCHIVE = "https://exoplanetarchive.ipac.caltech.edu"
-# Reductions request this address; the server host answers it from disk and the
-# browser transport from its own site. It is never fetched from the internet.
+#reductions request this address never internet
 SAVED_URL = "https://exoplanet.world/api/nasa-ps"
 SOURCE = "NASA Exoplanet Archive Planetary Systems table (PS; DOI 10.26133/NEA12)"
 REFRESH_SECONDS = 24 * 3600
@@ -27,7 +20,7 @@ RETRY_SECONDS = 3600
 MAX_AGE_SECONDS = 30 * 24 * 3600
 MAX_BYTES = 96 * 1024**2
 MIN_ROWS = 1000
-# Every column EXOTIC 4.3.1 requests from PS, plus the flags its filters use.
+#columns exotic requests plus filter flags
 COLUMNS = tuple(sorted((
     "pl_name,hostname,tran_flag,default_flag,pl_massj,pl_radj,pl_radjerr1,pl_radjerr2,"
     "pl_ratdor,pl_ratdorerr1,pl_ratdorerr2,pl_orbincl,pl_orbinclerr1,pl_orbinclerr2,"
@@ -84,7 +77,7 @@ def _write(path: Path, data: bytes) -> None:
 
 
 def refresh(directory: Path) -> bool:
-    """Save NASA's current table; keep the previous copy on any failure."""
+    """save current table keep old on failure"""
     import pandas
     import requests
     query = f"select {','.join(COLUMNS)} from ps where tran_flag = 1"
@@ -106,8 +99,7 @@ def refresh(directory: Path) -> bool:
     directory.mkdir(parents=True, exist_ok=True)
     digest = hashlib.sha256(content).hexdigest()
     previous = _metadata(directory / "ps.json")
-    # Each copy has its own name, so a reader never pairs one copy's bytes
-    # with another's checksum. The previous copy stays for readers mid-request.
+    #separate copy names avoid mismatched checksums
     name = f"ps-{digest[:16]}.csv"
     _write(directory / name, content)
     _write(directory / "ps.json", json.dumps({"version": VERSION, "source": SOURCE, "query": query,
@@ -120,7 +112,7 @@ def refresh(directory: Path) -> bool:
 
 
 def saved(directory: Path, now: float | None = None):
-    """The saved CSV path and its metadata, when no older than MAX_AGE_SECONDS."""
+    """saved csv path if fresh enough"""
     metadata = _metadata(directory / "ps.json")
     if metadata is None or not 0 <= (now or time.time()) - metadata["retrieved_at"] <= MAX_AGE_SECONDS:
         return None
@@ -131,7 +123,7 @@ def saved(directory: Path, now: float | None = None):
 
 
 def maintain(directory: Path, stopping) -> None:
-    """Refresh daily while the worker runs; retry hourly while NASA is down."""
+    """refresh daily and retry hourly on outage"""
     while not stopping.is_set():
         metadata = _metadata(directory / "ps.json")
         if due(directory):

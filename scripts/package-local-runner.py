@@ -1,4 +1,4 @@
-"""Package only the explicit, generated helper tree; never the checkout or runtime."""
+"""packages only the generated tree"""
 from pathlib import Path
 import sys
 import zipfile

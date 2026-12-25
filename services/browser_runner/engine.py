@@ -1,9 +1,4 @@
-"""JSON command boundary for a single serial browser science worker.
-
-No HTTP server, native subprocess, database, or helper is started here. Inputs
-are browser-selected files. EXOTIC's actual CLI, photometry, transit model,
-UltraNest sampler and output writers execute inside the WebAssembly interpreter.
-"""
+"""json command boundary for one worker"""
 from contextlib import redirect_stdout, redirect_stderr
 import hashlib
 import io
@@ -36,13 +31,11 @@ def image_scale(root, reference_file=None):
                   and (not reference_file or frame["path"] == reference_file)), None)
     if not first:
         return None
-    # Match server initialization: use the selected frame's FITS scale first.
-    # A solved WCS only supplies a missing scale, never an implicit override.
+    #use selected frame scale first
     value = header_scale(_image_header(root / "dataset" / first["path"]))
     if value is not None:
         return value
-    # A validated solve measures the actual reference geometry, including one
-    # transferred from server execution. It need not have catalog positions.
+    #verified solve measures reference geometry
     for path in root.glob('browser-wcs-*.json'):
         try:
             saved = read_json(path, {})
@@ -52,7 +45,7 @@ def image_scale(root, reference_file=None):
                 if value is not None:
                     return value
         except (OSError, ValueError, KeyError, TypeError):
-            continue  # A disposable solve cache cannot hide a valid FITS scale.
+            continue  #stale solve cache cannot hide scale
     return None
 
 
@@ -127,8 +120,7 @@ def inspect(root, request):
                 os.environ['EXOPLANET_WORLD_MAX_UNPACKED_BYTES'] = str(expanded)
     preserved = {name: (root / name).read_bytes() for name in ("observing-setup.json", "observation-review.json")
                  if request.get("restore") and (root / name).is_file()}
-    # The native importer resolves its own provenance directory from lco-source;
-    # keep the same ZIP-shaped request boundary as the server's directory path.
+    #keep the zip shaped request boundary
     request_path = f'{root.name}/lco.zip' if directory else source.relative_to(ROOT).as_posix()
     metadata = inspect_observation(ReductionRequest(job_id=root.name, archive_path=request_path,
         observer_code=request["observerCode"], inspect_only=True),
@@ -139,8 +131,7 @@ def inspect(root, request):
         review = read_json(root / "observation-review.json")
         if any(frame["width"] * frame["height"] > MAX_IMAGE_PIXELS for frame in review["frames"]):
             raise ValueError("Browser reductions support images up to 16.8 million pixels")
-        # Optional sequence screening must not block opening a review. Individual
-        # previews calibrate on demand; the full reduction calibrates independently.
+        #sequence screening must not block review
     if directory:
         from app.browser_lco_inputs import directory_source
         checksum = directory_source(root, provider=provider)['source_sha256']
@@ -155,8 +146,7 @@ def inspect(root, request):
 def frame(root, request, calibrated=False, *, strict_calibration=False):
     from app.reference_context import reference_context
     from app.preview import frame_pixels, calibrated_selection_preview
-    # Reading a frame does not need to revalidate the entire calibration
-    # inventory. Reference identity below still checks its review and source.
+    #skip full calibration inventory revalidation
     review = read_json(root / "observation-review.json")
     if not review:
         raise ValueError("Inspect this observation first")
@@ -173,8 +163,7 @@ def frame(root, request, calibrated=False, *, strict_calibration=False):
     if calibrated and strict_calibration:
         result = calibrated_selection_preview(root / "dataset", reference, max_size=size, lossless_full=True)
     elif calibrated:
-        # Frame review uses the reduction's no-op calibration policy. A ZIP
-        # without usable calibration frames still has a valid uploaded image.
+        #review uses no op calibration policy
         from app.calibration import prepare_frame
         _, report = prepare_frame(root / "dataset", reference)
         if preview_view(report) == "calibrated":
@@ -214,8 +203,7 @@ def prepare_frames(root, *, incremental=False):
         session = CalibrationSession(root / "dataset")
         cancelled = Event()
         deadline = monotonic() + 0.25
-        # Small frames can share a polling round trip. Yield after one slow
-        # frame so preview and editing requests can still use the worker.
+        #yield after one slow frame
         for _ in range(8 if incremental else 1):
             payload = manager.run(root / "dataset", review, session, payload, cancelled,
                                   max_frames=1 if incremental else None)
@@ -238,8 +226,7 @@ def chart(root, planet, *, display=False):
         return result
     chart_id = result.get("chartid")
     if isinstance(chart_id, str) and re.fullmatch(r"[A-Za-z0-9-]{1,40}", chart_id):
-        # AAVSO's renderer can fail while its sequence answers. The site draws
-        # this public-catalog chart; no observation data leaves the browser.
+        #site draws chart when aavso renderer fails
         return {"host": host, "chart_id": chart_id, "image_url": "/api/finder-chart?" + urlencode({"planet_name": planet.strip()})}
     atlas = "https://skyview.gsfc.nasa.gov/"
     if result.get("ra") is not None and result.get("dec") is not None:
@@ -273,15 +260,14 @@ def export_solve(root, request, *, local_copy=False):
         raise ValueError("Choose a reference frame up to 16 megapixels for server plate solving.")
     destination = root / "browser-reference.fits"
     if local_copy:
-        # This copy and its original identification header stay inside the device.
+        #copy stays on this device
         fits.PrimaryHDU(data=data).writeto(destination, overwrite=True)
         return {"path": str(destination), "header": header.tostring()}
-    # Preserve every pixel coordinate. Original headers, filenames and observing
-    # site details are not included in the single-frame image sent to the server.
+    #keep pixel coordinates drop headers
     fits.PrimaryHDU(data=np.asarray(data, dtype=np.float32)).writeto(destination, overwrite=True)
     hints = solve_hints(header, data.shape[1], data.shape[0])
     allowed = {"center_ra", "center_dec", "radius", "scale_lower", "scale_upper", "scale_est", "scale_err"}
-    # The header's own position travels as eight numbers for the solver to test against the stars.
+    #header position goes as eight numbers
     return {"path": str(destination), "hints": {**{key: value for key, value in hints.items() if key in allowed}, **header_wcs_hints(header)}}
 
 
@@ -317,8 +303,7 @@ def reference_wcs(root, reference, calibrated, header, shape=None):
     from astropy.wcs import WCS
     saved = read_json(_wcs_path(root, reference, calibrated))
     if not saved and shape is not None:
-        # Calibration never resamples pixels, so a verified solve of this frame's
-        # other version applies unchanged, as the server reuses it.
+        #reuse verified solve of other version
         other = read_json(_wcs_path(root, reference, not calibrated))
         if (other and other.get("geometry_preserved") is True
                 and (other.get("width"), other.get("height")) == (shape[1], shape[0])):
@@ -327,7 +312,7 @@ def reference_wcs(root, reference, calibrated, header, shape=None):
 
 
 def solve(root, request):
-    """Project the header or an explicitly requested server solve in this browser."""
+    """project header or requested server solve"""
     from astropy.wcs.utils import proj_plane_pixel_scales
     from app.astrometry import project_chart
     from app.image_orientation import image_chart_geometry
@@ -344,8 +329,7 @@ def solve(root, request):
         return {**result, "state": "idle", "message": "Plate solve this frame to align its catalog guides."}
     result.update(geometry)
     if request.get("status_only"):
-        # Review needs the WCS identity to decide whether to solve. A synchronous
-        # catalog lookup on this interpreter would stall browsing other frames.
+        #review needs wcs identity without lookup
         return {**result, "state": "succeeded", "solver": saved["solver"] if saved else "header",
                 "message": "Plate solved." if saved else "FITS header coordinates available.",
                 "reference_status_only": True, "catalog_state": "pending",
@@ -366,7 +350,7 @@ def solve(root, request):
 def solve_local(root, request):
     reference, data, header = _reference_image(root, request)
     wcs, saved = reference_wcs(root, reference, request.get('calibrated'), header, data.shape)
-    # Header coordinates are hints, not a completed independent star match.
+    #header coordinates are only hints
     if saved and wcs.has_celestial and not request.get('force'):
         return solve(root, request)
     solution = match_reference(data, header, {**request, "reference_file": reference["reference_file"], "revision": reference["revision"]})
@@ -493,7 +477,7 @@ class Log(io.TextIOBase):
         self.quick_look_sent = False
         self.registration_path = path.parent / "quick-look.registration.json"
         self.registration_sent = None
-        # The final fit prints its own percentage; earlier trial fits belong to the photometry count.
+        #final fit prints its own percentage
         self.sampling = False
         self.sampled = None
 
@@ -509,19 +493,19 @@ class Log(io.TextIOBase):
             if "FINAL PLANETARY PARAMETERS" in text:
                 self.sampling = False
             if self.sampling:
-                # The same sampler line the server reads: "Z=-297.8(96.16%) | Like=...".
+                #same sampler line the server reads
                 values = re.findall(r"Z=[^()\r\n]*\(([0-9]+(?:\.[0-9]+)?)%\)", text)
                 percent = int(float(values[-1])) if values else None
                 if percent is not None and 0 <= percent <= 100 and percent != self.sampled:
                     self.sampled = percent
-                    # A later pass starts again from a low percentage; the overall bar never moves back.
+                    #overall bar never moves back
                     self.fit_progress = max(getattr(self, "fit_progress", 84), min(92, 84 + round(8 * percent / 100)))
                     emit(progress=self.fit_progress, message=f"EXOTIC posterior fit · current pass {percent}%")
             if not self.quick_look_sent and self.quick_look_path.is_file():
                 self.quick_look_sent = True
                 emit(quickLook=read_json(self.quick_look_path))
             elif not self.quick_look_sent:
-                # The registration display grows; send each new version once.
+                #send each registration version once
                 try:
                     stamp = self.registration_path.stat().st_mtime_ns
                 except OSError:
@@ -571,8 +555,7 @@ def reduce(root, request):
     Path(metadata.initialization_path).write_text(json.dumps(initialization, allow_nan=False))
     from app.science_protocol import record
     record(root, globals().get("runtime_sha256"))
-    # EXOTIC now owns complete staged copies for ordinary ZIPs. Release cached
-    # pixels before fitting instead of retaining three copies of the night.
+    #release cached pixels before fitting
     shutil.rmtree(root / "preview-calibration", ignore_errors=True)
     if not (root / "science-input/lco-inputs.json").is_file():
         shutil.rmtree(root / "dataset", ignore_errors=True)
@@ -614,9 +597,7 @@ def reduce(root, request):
 
 
 def snapshot(root, destination):
-    # Originals, prepared images and previews are never archived, and they hold
-    # several entries per frame. Skip those folders without listing them: a
-    # review saves a snapshot at every step.
+    #skip bulky folders when archiving
     skipped = {"source", "dataset", "science-input", "preview-calibration", "calibration-input", "previews", "previous-attempts"}
     with zipfile.ZipFile(destination, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for top in sorted(root.iterdir()):
@@ -643,7 +624,7 @@ def dispatch(request):
         if command == "preparation-source":
             return preparation.source(root, request)
         context = preparation.context_for(root, request)
-        # A review nobody is watching asks for the checks without playback images.
+        #unwatched review skips playback images
         playback = request.get("playback") is not False
         if command == "preparation-local":
             return context.commit(context.measure(request["index"], playback=playback))

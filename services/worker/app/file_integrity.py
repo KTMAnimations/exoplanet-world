@@ -1,21 +1,11 @@
-"""Exact SHA-256 on the open input, with an optional native host byte reader.
-
-Node hashes its own disk descriptor without copying gigabytes through the
-WebAssembly heap. It can reuse a verified digest while the native file identity
-and nanosecond change timestamps remain unchanged, including private server
-checkpoints retained across retries.
-Browser and in-memory files use Python's identical SHA-256 implementation.
-An original frame the browser already hashed while saving it, and found equal to
-the server's manifest, returns that digest instead of being read again.
-"""
+"""exact sha256 with optional native reader"""
 import hashlib
 import os
 import re
 
 host_sha256 = None
 
-# Original frames the browser hashed as it wrote them, each equal to the server's
-# manifest: real path -> (bytes, sha256). Filled when it mounts those frames.
+#frames browser hashed while writing
 browser_verified: dict[str, tuple[int, str]] = {}
 
 
@@ -26,7 +16,7 @@ def add_browser_frames(frames):
 
 
 def remember_browser_frames(frames):
-    """Replace the browser-verified frames with ``{path: [bytes, sha256]}``."""
+    """replace browser verified frames"""
     browser_verified.clear()
     add_browser_frames(frames)
 

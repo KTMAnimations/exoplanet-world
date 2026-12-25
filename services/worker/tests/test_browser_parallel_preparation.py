@@ -102,7 +102,7 @@ class BrowserParallelPreparationTests(unittest.TestCase):
             self.assertEqual(engine.frame(self.owner, request, calibrated=True), engine.frame(self.expected, request, calibrated=True))
 
     def test_unchanged_pixels_are_checked_the_same_without_playback_images(self):
-        # No calibration frames: the branch that reads the original pixels as they are.
+        #no calibration frames reads raw pixels
         plain = self.root / "plain"
         fixtures.BrowserFramePreviewTests.preparation_dataset(plain, 6)
         shutil.rmtree(plain / "dataset" / "darks")
@@ -131,7 +131,7 @@ class BrowserParallelPreparationTests(unittest.TestCase):
         self.assertIsNotNone(cached_preview(self.owner, 1, self.revision))
 
     def test_partial_checkpoint_resumes_without_repeating_completed_frames(self):
-        # Until the first frame is done the night's calibration masters are being combined.
+        #masters combine before first frame finishes
         self.assertTrue(self.context.session.files)
         self.assertEqual(self.context.plan()["status"]["message"], "Combining calibration frames…")
         self.context.commit(self.remote_frame(4))
@@ -195,7 +195,7 @@ class BrowserParallelPreparationTests(unittest.TestCase):
                 self.assertEqual(context.plan()["download_prepared"], [0])
                 got = context.measure(0)
             self.assertEqual({**got, "token": expected["token"]}, expected)
-            # A different source at the same filename must take the ordinary path.
+            #different source takes the ordinary path
             (dataset / path).write_bytes(b"changed")
             fresh = Preparation(root, revision, runtime)
             with patch("app.frame_preparation.FramePreparation.measure", return_value=({"calibration_error":"changed"}, {})) as measured:

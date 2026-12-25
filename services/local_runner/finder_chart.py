@@ -1,4 +1,4 @@
-"""The existing AAVSO finder-chart contract, fetched by the local computer."""
+"""aavso finder chart fetched locally"""
 import re
 from urllib.parse import urlencode
 
@@ -46,7 +46,7 @@ def finder_chart(planet, source=None):
         chart = response.json()
         if not re.fullmatch(r"[A-Za-z0-9-]{1,40}", chart["chartid"]):
             raise ValueError
-        # AAVSO's renderer can fail while its sequence answers; draw it locally.
+        #draw chart locally when renderer fails
         return {"host": host, "chart_id": chart["chartid"], "image_url": "/api/finder-chart?" + urlencode({"planet_name": planet.strip()})}
     except (requests.RequestException, ValueError, KeyError, TypeError):
         raise HTTPException(502, "Finder chart unavailable. Retry or open AAVSO; manual star selection remains available.") from None

@@ -1,4 +1,4 @@
-"""One EXOTIC sampler on every execution host, drawing from EXOTIC's own random stream."""
+"""one exotic sampler on every host"""
 from contextlib import contextmanager
 from functools import wraps
 import hashlib
@@ -27,12 +27,11 @@ class SamplingSetupError(RuntimeError):
 
 
 def require_sampler(*, portable=False):
-    """Reject missing/incompatible extensions before EXOTIC can select a fallback."""
+    """reject missing extensions before fallback"""
     if portable and sys.platform != "emscripten":
         if importlib.metadata.version("exotic") != EXOTIC_VERSION:
             raise SamplingSetupError(f"This scientific runtime requires EXOTIC {EXOTIC_VERSION}.")
-        # Native import compatibility may use upstream's platform fallback. Its
-        # fit method is replaced below; only the verified WASM UltraNest runs.
+        #native import fallback, only wasm ultranest runs
         from exotic.api import elca
         return elca
     try:
@@ -50,7 +49,7 @@ def require_sampler(*, portable=False):
 
 
 def fit_input_digest(fit):
-    """Record the actual fit inputs so different measurements cannot appear identical."""
+    """record fit inputs so measurements differ"""
     digest = hashlib.sha256()
     for name in ("time", "data", "dataerr", "airmass"):
         value = np.ascontiguousarray(getattr(fit, name), dtype="<f8")
@@ -63,7 +62,7 @@ def fit_input_digest(fit):
 
 
 def random_state_digest():
-    """Fingerprint the NumPy and Python random states a fit starts from."""
+    """fingerprint numpy and python random states"""
     kind, keys, position, has_gauss, cached = np.random.get_state()
     digest = hashlib.sha256(json.dumps([kind, int(position), int(has_gauss), float(cached)]).encode())
     digest.update(np.ascontiguousarray(keys, dtype="<u4").tobytes())
@@ -75,22 +74,13 @@ def package_version(name):
     try:
         return importlib.metadata.version(name)
     except importlib.metadata.PackageNotFoundError:
-        # The browser carries pylightcurve's source archive, including its
-        # original analytic model, rather than native installation metadata.
+        #browser carries pylightcurve source archive
         return import_module(name).__version__
 
 
 @contextmanager
 def reproducible_sampling(root=None, *, portable=False):
-    """Keep upstream algorithms, budgets and randomness; record each fit's inputs.
-
-    EXOTIC seeds NumPy itself before reducing (its "Random Seed" setting, or one
-    derived from the planet name and mid-transit time). Each nested fit continues
-    that stream exactly as upstream EXOTIC does; nothing here reseeds it. The
-    browser and server engines fit in process. A native host's portable fit
-    carries the stream into the shared runtime and back. Restore the upstream
-    method on exit.
-    """
+    """keep upstream algorithms, record fit inputs"""
     elca = require_sampler(portable=portable)
     original = elca.lc_fitter.fit_nested
     records = []
@@ -130,8 +120,7 @@ def reproducible_sampling(root=None, *, portable=False):
                                         "libraries": provenance["libraries"]}
             if fit.ns_type != "ultranest":
                 raise SamplingSetupError("EXOTIC attempted to use a different scientific sampler.")
-            # This tests the actual model that will be written to the plot and
-            # report, including the baseline, against the sampler's best point.
+            #tests plotted model against best point
             loglike = fit.results["maximum_likelihood"]["logl"]
             if not np.isclose(fit.chi2, -2 * loglike, rtol=1e-9, atol=1e-9):
                 raise SamplingSetupError("The final light curve disagrees with EXOTIC's fitted likelihood.")

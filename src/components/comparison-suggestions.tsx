@@ -16,9 +16,9 @@ type Suggestions = { state: "idle" | "queued" | "solving" | "succeeded" | "faile
   target: Pixel; filter_name: string; calibrated: boolean; method: string; message: string;
   completed_frames?: number; total_frames?: number; started_at?: number;
   stars: SuggestedStar[]; warnings?: string[]; rejected?: { label: string; reason: string; pixel?: Pixel }[] };
-/** The catalog or image source, unless the label already says it. */
+//source name unless label has it
 const starName = (star: SuggestedStar) => !star.source || star.label.toLowerCase().startsWith(star.source.toLowerCase().split(" ")[0]) ? star.label : `${star.source} ${star.label}`;
-/** One line per star: measured signal, catalog magnitude, then any caveat. */
+//one line per star
 function starDetail(star: SuggestedStar) {
   const reasons = (star.reasons ?? []).filter(reason => reason !== "Passes preview checks")
     .map(reason => reason.replace(/^Preview measurement unavailable: /, "Unmeasured: "));
@@ -42,7 +42,7 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
   comparisonLabels?: string[]; onRemove?: (pixel: Pixel) => void; onActivity?: (activity: ReferenceActivity | null) => void;
   wcsDigest?: string; onMarkers?: (markers: SuggestedMarker[]) => void;
   autoRequest?: SuggestionRequest | null;
-  /** Auto mode checks a spread of frames whatever this browser's choice. */
+  //auto mode checks a spread of frames
   auto?: boolean;
 }) {
   const fetch = useObservationFetch();
@@ -129,14 +129,13 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
       || autoRequest.reference_file !== reference.reference_file || autoRequest.frame_review_revision !== reference.frame_review_revision
       || autoRequest.planet_name !== planetName || autoRequest.calibrated !== calibrated || autoRequest.wcsDigest !== wcsDigest
       || autoRequest.target[0] !== targetX || autoRequest.target[1] !== targetY) return;
-    // Join work started on Exclude frames. The status request above reads the
-    // same reference, target, passband and WCS as the foreground check.
+    //join work started on exclude frames
     if (current && ["succeeded", "queued", "solving"].includes(current.state)) {
       consumedRequest.current = autoRequest;
       pendingAcceptance.current = identity;
       return;
     }
-    // Wait for the parent to accept the solved target before requesting suggestions for it.
+    //wait for parent to accept target
     let cancelled = false;
     void Promise.resolve().then(() => {
       if (cancelled || consumedRequest.current === autoRequest) return;
@@ -162,7 +161,7 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
   }, [onActivity, active, activityMessage, completed, total, startedAt]);
   useEffect(() => () => onActivity?.(null), [onActivity]);
 
-  // A star's own caveat is already on its row; the rest are collapsed.
+  //star caveats already shown on its row
   const notes = (current?.warnings ?? []).filter(warning => ![
     "This filter has no exact catalog-band mapping. Catalog magnitudes will not be treated as measurements in your filter.",
     "Observation date is missing; Gaia proper-motion correction was skipped.",

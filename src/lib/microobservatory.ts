@@ -40,15 +40,13 @@ export type ObservationHistory = {
 };
 export type ArchiveHistoryMatch = { id: string; submitted: boolean; overlap: number; sameFrames: boolean };
 
-// NASA ZIPs prepend MOBS metadata and may gzip the original FITS. Match the
-// original archive filename, not the ZIP name or a mutable run-listing hash.
+//match original filename, not zip name
 export function originalFrameName(name: string) {
   return name.split(/[\\/]/).at(-1)!.replace(/\.gz$/i, "")
     .replace(/^MOBS_.+_[a-f0-9]{32}_/i, "").toLowerCase();
 }
 
-// A listing checks many runs against the same immutable history snapshot.
-// Reuse the normalized filenames only for the lifetime of each snapshot.
+//reuse normalized filenames per history snapshot
 const frameNames = new WeakMap<string[], Set<string>>();
 
 export function archiveHistory(run: ArchiveRun, history: ObservationHistory[]): ArchiveHistoryMatch[] {
@@ -75,9 +73,7 @@ export function archivePriority(run: Pick<ArchiveRun, "badData" | "import_error"
   return run.timing?.rank ?? 3;
 }
 
-/** The list itself finds no transit to measure in this night: none predicted, a sequence far shorter than the
- *  transit, or only the host stars' own eclipse (ranks 4 to 6). Auto mode closes these as bad data, so a list
- *  of suggestions leaves them out until asked. Nights already submitted or flagged are not counted: they stay listed. */
+//nights with no transit to measure
 export function archiveNoTransit(run: Parameters<typeof archivePriority>[0]) {
   const priority = archivePriority(run);
   return priority >= 4 && priority < 7;

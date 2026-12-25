@@ -1,19 +1,7 @@
-"""EXOTIC filter labels that AAVSO's exoplanet database accepts.
-
-Exosite accepts AAVSO's own filter designations with EXOTIC's matching description,
-and EXOTIC's custom form: N/A, "Custom" and the measured passband. It returns a
-server error, and saves nothing, for EXOTIC entries that reuse an AAVSO code with an
-instrument-specific description (observed October 2026: "Astrodon ExoPlanet-BB" as CBB
-and "PanSTARRS z-short" as ZS; older records show Exosite once accepted the former).
-Every other label is reported in the custom form with its exact passband, and the
-original filter name stays in the report notes.
-
-The list keeps AAVSO's own designations, as sourced in EXOTIC's filter table, and
-the clear-filter labels found in accepted public Exosite records.
-"""
+"""filter labels aavso accepts"""
 import json
 
-# AAVSO code -> EXOTIC 4.3.1 descriptions Exosite accepts with it.
+#aavso code to accepted descriptions
 ACCEPTED = {
     "U": {"Johnson U"}, "B": {"Johnson B"}, "V": {"Johnson V"}, "RJ": {"Johnson R"}, "IJ": {"Johnson I"},
     "R": {"Cousins R"}, "I": {"Cousins I"},
@@ -29,7 +17,7 @@ def accepted(code, description) -> bool:
 
 
 def compatible_report(text: str) -> str:
-    """Report an EXOTIC filter Exosite cannot accept in the custom form, with the same passband."""
+    """report unaccepted filters in custom form"""
     lines = text.splitlines(keepends=True)
     found = {line.split("=", 1)[0]: index for index, line in enumerate(lines)
              if line.startswith(("#FILTER=", "#FILTER-XC=", "#NOTES="))}
@@ -48,7 +36,7 @@ def compatible_report(text: str) -> str:
     if accepted(code, description) and written == code:
         return text
     if len(bounds) != 2 or not bounds[0] < bounds[1]:
-        return text  # Without a passband there is no custom form to report.
+        return text  #no passband means no custom form
     lines[found["#FILTER-XC"]] = "#FILTER-XC=" + json.dumps({"name": "N/A", "desc": "Custom", "fwhm": passband}) + ending(line)
     if "#FILTER" in found:
         lines[found["#FILTER"]] = "#FILTER=N/A" + ending(lines[found["#FILTER"]])

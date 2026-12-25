@@ -21,7 +21,7 @@ function CutoffInput({ label, value, disabled, onCommit }: {
     onKeyDown={(event) => { if (event.key === "Enter") { event.preventDefault(); commit(); } if (event.key === "Escape") setDraft(null); }} /></label>;
 }
 
-// Blinked sequences redraw the same frames many times a second; keep each frame's last rendering.
+//cache last rendering of each frame
 const renderedFrames = new WeakMap<ViewerFrame, { key: string; image: ImageData }>();
 
 export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount, frameIndex, onFrame, disabled: locked, excluded, loading, loadError,
@@ -33,9 +33,9 @@ export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount,
   onSelectPixel?: (pixel: [number, number]) => void;
   markers?: { pixel: [number, number]; label: string; kind: "target" | "comparison" | "catalog-target" | "catalog-comparison" | "suggested-comparison" }[];
   selectionLabel?: string; showFrameNavigation?: boolean; viewportAspectRatio?: number; preserveWhileLoading?: boolean;
-  /** Keep the previous image on screen this long before covering it with the loading notice. */
+  //delay before covering image with loading notice
   loadingDelayMs?: number;
-  /** Drawn over the image at its size; position children with percentages. */
+  //drawn over image at its size
   overlay?: ReactNode;
   children?: ReactNode;
 }) {
@@ -122,8 +122,7 @@ export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount,
       event.currentTarget.getBoundingClientRect(), event.clientX, event.clientY);
     if (point) onSelectPixel([point.x, point.y]);
   };
-  // Overview blocks are averaged for display; their values are not individual
-  // source pixels. The CSS cursor stays independent of these readout checks.
+  //overview blocks are averaged for display
   const currentCursor = !averagedPreview && !loading && !loadError && cursor?.preview === preview ? cursor : null;
 
   return <div className="fits-viewer" aria-label="FITS image display" aria-busy={loading}>
@@ -155,7 +154,7 @@ export function FitsFrameViewer({ preview, display, onDisplayChange, frameCount,
   </div>;
 }
 
-/** Levels, intensity scale and inversion. */
+//levels, scale and inversion controls
 export function FitsDisplayToolbar({ display, onChange, black, white, disabled, levelsDisabled = false, onManual, children }: {
   display: Pick<FitsDisplaySettings, "mode" | "stretch" | "inverted">; onChange: (changes: Partial<FitsDisplaySettings>) => void;
   black: number; white: number; disabled: boolean; levelsDisabled?: boolean; onManual: () => void; children?: ReactNode;
@@ -172,7 +171,7 @@ export function FitsDisplayToolbar({ display, onChange, black, white, disabled, 
   </div>;
 }
 
-/** Histogram with black and white cutoffs. */
+//histogram with black and white cutoffs
 export function FitsContrast({ minimum, maximum, counts, constant = false, mean, black, white, inverted, disabled, onEdit, error }: {
   minimum: number; maximum: number; counts: number[]; constant?: boolean; mean: number; black: number; white: number; inverted: boolean;
   disabled: boolean; onEdit: (limits: [number, number]) => boolean; error: string;

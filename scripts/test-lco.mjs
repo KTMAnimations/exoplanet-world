@@ -346,7 +346,7 @@ test("frame limits default to 25 and unbounded, and include both endpoints for c
   max().props.onChange({target: {value:'350'}});
   systems().props.onChange({target:{value:'confirmed'}});
   assert.equal(rows().length, 4);
-  // The browser's one search box filters this list; the list has no text box of its own.
+  //shared search box filters this list
   assert.ok(!nodes(render()).some(node => node.type === 'input' && node.props.type !== 'number'));
   props.query = ' no such host ';
   assert.equal(rows().length, 0);
@@ -619,7 +619,7 @@ test('best coverage ranks the whole index before slicing and distinguishes uncer
   assert.equal(result.body.runs[0].id,good.id);
   assert.match(result.body.runs[0].timing.label,/midpoint.*UTC/);
   const variable = snapshot.planets.find(row => row[7] && row[2] && row[3]);
-  // Timing variations are a caveat on the verdict, not a reason to withhold it.
+  //timing variation is caveat not blocker
   const near = hours => new Date((variable[3] - 2440587.5 + hours / 24) * 86400000).toISOString();
   const inWindow = archiveTiming({...good,target:variable[0],start:near(-12),end:near(12)});
   assert.match(inWindow.label,/transit times vary/); assert.ok(inWindow.rank < 3);
@@ -705,20 +705,20 @@ test("the LCO list ranks a night an earlier check found in AAVSO last, before it
   const record = { id: "7", target: "HAT-P-32 b", star: "HAT-P-32", observedAt: "2020-11-20", observerCode: "REAL", url: "https://apps.aavso.org/exosite/g/7/" };
   const first = routes({ runs: [sent, fresh] });
   const listed = filters => first.recent(false, undefined, { view: "sessions", sort: "coverage", limit: "1", ...filters });
-  // Nothing known yet: the newer night leads and takes the only place.
+  //nothing known so newer night leads
   assert.equal(JSON.stringify((await listed()).body.runs.map(item => item.id)), JSON.stringify([sent.id]));
-  // A check finds the newer night in AAVSO and saves that.
+  //check finds newer night in aavso
   const known = new Map();
   const checked = routes({ runs: [sent, fresh], known, submissions: [record], profiles: { 7: "LCO ELP 0m4a kb92 V" } });
   const result = (await checked.recent(false, [sent.id, fresh.id])).body.runs;
   assert.equal(JSON.stringify(result.map(item => item.submissions.length)), JSON.stringify([1, 0]));
   assert.equal(known.size, 1);
-  // The next list uses it: the unsubmitted night takes the place, and the submitted one keeps its mark.
+  //next list uses it
   const later = routes({ runs: [sent, fresh], known });
   assert.equal(JSON.stringify((await later.recent(false, undefined, { view: "sessions", sort: "coverage", limit: "1" })).body.runs.map(item => item.id)), JSON.stringify([fresh.id]));
   const both = (await later.recent(false, undefined, { view: "sessions", sort: "coverage", limit: "2" })).body.runs;
   assert.equal(JSON.stringify(both.map(item => [item.id, item.submissions.length])), JSON.stringify([[fresh.id, 0], [sent.id, 1]]));
-  // A failed AAVSO check saves nothing.
+  //failed aavso check saves nothing
   const kept = new Map(known);
   await routes({ runs: [sent, fresh], known, submissionError: true }).recent(false, [sent.id, fresh.id]);
   assert.equal(JSON.stringify([...known.keys()]), JSON.stringify([...kept.keys()]));

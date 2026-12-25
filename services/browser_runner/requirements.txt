@@ -1,5 +1,4 @@
-# Pure Python distributions, bundled at build time with verified hashes.
-# Compiled scientific dependencies come from the pinned Pyodide distribution.
+#pure python packages bundled at build
 exotic==4.3.1
 astroalign==2.6.2
 barycorrpy==0.4.4

@@ -1,8 +1,4 @@
-"""Green-channel identification previews; EXOTIC demosaics science itself.
-
-Use EXOTIC's bilinear library and full image geometry. Uploaded mosaics remain
-unchanged; shared CCDProc calibration of staged mosaics precedes green extraction.
-"""
+"""green channel previews, exotic demosaics itself"""
 import hashlib
 import json
 from uuid import uuid4
@@ -30,7 +26,7 @@ def identification_pixels(data, header):
     if pattern is None:
         return data
     from colour_demosaicing import demosaicing_CFA_Bayer_bilinear
-    # Do not quantize the derived green channel back to integer raw ADU.
+    #keep derived green as float
     return demosaicing_CFA_Bayer_bilinear(np.asarray(data, dtype=float), pattern)[:, :, 1]
 
 

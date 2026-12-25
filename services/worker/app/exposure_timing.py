@@ -1,10 +1,4 @@
-"""Resolve exposure midpoints before passing FITS copies to EXOTIC 4.3.1.
-
-DATE-OBS defaults to exposure start under the FITS convention. MicroObservatory
-UT-OBS contains the corresponding UTC start with better precision than MJD-OBS.
-Explicit midpoint/end comments and TIMEPIXR override that default. Original
-headers are never edited; EXOTIC receives an unambiguous midpoint on its copies.
-"""
+"""resolve exposure midpoints before exotic"""
 from dataclasses import dataclass
 import math
 import re
@@ -30,8 +24,7 @@ def exposure_midpoint(header) -> ExposureTiming:
     keys = ("BJD_TDB", "BJD_TBD", "BJD", "DATE-AVG", "JD-AVG", "MJD-AVG",
             "UT-OBS", "DATE-BEG", "DATE-OBS", "JULIAN", "MJD-OBS")
     if is_rise(header):
-        # Use a time at the telescope for AltAz. Time.scale conversion alone
-        # cannot remove the geometric light-travel delay from a BJD.
+        #use time at telescope for altaz
         keys = ("DATE-AVG", "JD-AVG", "MJD-AVG", "DATE-OBS", "DATE-BEG")
     key = next((key for key in keys if header.get(key) not in (None, "")), None)
     if key is None:
@@ -49,8 +42,7 @@ def exposure_midpoint(header) -> ExposureTiming:
                 value = f"{value}T{header['TIME-OBS']}"
             if key == "UT-OBS" and "T" not in value:
                 value = f"{str(header['DATE-OBS']).split('T')[0]}T{value}"
-            # Parse ISO strings directly with Astropy to retain fractional
-            # seconds beyond Python datetime's microsecond precision.
+            #parse iso strings directly in astropy
             iso = re.fullmatch(r"(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?)(Z|[+-]\d{2}:?\d{2})?", value)
             if iso:
                 stamp = Time(iso[1].replace(" ", "T"), format="isot", scale=scale)
@@ -68,8 +60,7 @@ def exposure_midpoint(header) -> ExposureTiming:
         if not math.isfinite(float(stamp.jd)):
             raise ValueError()
         comment = str(header.comments[key]).casefold()
-        # Average-date keywords already describe a midpoint, independently of
-        # TIMEPIXR (which may describe other time columns in the same header).
+        #average date keywords already give midpoint
         if key.endswith("AVG"):
             fraction = .5
         elif "TIMEPIXR" in header:
@@ -103,9 +94,7 @@ def exposure_midpoint(header) -> ExposureTiming:
 def midpoint_header(header, timing: ExposureTiming):
     result = header.copy()
     if is_rise(header):
-        # RISE multi-exposure runs can repeat the same telescope state through
-        # a sequence, including when several runs with different values are
-        # combined. Use EXOTIC's target/site/UTC calculation for every frame.
+        #rise runs can repeat telescope state
         for key in ("AIRMASS", "TELALT"):
             result.remove(key, ignore_missing=True, remove_all=True)
         result.add_history("RISE airmass from target coordinates, observatory and UTC exposure midpoint")

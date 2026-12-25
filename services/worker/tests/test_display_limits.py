@@ -18,7 +18,7 @@ class DisplayLimitsTests(unittest.TestCase):
         for y in (50, 150, 250, 350):
             for x in (50, 150, 250, 350, 450):
                 data += 400 * np.exp(-((xx - x)**2 + (yy - y)**2) / (2 * 1.5**2))
-        # Dark defects must not wash out the sky; bright ones must not hide stars.
+        #dark defects keep sky and stars visible
         data[:2] -= 80
         data[0, 0] = -5000
         data[-1, -1] = 1e9
@@ -33,7 +33,7 @@ class DisplayLimitsTests(unittest.TestCase):
         self.assertLess(sky_brightness, 0.2)
         self.assertLessEqual(np.mean(data > white), 0.00051)
         self.assertLessEqual(np.mean(data < black), 0.0051)
-        self.assertLess(white, 1000)  # An isolated hot pixel cannot set the white level.
+        self.assertLess(white, 1000)  #one hot pixel cannot set white
         wing = data[50, 53]
         self.assertGreater((wing - black) / (white - black), sky_brightness + 0.1)
         self.assertLess(wing, white)
@@ -51,7 +51,7 @@ class DisplayLimitsTests(unittest.TestCase):
         yy, xx = np.indices(data.shape)
         for x, y in [(100, 120), (280, 300), (540, 80)]:
             data += 120 * np.exp(-((xx - x)**2 + (yy - y)**2) / (2 * 1.5**2))
-        data[:, :4] -= 200  # Cold columns/flat-field shadows are not the sky.
+        data[:, :4] -= 200  #cold columns are not sky
         data[-1, -1] = 1016
         original = data.copy()
         black, white = auto_display_limits(data)

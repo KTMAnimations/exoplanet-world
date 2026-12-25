@@ -72,8 +72,7 @@ class ConnectionTests(unittest.IsolatedAsyncioTestCase):
                 identity = self.session.observer_identity
                 self.assertEqual(identity is not None, kept)
                 if kept:
-                    # Three days old: still offered for a remembered device, and only ever
-                    # used when AAVSO's live token has this digest.
+                    #three days old still offered
                     self.assertEqual((identity.code, identity.token_digest, identity.max_age), ("RVBA", bytes.fromhex("ab" * 32), credentials.DEVICE_SECONDS))
 
     async def test_a_typed_password_never_signs_in_from_saved_cookies(self):

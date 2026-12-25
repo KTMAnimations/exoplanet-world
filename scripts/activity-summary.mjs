@@ -80,7 +80,7 @@ export function browserReport(events, now, days) {
   const actions = sources.map(([label]) => ({ label, seen: 0 }));
   for (const rows of byBrowser.values()) {
     rows.sort((a, b) => a.at - b.at);
-    // Concurrent requests from one render can arrive in either order.
+    //concurrent requests can arrive out of order
     let cursor = -Infinity, last = -1;
     for (const [i, [, ...labels]] of stages.entries()) {
       const row = rows.find(r => r.at >= cursor - 3000 && labels.includes(r.event));
@@ -101,8 +101,7 @@ export function browserReport(events, now, days) {
   return { views, funnel, errors, actions, daily: [...daily].map(([date, visitors]) => ({ date, count: visitors.size })) };
 }
 
-// All dates use UTC calendar days, including today. The job cohort and the
-// attempts in the period answer different questions and have separate totals.
+//utc days for all report dates
 export async function accountReport(db, now, days) {
   const from = firstDay(now, days) + "T00:00:00Z";
   const until = new Date(now).toISOString();

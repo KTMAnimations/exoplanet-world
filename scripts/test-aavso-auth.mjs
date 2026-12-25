@@ -111,7 +111,7 @@ test("the canonical account insert distinguishes signups from subsequent logins"
     assert.doesNotMatch(JSON.stringify(response), /192\.0\.2\.44/);
   }
   assert.equal(route.calls.filter(call => call.event).length, 2);
-  // The email typed at sign-in is kept beside the observer code; the legacy column keeps its placeholder.
+  //typed email stays beside the observer code
   const saved = async () => (await db.query("SELECT email, aavso_email, observer_code FROM users")).rows;
   assert.deepEqual(await saved(), [{ email: "rvba@aavso.account.invalid", aavso_email: null, observer_code: "RVBA" }]);
   const pending = { owner: "pending-owner", session: "s".repeat(64) };
@@ -119,7 +119,7 @@ test("the canonical account insert distinguishes signups from subsequent logins"
     "@/lib/aavso-login": { pendingLogin: async () => ({ ...pending, email }), clearPendingLogin: () => {} } });
   await typed("jane.doe@example.test").GET(signInRequest);
   assert.equal((await saved())[0].aavso_email, "jane.doe@example.test");
-  // A sign-in that carries no email leaves the saved one in place; a new email replaces it.
+  //sign in without email keeps saved one
   await route.GET(signInRequest);
   assert.equal((await saved())[0].aavso_email, "jane.doe@example.test");
   await typed("j.doe@example.test").GET(signInRequest);
@@ -251,7 +251,7 @@ test("pending login cookies reject tampering and cannot create a session without
   login.attachPendingLogin(login.response, owner, "s".repeat(64));
   assert.equal((await login.pendingLogin()).owner, owner);
   assert.equal((await login.pendingLogin()).email, undefined);
-  // The typed email travels with the pending login, and only when it is the one that produced this owner.
+  //typed email only travels with matching owner
   login.attachPendingLogin(login.response, owner, "s".repeat(64), "someone.else@example.test");
   assert.equal((await login.pendingLogin()).owner, owner);
   assert.equal((await login.pendingLogin()).email, undefined);

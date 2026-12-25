@@ -6,7 +6,7 @@ import { activityEvents, type ActivityEvent } from "./activity-events.ts";
 export function activityDirectory() {
   const root = process.env.EXOPLANET_WORLD_DATA_ROOT ?? process.env.EXORELAY_DATA_ROOT;
   if (!root) throw new Error("Activity storage is not configured.");
-  return join(/* turbopackIgnore: true */ root, "site-activity");
+  return join(/*keeps turbopack from tracing path*/ root, "site-activity");
 }
 export const dayKey = (date: number) => new Date(date).toISOString().slice(0, 10);
 export const firstDay = (now: number, days: number) => dayKey(now - (days - 1) * 86400000);

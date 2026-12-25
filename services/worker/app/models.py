@@ -43,11 +43,11 @@ class ReductionSelection(BaseModel):
     filter_min_nm: float | None = Field(default=None, ge=200, le=4000, allow_inf_nan=False)
     filter_max_nm: float | None = Field(default=None, ge=200, le=4000, allow_inf_nan=False)
     green_channel_confirmed: bool = False
-    # An observer-chosen mid-transit prior (BJD_TDB) for a confirmed planet; every other parameter stays NASA's.
+    #observer mid transit prior keeps nasa otherwise
     mid_transit: float | None = Field(default=None, gt=2400000, lt=2500000, allow_inf_nan=False)
     mid_transit_uncertainty: float | None = Field(default=None, gt=0, le=1, allow_inf_nan=False)
     mid_transit_source: str | None = Field(default=None, min_length=1, max_length=200, pattern=r"^[^\x00-\x1f\x7f]+$")
-    # The period published with that time, when NASA's entry pairs the time with another paper's period.
+    #period published with that time
     mid_transit_period: float | None = Field(default=None, gt=0, le=100000, allow_inf_nan=False)
     mid_transit_period_uncertainty: float | None = Field(default=None, gt=0, le=1, allow_inf_nan=False)
 
@@ -129,7 +129,7 @@ class ComparisonSuggestionRequest(ReferenceAidRequest):
     target: tuple[Pixel, Pixel]
     filter_name: str = Field(min_length=1, max_length=80)
     method: Literal["aavso", "gaia", "hybrid"] = "hybrid"
-    # Check the suggested stars on an even spread of the retained frames instead of every one.
+    #check suggested stars on spread of frames
     spread_frames: bool = False
 
 
@@ -152,7 +152,7 @@ class ReductionRequest(BaseModel):
     job_id: str = Field(pattern=r"^[a-zA-Z0-9_-]{4,80}$")
     archive_path: str = Field(min_length=1, max_length=260)
     observer_code: str = Field(default="", max_length=16)
-    # The site account asking: its downloads run one at a time.
+    #site account whose downloads run serially
     account: str = Field(default="", pattern=r"^[a-fA-F0-9-]{0,64}$")
     inspect_only: bool = False
     microobservatory_run: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
@@ -236,7 +236,7 @@ class RefitSettings(BaseModel):
     exposure: float = Field(gt=0, le=86400, allow_inf_nan=False)
     omega: float = Field(ge=0, le=360, allow_inf_nan=False)
     stellar: dict[str, float]
-    # An observer-chosen mid-transit prior, in BJD_TDB, replacing the report's fitted value. EXOTIC still fits it.
+    #chosen prior replaces fitted value
     mid_transit: float | None = Field(default=None, gt=2400000, lt=2500000, allow_inf_nan=False)
     mid_transit_uncertainty: float | None = Field(default=None, gt=0, le=1, allow_inf_nan=False)
     mid_transit_source: str | None = Field(default=None, min_length=1, max_length=200, pattern=r"^[^\x00-\x1f\x7f]+$")
@@ -289,7 +289,7 @@ class QualityMetrics(BaseModel):
     transit_depth_uncertainty_percent: float | None = None
     radius_ratio: float | None = None
     radius_ratio_uncertainty: float | None = None
-    # EXOTIC predicted no mid-transit within the frames and its fit did not place one there.
+    #no mid transit found in frames
     transit_outside_frames: bool = False
 
 

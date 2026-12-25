@@ -9,7 +9,7 @@ type Plan = {
 type Prepared = Json & { files: { path: string; data: Uint8Array<ArrayBuffer> }[] };
 type Rpc = <T>(command: string, body?: Json, transfer?: Transferable[]) => Promise<T>;
 
-/** One extra interpreter overlaps the owning worker, with one image per lane. */
+//extra interpreter overlaps owning worker
 export class BrowserFramePreparation {
   private stopped = false;
   private worker: Worker | null = null;
@@ -19,9 +19,9 @@ export class BrowserFramePreparation {
   constructor(private readonly options: {
     jobId: string; workerURL: string; rpc: Rpc; current: () => boolean;
     progress: (status: FramePreparation) => void;
-    /** Processor cores this observation can count on, when the tab works on several at once. */
+    //cores this observation can use
     cores?: () => number;
-    /** False when no viewer will show these frames: check them without making playback images. */
+    //false when no viewer shows frames
     playback?: boolean;
   }) {}
 
@@ -102,8 +102,7 @@ export class BrowserFramePreparation {
         await this.remote("preparation-setup", {revision, token:plan.token, identity:plan.identity,
           review:plan.review, calibrations});
       } catch {
-        // Small-memory/unsupported browsers keep the same scientific checks in
-        // their owning interpreter. An optional lane never fails an observation.
+        //small browsers keep checks in main interpreter
         this.closeWorker(); return;
       }
       while (this.current() && queue.length) {
@@ -120,7 +119,7 @@ export class BrowserFramePreparation {
           if (this.current()) this.options.progress(status);
         } catch {
           this.closeWorker();
-          // Retry the claimed frame; do not skip it or replace its measurements.
+          //retry claimed frame without skipping it
           if (this.current()) await local(index);
           return;
         } finally { secondaryBusy = false; }
@@ -129,7 +128,7 @@ export class BrowserFramePreparation {
     try {
       const primaryWork = primary();
       const secondaryWork = secondary();
-      // A short sequence must not wait for an unused interpreter to initialize.
+      //short sequences skip waiting for extra interpreter
       await primaryWork;
       if (!queue.length && !secondaryBusy) this.closeWorker();
       await secondaryWork;

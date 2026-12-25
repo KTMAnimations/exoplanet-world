@@ -2,11 +2,7 @@ import { cache } from "react";
 import { galleryCard, type GalleryCard } from "@/lib/gallery";
 import { verifiedGallery } from "@/lib/gallery-server";
 
-/**
- * The gallery cards for a page's first HTML, read once per request. A slow or
- * failed lookup returns no cards and leaves the page to load them itself.
- * `complete` is false when any light curve could not be read or verified.
- */
+//first gallery cards, empty if lookup fails
 export const firstGallery = cache(async (wait = 2500): Promise<{ cards: GalleryCard[]; complete: boolean }> => {
   let timer: ReturnType<typeof setTimeout> | undefined, complete = true;
   try {
@@ -21,5 +17,5 @@ export const firstGallery = cache(async (wait = 2500): Promise<{ cards: GalleryC
   }
 });
 
-// Planet pages have no other copy of their content, so they wait longer than the gallery does.
+//planet pages wait longer than gallery
 export const PLANET_PAGE_WAIT = 6000;

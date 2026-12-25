@@ -23,7 +23,7 @@ class LcoRecentTests(unittest.TestCase):
 
     def archive(self):
         archive = RecentTargets(self.path)
-        archive.next_refresh = float("inf")  # Tests explicitly run background work.
+        archive.next_refresh = float("inf")  #tests run background work explicitly
         archive._enqueue = lambda *args, **kwargs: None
         archive._count_sequences = lambda *args, **kwargs: False
         archive._schedule_history = lambda *args, **kwargs: None
@@ -50,9 +50,9 @@ class LcoRecentTests(unittest.TestCase):
             with patch("app.lco_recent.time.time", return_value=1_800_000_000):
                 plain, text = archive.listing(**filters, cached_only=True), archive.listing(**filters, cached_only=True, encoded=True)
             self.assertIsInstance(text, str)
-            # What the framework would have sent for the same listing.
+            #what the framework would send
             self.assertEqual(json.loads(text), jsonable_encoder(plain))
-        # The listing is written out from the index's own rows; the index is left as it was.
+        #listing comes from index rows
         before = json.dumps(archive.sequences, sort_keys=True)
         archive.listing(view="sessions", limit=50000, cached_only=True, encoded=True)
         self.assertEqual(json.dumps(archive.sequences, sort_keys=True), before)
@@ -328,7 +328,7 @@ class LcoRecentTests(unittest.TestCase):
                     raise ValueError('Slow host lookup')
                 archive.stop.set()
                 return {'results': [raw_frame(target_name=name)]}
-            return {'results': [], 'next': None}  # Other archive checks still work.
+            return {'results': [], 'next': None}  #other archive checks still work
 
         with patch('app.lco_recent.catalog', return_value=small), patch('app.lco_recent.refresh_catalog'), \
              patch('app.lco_recent.api_json', side_effect=lookup), patch.object(archive.stop, 'wait', return_value=False):
@@ -373,7 +373,7 @@ class LcoRecentTests(unittest.TestCase):
         key = next(iter(archive.sequences))
         rows = [raw_frame(i + 1, observation_date="2020-11-14T05:10:00Z") for i in range(233)]
         short = [raw_frame(900 + i, observation_date="2020-11-14T04:00:00Z", request_id=124, exposure_time=30) for i in range(3)]
-        # Use a night-wide query to exercise per-request filtering together.
+        #night wide query tests per request filtering
         search = dict(archive.sequences[key]["query"]); search.pop("request_id", None)
         archive.sequences = {__import__("app.lco_recent", fromlist=["sequence_key"]).sequence_key(search):
                              {"query": search, "checked": 0, "retry_after": 0, "runs": None, "excluded": 0}}
@@ -471,7 +471,7 @@ class LcoRecentTests(unittest.TestCase):
     def test_single_exposure_requests_form_one_complete_night_without_changing_legacy_queries(self):
         from app.lco import Archive
         rows = [raw_frame(i, request_id=1000 + i) for i in range(1, 62)]
-        # All observation stamps must be valid even beyond minute 59.
+        #stamps valid beyond minute 59
         for i, row in enumerate(rows):
             row["observation_date"] = f"2020-11-14T05:{i % 60:02}:00Z"
         search = query("HAT-P-32", "2020-11-13", "2020-11-13",
@@ -600,7 +600,7 @@ class LcoRecentTests(unittest.TestCase):
             self.assertEqual(result['request_budget_remaining'], 30_000 - 850)
             self.assertTrue(result['credential_configured'])
             self.assertNotIn('private-test-token', json.dumps(result))
-        # Removing credentials does not reset the rolling allowance.
+        #removing credentials keeps rolling allowance
         self.assertEqual(reloaded._budget(), 0)
         self.assertEqual(len(reloaded.requests), 850)
 

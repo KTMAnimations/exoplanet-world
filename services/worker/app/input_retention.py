@@ -1,4 +1,4 @@
-"""Expire inactive source bytes while retaining observations and recovery state."""
+"""expire idle source bytes, keep observations"""
 from __future__ import annotations
 
 import hashlib
@@ -11,11 +11,11 @@ from uuid import uuid4
 from .archive_providers import MANIFESTS as ARCHIVE_MANIFESTS, PROVENANCE as ARCHIVE_PROVENANCE, PROVIDERS, staging_directory
 from .storage import JOB_ID, tree_size
 
-# Frames wait six hours without use to be reduced.
+#frames wait six hours before reduction
 IDLE_SECONDS = 6 * 3600
-# A finished reduction needs its frames only to be reduced again, so they go after an hour without use.
+#finished reduction frames go after an hour
 FINISHED_IDLE_SECONDS = 3600
-# A refit's source is its few-kilobyte report, which another refit needs.
+#refit source is small report
 REPORT_IDLE_SECONDS = 86400
 MARKER = "input-retention.json"
 MANIFESTS = (*ARCHIVE_MANIFESTS, "microobservatory-source.json")
@@ -49,14 +49,14 @@ def last_used(root, saved=None):
 
 
 def idle_seconds(state, root=None):
-    """How long an observation in this worker state keeps its source bytes without use."""
+    """source byte lifetime by worker state"""
     if root is not None and (root / "refit-input.txt").is_file():
         return REPORT_IDLE_SECONDS
     return FINISHED_IDLE_SECONDS if getattr(state, "value", state) == "succeeded" else IDLE_SECONDS
 
 
 def sources(root):
-    """The source bytes expiry removes: extracted and staged pixels, unfinished downloads and archive copies."""
+    """source bytes expiry removes"""
     staging = [path for provider in PROVIDERS for stage in ("downloading", "checksums") for path in root.glob(f".{provider}-{stage}-*")]
     for directory in [*(root / name for name in DIRECTORIES), *staging]:
         if directory.is_symlink() or not directory.is_dir():
@@ -71,7 +71,7 @@ def sources(root):
 
 
 def held_bytes(root):
-    """Source bytes this observation holds on the server now."""
+    """source bytes held on server now"""
     if root.is_symlink() or not root.is_dir() or not JOB_ID.fullmatch(root.name):
         return 0
     return sum(tree_size(path) if path.is_dir() else path.stat().st_size for path in sources(root))
@@ -101,7 +101,7 @@ def touch(root, *, now=None, idle=IDLE_SECONDS):
 
 
 def expire(root, *, now=None, idle=IDLE_SECONDS):
-    """Caller holds the observation's worker locks and excludes active work."""
+    """caller holds worker locks, no active work"""
     if root.is_symlink() or not root.is_dir() or not JOB_ID.fullmatch(root.name):
         return 0
     now = time.time() if now is None else now
@@ -109,8 +109,7 @@ def expire(root, *, now=None, idle=IDLE_SECONDS):
     used = last_used(root, saved)
     if now - used < idle:
         return 0
-    # Save portable WCS/exclusions before deleting pixels. All ordinary review
-    # files, selections, outputs and the public archive manifests stay in place.
+    #save wcs and exclusions before deleting pixels
     workspace = root / "input-restore-workspace.json"
     if not saved.get("expired_at") and (root / "observation-review.json").is_file():
         write(root / "input-restore-review.json", json.loads((root / "observation-review.json").read_text()))
@@ -118,14 +117,14 @@ def expire(root, *, now=None, idle=IDLE_SECONDS):
         try:
             write(workspace, export_workspace(root))
         except (OSError, ValueError, KeyError, TypeError):
-            pass  # A failed inspection can still be restored from its source.
+            pass  #failed inspection can be restored from source
     setup = root / "observing-setup.json"
     if not saved.get("expired_at") and setup.is_file():
         selection = root / "reduction-selection.json"
         staged = json.loads(selection.read_text()).get("staged_frames") if selection.is_file() else None
         if staged and (json.loads(setup.read_text()).get("instrument") == "lco" or (root / "lco-source.json").is_file()):
             from .observing_setup import refresh_lco_setup
-            refresh_lco_setup(root)  # Preserve verified hardware for later submission.
+            refresh_lco_setup(root)  #keep verified hardware for submission
         write(root / "input-restore-setup.json", json.loads(setup.read_text()))
     provenance = root / "input-provenance.json"
     for name in (*ARCHIVE_PROVENANCE, "microobservatory-provenance.json"):
@@ -133,7 +132,7 @@ def expire(root, *, now=None, idle=IDLE_SECONDS):
         if not saved.get("expired_at") and original.is_file() and not original.is_symlink():
             write(provenance, json.loads(original.read_text()))
     saved.update(version=1, last_used_at=used, expired_at=saved.get("expired_at", now))
-    write(root / MARKER, saved)  # Recovery is visible even after interrupted deletion.
+    write(root / MARKER, saved)  #recovery visible after interrupted deletion
     removed = 0
     for path in list(sources(root)):
         if path.is_dir():

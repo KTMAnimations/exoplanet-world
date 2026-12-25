@@ -1,8 +1,4 @@
-"""Exercise real Web Locks, IndexedDB and workers in concurrent Chromium tabs.
-
-Science replies are stubbed: this test checks ownership and cancellation, not fits.
-All HTTP requests stay inside a synthetic origin; no account data is touched.
-"""
+"""web locks and workers across tabs"""
 import asyncio
 import subprocess
 from pathlib import Path
@@ -168,7 +164,7 @@ async def main():
             await c.evaluate('root.unmount()')
             print('PASS: waiting tab opens automatically when the computing tab closes, preserving its saved observation', flush=True)
 
-            # Closing an opening workspace must remove its queued request too.
+            #closing workspace removes queued request
             await c.evaluate("""id=>{
               window.waiting=new Audit.BrowserWorkspace(user,id);
               window.pendingOpen=waiting.initialize().catch(e=>{window.waitError=e.message;});
@@ -181,7 +177,7 @@ async def main():
             assert await b.evaluate("[...w.jobs.values()][0].state") == 'cancelled'
             print('PASS: disposing a waiting workspace cancels its lock request without affecting the owner', flush=True)
             await b.evaluate('w.dispose()')
-            # A pre-update tab owns the old exclusive account gate. Never steal it.
+            #old tab owns the account gate
             await b.evaluate("""()=>new Promise(resolve=>{
               navigator.locks.request('exoplanet-browser:test-owner',async()=>{
                 await new Promise(release=>{window.releaseOld=release;resolve();});

@@ -1,9 +1,4 @@
-"""EXOTIC report import/refit adapted from TransitLab's MIT report importer.
-
-Use the report's orbital priors and measured light curve. Stellar parameters
-are explicitly reviewed; EXOTIC 4.3.1 recomputes limb darkening, so this is a
-new fit and cannot promise bit-for-bit reproduction of the original result.
-"""
+"""report refit adapted from transitlab importer"""
 import hashlib
 import json
 import math
@@ -172,8 +167,7 @@ def prepare_refit(path, root, observer_code, settings: RefitSettings):
         raise ValueError("Sign into the AAVSO account matching this report's observer code before refitting")
     output = root / "output"
     output.mkdir(parents=True, exist_ok=True)
-    # A private normalized input copy strips headers/free text and the fitted
-    # detrending column. EXOTIC receives original times/flux/error/airmass.
+    #private normalized copy strips headers and detrending
     curve = root / "refit-input.txt"
     np.savetxt(curve, np.array(parsed["rows"]), delimiter=",", fmt="%.17g")
     orbital = parsed["orbital"]
@@ -188,8 +182,7 @@ def prepare_refit(path, root, observer_code, settings: RefitSettings):
         pp[label], pp[unc] = orbital[key]["value"], orbital[key]["uncertainty"]
     notes = ""
     if settings.mid_transit is not None:
-        # EXOTIC searches around its mid-transit prior. An observer may start that search from a published
-        # time inside these measurements; the fit, and every other prior, is unchanged.
+        #observer may start search from published time
         times = [row[0] for row in parsed["rows"]]
         if not min(times) <= settings.mid_transit <= max(times):
             raise ValueError("The mid-transit time must fall within this light curve.")

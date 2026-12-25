@@ -1,4 +1,4 @@
-"""NASA coordinates for catalogue hosts: matching, weekly cache and failure handling."""
+"""nasa host coordinates with weekly cache"""
 from datetime import datetime, timedelta, timezone
 import io
 import json
@@ -32,7 +32,7 @@ class MatchingTests(unittest.TestCase):
     def test_unknown_invalid_and_conflicting_rows_are_dropped(self):
         aliases = catalog()[2]
         rows = [{"hostname": "WASP-19", "ra": 148.4167672, "dec": -45.6591078},
-                {"hostname": "WASP-19", "ra": 148.6, "dec": -45.6591078},  # 7.7 arcmin away: not trusted.
+                {"hostname": "WASP-19", "ra": 148.6, "dec": -45.6591078},  #too far away to trust
                 {"hostname": "WASP-4", "ra": None, "dec": -42.06},
                 {"hostname": "WASP-18", "ra": 400, "dec": -45.6},
                 {"hostname": "Not A Catalogue Star", "ra": 1, "dec": 1}]
@@ -45,7 +45,7 @@ class MatchingTests(unittest.TestCase):
         toi = [{"toipfx": "655", "tid": 35516889, "tfopwg_disp": "KP", "ra": 150.0, "dec": -45.0}]
         self.assertEqual(positions.build_positions(confirmed, toi, catalog()[2])["wasp19"], [148.4167672, -45.6591078])
         self.assertEqual(positions.build_positions([], toi, catalog()[2])["wasp19"], [150.0, -45.0])
-        mixed = [{"toipfx": "655", "tid": 1, "tfopwg_disp": "PC", "ra": 150.0, "dec": -45.0}]  # TOI and TIC name two hosts.
+        mixed = [{"toipfx": "655", "tid": 1, "tfopwg_disp": "PC", "ra": 150.0, "dec": -45.0}]  #toi and tic name different hosts
         self.assertEqual(positions.build_positions([], mixed, {"toi655": "wasp19", "tic1": "other"}), {})
 
 
@@ -93,7 +93,7 @@ class CacheTests(unittest.TestCase):
             raise OSError("offline")
 
         self.assertFalse(positions.refresh_positions(broken, NOW + timedelta(days=8)))
-        self.tables["toi"] = FIXTURE["toi"]  # Too few rows for a complete table.
+        self.tables["toi"] = FIXTURE["toi"]  #too few rows for table
         self.assertFalse(positions.refresh_positions(self.fetch, NOW + timedelta(days=8)))
         self.assertEqual((Path(self.directory.name) / "archive-host-positions.json").read_text(), before)
         self.assertEqual(positions.position("wasp19"), (148.4167672, -45.6591078))

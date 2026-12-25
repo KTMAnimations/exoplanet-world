@@ -69,7 +69,7 @@ def refused(method, replies, clock):
 
 @pytest.mark.parametrize('method', ['GET', 'POST'])
 def test_a_relay_refusal_waits_and_asks_again_whatever_the_method(method):
-    # Several observations share the relay's limit. It refuses before sending anything, so a POST is safe to repeat.
+    #relay refuses first so posts repeat safely
     calls, response, waits = refused(method, [429, 429, 200], [100, 100, 100, 101, 101, 103, 103])
     assert response.status_code == 200 and response.content == b'exact upstream bytes'
     assert len(calls) == 3 and waits == [1, 2], 'each refusal waits a little longer'
@@ -83,9 +83,9 @@ def test_relay_refusals_end_after_a_few_tries_and_do_not_use_up_the_retry_for_a_
     calls, response, waits = refused('GET', [429] * (support.REFUSAL_RETRIES + 1), clock)
     assert response.status_code == 429 and len(calls) == support.REFUSAL_RETRIES + 1
     assert waits == list(range(1, support.REFUSAL_RETRIES + 1))
-    # A refusal, then a gateway failure, then the file: the failure still gets its one retry.
+    #gateway failure still gets one retry
     calls, response, waits = refused('GET', [429, 502, 200], [100, 100, 100, 101, 101])
     assert response.status_code == 200 and len(calls) == 3 and waits == [1]
-    # A wait never runs past the deadline.
+    #waits stop at the deadline
     calls, response, waits = refused('GET', [429, 200], [100, 100, 164.5, 164.5])
     assert response.status_code == 200 and waits == [0.5]

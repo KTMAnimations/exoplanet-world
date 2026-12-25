@@ -5,8 +5,7 @@ import { savedNasaCatalog } from "@/lib/worker";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-// Public NASA rows saved by the worker. Browser reductions read this only after
-// NASA's own catalog service and table download have both failed.
+//public nasa rows saved by worker
 export async function GET() {
   try {
     await requireUser();

@@ -1,10 +1,4 @@
-"""Archives that serve raw frames with their own bias, dark and flat frames.
-
-Each provider module (``eso``, ``noirlab``) exposes ``query(**fields)``, a
-singleton ``archive`` with ``listing`` and ``select``, ``MANIFEST`` and
-``import_archive(root, progress, cancelled)``. Its ``<provider>_recent`` module
-keeps the background index the archive tab lists.
-"""
+"""raw archives with own calibration frames"""
 from importlib import import_module
 from pathlib import Path
 
@@ -49,7 +43,7 @@ def import_archive(root: Path, progress, cancelled=None) -> None:
 
 
 def close() -> None:
-    """Stop background indexes that were started; never import one just to stop it."""
+    """stop started indexes without importing others"""
     import sys
     for provider in PROVIDERS:
         loaded = sys.modules.get(f"{__package__}.{provider}_recent")

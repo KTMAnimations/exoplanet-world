@@ -1,8 +1,4 @@
-"""Maintainer rebuild, using Python 3.12, pyodide-build 0.26.4 and Emscripten 3.1.58.
-
-Activate emsdk and set PYODIDE_ROOT to the 0.26.4 cross-build environment first.
-Website builds consume the reviewed, hash-verified WASM wheels already in Git.
-"""
+"""maintainer rebuild with pinned toolchain"""
 import hashlib
 import json
 import os
@@ -29,9 +25,7 @@ with tempfile.TemporaryDirectory(prefix="exoplanet-wasm-build-") as temporary:
         project = next(path for path in extracted.iterdir() if path.is_dir())
         environment = dict(os.environ)
         if settings := record.get("build"):
-            # UltraNest's legacy setup catches an unavailable NumPy import in
-            # the cross interpreter. Supply the target headers explicitly;
-            # none of its scientific Python/Cython source is changed.
+            #give ultranest build the numpy headers
             (project / "pyproject.toml").write_text(
                 '[build-system]\nrequires = ' + json.dumps(settings["requires"]) +
                 '\nbuild-backend = "setuptools.build_meta"\n')

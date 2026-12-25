@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Read-only equipment audit: public inventory or a pinned public-FITS snapshot."""
+"""read only equipment audit"""
 from html.parser import HTMLParser
 import argparse
 import copy

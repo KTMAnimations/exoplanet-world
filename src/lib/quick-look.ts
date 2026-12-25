@@ -1,5 +1,5 @@
 const FIT = "EXOTIC 4.3.1 selected least-squares fit";
-/** EXOTIC's aperture sums for the frames registered so far: no fit yet, and it grows. */
+//aperture sums for frames registered so far
 export const REGISTRATION = "EXOTIC 4.3.1 aperture sums during registration";
 
 export type QuickLook = {
@@ -33,7 +33,7 @@ export function quickLookPlot(data: QuickLook) {
   const allFlux = [...data.points.map(p => p[1]), ...data.model.map(p => p[1])];
   let lo = Math.min(...allFlux), hi = Math.max(...allFlux);
   if (data.source === REGISTRATION && allFlux.length >= 20) {
-    // A few wild frames must not flatten the rest: frame the central 96% and let outliers leave the plot.
+    //frame central 96 percent, outliers leave plot
     const sorted = [...allFlux].sort((a, b) => a - b);
     lo = sorted[Math.floor(sorted.length * .02)]; hi = sorted[Math.ceil(sorted.length * .98) - 1];
   }
@@ -45,13 +45,13 @@ export function quickLookPlot(data: QuickLook) {
   const y = (value: number) => 20 + (yMax - value) / (yMax - yMin) * 245;
   const coord = (value: number) => value.toFixed(2);
   const radius = live ? 4 : 1.6, day = Math.floor(data.startBjd);
-  // Enough digits to tell neighbouring ticks apart whatever the size of the raw ratio.
+  //enough digits to separate ticks
   const decimals = live ? Math.min(8, Math.max(3, Math.ceil(-Math.log10((yMax - yMin) / 4)) + 1)) : 3;
   return {
     points: data.points.map(p => `M${coord(x(p[0]) - radius)},${coord(y(p[1]))}a${radius},${radius} 0 1,0 ${2 * radius},0a${radius},${radius} 0 1,0 ${-2 * radius},0`).join(""),
     errors: data.points.map(p => `M${coord(x(p[0]))},${coord(y(Math.min(yMax, p[1] + p[2])))}V${coord(y(Math.max(yMin, p[1] - p[2])))}`).join(""),
     model: data.model.map((p, i) => `${i ? "L" : "M"}${coord(x(p[0]))},${coord(y(p[1]))}`).join(""),
-    // While frames register the axes follow EXOTIC's real-time plot: Julian Date with the whole days set aside.
+    //axes follow exotic real time plot
     xTicks: Array.from({ length: 5 }, (_, i) => ({ position: 96 + i * 644 / 4, label: live ? (data.startBjd - day + (xMin + (xMax - xMin) * i / 4) / 24).toFixed(3) : (xMin + (xMax - xMin) * i / 4).toFixed(1) })),
     yTicks: Array.from({ length: 5 }, (_, i) => ({ position: 265 - i * 245 / 4, label: (yMin + (yMax - yMin) * i / 4).toFixed(decimals) })),
     offset: live ? `+${day}` : null,

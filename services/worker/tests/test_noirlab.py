@@ -1,4 +1,4 @@
-"""NOIRLab archive provider: search rows, sequences, calibration, transcoding and import (no network)."""
+"""noirlab provider search through import"""
 import copy
 from datetime import date
 import hashlib
@@ -22,11 +22,10 @@ from app.noirlab_metadata import ACKNOWLEDGEMENT, FILTER_ERROR, GEOMETRY_ERROR, 
 
 FIXTURES = Path(__file__).parent / "fixtures" / "noirlab"
 TODAY = date(2026, 12, 18)
-MARK = 999  # Synthetic overscan, prescan and unread pixels; never part of a transcoded image.
+MARK = 999  #synthetic padding never enters transcoded image
 HEADERS = {"ct09m-roi1024": "headers-ct09m.json", "y4kcam-2x2": "headers-y4kcam-2x2.json",
            "y4kcam-1x1": "headers-y4kcam-1x1.json", "soi-563": "headers-soi-563.json", "soi-568": "headers-soi-568.json"}
-# Light-sensitive (HDU, rows, columns) measured on real archive frames, written out
-# independently of the module's layout table.
+#measured light regions kept independent of layout
 REGIONS = {
     "ct09m-roi1024": [(1, slice(0, 1023), slice(0, 1024))],
     "y4kcam-2x2": [(1, rows, columns) for rows in (slice(0, 1016), slice(1056, 2072)) for columns in (slice(3, 1017), slice(1055, 2069))],
@@ -57,7 +56,7 @@ def fits_header(values):
 
 
 def expected_image(layout, arrays):
-    """The transcoded image, assembled by hand from the measured regions."""
+    """transcoded image built from measured regions"""
     pieces = [arrays[index][rows, columns] for index, rows, columns in REGIONS[layout]]
     if layout.startswith("y4kcam"):
         return np.vstack([np.hstack(pieces[:2]), np.hstack(pieces[2:])])
@@ -65,7 +64,7 @@ def expected_image(layout, arrays):
 
 
 def synthetic(layout, role="science", seed=0, changes=None, level=None):
-    """A .fits.fz in the archive's layout: original headers, MARK outside the light-sensitive regions."""
+    """fits.fz with mark outside light regions"""
     headers = copy.deepcopy(fixture(HEADERS[layout]))
     image = 1 if len(headers) > 1 and "DATE-OBS" in headers[1] else 0
     updates = {"bias": {"EXPTIME": 0.}, "flat": {}, "science": {}}[role]
@@ -139,7 +138,7 @@ class SearchTests(unittest.TestCase):
         ra, dec = search[0], search[1]
         self.assertEqual(ra[0], "ra_center")
         self.assertAlmostEqual(dec[1], -45.709)
-        self.assertGreater(ra[2] - ra[1], .1)  # Widened by 1/cos(dec).
+        self.assertGreater(ra[2] - ra[1], .1)  #widened by 1 over cos dec
 
     def test_position_search_splits_the_box_at_ra_zero(self):
         client = noirlab.Client()
@@ -281,21 +280,21 @@ class SequenceTests(unittest.TestCase):
         self.assertEqual(self.runs("night-soi-2008-08-22.json", host=elsewhere), [])
 
     def test_labels_that_name_no_host_take_the_host_at_the_pointing(self):
-        # Imports re-list the night without the index's host, so the pointing must name it again.
+        #imports must name host in pointing again
         with patch("app.archive_host_positions.positions", return_value={"wasp4": (353.5629149, -42.0617794)}):
             runs = [run for run in self.runs("night-soi-2008-08-22.json") if run["target"].startswith("science_wasp")]
         self.assertTrue(runs)
         self.assertTrue(all((run["host"], run["host_status"]) == ("WASP-4", "confirmed") for run in runs))
         with patch("app.archive_host_positions.positions", return_value={"wasp4": (353.5629149, -41.8)}):
             runs = [run for run in self.runs("night-soi-2008-08-22.json") if run["target"].startswith("science_wasp")]
-        self.assertTrue(runs and all("host" not in run for run in runs))  # 0.26 degrees away: another field.
+        self.assertTrue(runs and all("host" not in run for run in runs))  #different field 0.26 degrees away
 
     def test_object_frames_labelled_as_calibrations_are_not_importable(self):
         rows = [{**row, "OBJECT": "dflatI"} if row.get("OBJECT") == "wasp19b" else row for row in night("night-ct09m-2018-01-06.json")]
         runs = [run for run in noirlab.group_runs(rows, today=TODAY) if run["target"] == "dflatI"]
         self.assertTrue(runs)
         self.assertTrue(all(run["import_error"] == "This NOIRLab sequence is labelled as a calibration, not a target." for run in runs))
-        for label in ("WASP-19", "pointing", "science_wasp", "AU Mic test frame", "HAST35"):  # Real target labels.
+        for label in ("WASP-19", "pointing", "science_wasp", "AU Mic test frame", "HAST35"):  #real target labels
             self.assertIsNone(noirlab.CALIBRATION_LABEL.search(label))
 
     def test_spectrograph_infrared_and_reduced_rows_are_never_sequences(self):
@@ -336,7 +335,7 @@ class SequenceTests(unittest.TestCase):
         rows = night("night-y4kcam-2009-10-28.json")
         run = next(run for run in noirlab.group_runs(rows, today=TODAY) if not run["import_error"])
         self.assertEqual((run["filter"], run["telescope"], run["camera"], run["layout"]), ("Cousins I", "CTIO 1.0 m", "Y4KCam", "y4kcam-2x2"))
-        self.assertEqual(run["airmass_min"] >= 1, True)  # SECZ, the camera's only airmass record.
+        self.assertEqual(run["airmass_min"] >= 1, True)  #secz is the only airmass record
         science = set(run["science_md5"])
         changed = [{**row, "FILTERID": "b"} if row["md5sum"] in science else row for row in rows]
         after = next(item for item in noirlab.group_runs(changed, today=TODAY) if set(item["science_md5"]) == science)
@@ -457,7 +456,7 @@ class ArchiveTests(unittest.TestCase):
         self.assertEqual(run["host"], "WASP-19")
         self.assertNotIn("files", run)
         self.assertNotIn("science_md5", run)
-        self.assertEqual(noirlab.query(**run["query"]), run["query"])  # The dispatcher validates it again.
+        self.assertEqual(noirlab.query(**run["query"]), run["query"])  #dispatcher validates it again
         self.assertEqual(set(run["query"]), {"target", "night", "telescope", "instrument"})
         manifest = self.archive.select(run["id"], noirlab.query(**run["query"]), today=TODAY)
         self.assertEqual(manifest["id"], run["id"])
@@ -491,8 +490,8 @@ class TranscodeTests(unittest.TestCase):
         expected = expected_image(layout, arrays)
         self.assertEqual(pixels.shape, LAYOUTS[layout]["shape"])
         self.assertEqual(pixels.dtype, expected.dtype)
-        self.assertTrue(np.array_equal(pixels, expected))  # Lossless and in the measured geometry.
-        self.assertFalse((pixels == MARK).any())  # No overscan, prescan or unread rows.
+        self.assertTrue(np.array_equal(pixels, expected))  #lossless in measured geometry
+        self.assertFalse((pixels == MARK).any())  #no overscan prescan or unread rows
         self.assertEqual((header["NAXIS2"], header["NAXIS1"]), LAYOUTS[layout]["shape"])
         self.assertEqual(header["NLLAYOUT"], layout)
         self.assertEqual(header["NLROLE"], role)
@@ -528,7 +527,7 @@ class TranscodeTests(unittest.TestCase):
     def test_y4kcam_assembles_four_amplifiers_for_both_binnings(self):
         header, merged = self.check("y4kcam-2x2", band="Cousins I")
         self.assertEqual(header["FILTER"], "Cousins I")
-        self.assertEqual(header["FILTPOS"], merged["FILTER"])  # The wheel position is kept under another key.
+        self.assertEqual(header["FILTPOS"], merged["FILTER"])  #wheel position kept under another key
         self.assertEqual(header["AIRMASS"], merged["SECZ"])
         self.assertEqual(header["PIXSCALE"], .578)
         self.check("y4kcam-2x2", "bias")
@@ -537,9 +536,9 @@ class TranscodeTests(unittest.TestCase):
     def test_soi_places_four_amplifiers_by_detector_section(self):
         header, merged = self.check("soi-563", band="Cousins I")
         self.assertEqual(merged["TIMESYS"], "UTC approximate")
-        self.assertNotIn("MJD-OBS", header)  # The archive copy records only the integer day.
-        self.assertNotIn("GAIN", header)  # "unknown"
-        self.assertNotIn("CCDNAME", header)  # Differs between the two CCDs.
+        self.assertNotIn("MJD-OBS", header)  #archive copy records only integer day
+        self.assertNotIn("GAIN", header)  #stands in for unknown
+        self.assertNotIn("CCDNAME", header)  #differs between the two ccds
         self.assertEqual((header["SITELAT"], header["SITEELEV"]), (-30.2379, 2713))
         self.check("soi-563", "bias")
         self.check("soi-568", "flat", band="Cousins I")
@@ -693,7 +692,7 @@ class ImportTests(unittest.TestCase):
             self.assertIn("ct09m-roi1024", record["transform"])
         self.assertIn("Downloading NOIRLab FITS 0 of 14", self.progress)
         self.assertIn("Downloading NOIRLab FITS 14 of 14", self.progress)
-        self.run_import()  # Published: nothing more to do.
+        self.run_import()  #published so nothing more to do
         self.assertEqual(len(FakeSession.requested), len(files))
 
     def test_the_manifest_host_reaches_every_science_frame(self):
@@ -724,12 +723,12 @@ class ImportTests(unittest.TestCase):
             self.run_import()
 
     def damaged(self, url):
-        """The same bytes as the archive's file, with compressed rows that cannot be decoded."""
+        """same bytes with undecodable compressed rows"""
         data = bytearray(self.bodies[url])
         with fits.open(io.BytesIO(bytes(data)), disable_image_compression=True) as hdus:
             heap = hdus[1]._data_offset + hdus[1]._theap
         data[heap + 2000:heap + 400000] = bytes(398000)
-        # Like the archive's 2016-2023 0.9 m files, without FITS checksums to catch it.
+        #no fits checksums to catch it
         for card in (b"CHECKSUM=", b"DATASUM ="):
             while (start := data.find(card)) >= 0:
                 data[start:start + 80] = b" " * 80
@@ -744,7 +743,7 @@ class ImportTests(unittest.TestCase):
             noirlab.transcode(damaged, files[5])
         FakeSession.responses[url] = [(200, damaged)]
         cache = self.run_import()
-        # Downloaded twice: identical bytes show the damage is in the archive, not the transfer.
+        #identical downloads show archive damage
         self.assertEqual(FakeSession.requested.count(url), 2)
         self.assertNotIn(files[5]["filename"], cache.written)
         self.assertEqual(len(cache.published["files"]), len(files) - 1)
@@ -769,7 +768,7 @@ class ImportTests(unittest.TestCase):
             self.run_import()
         self.tearDown()
         self.setUp()
-        # Twelve science frames allow one damaged frame; a second stops the import.
+        #one damaged frame allowed second stops import
         for item in self.manifest["files"][:2]:
             FakeSession.responses[item["url"]] = [(200, self.damaged(item["url"]))]
         with self.assertRaisesRegex(ValueError, "more than one in ten frames"):

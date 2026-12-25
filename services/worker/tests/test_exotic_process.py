@@ -1,4 +1,4 @@
-"""NASA outage regression fixtures; never query the live catalog in tests."""
+"""nasa outage fixtures never query live"""
 from contextlib import chdir
 import json
 from io import StringIO
@@ -41,7 +41,7 @@ class NasaCatalogTests(unittest.TestCase):
         download = patch("app.exotic_process.download_query", side_effect=ValueError("Download also unavailable"))
         self.download = download.start()
         self.addCleanup(download.stop)
-        # The saved-table fallback has its own tests in test_nasa_snapshot.py.
+        #saved table fallback tested elsewhere
         saved = patch("app.exotic_process.saved_catalog", return_value=None)
         saved.start()
         self.addCleanup(saved.stop)
@@ -203,7 +203,7 @@ class NasaCatalogTests(unittest.TestCase):
                 with self.assertRaisesRegex(NasaCatalogError, "temporarily unavailable"):
                     client.planet_names(filename=str(file))
             self.assertEqual(file.read_bytes(), original)
-        # The upstream tenacity wrappers must not multiply our bounded attempts.
+        #tenacity wrappers must not multiply attempts
         self.assertEqual(self.get.call_count, 3)
 
     def test_pinned_exotic_writes_only_validated_planet_names(self):
@@ -335,8 +335,7 @@ class ArchiveDownloadTests(unittest.TestCase):
             self.assertEqual(json.loads(Path("eaConf.json").read_text())[0]["pl_pubdate"], "2025-11")
             self.assertEqual(json.loads(Path("pl_names.json").read_text()), {"tres5b": "TrES-5 b"})
         self.assertEqual(get.call_count, 3)
-        # Names and full parameters each download once; the all-publications
-        # query reuses the latter. EXOTIC still fills the missing temperature.
+        #downloads once and reuses full query
         self.assertEqual(self.read.call_count, 4)
 
     def test_failed_parameter_export_stops_with_catalog_error_after_names_succeed(self):
@@ -380,7 +379,7 @@ class ArchiveDownloadTests(unittest.TestCase):
                     ArchiveDownload().query(NAMES)
 
     def test_export_reads_are_bounded_and_http_errors_are_rejected(self):
-        # Exercise the real HTTP boundary, without making network calls.
+        #real http boundary without network
         from app import exotic_process
         with patch("app.exotic_process.requests.get") as get:
             stream = get.return_value.__enter__.return_value

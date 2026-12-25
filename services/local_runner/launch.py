@@ -1,4 +1,4 @@
-"""Bootstrap a private Python environment, then open the local scientific workspace."""
+"""bootstrap private python then open workspace"""
 from __future__ import annotations
 
 import argparse
@@ -16,7 +16,7 @@ import webbrowser
 
 
 def repair_ultranest(interpreter: Path) -> None:
-    """Build for the interpreter's CPU, including when launched by a translated shell."""
+    """build for the interpreter cpu"""
     import shutil
     import tarfile
     import tempfile
@@ -32,7 +32,7 @@ def repair_ultranest(interpreter: Path) -> None:
                 relative = Path(member.name)
                 if relative.is_absolute() or ".." in relative.parts or "\\" in member.name or not (member.isdir() or member.isfile()):
                     raise ValueError("Unsafe native dependency source archive")
-                # Never carry a packaged binary/object or prior build directory into a CPU rebuild.
+                #clear old binaries before cpu rebuild
                 if relative.suffix in {".so", ".pyd", ".dll", ".o", ".obj"} or "build" in relative.parts:
                     continue
                 destination = source / relative
@@ -55,10 +55,9 @@ def repair_ultranest(interpreter: Path) -> None:
 
 
 def ensure_sampler(interpreter: Path) -> None:
-    """Check upstream imports; actual nested fits always use portable UltraNest."""
+    """check upstream imports use portable ultranest"""
     if sys.platform == "win32":
-        # Upstream needs these imports on Windows; its Dynesty fitting method is
-        # never executed. The shared WASM sampler needs no native C++ compiler.
+        #windows needs imports dynesty never runs
         subprocess.run([str(interpreter), "-c", "from exotic.api import elca"], check=True)
         return
     native = subprocess.run([str(interpreter), "-c", "import ultranest.mlfriends, ultranest.stepfuncs"], capture_output=True)
@@ -69,7 +68,7 @@ def ensure_sampler(interpreter: Path) -> None:
 
 
 def requirements_current(environment: Path, digest: str) -> bool:
-    """Adopt the old helper stamp without reinstalling unchanged dependencies."""
+    """adopt old stamp skip reinstall"""
     stamp = environment / "exoplanet-world-requirements.sha256"
     previous = stamp if stamp.is_file() else environment / "exorelay-requirements.sha256"
     if not previous.is_file() or previous.read_text() != digest:
@@ -119,8 +118,7 @@ def main():
             print("Installing the pinned EXOTIC scientific environment. The first launch can take several minutes…", flush=True)
             subprocess.run([str(interpreter), "-m", "pip", "install", "-r", str(requirements)], check=True, cwd=package)
             stamp.write_text(digest)
-        # Older installations may have accepted EXOTIC's Windows fallback.
-        # Probe each launch, including when the dependency stamp is unchanged.
+        #probe sampler on every launch
         ensure_sampler(interpreter)
         subprocess.run([str(interpreter), str(Path(__file__).resolve()), *sys.argv[1:]],
                        env={**os.environ, "EXOPLANET_WORLD_LOCAL_BOOTSTRAPPED": "1"}, check=True)

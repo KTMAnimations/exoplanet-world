@@ -45,7 +45,7 @@ function GeometryControls({ jobId, publicId, active = true, planetName, resultRe
       const profile = validTransitGeometry({ ...geometry, u1: .3, u2: .2, limbDarkening }) ? limbDarkening : null;
       setModel(current => ({ ...current, ...geometry, limbDarkening: profile })); setSource(label);
     };
-    // Local results must remain available even while the external catalog is slow.
+    //local results stay when catalog is slow
     if (resultReady) void (async () => {
       try {
         const data = await request({ catalog: "false" });
@@ -94,12 +94,11 @@ function GeometryControls({ jobId, publicId, active = true, planetName, resultRe
   const valid = validTransitGeometry(model);
   const savedCurve = ownResult?.curve && ownResult.curve.length >= 2 ? ownResult.curve : null;
   const nativeCurve = source === "Your calculated values" ? savedCurve : null;
-  // Both choices use the same observed phase window. Never extrapolate the
-  // saved model beyond the times EXOTIC actually evaluated.
+  //use observed phase window for both choices
   const phaseMin = savedCurve?.[0].phase ?? -.1;
   const phaseMax = savedCurve?.[savedCurve.length-1].phase ?? .1;
   const currentPhase = Math.max(phaseMin, Math.min(phaseMax, phase));
-  // EXOTIC's duration counts only time inside the frames; NASA's spans first to last contact.
+  //exotic duration counts only time in frames
   const period = ownResult?.parameters.period?.value ?? nasa?.parameters.period?.value;
   const frameHours = savedCurve && period ? (phaseMax-phaseMin)*period*24 : null;
   const nasaHours = nasa?.parameters.durationHours?.value;

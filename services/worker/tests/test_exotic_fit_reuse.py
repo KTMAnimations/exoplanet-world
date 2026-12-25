@@ -26,9 +26,7 @@ AIRMASS = np.linspace(1., 1.4, N)
 
 
 def star(phase, depth=True):
-    # A shallow transit with bounded scatter: the largest smoothed residual is
-    # under two sigma, so whatever the bootstrap draws, the clip keeps every
-    # row and equal measurements reach the fitter equal.
+    #clip keeps every row for shallow transit
     shape = transit(TIMES, dict(rprs=.05, ars=6., per=2.15, inc=88., ecc=0., omega=90., tmid=2459928.8,
                                 u0=.4, u1=.1, u2=.1, u3=0.)) if depth else 1.
     return 10000. * shape * (1 + .002 * np.sin(1.7 * np.arange(N) + phase))
@@ -48,7 +46,7 @@ def trials():
 
 
 def identical(actual, expected):
-    # Each search builds its own trial class, so compare those by name.
+    #compare trial classes by name
     assert (type(actual).__module__, type(actual).__qualname__) == (type(expected).__module__, type(expected).__qualname__)
     if isinstance(expected, np.ndarray):
         assert (actual.dtype, actual.shape, actual.tobytes()) == (expected.dtype, expected.shape, expected.tobytes())
@@ -69,7 +67,7 @@ def identical(actual, expected):
 
 
 def search(reuse):
-    """The real candidate path, with the pinned clip, validation and row adapters."""
+    """real candidate path with pinned clip"""
     namespace = native_fit().__globals__
     created = []
 
@@ -84,7 +82,7 @@ def search(reuse):
         with patch.object(fit_rows, "ReusedFits", factory), guarded_fitting(namespace):
             for values, options in trials():
                 fit, target, comparison = namespace["fit_lightcurve"](*values, **options)
-                # EXOTIC deep-copies each new leader and retained reference star.
+                #exotic deep copies leaders and references
                 results.append((fit, target, comparison, copy.deepcopy(fit)))
         following = np.random.bytes(4096)
     finally:
@@ -154,7 +152,7 @@ def test_reused_fits_keep_the_callers_inputs_and_private_results():
     for name, value in zip(("time", "data", "dataerr", "airmass", "prior", "bounds"), given):
         assert getattr(second, name) is value
     assert second.jd_times is julian
-    # The fit leaves its last evaluated parameters in the caller's dictionary.
+    #fit leaves last parameters in dictionary
     assert given[4] != started
     identical(vars(second), vars(expected))
     identical(vars(copy.deepcopy(second)), vars(copy.deepcopy(expected)))
@@ -291,8 +289,8 @@ def test_entry_and_byte_limits_bound_saved_fits():
             fit(reused, change)
         assert len(reused.cache) == entries
         assert reused.bytes == sum(size for _, _, size in reused.cache.values()) <= reused.max_bytes
-        fit(reused, 19)  # The newest fit is still held, when any fits at all.
-        fit(reused, 0)  # The oldest was dropped and is fitted again.
+        fit(reused, 19)  #newest fit is still held
+        fit(reused, 0)  #oldest dropped so it refits
         assert (reused.hits, reused.misses) == (min(entries, 1), 22 - min(entries, 1))
 
 

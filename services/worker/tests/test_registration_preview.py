@@ -36,7 +36,7 @@ class RegistrationPreviewTests(unittest.TestCase):
     def test_the_steadiest_comparison_star_is_used(self):
         times = 2460000 + np.arange(40) / 1440
         target = np.full(40, 1000.)
-        data = sums(40, target, np.where(np.arange(40) % 7 == 0, 1800., 2000.))  # comp1 jumps by 10%
+        data = sums(40, target, np.where(np.arange(40) % 7 == 0, 1800., 2000.))  #comp1 jumps by 10 percent
         data["comp2"] = np.zeros((40, 20, 19))
         data["comp2"][:, APERTURE, ANNULUS] = 3000
         result = preview(data, times, 30, 40)

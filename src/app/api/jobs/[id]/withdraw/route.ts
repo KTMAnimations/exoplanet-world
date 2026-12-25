@@ -14,7 +14,7 @@ export const maxDuration = 180;
 const headers = { "Cache-Control": "no-store, private" };
 const STATUS = { missing: 200, withdrawn: 200, mismatch: 409, busy: 429, reconnect: 428, failed: 502, unconfirmed: 502 } as const;
 
-/** Deletes this observation's record from AAVSO for its observer. The person confirms in the page before this is called. */
+//delete observation record from aavso
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
     assertSameOrigin(request);
@@ -33,7 +33,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     if (!user.observerCode) return NextResponse.json({ error: "Connect AAVSO before withdrawing.", reconnect: true }, { status: 428, headers });
     const browserSession = await aavsoSession(user.id);
     if (!browserSession) return NextResponse.json({ error: "Sign in to AAVSO before withdrawing.", reconnect: true }, { status: 428, headers });
-    // An accepted submission's results may be archived. The service compares the report file with AAVSO's copy.
+    //archived results compared with aavso copy
     await workerAction(id, "submission-files", "POST", { receipt_check: true });
     const result = await withdrawAavso({ jobId: id, ownerId: user.id, browserSession, observerCode: user.observerCode, record, reportPath: report.path });
     if (result.status !== "withdrawn" && result.status !== "missing") {

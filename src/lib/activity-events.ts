@@ -1,5 +1,4 @@
-// Only these fixed labels can reach the activity log. Never include a URL,
-// observation ID, form value, free-form error or an account identifier.
+//only fixed labels reach activity log
 export const activityEvents = [
   "view_home", "view_gallery", "view_guides", "view_new", "view_workspace", "view_other",
   "sign_in", "sign_in_error", "signed_in", "options", "nasa", "zip_choice", "browse", "upload", "archive", "invalid_file", "upload_error",

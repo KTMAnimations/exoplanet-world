@@ -1,4 +1,4 @@
-"""Run the final EXOTIC fit in the same WebAssembly runtime on every host."""
+"""run final fit in same wasm runtime"""
 import json
 import os
 from pathlib import Path
@@ -54,8 +54,7 @@ def fit_in_portable_runtime(fit):
     with tempfile.TemporaryDirectory(prefix="fit-", dir=cache) as folder:
         folder = Path(folder)
         request, response = folder / "input.json", folder / "result.json"
-        # Continue EXOTIC's own random stream in the shared runtime, as an
-        # in-process fit would, and return the stream to this process afterwards.
+        #continue exotic random stream in shared runtime
         request.write_text(json.dumps(encode({"fit": {name: getattr(fit, name) for name in
             ("time", "data", "dataerr", "airmass", "prior", "bounds", "neighbors", "jd_times", "verbose")},
             "random_state": random_states()}), allow_nan=False))
@@ -67,7 +66,7 @@ def fit_in_portable_runtime(fit):
         result = reply["fit"]
         if result.get("ns_type") != "ultranest":
             raise RuntimeError("The shared fitting runtime returned an unexpected sampler.")
-        # Preserve the original caller's mutable prior, as upstream EXOTIC does.
+        #keep caller mutable prior like upstream
         prior = fit.prior
         prior.clear()
         prior.update(result["prior"])
@@ -93,7 +92,7 @@ def restore_random_states(states):
 
 
 def execute_request(request):
-    """Called inside Pyodide by the Node host; the browser uses the same fitter."""
+    """called in pyodide by node host"""
     from exotic.api.elca import lc_fitter
     from app.exotic_sampling import reproducible_sampling
     values = decode(json.loads(request))

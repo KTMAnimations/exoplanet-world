@@ -1,7 +1,6 @@
 # Native production deployment
 
-The canonical source is `KTMAnimations/exoplanet-world`, branch `main`, checked
-out at `/Users/jdoe/exoplanet-world`. `transitbridge` is read-only history.
+The canonical source is `KTMAnimations/exoplanet-world`, branch `main`.
 
 GitHub workflows are manual-only. Pushing code does not start a build, test job or
 deployment. The normal release path uses `scripts/manual-release.py`, with no
@@ -28,9 +27,9 @@ The Oracle application remains native systemd/PostgreSQL. Python 3.11 service
 environments remain shared by requirements hash. No privileged receiver updates
 or database changes are performed by the manual release command.
 
-## Agent quick start
+## Release quick start
 
-Work in `/Users/jdoe/exoplanet-world`. Run the relevant local checks, commit
+Work in your checkout of this repository. Run the relevant local checks, commit
 only the intended changes and push `main` first. The release command fetches and
 builds `origin/main`, so unpushed commits and local edits are excluded.
 

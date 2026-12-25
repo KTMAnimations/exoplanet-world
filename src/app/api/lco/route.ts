@@ -30,7 +30,7 @@ export async function GET(request: Request) {
       return NextResponse.json({ ...listing, cached, historyPending: true, runs: listing.runs.map(run => {
         const { science_files: _files, ...visible } = run;
         void _files;
-        // The last completed AAVSO check, shown until this visit's check replaces it.
+        //show last aavso check until replaced
         return { ...visible, ...(known.has(archiveDatasetKey(run)) ? { submissions: known.get(archiveDatasetKey(run)) } : {}), history: (imports.get(archiveDatasetKey(run)) ?? []).map(item => ({ ...item, submitted: Boolean(item.receiptId && item.datasetKey === archiveDatasetKey(run)) })), timing: archiveTiming(run), badData: isBadArchiveDataset(run, bad) };
       }).sort((a,b) => archivePriority(a) - archivePriority(b)) }, { headers });
     }
@@ -41,7 +41,7 @@ export async function GET(request: Request) {
       const { science_files: _files, ...visible } = run;
       void _files;
       const inspected = archiveHistory(run, history).map(match => ({ ...match, submitted: false }));
-      // An import that failed or is still downloading has no frame list to compare; its import record still places the dataset in the workspace.
+      //import record places dataset in workspace
       const recorded = (imports.get(archiveDatasetKey(run)) ?? []).filter(item => !inspected.some(match => match.id === item.id))
         .map(item => ({ id: item.id, submitted: false, overlap: item.overlap, sameFrames: item.sameFrames }));
       return { ...visible, timing: archiveTiming(run), badData: isBadArchiveDataset(run, bad), history: [...inspected, ...recorded],
@@ -65,7 +65,7 @@ export async function POST(request: Request) {
     const body = JSON.parse(raw);
     const search = lcoQuery(body?.query);
     if (typeof body?.runId !== "string" || !/^[a-f0-9]{64}$/.test(body.runId)) throw new Response("Choose an LCO sequence from the search results.", { status: 422 });
-    // Imports wait their turn on the worker. Ten unopened ones per account keeps one person from filling the queue.
+    //ten unopened imports per account
     const active = await query("SELECT id FROM jobs WHERE user_id = $1 AND state IN ('queued', 'running', 'uploading') AND progress < 19 LIMIT 10", [user.id]);
     if (active.rows.length >= 10) throw new Response("Ten of your observations are still opening. Wait for one to finish, or remove one from Observations.", { status: 409 });
     if (await siteUpdating()) return NextResponse.json({ error: SITE_UPDATING, updating: true }, { status: 503, headers });
@@ -79,8 +79,7 @@ export async function POST(request: Request) {
     if (isBadArchiveDataset(run, bad)) return NextResponse.json({ badData: true,
       error: "You marked this dataset as bad. Undo the flag before importing it." }, { status: 409, headers });
     if (body.confirmImport !== true) {
-      // Check workspace ownership and active imports afresh on every attempt. Earlier submissions come from this
-      // account's receipts and the list's last AAVSO check, so an import never waits on AAVSO.
+      //recheck ownership and imports every attempt
       const [known, { observations, imports }] = await Promise.all([
         timing.measure("submitted", knownSubmittedDatasets(user.id)),
         timing.measure("reviews", observationHistory(user.id, true, run.telescope)).then(async observations => ({
@@ -88,7 +87,7 @@ export async function POST(request: Request) {
         })),
       ]);
       const inspected = archiveHistory(run, observations).map(item => ({ ...item, submitted: false }));
-      // An import still downloading has no frame list yet; its import receipt identifies the same dataset.
+      //import receipt identifies same dataset
       const history = [...inspected, ...(imports.get(archiveDatasetKey(run)) ?? []).filter(item => !inspected.some(known => known.id === item.id))
         .map(item => ({ id: item.id, submitted: false, overlap: item.overlap, sameFrames: item.sameFrames }))];
       const matches = knownSubmissionMatches(run, user.observerCode, imports, known);
@@ -108,10 +107,10 @@ export async function POST(request: Request) {
       const message = error instanceof Response ? await error.text() : cannotSave ? "Could not save this import. Contact support."
         : "The LCO import service is unavailable. Try again.";
       if (error instanceof Response && error.status === 409) {
-        // The worker had no room. Nothing started, so no observation is left behind and the same night can be asked for again.
+        //worker full so nothing started
         await query("DELETE FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
         await forgetArchiveImport(user.id, id).catch(() => {});
-        // The worker's queue, or this account's other download, is busy: the queue waits its turn.
+        //queue waits its turn when busy
         return NextResponse.json({ error: message, busy: true }, { status: 409, headers });
       }
       await query("UPDATE jobs SET state = 'failed', message = 'Import could not start', error = $2 WHERE id = $1", [id, message]);

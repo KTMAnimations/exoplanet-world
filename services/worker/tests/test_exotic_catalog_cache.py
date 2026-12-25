@@ -1,4 +1,4 @@
-"""Retries retain the exact pinned EXOTIC selection, never inferred priors."""
+"""retries keep pinned exotic selection"""
 from contextlib import chdir
 import json
 import os

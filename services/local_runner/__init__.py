@@ -1,1 +1,1 @@
-"""Exoplanet World local workspace and outbound account synchronization."""
+"""local workspace and account sync"""

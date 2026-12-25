@@ -35,7 +35,7 @@ test("local protocol uses real PostgreSQL semantics for pairing, isolation, atte
   await db.query("INSERT INTO users VALUES ($1), ($2)", [owner, other]);
   await db.query("INSERT INTO aavso_accounts VALUES ($1, 'TEST'), ($2, 'OTHER')", [owner, other]);
   const migration = readFileSync(new URL("../docs/migrations/local-execution.sql", import.meta.url), "utf8");
-  await db.exec(migration); await db.exec(migration); // Reapplying the additive migration preserves data.
+  await db.exec(migration); await db.exec(migration); //reapplying additive migration keeps data
   const jobs = load("../src/lib/jobs.ts", {});
   const imports = [], solves = []; let importError;
   const handler = load("../src/lib/local-runner-server.ts", {
@@ -114,7 +114,7 @@ test("local protocol uses real PostgreSQL semantics for pairing, isolation, atte
     assert.equal(pendingSave.state, "failed"); assert.match(pendingSave.message, /reduction complete; account save failed/);
     assert.equal(pendingSave.execution.attempt, attempt); assert.deepEqual(pendingSave.artifacts, []);
     assert.equal(pendingSave.execution.syncError, "Result format unavailable.");
-    // An older tab keeps reporting computation success after a rejected save.
+    //older tab reports success after rejected save
     await call(`jobs/${id}/status`, { token: device.token, body: { ...progress, sequence: 4, state: "succeeded", progress: 100 } });
     pendingSave = (await db.query("SELECT * FROM jobs WHERE id=$1", [id])).rows[0];
     assert.equal(pendingSave.state, "failed", "Heartbeats must not resurrect a failed upload as active computation");
@@ -209,8 +209,7 @@ test("local protocol uses real PostgreSQL semantics for pairing, isolation, atte
           }), ["jobs", browserJob, "solve"]);
           return response;
         }
-        // The account's state can trail the browser's review, so it does not gate a solve. A run being
-        // deleted, or one AAVSO holds or is being sent, is refused.
+        //account state can trail so no gate
         await db.query("UPDATE jobs SET state='deleting' WHERE id=$1", [browserJob]);
         assert.equal((await solveCall("POST")).status, 409, "A run being deleted cannot be solved");
         for (const state of ["submitted", "submitting", "uncertain"]) {

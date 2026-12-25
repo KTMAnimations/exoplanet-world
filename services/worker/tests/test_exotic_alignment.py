@@ -158,7 +158,7 @@ with patch('app.exotic_alignment.ThreadPoolExecutor', side_effect=AssertionError
         original = self.median(self.image)
         self.assertEqual(len(self.adapter.cache), 1)
         result = self.median(self.image.copy())
-        result[:] = -100  # A downstream mutation cannot poison the cache.
+        result[:] = -100  #downstream changes cannot poison cache
         self.assertEqual(self.median(self.image).tobytes(), original.tobytes())
         self.assertEqual(len(self.adapter.cache), 1)
         changed = self.image.copy()
@@ -181,7 +181,7 @@ with patch('app.exotic_alignment.ThreadPoolExecutor', side_effect=AssertionError
         self.assertEqual(len(self.adapter.cache), 0)
 
     def test_adapted_medians_never_request_the_full_window_view(self):
-        # A 32-bit runtime cannot describe the full view of a 4096x4096 frame.
+        #32-bit runtime cannot hold full frame
         def bounded(image, shape, step=1):
             view = view_as_windows(image, shape, step=step)
             if view.nbytes > 300000:

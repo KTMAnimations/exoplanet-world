@@ -18,12 +18,11 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     const planet = params.get("planet_name") ?? "";
     const host = catalogHost(planet);
     if (!host || /[\u0000-\u001f\u007f]/.test(host)) throw new Response("Enter the full planet name to load its finder chart.", { status: 422 });
-    // The backup must work even when the AAVSO response (including its backup
-    // URL) was lost at a gateway, or the chart's image failed after a named lookup.
+    //backup works when aavso response lost
     const source = params.get("source");
     if (source === "skyview" || source === "aavso" || source === "nextfinder") {
       const coordinates = await resolvePlanetCoordinates(planet.trim(), fetch);
-      // Use the verified canonical name even while VSP's API is unavailable.
+      //use verified canonical name without vsp
       const canonicalHost = coordinates.host_name ?? catalogHost(coordinates.planet_name);
       if (!canonicalHost) throw new FinderChartTargetError("The catalog did not return a valid planet name.");
       const location = source === "aavso" ? finderChartPageUrl(canonicalHost)

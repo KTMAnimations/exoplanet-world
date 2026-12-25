@@ -95,8 +95,7 @@ export async function POST(request: Request, context: Context) {
     if (job.submission?.state === "submitted") {
       return NextResponse.json({ error: "This observation was already submitted to AAVSO." }, { status: 409 });
     }
-    // Retry is explicit consent for the reviewed attempt only. Older saved
-    // outcomes have an attempt timestamp but no UUID.
+    //retry consents to reviewed attempt only
     const previous = job.submission;
     const retry = !checking && previous?.state === "uncertain" && typeof body.retryOf === "string"
       && body.retryOf.length > 0 && body.retryOf === (previous.attemptId ?? previous.attemptedAt);
@@ -110,8 +109,7 @@ export async function POST(request: Request, context: Context) {
       );
     }
     if (previous?.state === "uncertain" && previous.outcomePending && previous.attemptId) {
-      // A new receipt search would replace the original result in the service.
-      // Collect it first, including a definite rejection before upload.
+      //collect pending outcome before new receipt search
       const progress = await submissionProgress(jobId).catch(() => "unavailable" as const);
       if (progress === "unavailable" || (progress?.attempt_id === previous.attemptId && progress.active)) {
         return NextResponse.json({ error: "The previous submission is still being checked. Try again shortly." }, { status: 409 });
@@ -124,8 +122,7 @@ export async function POST(request: Request, context: Context) {
         return NextResponse.json({ job: serializeJob(job), error: "The attempt changed. Check the current submission status." }, { status: 409 });
       }
     }
-    // A successful upload can precede its search listing. Even a stale
-    // Resubmit click may only look for the receipt in that case.
+    //upload can precede its search listing
     acknowledged = awaitingAavsoReceipt(job.submission);
     if (acknowledged) checking = true;
     if (checking) checkedFrom = job.submission?.state;
@@ -163,11 +160,9 @@ export async function POST(request: Request, context: Context) {
     }
 
     if (checking && job.submission?.state !== "uncertain" && job.submission?.state !== "failed") return NextResponse.json({ error: "This observation is not waiting for an AAVSO check." }, { status: 409 });
-    // Freeze the reviewed state before preparing files. Another tab can
-    // complete an attempt while that work is in progress.
+    //freeze reviewed state before preparing files
     const expectedSubmission = job.submission ? JSON.stringify(job.submission) : null;
-    // The service serializes attempts for each owner and observer code. Each
-    // upload is preceded by a check for the same report in AAVSO.
+    //service serializes attempts per owner and code
 
     const { report, images } = submissionArtifacts(job.artifacts ?? []);
     if (!report || !images.length) {
@@ -177,8 +172,7 @@ export async function POST(request: Request, context: Context) {
       return NextResponse.json({ job: serializeJob(job), reviewRequired: true,
         error: "The report changed. Reload this observation and review the updated light curve before submitting." }, { status: 409 });
     }
-    // Submitted results may be archived after an earlier accepted submission.
-    // The submitter needs ordinary files for its browser upload/receipt check.
+    //archived results need ordinary files for upload
     if (checking) await workerAction(jobId, "submission-files", "POST", { receipt_check: true });
     else await workerAction(jobId, "submission-files", "POST");
     const lco = job.source_name?.startsWith("LCO-") || /^LCO\s/i.test(job.telescope ?? "");
@@ -190,7 +184,7 @@ export async function POST(request: Request, context: Context) {
         throw error;
       }
     }
-    // A second clock read can exceed the maximum window by 1 ms and select legacy expiry.
+    //one clock read avoids window overflow
     const started = Date.now();
     const attemptedAt = new Date(started).toISOString();
     attemptId = randomUUID();
@@ -241,7 +235,7 @@ export async function POST(request: Request, context: Context) {
       observatory,
       reportPath: report.path,
       imagePaths: images.map((image) => image.path),
-    }).catch(() => null); // A lost acknowledgement must still follow this exact attempt.
+    }).catch(() => null); //lost acknowledgement must still follow attempt
 
     if (result === null) return NextResponse.json({ job: serializeJob(claimed.rows[0]) }, { status: 202, headers: { "Cache-Control": "no-store, private" } });
 

@@ -1,4 +1,4 @@
-"""Public BANZAI imaging sequences from the LCO Science Archive."""
+"""public banzai sequences from lco archive"""
 from __future__ import annotations
 
 from collections import OrderedDict
@@ -39,7 +39,7 @@ def query(target: str, start: str = "", end: str = "", request_id: str = "", *,
     target = re.sub(r"\s+", " ", target.strip())
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 ._+'()\-]{2,79}", target):
         raise ValueError("Enter a planet or host star, for example HAT-P-32.")
-    # Archive OBJECT searches are textual; remove an explicit planet suffix.
+    #strip planet suffix from archive search
     target = planet_host(target) or re.sub(r"(?<=\d)[b-z]$", "", target)
     for value in (start, end):
         if value and (not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value) or date.fromisoformat(value).isoformat() != value or not 2000 <= date.fromisoformat(value).year <= 2100):
@@ -89,14 +89,13 @@ def read_response(response, limit: int, cancelled: Event | None = None, *, deadl
 
 def api_json(path: str = "", params: dict | None = None, cancelled: Event | None = None, *,
              timeout=(5, 15), attempts: int = 2, session=None):
-    # Only server-constructed paths; redirects and caller-supplied URLs are never followed.
+    #only follow server built paths
     headers = archive_headers()
     for attempt in range(attempts):
         check_cancelled(cancelled)
         try:
             if session is not None:
-                # Reuse the connection, without carrying response cookies from
-                # one independently authenticated archive request to the next.
+                #reuse connection but clear cookies
                 session.cookies.clear()
             with (session or requests).get(API + path, params=params, headers=headers, timeout=timeout, stream=True, allow_redirects=False) as response:
                 if headers and response.status_code in {401, 403}:
@@ -110,7 +109,7 @@ def api_json(path: str = "", params: dict | None = None, cancelled: Event | None
 
 @contextmanager
 def api_connection(api=None):
-    """One connection pool per paginated lookup, never shared across threads."""
+    """one connection pool per lookup"""
     if api is not None:
         yield api
         return
@@ -154,8 +153,7 @@ def frame_record(raw: dict, search: dict) -> dict | None:
 def group_runs(frames: list[dict], incomplete_night: str | None = None, leading_night: str | None = None, *, combine_requests=False) -> list[dict]:
     groups = {}
     for frame in frames:
-        # LCO records measured shutter times (e.g. 19.957 vs 20.018 s).
-        # Keep one requested cadence together; each FITS retains its actual exposure.
+        #group frames by requested cadence
         exposure = round(frame["exposure"]) if frame["exposure"] >= 1 else round(frame["exposure"], 2)
         fields = ("night", "target", "site", "telescope", "camera", "filter")
         key = (*tuple(frame[field] for field in fields), *(() if combine_requests else (frame["request"],)), exposure)
@@ -186,11 +184,11 @@ class Archive:
         self.page_size = page_size
         self.lock = Lock()
         self.cache = OrderedDict()
-        # Signed links stay out of the listing, manifest, provenance and logs.
+        #signed links stay out of listings
         self._links = {}
 
     def cached_listing(self, **search):
-        """Read the last search result without refreshing it or its aliases."""
+        """read last search without refreshing"""
         key = json.dumps(query(**search), sort_keys=True)
         with self.lock:
             cached = self.cache.get(key)
@@ -209,8 +207,7 @@ class Archive:
             if not refresh and cached and time.monotonic() - cached[0] < 300:
                 self.cache.move_to_end(key)
                 return self.visible(cached[1])
-        # Browser page offsets stay fixed; full-sequence checks can use the
-        # larger authenticated allowance, just like the shared host index.
+        #browser pages fixed while checks use more
         size = self.page_size() if callable(self.page_size) else self.page_size or PAGE_SIZE
         if page:
             size = PAGE_SIZE
@@ -225,8 +222,7 @@ class Archive:
             params["start"] = (date.fromisoformat(start) - timedelta(days=1)).isoformat()
         if end:
             params["end"] = (date.fromisoformat(end) + timedelta(days=2)).isoformat()
-        # Only a live search with the very same scope as the import can
-        # replace its first metadata scan. The public index never qualifies.
+        #only exact live search replaces first scan
         exact = (not page and start and start == end and all(scope.values())
                  and (grouping == "night" or request_id))
         links = {}
@@ -254,17 +250,16 @@ class Archive:
                             if isinstance(url, str) and len(url) < 4096 and safe_download(url, frame["filename"]):
                                 links[frame["id"]] = {"url": url}
                     elif frame:
-                        # Repeated IDs can indicate moving page boundaries.
+                        #repeated ids mean moving page boundaries
                         exact = False
                     boundary = raw.get("observation_day")
-                # LCO's estimated count can undercount and produce next=null even
-                # for a full page. Keep paging until an actually short page.
+                #keep paging until a short page
                 has_more = bool(payload.get("next")) or len(payload["results"]) >= size
                 if not has_more:
                     break
         runs = group_runs(frames, boundary if has_more else None, leading, combine_requests=grouping == "night")
         if frames and self.remember and os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT")):
-            # Successful browsing expands the shared host chooser too.
+            #browsing also expands shared host chooser
             from .lco_recent import recent_targets
             try:
                 recent_targets.observe(frames)
@@ -335,7 +330,7 @@ class Archive:
         return {**listing, "runs": runs}
 
     def take_verified_links(self, manifest):
-        """One handoff for an identical complete sequence, measured from the first page."""
+        """one handoff per identical complete sequence"""
         key = json.dumps(manifest["query"], sort_keys=True)
         with self.lock:
             batch = self._links.pop(key, None)
@@ -405,7 +400,7 @@ def validate_image(data: bytes, expected: dict) -> tuple[int, int]:
 
 
 def download_image(session, url, root, cancelled, progress, index, total):
-    """Retry transient failures without discarding an almost-complete night."""
+    """retry transient failures to save nights"""
     from .lco_resources import download_limit
     from .storage import require_space
     for attempt in range(3):
@@ -426,7 +421,7 @@ def download_image(session, url, root, cancelled, progress, index, total):
 
 
 def import_archive(root: Path, progress, cancelled: Event) -> None:
-    # Do not admit overlapping multi-GB downloads against the same free space.
+    #block overlapping big downloads on same space
     waiting = False
     while not IMPORT_LOCK.acquire(timeout=.25):
         check_cancelled(cancelled)
@@ -441,8 +436,7 @@ def import_archive(root: Path, progress, cancelled: Event) -> None:
 
 
 def _refresh_sequence(manifest, started, cancelled):
-    # Refresh the selected request in pages, instead of spending one of
-    # LCO's daily API requests for every image in the sequence.
+    #refresh request in pages to save quota
     files = manifest["files"]
     first = files[0]
     combine_requests = manifest["query"].get("grouping") == "night"
@@ -488,14 +482,12 @@ def _import_archive(root: Path, progress, cancelled: Event) -> None:
     files = manifest["files"]
     if destination.exists():
         raise ValueError("This import already has a dataset. Start a new import to preserve it.")
-    # A hard-stopped download can leave unpublished temporary files. This job
-    # has one execution; reclaim only its server-named import scratch folders.
+    #clear scratch folders from killed downloads
     for previous in root.glob(".lco-downloading-*"):
         if re.fullmatch(r"\.lco-downloading-[a-z0-9_]{8}", previous.name) and previous.is_dir() and not previous.is_symlink():
             shutil.rmtree(previous)
     from .lco_downloads import DownloadCache
-    # Keep completed originals private across failures and worker restarts.
-    # The whole sequence must still pass the fresh archive check before use.
+    #keep finished originals across restarts
     cache = DownloadCache(root, manifest)
     total, provenance, shape = 0, [], None
     from .lco_resources import check_import_space, memory_required

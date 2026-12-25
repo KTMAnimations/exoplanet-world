@@ -48,8 +48,7 @@ class TargetCheckTests(unittest.TestCase):
 
     def test_saturation_uses_original_mask_and_never_changes_pixels(self):
         original = self.write(flag=2)
-        # A calibrated science count below the raw header threshold is still
-        # invalid when the observatory flagged its original detector pixel.
+        #flagged detector pixel stays invalid
         result = self.check()
         self.assertEqual(result["state"], "warning")
         self.assertFalse(result["blocking"])
@@ -94,13 +93,13 @@ class TargetCheckTests(unittest.TestCase):
         with fits.open(self.path, mode="update") as hdus:
             solved(hdus["SCI"].header, 16, 16)
         frames = [{"path": self.path.name, "width": 64, "height": 64, "error": None}]
-        # The field drifts ten pixels a frame; the first two frames saturate, one frame has no solution.
+        #field drifts ten pixels a frame
         for index, (flag, wcs_error) in enumerate([(2, 0), (2, 0), (0, 0), (1, 0), (2, 4)]):
             x, y = 16 + 10 * (index % 4), 20 + index
             values = (100. + 800. * np.exp(-((xx-x)**2 + (yy-y)**2) / 6.)).astype(np.float32)
             mask = np.zeros_like(values, dtype=np.uint8)
             mask[y, x] = flag
-            mask[16, 16] = 2 if not flag else 0  # A flag where the target was on the reference frame is not the target's.
+            mask[16, 16] = 2 if not flag else 0  #reference frame flag is not target flag
             header = fits.Header({"ORIGIN": "LCOGT", "RLEVEL": 91, "L1IDBIAS": "bias.fits", "L1IDFLAT": "flat.fits"})
             solved(header, x, y)
             header["WCSERR"] = wcs_error
@@ -118,7 +117,7 @@ class TargetCheckTests(unittest.TestCase):
             {"file": "frame-2.fits.fz", "saturated": False, "masked": False}, {"file": "frame-3.fits.fz", "saturated": False, "masked": True}])
         self.assertEqual({path.name: path.read_bytes() for path in self.dataset.iterdir()}, before)
         self.assertLess(len(json.dumps(result)), 4096)
-        # Without a solution on the reference frame nothing is inferred about the others.
+        #no reference solution means no inference
         with fits.open(self.path, mode="update") as hdus:
             del hdus["SCI"].header["CTYPE1"]
         self.assertEqual(self.check()["frames"], [])
@@ -156,7 +155,7 @@ class TargetCheckTests(unittest.TestCase):
         def run(*_args, **_kwargs):
             selection = launched["request"]["selection"]
             result = check_reference_target(self.dataset, selection["reference_file"], selection["target"], selection["revision"])
-            result["measurement"]["runtime"] = "wasm"  # Mock only the process boundary, not its routing/cache.
+            result["measurement"]["runtime"] = "wasm"  #mock only the process boundary
             launched["output"].write_text(json.dumps(result))
             return Mock(returncode=0)
         with patch("app.local_results.worker_digest", return_value="test"), patch("app.exotic_portable.runtime_directory", return_value=runtime), \
@@ -235,12 +234,11 @@ class TargetCheckTests(unittest.TestCase):
             result = engine.dispatch({"jobId": self.root.name, "command": "target-check", "reference_file": self.path.name,
                                       "revision": self.revision, "target": [16, 16]})
             self.assertEqual(result, self.check())
-            # Advisory results and advisory failures must never decide whether
-            # the browser reduction reaches its normal preparation path.
+            #advisory failures never block normal preparation
             selection = self.selection()
             class PreparationReached(Exception):
                 pass
-            # The engine names the job's folder in the environment, as its own interpreter expects.
+            #engine gets job folder from environment
             with patch.dict(os.environ), patch.dict(sys.modules, {"browser_support": browser_support}), \
                  patch("app.target_check.check_reference_target", side_effect=RuntimeError("Advisory unavailable")) as advisory, \
                  patch("app.runner.inspect_observation", side_effect=PreparationReached) as inspect:

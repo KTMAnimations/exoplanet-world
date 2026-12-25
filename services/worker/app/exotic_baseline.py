@@ -1,11 +1,11 @@
-"""Export the same profiled flux scale as EXOTIC 4.3.1's nested likelihood."""
+"""export profiled flux scale from exotic"""
 from contextlib import contextmanager
 
 import numpy as np
 
 
 def profile_scale(flux, transit, airmass, slope):
-    # This is the nuisance parameter used by elca.lc_fitter.fit_nested.loglike.
+    #nuisance parameter from fit_nested loglike
     return np.median(flux / (transit * np.exp(slope * airmass)))
 
 
@@ -14,12 +14,10 @@ def likelihood_baseline(elca, fit):
     original = elca.mc_a1
 
     def from_fit(slope, slope_error, transit, airmass, data, n=10000):
-        # Leave subsequent EXOTIC draws (e.g. transit duration) on their
-        # original random stream. The exported baseline itself is deterministic.
+        #keep later draws on original random stream
         np.random.normal(slope, slope_error, n)
         scale = profile_scale(data, transit, airmass, slope)
-        # a1 is profiled, never sampled independently. Propagate its spread
-        # through the joint posterior, including covariance with transit shape.
+        #a1 profiled, propagate its spread
         posterior = fit.results["weighted_samples"]
         weights = np.asarray(posterior["weights"])
         keep = weights > 0
@@ -45,7 +43,7 @@ def likelihood_baseline(elca, fit):
 
 
 def validate_export(curve_path, report_rows, *, profiled):
-    """Check the full-precision EXOTIC curve against its serialized AAVSO rows."""
+    """check curve against serialized aavso rows"""
     if curve_path is None:
         if profiled:
             raise ValueError("The final fitted time series is missing.")
@@ -61,12 +59,11 @@ def validate_export(curve_path, report_rows, *, profiled):
         if not np.isclose(np.median(ratio), 1., atol=1e-12, rtol=0):
             raise ValueError("The exported light curve disagrees with the fitted baseline.")
     elif np.max(ratio) < 1 - 1e-12 or np.min(ratio) > 1 + 1e-12:
-        # Historical mc_a1 did not enforce the median identity. A model that
-        # misses every measurement on the same side cannot be its profiled fit.
+        #old mc_a1 skipped median identity
         raise ValueError("Every measurement is on the same side of the exported model. Reduce the original frames again before submitting.")
     if profiled:
         report = np.asarray(report_rows)
-        # EXOTIC serializes times to 8 decimal places and flux columns to 7.
+        #exotic rounds times 8, flux 7
         if (report.shape != (len(times), 5)
                 or not np.allclose(times, report[:, 0], rtol=0, atol=5.5e-9)
                 or not np.allclose(np.column_stack((flux * correction, err * correction, correction)),

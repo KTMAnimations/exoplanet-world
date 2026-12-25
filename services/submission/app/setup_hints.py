@@ -1,10 +1,4 @@
-"""Which AAVSO site and equipment records matched an account's observing setups.
-
-Hints only, kept between sign-ins so a new browser opens the matching record first
-instead of reading every saved record. Each submission still loads the record
-from AAVSO and verifies its current fields; a stale hint falls back to the full list.
-No credentials or cookies are stored here.
-"""
+"""matched site and equipment records"""
 import json
 import os
 from uuid import UUID, uuid4

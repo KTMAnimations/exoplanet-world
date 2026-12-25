@@ -1,4 +1,4 @@
-"""Scientific regression checks for disk storage of calibration frame groups."""
+"""disk storage checks for calibration groups"""
 import hashlib
 import json
 from pathlib import Path
@@ -59,8 +59,7 @@ class CalibrationStorageTests(unittest.TestCase):
                 CalibrationSession(dataset).calibrate({'reference_file': 'science/0.fits', 'revision': 'fixture'})
             finally:
                 CalibrationImages.average = original
-        # Bias, the science dark rate, one dark master for all five 1 s flats (no 1 s darks: the
-        # 120 s darks are scaled), and the flat master. Before, each flat rebuilt its own dark master.
+        #dark master shared across all flats
         self.assertEqual(len(averaged), 4)
 
     def test_large_groups_do_not_retain_processed_image_arrays_and_match_ccdproc_exactly(self):
@@ -107,5 +106,5 @@ class CalibrationStorageTests(unittest.TestCase):
         for bias in (False, True):
             with self.subTest(bias=bias), tempfile.TemporaryDirectory() as temporary:
                 actual = regression(Path(temporary), bias)
-                # Normalize ordinary tuple metadata just as the reference JSON.
+                #normalize tuple metadata like reference json
                 self.assertEqual(json.loads(json.dumps(actual)), expected[str(bias)])

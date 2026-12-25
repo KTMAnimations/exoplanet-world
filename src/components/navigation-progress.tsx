@@ -2,7 +2,7 @@
 
 import { useLinkStatus } from "next/link";
 
-// Next clears pending on completion, cancellation and superseding navigation.
+//next clears pending on its own
 export function NavigationProgress() {
   const { pending } = useLinkStatus();
   return pending ? <span className="navigation-progress sr-only" role="status">Loading</span> : null;

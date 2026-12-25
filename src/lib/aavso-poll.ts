@@ -2,7 +2,7 @@ import { ApiResponseError, readApiResponse } from "@/lib/api-response";
 
 export const CONNECTION_POLL_MS = 1200;
 
-// Space successful status requests by their start times, even on slow connections.
+//space status requests by start times
 export function startConnectionPoll() {
   const next = performance.now() + CONNECTION_POLL_MS;
   return () => Math.max(0, Math.ceil(next - performance.now()));
@@ -10,7 +10,7 @@ export function startConnectionPoll() {
 
 type ConnectionStatus = { connected?: boolean; state?: string; percent?: number; message?: string };
 
-// Only retry the connection read. The caller owns the single authorized upload.
+//retry only the connection read
 export async function waitForSubmissionConnection(
   signal: AbortSignal,
   progress: (percent: number, message: string) => void,

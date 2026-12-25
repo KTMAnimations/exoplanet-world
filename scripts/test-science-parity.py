@@ -1,10 +1,4 @@
-"""Compare complete reductions of identical supplied or generated FITS.
-
-Uses the production Node host and browser worker, including calibration, star
-tracking, every automatic photometry trial, clipping and the final posterior.
-Public reference responses are cached once for both runs. No production jobs
-or saved observations are changed.
-"""
+"""compares full reductions of identical fits"""
 import argparse
 import asyncio
 import errno
@@ -63,9 +57,7 @@ def server_pixels(root, directory):
     exec(CAPTURE, helpers)
     if not (root / 'science-input/lco-inputs.json').exists():
         return helpers['pixels'](root)
-    # LCO placeholders contain headers only. Decode their hash-bound originals
-    # with the same pinned WASM reader used by the reduction, never an alternate
-    # native CFITSIO build or an empty placeholder mistaken for a science image.
+    #decode lco originals with pinned reader
     import subprocess
     output = directory / 'server-pixel-hashes.json'
     script = '''import {loadRuntime} from ''' + json.dumps((ROOT / 'services/worker/app/exotic_runtime.mjs').as_uri()) + ''';
@@ -83,7 +75,7 @@ await writeFile(output,result);
 
 
 def stage_input(source, destination, *, link_inputs=False):
-    """Optionally share immutable test ZIP bytes; extracted science stays private."""
+    """optionally share test zip bytes"""
     if link_inputs:
         try:
             os.link(source, destination)
@@ -135,8 +127,7 @@ async def run(directory, browser_name, archive=None, selection_file=None, prepar
         exec(capture_source, helpers)
         native_pixels = server_pixels(native_root, directory)
         if prepare_only:
-            # A test-only Node harness measures the prepared frames in the exact
-            # production WASM bundle; no evaluate operation is exposed by the app.
+            #node harness measures prepared frames
             harness = directory/'measure.mjs'
             harness.write_text('''import { loadRuntime } from '''+json.dumps((ROOT/'services/worker/app/exotic_runtime.mjs').as_uri())+''';
 import {writeFile} from 'node:fs/promises';
@@ -202,8 +193,7 @@ await writeFile(process.argv[5],value);
                     ...(disk ? {storageKey:'d'.repeat(64)} : {})});
                 await scienceRPC('inspect',{observerCode:'TEST'});
             }''', {'job':job,'disk':disk})
-            # Capture calibrated pixels before the browser releases its temporary
-            # staged inputs. This changes no scientific function or parameter.
+            #capture pixels before staging is released
             capture = capture_source + '''
 import app.runner
 _original_inspect = app.runner.inspect_observation

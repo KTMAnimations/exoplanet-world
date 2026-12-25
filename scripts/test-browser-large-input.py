@@ -1,9 +1,4 @@
-"""Stream a real native sequence through the actual browser client and worker.
-
-Inputs are a read-only local copy of an imported sequence. Exercises interrupted
-download recovery, complete-file integrity, inspection, mask/timing parity with
-the server WASM host, bounded heaps, and reopen without additional downloads.
-"""
+"""streams a real sequence through the client"""
 import argparse
 import asyncio
 import importlib.util
@@ -75,7 +70,7 @@ def capture(root, paths):
 async def run(args):
     args.output.mkdir(parents=True, exist_ok=True)
     descriptor = directory_source(args.input)
-    # Bundle the real client with its real OPFS and streaming SHA256 transports.
+    #bundle the client with real transports
     build = """import {build} from 'esbuild';await build({entryPoints:['services/browser_runner/client.ts'],bundle:true,
 format:'esm',platform:'browser',outfile:process.argv[1],legalComments:'eof'});"""
     subprocess.run(['node', '--input-type=module', '-e', build, str(args.output / 'large-client.mjs')], cwd=ROOT, check=True)
@@ -283,8 +278,7 @@ globalThis.onmessage=event=>{
                 print('PASS: cached originals can return to local execution while the worker service is unavailable', flush=True)
                 worker_unavailable = False
                 await page.evaluate('id=>workspace.returnToServer(workspace.jobs.get(id))', fixtures.JOB)
-                # Simulate one evicted original. Healthy cached files must stay
-                # in place, and original identity/review must survive the refill.
+                #simulate one evicted original
                 await page.evaluate('''async id=>{
                   const file=workspace.directories.get(id).files[0];
                   const local=await(await navigator.storage.getDirectory()).getDirectoryHandle('exoplanet-local-v1');
@@ -328,7 +322,7 @@ globalThis.onmessage=event=>{
             succeeded = True
     finally:
         server.shutdown()
-        # Keep a failed test's isolated originals for a retry on the same origin.
+        #keep failed originals for retry
         if succeeded and not args.keep_profile:
             import shutil
             shutil.rmtree(profile)

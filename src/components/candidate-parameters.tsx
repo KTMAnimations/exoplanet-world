@@ -25,7 +25,7 @@ export function CandidateParameters({ planet, value, draft, disabled, onChange }
   const apply = useCallback((next: CandidateParameterDraft) => {
     current.current = next; setEditor(next);
     let complete: PlanetaryParameters | null = null;
-    try { complete = validatePlanetParameters(next.values, next.planet); } catch { /* The editor retains partial values until complete. */ }
+    try { complete = validatePlanetParameters(next.values, next.planet); } catch { /*editor keeps partial values until complete*/ }
     onChangeRef.current(complete, next);
   }, []);
   const load = useCallback(async () => {
@@ -60,8 +60,7 @@ export function CandidateParameters({ planet, value, draft, disabled, onChange }
     return () => { clearTimeout(timer); stop(); };
   }, [disabled, hasParameters, loaded, load, stop]);
   useEffect(() => stop, [stop]);
-  // Check each value through the shared validator without treating a parameter's
-  // uncertainty as the same field merely because their labels share a prefix.
+  //validate values without prefix label clashes
   const invalidNames = (() => {
     try { validatePlanetParameters(editor.values, planet); return new Set<string>(); }
     catch (reason) { return new Set(reason instanceof Error ? reason.message.replace("Missing or invalid fit parameters: ", "").split("; ") : []); }

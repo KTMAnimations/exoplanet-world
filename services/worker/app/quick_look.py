@@ -1,4 +1,4 @@
-"""Expose the selected native least-squares fit without doing another reduction."""
+"""expose native fit without another reduction"""
 from contextlib import contextmanager
 from functools import wraps
 import json
@@ -14,8 +14,7 @@ FILENAME = "quick-look.json"
 
 
 def save_preview(root: Path, fit) -> None:
-    # Read the complete fit before EXOTIC's final clipping mutates its arrays.
-    # Never call create_fit_variables, alter priors, or sample new uncertainties.
+    #read full fit before final clipping
     times, flux, error = (np.asarray(value, dtype=float) for value in
                           (fit.time, fit.detrended, fit.detrendederr))
     model_time, model_flux = (np.asarray(value, dtype=float) for value in
@@ -41,7 +40,7 @@ def save_preview(root: Path, fit) -> None:
     try:
         temporary.write_text(json.dumps(payload, allow_nan=False), encoding="utf-8")
         temporary.replace(path)
-        # EXOTIC's preliminary fit supersedes the registration display.
+        #preliminary fit replaces registration display
         (root / "quick-look.registration.json").unlink(missing_ok=True)
     finally:
         temporary.unlink(missing_ok=True)
@@ -60,8 +59,7 @@ def quick_look(namespace, entry):
         nonlocal published
         result = original(message, *args, **kwargs)
         frame = sys._getframe(1)
-        # This marker follows ALL aperture/comparison trials in the pinned CLI.
-        # Ignore similarly named diagnostics and calls from other entry points.
+        #marker follows all aperture trials in cli
         if (not published and frame.f_code is entry.__code__
                 and isinstance(message, str) and message.startswith("Best Comparison Star:")):
             published = True
@@ -71,7 +69,7 @@ def quick_look(namespace, entry):
                 if root and fit is not None:
                     save_preview(Path(root), fit)
             except Exception:
-                # An optional preview must never stop or change the reduction.
+                #optional preview must never change reduction
                 logging.getLogger(__name__).warning("Quick-look preview unavailable; continuing the final fit.")
         return result
 

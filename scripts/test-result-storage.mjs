@@ -26,7 +26,7 @@ async function fixture(t) {
     ['output/empty.txt', Buffer.alloc(0)],
     ['output/inits.json', Buffer.from('private configuration')],
   ]);
-  // Interoperate with the real worker's ZIP producer, not just the JS writer.
+  //check against real worker zip producer
   const script = 'import sys,json,base64,zipfile\nwith zipfile.ZipFile(sys.argv[1],"w",compression=zipfile.ZIP_DEFLATED,compresslevel=9) as z:\n for name,data in json.loads(sys.argv[2]): z.writestr(name,base64.b64decode(data))';
   execFileSync('python3', ['-c', script, join(directory, 'results.zip'), JSON.stringify([...files].map(([n,d]) => [n,d.toString('base64')]))]);
   return { root, id, directory, files };
@@ -54,7 +54,7 @@ test('member limits, corruption, cancellation and symlinked archives fail safely
   await assert.rejects(source.read(AbortSignal.abort()), { name: 'AbortError' });
   const archive = join(f.directory, 'results.zip'), bytes = await readFile(archive);
   const damaged = Buffer.from(bytes);
-  // Corrupt a stored CRC in the central directory, leaving bounds/decompression valid.
+  //corrupt stored crc keeping bounds valid
   const central = damaged.indexOf(Buffer.from([0x50,0x4b,0x01,0x02]));
   damaged.writeUInt32LE(0, central + 16);
   await writeFile(archive, damaged);

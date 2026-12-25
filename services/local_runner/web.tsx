@@ -1,4 +1,4 @@
-/* eslint-disable @next/next/no-html-link-for-pages, @next/next/no-img-element -- Bundled as a standalone local React app. */
+/* eslint-disable @next/next/no-html-link-for-pages, @next/next/no-img-element */
 import { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { NumberInputScrollGuard } from "@/components/number-input-scroll-guard";

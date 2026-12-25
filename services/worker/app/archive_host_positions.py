@@ -1,10 +1,4 @@
-"""Sky positions (ICRS degrees) for the transiting-host catalogue, for archive cone searches.
-
-The shared host catalogue (lco_host_catalog) holds names only. NASA's Exoplanet
-Archive gives decimal-degree ra/dec for every confirmed host (pscomppars) and
-TESS object of interest (toi). Positions are matched to catalogue hosts through
-the catalogue's own alias table, so every key here is a catalogue key.
-"""
+"""sky positions for host catalogue"""
 from datetime import datetime, timedelta, timezone
 import json
 import logging
@@ -23,7 +17,7 @@ QUERIES = {"confirmed": "select hostname,ra,dec from pscomppars where tran_flag=
            "toi": "select toi,toipfx,tid,tfopwg_disp,ra,dec from toi"}
 MINIMUM_ROWS = {"confirmed": 1000, "toi": 2000}
 REFRESH = timedelta(days=7)
-# Rows of one host disagreeing by more than this are not trusted for a 3 arcmin search box.
+#distrust rows that disagree widely
 AGREEMENT_DEG = 2 / 60
 _cache = {"stamp": None, "positions": None}
 _lock = Lock()
@@ -56,13 +50,13 @@ def separation(a, b):
 
 
 def build_positions(confirmed, tois, aliases):
-    """Map catalogue host keys to (ra, dec). Confirmed-host rows take precedence over TOI rows."""
+    """map host keys to coordinates"""
     found, conflicts = {}, set()
 
     def add(names, position, table):
         keys = {aliases.get(host_key(name)) for name in names} - {None}
         if len(keys) != 1:
-            return  # Unknown or ambiguous label: never guess a host.
+            return  #unknown label never guesses a host
         key = keys.pop()
         previous = found.get(key)
         if previous is None:
@@ -79,13 +73,13 @@ def build_positions(confirmed, tois, aliases):
             continue
         prefix, tid, position = str(row.get("toipfx") or ""), str(row.get("tid") or ""), coordinate(row)
         if prefix.isdigit() and tid.isdigit() and position:
-            # A TIC already merged into a confirmed host resolves to that host's key.
+            #merged tic resolves to host key
             add([f"TOI-{prefix}", f"TIC {tid}"], position, "toi")
     return {key: [round(position[0], 7), round(position[1], 7)] for key, (position, _) in found.items() if key not in conflicts}
 
 
 def refresh_positions(fetch=fetch_table, now=None):
-    """Fetch once a week; on any failure keep the saved copy and return False."""
+    """fetch weekly keep saved copy"""
     now = now or datetime.now(timezone.utc)
     path = positions_path()
     try:
@@ -115,7 +109,7 @@ def refresh_positions(fetch=fetch_table, now=None):
 
 
 def positions():
-    """{catalogue host key: (ra, dec)} from the saved copy; empty until the first successful fetch."""
+    """host coordinates from saved copy"""
     path = positions_path()
     try:
         info = path.stat()

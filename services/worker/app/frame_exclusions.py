@@ -1,4 +1,4 @@
-"""Persist review choices separately from the original observation and FITS files."""
+"""save review choices apart from originals"""
 import json
 from pathlib import Path
 from uuid import uuid4

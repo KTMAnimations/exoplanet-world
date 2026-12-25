@@ -1,4 +1,4 @@
-"""AAVSO errors for shared LCO equipment profiles and fitted-passband checks."""
+"""aavso errors for lco profiles"""
 import json
 import math
 from .automation import SubmissionError
@@ -15,7 +15,7 @@ def setup_from_metadata(metadata):
 
 
 def validate_report(metadata, report):
-    """Do not publish a known camera/filter with a different fitted passband."""
+    """never publish mismatched fitted passband"""
     header = metadata.get("lco", {})
     profile = filter_profile(header)
     if profile is None or not profile.get("strict"):

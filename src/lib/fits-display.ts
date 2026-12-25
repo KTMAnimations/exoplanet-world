@@ -6,24 +6,24 @@ export type FitsDisplaySettings = {
   stretch: DisplayStretch;
   inverted: boolean;
   zoom: number;
-  /** Star circles and labels drawn over the image; shown unless false. */
+  //star circles and labels over image
   markers?: boolean;
 };
 
 export const DEFAULT_FITS_DISPLAY: FitsDisplaySettings = { mode: "auto", limits: null, stretch: "linear", inverted: false, zoom: 1 };
 
-/** Black and white levels for one frame under the chosen mode. */
+//black and white levels per mode
 export function displayLimits(display: Pick<FitsDisplaySettings, "mode" | "limits">, frame: { minimum: number; maximum: number; auto_limits: [number, number] }): [number, number] {
   return display.mode === "full" ? [frame.minimum, frame.maximum] : display.mode === "fixed" && display.limits ? display.limits : frame.auto_limits;
 }
 
-/** What the frame viewer needs from a frame. */
+//what the frame viewer needs
 export type ViewerFrame = {
   index: number; width: number; height: number; minimum: number; maximum: number; mean: number; constant?: boolean; unit?: string;
   auto_limits: [number, number]; histogram: { counts: number[] };
   resolution?: "preview"; sample_method?: "mean"; sample_stride?: number; source_width?: number; source_height?: number;
   pixels?: { encoding: string; dtype: string; data: string };
-  /** 16-bit steps over [minimum, maximum] of the exposure itself; 0 marks no data. */
+  //16 bit steps, zero means no data
   steps?: { values: Uint16Array; minimum: number; maximum: number };
 };
 
@@ -39,14 +39,13 @@ export function pixelsForFrame(frame: RawFrame): Float64Array {
     if (values.length !== count) throw new Error("Incomplete FITS pixel buffer. Reload this frame.");
     const step = (maximum - minimum) / 65534;
     pixels = new Float64Array(count);
-    // Steps arrive with the top row first; the viewer draws FITS order, bottom row first.
+    //flip rows to fits order
     for (let row = 0; row < frame.height; row++) {
       const source = row * frame.width, target = (frame.height - 1 - row) * frame.width;
       for (let x = 0; x < frame.width; x++) { const q = values[source + x]; pixels[target + x] = q ? minimum + (q - 1) * step : NaN; }
     }
   } else if (frame.pixels) {
-    // Full-detail frames may also use float32 transport when the producer has
-    // verified an exact float64 round trip. Always decode into Float64Array.
+    //float32 transport allowed, always decode to float64
     const compact = frame.pixels.dtype === "float32-le";
     if ((!compact && frame.pixels.dtype !== "float64-le") || frame.pixels.encoding !== "base64") throw new Error("Unsupported FITS display format.");
     pixels = decodeFitsPixels(frame.pixels.data, frame.width, frame.height, compact ? 4 : 8);
@@ -63,8 +62,7 @@ export function decodeFitsPixels(encoded: string, width: number, height: number,
   const decoder = Uint8Array as typeof Uint8Array & { fromBase64?: (value: string) => Uint8Array };
   let bytes: Uint8Array;
   if (typeof decoder.fromBase64 === "function") {
-    // Decode straight into bytes instead of allocating a large binary string
-    // and copying it character by character on the browser's main thread.
+    //decode straight into bytes off main thread
     bytes = decoder.fromBase64(encoded);
   } else {
     const binary = atob(encoded);
@@ -96,7 +94,7 @@ export function displayRgba(pixels: Float64Array, width: number, height: number,
   black: number, white: number, stretch: DisplayStretch, inverted: boolean, result: Uint8ClampedArray = new Uint8ClampedArray(width * height * 4)): Uint8ClampedArray {
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
-      // FITS coordinates increase upwards. Flip only the display, not the data.
+      //flip display only, not the data
       const value = displayByte(pixels[y * width + x], black, white, stretch, inverted);
       const offset = ((height - 1 - y) * width + x) * 4;
       result[offset] = result[offset + 1] = result[offset + 2] = value;

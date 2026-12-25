@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { PassThrough, Readable, pipeline, type Transform } from "node:stream";
 import { createBrotliDecompress, createGunzip, createGzip } from "node:zlib";
 
-/** Compression changes the transfer representation, never the pinned library bytes. */
+//compression never changes pinned library bytes
 export async function scienceRuntimeAsset(request: Request, version: string, file: string, legacyGzip = false) {
   const missing = () => new Response("Runtime asset not found", { status: 404 });
   if (version !== "0.26.4" || !/^[A-Za-z0-9_+.-]{1,200}$/.test(file) || file.startsWith(".") || /\.(gz|br)$/.test(file)) return missing();

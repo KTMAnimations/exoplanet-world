@@ -1,8 +1,4 @@
-"""Collect independent browser frame checks in the owning interpreter.
-
-The extra interpreter owns only read-only inputs and disposable outputs. Only
-the observation's original worker commits checkpoints or screens the sequence.
-"""
+"""collect frame checks in owning interpreter"""
 import hashlib
 import gzip
 import json
@@ -26,7 +22,7 @@ def read_json(path, default=None):
 
 
 def preview_path(root, index, revision):
-    # Disposable display data never enters the scientific input sequence.
+    #display data never enters science sequence
     review = read_json(root / "observation-review.json")
     source = root / "dataset" / review["frames"][index]["path"]
     identity = hashlib.sha256(json.dumps([revision, VERSION, SCREENING_VERSION, calibration_runtime()], sort_keys=True).encode()).hexdigest()
@@ -70,8 +66,7 @@ def warm_archive_frame(root, runtime, path, checksum, source):
     from app.archive_providers import PROVIDERS, filename_pattern
     from app.browser_lco_inputs import SHA256
     name = Path(path).name
-    # Only pipeline-calibrated science frames can be measured before the whole
-    # sequence arrives; raw frames need the import's calibration frames.
+    #only calibrated frames measured before full sequence
     if (path != f"science/{name}" or not SHA256.fullmatch(checksum) or not SHA256.fullmatch(runtime)
             or not any(filename_pattern(provider).fullmatch(name) for provider, spec in PROVIDERS.items() if spec["calibrated"])):
         raise ValueError("Invalid archive frame identity")
@@ -80,8 +75,7 @@ def warm_archive_frame(root, runtime, path, checksum, source):
         saved = read_archive_preview(destination)
         if saved and saved["info"]["calibration"].get("source_sha256") == checksum:
             return True
-    # Imported directory products contain only pipeline-calibrated science images.
-    # Work outside the observation dataset until its full manifest is admitted.
+    #work outside dataset until manifest admitted
     with TemporaryDirectory() as staging:
         dataset = Path(staging) / "dataset"
         (dataset / "science").mkdir(parents=True)
@@ -132,13 +126,13 @@ class Preparation:
                   and (completed or frame["path"] in measurements)
                   and FramePreparation.frame_cached(self.dataset, saved["frames"][frame["path"]])}
         if completed and len(frames) != len(self.review["frames"]):
-            # Finished checkpoints no longer carry the raw background samples.
+            #finished checkpoints drop raw background samples
             frames = {}
             completed = False
         self.payload = {"version": VERSION, "screening_version": SCREENING_VERSION, "revision": revision,
                         "identity": identity, "frames": frames, "completed": len(frames),
                         "total": len(self.review["frames"]), "state": "preparing",
-                        # The first frame waits for the night's bias, dark and flat masters, which take minutes here.
+                        #first frame waits for night masters
                         "message": ("Combining calibration frames…" if not frames and self.session.files
                                     else f"Preparing frames {len(frames)} / {len(self.review['frames'])}…"),
                         "_measurements": {name: measurements[name] for name in frames if name in measurements}}
@@ -169,8 +163,7 @@ class Preparation:
         overview = {}
         saved = read_archive_preview(self.warmed[frame["path"]]) if frame["path"] in self.warmed and not frame.get("error") else None
         report = saved["info"]["calibration"] if saved else {}
-        # Native science-only inputs, the same runtime and identical original
-        # bytes imply identical calibration and measurement. Bind to this review.
+        #identical inputs give identical measurement
         if (saved and report.get("reference_file") == frame["path"]
                 and report.get("source_sha256") == self.session.digest(self.dataset / frame["path"])):
             info = saved.pop("info")
@@ -229,20 +222,20 @@ class Preparation:
                 pixels_file = (self.dataset / frame["path"] if report.get("on_demand") or report.get("unchanged_pixels")
                                else cache / report["cache_key"] / "reference.fits")
                 display = preview_cache_path(cache, pixels_file, True, 512)
-                # Playback and full-detail metadata share one compressed overview.
+                #playback and metadata share one overview
                 save_preview(display, request["preview"])
                 if display.is_file():
                     path.parent.mkdir(parents=True, exist_ok=True)
                     save_preview(path, display.name)
             except OSError:
-                pass  # Checks remain valid when the disposable display cache is full.
+                pass  #checks stay valid when display cache fills
         payload = self.payload
         payload["frames"][frame["path"]] = request["info"]
         payload["_measurements"][frame["path"]] = request["measurement"]
         payload.update(completed=len(payload["frames"]),
                        message=f"Preparing frames {len(payload['frames'])} / {payload['total']}…")
         if payload["completed"] == payload["total"]:
-            # Collect in original sequence order, regardless of completion order.
+            #collect in sequence order
             measurements = {frame["path"]: payload["_measurements"][frame["path"]]
                             for frame in self.review["frames"]}
             screened = screen_sequence(measurements)

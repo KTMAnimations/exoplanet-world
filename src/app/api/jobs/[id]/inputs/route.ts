@@ -74,7 +74,7 @@ export async function POST(request: Request, context: Context) {
   }
 }
 
-/** Reattach the same original file to the existing observation, never a new run. */
+//reattach same file to existing observation
 export async function PUT(request: Request, context: Context) {
   let temporary = "", previous: JobRow | undefined;
   try {
@@ -99,12 +99,12 @@ export async function PUT(request: Request, context: Context) {
       await client.query("UPDATE jobs SET state='uploading',message='Verifying original input',updated_at=now() WHERE id=$1", [id]);
       return current;
     });
-    const directory = join(/* turbopackIgnore: true */ root, id);
+    const directory = join(/*stops turbopack tracing this path*/ root, id);
     await mkdir(directory, { recursive: true });
     const info = await lstat(directory);
     if (!info.isDirectory() || info.isSymbolicLink()) throw new Response("Invalid observation input directory.", { status: 409 });
-    temporary = join(/* turbopackIgnore: true */ directory, `.input-restore-${randomUUID()}.tmp`);
-    const file = await open(/* turbopackIgnore: true */ temporary, "wx"), hash = createHash("sha256");
+    temporary = join(/*stops turbopack tracing this path*/ directory, `.input-restore-${randomUUID()}.tmp`);
+    const file = await open(/*stops turbopack tracing this path*/ temporary, "wx"), hash = createHash("sha256");
     let received = 0, checked = 0;
     try {
       const reader = request.body.getReader();
@@ -117,7 +117,7 @@ export async function PUT(request: Request, context: Context) {
       }
     } finally { await file.close(); }
     if (received !== size || hash.digest("hex") !== job.checksum_sha256) throw new Response("This file differs from the original. Your saved selections were preserved.", { status: 422 });
-    const destination = join(/* turbopackIgnore: true */ directory, report ? "input.txt" : "input.zip");
+    const destination = join(/*stops turbopack tracing this path*/ directory, report ? "input.txt" : "input.zip");
     if ((await lstat(destination).catch(() => null))?.isSymbolicLink()) throw new Response("Invalid observation input path.", { status: 409 });
     await rename(temporary, destination); temporary = "";
     const response = await restored(id, user.id, user.observerCode);

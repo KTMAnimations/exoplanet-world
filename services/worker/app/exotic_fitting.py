@@ -1,4 +1,4 @@
-"""Skip undefined candidate cadences without changing EXOTIC's valid fits."""
+"""skip undefined candidate cadences"""
 import ast
 from collections import Counter
 from contextlib import contextmanager
@@ -32,9 +32,7 @@ def guarded_lightcurve(original, skipped):
     @wraps(original)
     def fit(times, *args, _source_indices=None, **kwargs):
         samples = np.asarray(times)
-        # EXOTIC normally returns (None, None, None) for unusable photometry,
-        # but computes int(... / cadence) before checking for empty input.
-        # Reject the entire candidate; never invent times or fill missing flux.
+        #reject whole candidate, never invent times
         reason = None
         if samples.ndim != 1:
             raise ValueError("Light-curve timestamps must be a one-dimensional array.")
@@ -66,7 +64,7 @@ def guarded_lightcurve(original, skipped):
 
 
 def guard_selection(tree):
-    """Correct the three pinned None checks before reading a candidate's score."""
+    """correct three none checks before scoring"""
     ranking = ast.parse("photometry_info['min_std'] > res_std and myfit is not None", mode="eval").body
     selection = ast.parse("photometry_info['min_aperture'] == 0", mode="eval").body
 
@@ -87,8 +85,7 @@ def guard_selection(tree):
 
         def visit_Assign(self, node):
             self.generic_visit(node)
-            # Masking first copies the whole frame x aperture x annulus cube
-            # once per comparison trial. Slice the one measured series first.
+            #slice measured series before masking
             if (len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
                     and node.targets[0].id == "cFlux" and ast.unparse(node.value) == "aper_data[ckey][aper_mask][:, a, an]"):
                 node.value = ast.increment_lineno(ast.parse("aper_data[ckey][:, a, an][aper_mask]", mode="eval").body, node.lineno - 1)
@@ -126,7 +123,7 @@ def guard_selection(tree):
 
 
 def guard_reference_comparisons(main):
-    """Keep EXOTIC's WCS-to-image fallback and handle missing image fits."""
+    """keep wcs fallback, handle missing fits"""
     loops = [node for node in ast.walk(main) if isinstance(node, ast.For)
              and ast.unparse(node.iter) == "enumerate(exotic_infoDict['comp_stars'])"
              and ast.unparse(node.target) == "(j, coord)"
@@ -136,9 +133,7 @@ def guard_reference_comparisons(main):
     if len(loops) != 1:
         raise RuntimeError("The reference comparison guard does not match pinned EXOTIC 4.3.1.")
     loop = loops[0]
-    # The WCS path already retries at the selected pixel if int(NaN) fails.
-    # In the image-alignment fallback there is no further position to try.
-    # A missing reference distance must stay missing, never zero or invented.
+    #missing reference distance stays missing
     missing = ast.parse("""
 if not np.isfinite(psf_data[ckey][0, :2]).all():
     tar_comp_dist[ckey][:] = np.nan

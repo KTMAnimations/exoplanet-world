@@ -1,4 +1,4 @@
-"""Native deployment safety tests; no live services or data are touched."""
+"""native deployment safety tests"""
 import hashlib
 import importlib.util
 import io
@@ -80,7 +80,7 @@ class DeploymentTests(unittest.TestCase):
                 deploy.hold_new_work(['submission'], 120)
                 self.assertFalse(flag.exists(), 'Restarting the submitter alone holds no imports or runs back')
             with patch.object(deploy, 'DRAIN', Path(directory)/'missing'/'.draining'):
-                deploy.hold_new_work(['worker'], 120)  # An unwritable request must not stop a deployment.
+                deploy.hold_new_work(['worker'], 120)  #unwritable request must not stop deploys
 
     def test_a_job_database_the_worker_is_writing_counts_as_busy(self):
         with tempfile.TemporaryDirectory() as directory:

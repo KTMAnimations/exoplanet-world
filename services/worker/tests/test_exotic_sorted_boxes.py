@@ -1,4 +1,4 @@
-"""Compare reused sorted rectangles with independent NumPy/SciPy results."""
+"""compare sorted rectangles with numpy scipy"""
 import gc
 import unittest
 import warnings
@@ -77,7 +77,7 @@ class SortedRectangleTests(unittest.TestCase):
         local.update(xv=np.array([[0, 39]]), yv=np.array([[0, 0]]))
         self.assertIsNone(boxes.get(local))
         boxes.clear()
-        # Capacity 8 includes this signaling NaN, but radius 5 does not.
+        #capacity includes nan but radius does not
         data.view('u8')[12, 12] = 0x7ff0000000000001
         with np.errstate(all='raise'), warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter('always')
@@ -103,7 +103,7 @@ class SortedRectangleTests(unittest.TestCase):
         for data in [pixels + 7, np.full_like(pixels, 19.)]:
             expected = measure_grid(original, data, positions, radii, annuli)
             self.assert_bytes(measure_grid(cached, data, positions, radii, annuli), expected)
-        # A mutable caller outside the supplied entry cannot observe cached data.
+        #outside callers cannot see cached data
         data += 31
         self.assertEqual(cached(data, 0, 70.2, 75.1, 4., 8.), original(data, 0, 70.2, 75.1, 4., 8.))
 

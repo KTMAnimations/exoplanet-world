@@ -2,7 +2,7 @@ export type Pixel = [number, number];
 
 export type RefitSelection = { revision: string; latitude: number; longitude: number; elevation: number;
   telescope: string; observatory: string; width: number; height: number; exposure: number; omega: number; stellar: Record<string, number>;
-  /** An observer-chosen mid-transit prior (BJD_TDB) replacing the report's fitted value. */
+  //observer mid transit prior replaces fitted value
   mid_transit?: number; mid_transit_uncertainty?: number; mid_transit_source?: string };
 
 export type ObservationSettings = {
@@ -18,9 +18,9 @@ export type ObservationSettings = {
   elevation: number | null;
   filter_min_nm: number | null;
   filter_max_nm: number | null;
-  /** An observer-chosen mid-transit prior (BJD_TDB) for a confirmed planet; the other parameters stay NASA's. */
+  //observer mid transit prior, rest stays nasa
   mid_transit?: number; mid_transit_uncertainty?: number; mid_transit_source?: string;
-  /** The period published with that time, where NASA's entry pairs the time with another paper's period. */
+  //period published with that time
   mid_transit_period?: number; mid_transit_period_uncertainty?: number;
 };
 
@@ -40,7 +40,7 @@ export type FramePreparation = {
 };
 
 export type ObservationReview = {
-  /** The selection this observation last ran with, when it has run before. */
+  //selection this observation last ran with
   previous_selection?: Partial<ReductionSelection>;
   minimum_fit_frames?: number;
   target_metadata?: import("./planet-recommendation").TargetMetadata[];

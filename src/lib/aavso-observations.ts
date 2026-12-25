@@ -3,8 +3,7 @@ import type { ArchiveRun } from "./microobservatory";
 export type AavsoObservation = { id: string; target: string; star: string; observedAt: string; observerCode: string; url: string };
 const ROOT = "https://apps.aavso.org/exosite/";
 const pending = new Map<string, Promise<AavsoObservation[]>>();
-// A read that failed is not repeated for a minute: while Exosite is down, each check would otherwise wait out
-// its timeouts again, about 40 seconds, before failing the same way.
+//pause failed reads for a minute
 const failures = new Map<string, { at: number; error: unknown }>();
 const FAILURE_PAUSE = 60_000;
 
@@ -45,7 +44,7 @@ export function parseAavsoObservations(html: string, observerCode: string) {
   if (candidates && !observations.length) throw new Error("Could not verify the observer in AAVSO's results.");
   if (!candidates && /<td\b/i.test(table)) throw new Error("AAVSO returned unrecognized observation records.");
   const next = [...html.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/gi)].find(match=>/\brel=["']next["']/i.test(match[1]) || /^(next(?:\s*[›»])?|[›»])$/i.test(htmlText(match[2])))?.[1].match(/\bhref=["']([^"']*)["']/i)?.[1];
-  // Exosite's own "next" control is a script with no link; its "page 2 of 6" label gives the page to request.
+  //read next page from page label
   const position = html.match(/\bpage\s+(\d{1,4})\s+of\s+(\d{1,4})\b/i);
   const following = position && Number(position[1]) < Number(position[2]) ? `?page=${Number(position[1]) + 1}` : null;
   return {observations,next:next ? htmlText(next) : following};
@@ -72,7 +71,7 @@ export async function aavsoObservations(observerCode: string | null, maxAge = 0)
     for (let page=0;page<40;page++) {
       if (visited.has(url)) throw new Error("AAVSO pagination could not be checked completely.");
       visited.add(url);
-      const signal = AbortSignal.timeout(20_000);  // each page has its own allowance
+      const signal = AbortSignal.timeout(20_000);  //each page gets its own timeout
       const response = await fetch(url,{cache:"no-store",redirect:"error",signal,headers:{"User-Agent":"Mozilla/5.0","Accept":"text/html","Cache-Control":"no-cache"}});
       if (!response.ok || !/text\/html/i.test(response.headers.get("content-type") ?? "")) throw new Error("AAVSO is unavailable. Try checking again.");
       const reader = response.body?.getReader();
@@ -95,8 +94,7 @@ export async function aavsoObservations(observerCode: string | null, maxAge = 0)
     throw new Error("Your AAVSO records could not be checked completely. Open AAVSO to review them.");
   };
   const request = (async () => {
-    // Exosite is occasionally slow or briefly unavailable. Retry once; a changed
-    // or unrecognized page is reported immediately.
+    //retry once, report changed page now
     for (let attempt=1;;attempt++) {
       try { return await read(); }
       catch (error) {
@@ -127,8 +125,7 @@ export function matchingAavsoObservations(run: ArchiveRun, records: AavsoObserva
   const target = normalized(run.target);
   const dates = new Set([run.start?.slice(0,10),run.end?.slice(0,10)].filter(Boolean));
   if (!dates.size) dates.add(run.night);
-  // Exosite has no source-frame IDs or telescope column. A target/date match
-  // warns of a potentially repeated observation, without claiming exact frames.
+  //warn on target and date match
   const aliases = new Set(planetAliases.map(normalized));
   const explicitPlanet = / [b-z]$/.test(run.target) || /^(TOI|KOI|EPIC)[ _-]?\d+\.\d{2}$/i.test(run.target) || aliases.has(target);
   const stellarComponent = /[A-Z]$/.test(run.target.trim());
@@ -143,11 +140,11 @@ export function parseEquipmentProfile(html: string): string | null {
 
 const profiles = new Map<string, { at: number; profile: Promise<string | null> }>();
 
-/** The equipment profile named on a public Exosite record. */
+//equipment profile on public record
 export function aavsoEquipmentProfile(recordId: string): Promise<string | null> {
   if (!/^[1-9]\d{0,9}$/.test(recordId)) return Promise.reject(new Error("Invalid AAVSO record."));
   const cached = profiles.get(recordId);
-  // A record's equipment does not change; deleted records leave the observer's list.
+  //equipment never changes, deleted records leave list
   if (cached && Date.now() - cached.at < 10 * 60_000) return cached.profile;
   const profile = (async () => {
     const response = await fetch(ROOT + `g/${recordId}/`, { cache: "no-store", redirect: "error", signal: AbortSignal.timeout(20_000),
@@ -162,11 +159,7 @@ export function aavsoEquipmentProfile(recordId: string): Promise<string | null> 
   return profile;
 }
 
-/**
- * Records of this planet and date made with the same LCO camera. Exosite rejects
- * a second submission that shares the planet, date and equipment profile, and the
- * profile names created for LCO data begin with the telescope and camera.
- */
+//same camera records of planet and date
 export async function sameInstrumentObservations(run: ArchiveRun, records: AavsoObservation[], planetAliases: string[] = []) {
   const instrument = [run.telescope, run.camera].filter(Boolean).join(" ").trim().toLowerCase().replace(/\s+/g, " ");
   if (!run.camera || !instrument) return [];

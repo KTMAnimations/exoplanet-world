@@ -1,5 +1,4 @@
-// Reuse compiled code, never interpreter state. A .pyc source-hash header alone
-// cannot authenticate its body: every byte must match the release-built index.
+//reuse compiled code never interpreter state
 import { createHash, randomUUID } from "node:crypto";
 import { open, mkdir, lstat, readdir, rename, rm, utimes } from "node:fs/promises";
 import path from "node:path";
@@ -48,7 +47,7 @@ async function readBounded(filename, limit, expected) {
   try {
     const stat = await file.stat();
     if (!stat.isFile() || stat.size > limit || (expected !== undefined && stat.size !== expected)) throw Error("Invalid cache file size");
-    // Bound the read even if another process changes the file after stat().
+    //bound read even if file changes
     const bytes = Buffer.alloc(stat.size + 1);
     let offset = 0;
     while (offset < bytes.length) {
@@ -79,8 +78,7 @@ async function previousGenerations(base, current) {
 
 async function retainTwoGenerations(base, current) {
   const previous = await previousGenerations(base, current);
-  // These are disposable compiled-code directories only. An older interpreter
-  // already owns its verified MEMFS copy; a concurrent miss uses source.
+  //disposable compiled code directories only
   for (const { name } of previous.slice(1)) await rm(path.join(base, name), { recursive: true, force: true });
 }
 
@@ -101,14 +99,12 @@ json.dumps(dict(implementation=sys.implementation.name, version=list(sys.version
     const base = path.join(cache, "bytecode-v1"), root = path.join(base, manifest.bytecodeSha256);
     await privateDirectory(base);
     await privateDirectory(root);
-    // Only one previous generation is consulted. Every body still needs the
-    // current index, interpreter and source checks; no old receipt is trusted.
+    //consult only one previous generation
     const previous = (await previousGenerations(base, manifest.bytecodeSha256))[0];
     const previousRoot = previous ? path.join(base, previous.name) : null;
     const pending = [];
     for (const record of records) {
-      // Keep the original source for source guards, inspect and tracebacks.
-      // A stale or changed source must never select a different cached body.
+      //keep source so stale bodies never match
       try {
         if (python.FS.stat(record.source).size !== record.sourceBytes
             || digest(python.FS.readFile(record.source)) !== record.sourceSha256) continue;
@@ -137,12 +133,10 @@ json.dumps(dict(implementation=sys.implementation.name, version=list(sys.version
         statistics.restored++;
         if (reused) statistics.reused++;
       }
-      // Save verified previous-generation code into the current generation at
-      // the usual checkpoint, along with any code compiled from source.
+      //save verified old code into current generation
       if (!compiled || reused) pending.push({ record, target, file });
     }
-    // Switch only after validation/staging succeeds. If setup fails, the
-    // original import path ignores any partial staging in this fresh MEMFS.
+    //switch only after staging succeeds
     python.runPython(`sys.pycache_prefix = '${PREFIX}'; sys.dont_write_bytecode = False`);
     statistics.enabled = true;
     await utimes(root, new Date(), new Date()).catch(() => {});
@@ -156,8 +150,7 @@ json.dumps(dict(implementation=sys.implementation.name, version=list(sys.version
         try {
           if (python.FS.stat(target).size !== record.bytes) continue;
           const compiled = Buffer.from(python.FS.readFile(target));
-          // Normal imports write timestamp headers. Normalize only the header,
-          // then authenticate the complete generated code against the build.
+          //normalize header then authenticate generated code
           Buffer.from(record.header, "hex").copy(compiled, 0);
           if (digest(compiled) !== record.sha256) { statistics.mismatched++; continue; }
           temporary = file + "." + randomUUID() + ".partial";

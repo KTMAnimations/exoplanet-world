@@ -1,4 +1,4 @@
-"""Reviewed NOIRLab cameras, sites, passbands and AAVSO equipment."""
+"""reviewed noirlab cameras sites and filters"""
 import ast
 import copy
 import importlib.util
@@ -35,7 +35,7 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(meta.SITES["CTIO"]["longitude"], -70.8065)
         self.assertEqual(meta.SITES["CTIO"]["elevation"], 2207)
         self.assertEqual(meta.SITES["Cerro Pachón"]["elevation"], 2713)
-        # SOAR: -30°14'16.41", -70°44'01.11" on NOIRLab's location page.
+        #soar location from noirlab page
         self.assertAlmostEqual(meta.SITES["Cerro Pachón"]["latitude"], -(30 + 14 / 60 + 16.41 / 3600), places=4)
         self.assertAlmostEqual(meta.SITES["Cerro Pachón"]["longitude"], -(70 + 44 / 60 + 1.11 / 3600), places=4)
         self.assertEqual({p["aperture"] for p in meta.PROFILES.values()}, {900, 1000, 4100})
@@ -99,7 +99,7 @@ class BandTests(unittest.TestCase):
     def test_airmass_comes_from_airmass_or_secz_when_physical(self):
         self.assertEqual(meta.airmass({"AIRMASS": 1.2, "SECZ": 1.5}), 1.2)
         self.assertEqual(meta.airmass({"SECZ": "1.74"}), 1.74)
-        self.assertIsNone(meta.airmass({"AIRMASS": .033}))  # 2009 0.9 m headers.
+        self.assertIsNone(meta.airmass({"AIRMASS": .033}))  #2009 0.9 m headers
         self.assertIsNone(meta.airmass({"AIRMASS": "unknown"}))
         self.assertEqual(meta.airmass({"AIRMASS": .033, "SECZ": 1.1}), 1.1)
 
@@ -131,7 +131,7 @@ class LayoutTests(unittest.TestCase):
             boxes = []
             for index, (y0, y1, x0, x1), (dy, dx), (oy0, oy1, ox0, ox1) in layout["pieces"]:
                 self.assertTrue(0 <= dy and dy + y1 - y0 <= rows and 0 <= dx and dx + x1 - x0 <= columns, key)
-                self.assertTrue(x1 <= ox0 or ox1 <= x0, key)  # Overscan columns are outside the kept columns.
+                self.assertTrue(x1 <= ox0 or ox1 <= x0, key)  #overscan columns lie outside kept columns
                 boxes.append((dy, dy + y1 - y0, dx, dx + x1 - x0))
             for number, a in enumerate(boxes):
                 for b in boxes[number + 1:]:
@@ -196,7 +196,7 @@ class HeaderTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "site"):
                 meta.equipment_from_metadata({**setup, "latitude": 28.76})
             for value in equipment.values():
-                self.assertNotRegex(value, r"20\d\dA-|2x2|1x1|smarts")  # No proposal, night or binning.
+                self.assertNotRegex(value, r"20\d\dA-|2x2|1x1|smarts")  #no proposal night or binning
 
     def test_one_equipment_record_per_telescope_and_filter(self):
         header = self.headers["y4kcam-2x2"]

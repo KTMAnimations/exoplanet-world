@@ -1,8 +1,4 @@
-"""Shared CCDProc calibration for previews and staged EXOTIC inputs.
-
-Average master bias; bias-subtracted dark current scaled by exposure; calibrated,
-mean-normalized flat. No smoothing, clipping, resampling or cosmic-ray removal.
-"""
+"""shared ccdproc calibration for previews and exotic"""
 from __future__ import annotations
 
 from copy import deepcopy
@@ -26,17 +22,14 @@ from .inspector import FITS_SUFFIXES, _header_value, _frame_kind, _image_header,
 
 
 def read_image(path: Path, *, calibrated: bool = False) -> tuple[np.ndarray, fits.Header]:
-    # Originals can live on the browser's read-only WORKERFS mount, which
-    # supports bounded reads but not mmap. The returned float64 array already
-    # owns its pixels, so mapping adds no benefit on either science host.
+    #no mmap, workerfs only supports bounded reads
     with fits.open(path, memmap=False) as hdul:
         from .lco_pixels import is_banzai, banzai_pixels
         hdu = hdul["SCI"] if "SCI" in hdul and is_banzai(hdul["SCI"].header) else next(
             (item for item in hdul if isinstance(item, (fits.PrimaryHDU, fits.ImageHDU, fits.CompImageHDU)) and item.header.get("NAXIS") == 2), None)
         if hdu is None or not 0 < hdu.header.get("NAXIS1", 0) * hdu.header.get("NAXIS2", 0) <= 16_777_216:
             raise ValueError("Preview requires a two-dimensional FITS image of at most 16.8 million pixels.")
-        # A BANZAI product is already calibrated. Both viewer modes must honor
-        # its BPM, especially when selecting stars before background checks.
+        #banzai products already calibrated, honor bpm
         if is_banzai(hdu.header):
             data, header, _, _ = banzai_pixels(hdul)
             return data, header
@@ -56,8 +49,7 @@ def _kind(file: Path, dataset: Path) -> tuple[str | None, bool]:
     for kind, folders in {"bias": {"bias", "biases"}, "dark": {"dark", "darks"}, "flat": {"flat", "flats"}}.items():
         if folders.intersection(part.lower() for part in file.relative_to(dataset).parts[:-1]):
             return kind, False
-    # Interactive previews create short-lived sessions. Reopening every science
-    # header to find calibrations made each frame request scan the whole night.
+    #avoid rescanning headers for every frame
     stat = file.stat()
     classified = _header_kind(file, dataset, (stat.st_dev, stat.st_ino, stat.st_size,
                                             stat.st_mtime_ns, stat.st_ctime_ns))
@@ -73,8 +65,7 @@ def _exposure(header: fits.Header) -> float | None:
 
 
 def _temperature_delta(header: fits.Header, science: fits.Header) -> float | None:
-    # CAMTEMP is Kelvin in MicroObservatory files, CCD-TEMP usually Celsius.
-    # Compare only the SAME keyword; never mix unit conventions.
+    #compare same temperature keyword only
     for key in ("CCD-TEMP", "CAMTEMP"):
         try:
             if key in header and key in science and float(header[key]) != -1 and float(science[key]) != -1:
@@ -130,10 +121,7 @@ def calibration_inventory(dataset: Path, reference: dict | None = None, *, sessi
         files = session.files
     else:
         from .archive_providers import calibration_files
-        # The archive importers have verified these datasets. Raw previews need
-        # the same fast inventory as calibrated previews; do not reopen every
-        # science header to search for raw darks/flats. Calibrated archives
-        # carry none; raw archives keep them in bias/, darks/ and flats/.
+        #archives verified, skip scanning science headers
         archived = calibration_files(dataset)
         files = sorted(dataset.rglob("*")) if archived is None else archived
     for file in files:
@@ -153,7 +141,7 @@ def calibration_inventory(dataset: Path, reference: dict | None = None, *, sessi
                                  "temperature_delta": _temperature_delta(candidate, header) if kind == "dark" else None})
         except (OSError, ValueError):
             skipped.append({"file": file.relative_to(dataset).as_posix(), "reason": "unreadable FITS calibration"})
-    # Prefer original raw calibrations to any existing generated masters.
+    #prefer raw calibrations over generated masters
     for kind, entries in groups.items():
         raw = [entry for entry in entries if not entry["master"]]
         groups[kind] = raw or entries[:1]
@@ -182,13 +170,11 @@ def _ccd(data: np.ndarray) -> CCDData:
 
 
 class CalibrationSession:
-    """Bounded per-job source cache; never reuse masters from another upload."""
+    """bounded per job source cache"""
     def __init__(self, dataset: Path):
         self.dataset = dataset
         from .archive_providers import calibration_files
-        # Archive imports are verified. Calibrated ones contain only science
-        # images; raw ones keep calibrations in their own folders. Scanning all
-        # science headers for darks/flats on every preview is unnecessary.
+        #skip scanning headers for darks and flats
         archived = calibration_files(dataset)
         self.files = [file for file in (sorted(dataset.rglob("*")) if archived is None else archived) if file.is_file()
                       and file.name.lower().endswith((*FITS_SUFFIXES, ".fits.fz")) and _kind(file, dataset)[0]]
@@ -207,13 +193,7 @@ class CalibrationSession:
         return prepare_frame(self.dataset, reference, session=self, decoded=decoded)
 
     def masters(self, frames, shape, images):
-        """The calibration group's masters, built once and reused for each frame.
-
-        A group is the selected calibration files (and how each is used) at one
-        image shape. Without a master bias, darks are matched to each science
-        exposure from saved intermediate images, so those groups are rebuilt.
-        Only the latest group is kept, bounding memory to one set of masters.
-        """
+        """calibration group masters built once"""
         key = json.dumps([list(shape), {kind: [[entry["file"], entry["master"], entry["exposure"]] for entry in group]
                                         for kind, group in sorted(frames.items())}], sort_keys=True)
         for file in sorted({entry["file"] for group in frames.values() for entry in group}):
@@ -252,11 +232,7 @@ class CalibrationSession:
 
 
 def _build_masters(session: CalibrationSession, frames, images):
-    """Bias, dark-rate and flat masters from one calibration group.
-
-    They depend only on the selected calibration files, never on the science
-    frame being corrected, so every frame of a night can share them.
-    """
+    """masters shared by every frame of night"""
     import ccdproc
     load = lambda entry: session.read(session.dataset / entry["file"])
     bias = images.average(_ccd(load(entry)[0]) for entry in frames["bias"]) if frames["bias"] else None
@@ -264,7 +240,7 @@ def _build_masters(session: CalibrationSession, frames, images):
     for entry in frames["dark"]:
         pixels, dark_header = load(entry)
         if entry["master"]:
-            # A supplied master may already be bias-subtracted; do not guess.
+            #supplied master may be bias subtracted already
             dark_warnings.append("Supplied master dark skipped: use raw darks so bias subtraction can be verified.")
             continue
         exposure = entry["exposure"]
@@ -282,7 +258,7 @@ def _build_masters(session: CalibrationSession, frames, images):
         darks.append((images.save(dark), exposure, dark_header))
     dark_rate = images.average(dark for dark, _, _ in darks) if bias is not None and darks else None
     flats, flat_reports, flat_warnings, approximate = [], [], [], False
-    # Flats of one exposure select the same darks: their dark master is built once, not once per flat.
+    #build dark master once per flat exposure
     flat_dark_masters = {}
     for entry in frames["flat"]:
         flat_pixels, flat_header = load(entry)
@@ -290,8 +266,7 @@ def _build_masters(session: CalibrationSession, frames, images):
         if not entry["master"]:
             if bias is not None and not _flag(flat_header, "BIASSUB"):
                 flat = ccdproc.subtract_bias(flat, bias)
-            # Flats may have another exposure/temperature. Select their own darks
-            # rather than reusing the science frame's temperature group.
+            #flats pick their own darks
             flat_darks, flat_approximate = ([], False) if _flag(flat_header, "DARKSUB") else session.darks_for(flat_header, bias is not None, flat_warnings)
             approximate |= flat_approximate
             flat_reports.append({"file": entry["file"], "darks": [dark["file"] for dark in flat_darks],
@@ -321,7 +296,7 @@ def _build_masters(session: CalibrationSession, frames, images):
         valid = np.isfinite(master.data) & (master.data > 0) & ~np.asarray(master.mask, dtype=bool)
         if not valid.any():
             raise ValueError("The corrected flat has no valid positive pixels. Continue with the raw image.")
-        # Never clamp bad flat pixels or interpolate stars: mask them instead.
+        #mask bad flat pixels instead of clamping
         master.mask = ~valid
         master.data[~valid] = np.nan
         normalization = float(np.mean(master.data[valid]))
@@ -388,7 +363,7 @@ def _calibrate_stored(session: CalibrationSession, data, header, inventory, imag
         if dark_rate is not None:
             return ccdproc.subtract_dark(ccd, dark_rate, dark_exposure=1 * u.s,
                                         data_exposure=exposure * u.s, scale=True), True
-        # With no master bias, a same-exposure raw dark removes bias AND dark.
+        #same exposure raw dark removes bias too
         matching = [dark for dark, seconds, _ in darks if np.isclose(seconds, exposure, rtol=0, atol=0.001)]
         if not matching:
             warnings.append(f"{destination}: no same-exposure dark; scaling requires a master bias.")
@@ -431,22 +406,18 @@ def calibration_header(header, report):
         if step in report["applied"]:
             result[key] = True
     if "dark" in report["applied"]:
-        # A matching raw dark includes the electronic bias as well.
+        #raw dark includes electronic bias
         result["BIASSUB"] = True
     result.add_history("Exoplanet World CCDProc calibration; EXOTIC calibration directories disabled")
     return result
 
 
 def prepare_frame(dataset: Path, reference: dict, *, session=None, decoded=None) -> tuple[Path, dict]:
-    """Cache the exact shared calibration, keeping original FITS files untouched.
-
-    Missing calibration is an explicit no-op. Actual calibration errors propagate
-    so reduction can never silently replace a failed correction with raw pixels.
-    """
+    """cache shared calibration, originals untouched"""
     session = session or CalibrationSession(dataset)
     inventory = calibration_inventory(dataset, reference, session=session)
     source = dataset / reference["reference_file"]
-    # The review revision labels a UI request; it does not change calibration.
+    #review revision labels request only
     from .science_protocol import calibration_runtime
     inventory["numerical_runtime"] = calibration_runtime()
     signature = hashlib.sha256(json.dumps({key: value for key, value in inventory.items() if key != "frame_review_revision"}, sort_keys=True).encode())
@@ -461,8 +432,7 @@ def prepare_frame(dataset: Path, reference: dict, *, session=None, decoded=None)
             if saved.get("on_demand") or saved.get("unchanged_pixels") or image.exists():
                 return source if saved.get("on_demand") or saved.get("unchanged_pixels") else image, {**saved, "frame_review_revision": reference["revision"]}
         if inventory.get("lco_banzai_version"):
-            # Review can consume masked pixels immediately. Metadata-only callers
-            # still avoid decoding the science extension.
+            #review uses masked pixels right away
             from .lco_pixels import banzai_pixels
             with fits.open(source, memmap=False) as hdus:
                 calibrated, header, steps, masked = banzai_pixels(hdus, metadata_only=decoded is None)
@@ -485,8 +455,7 @@ def prepare_frame(dataset: Path, reference: dict, *, session=None, decoded=None)
             fits.writeto(temporary, calibrated, calibration_header(header, inventory), overwrite=True)
             temporary.replace(image)
         for name, master in masters.items():
-            # Many science frames share the same masters. Store their bytes once
-            # and retain per-frame names as hard links for existing preview tools.
+            #store masters once, hard link names
             digest = hashlib.sha256(json.dumps([master.data.shape, str(master.unit)]).encode())
             digest.update(np.ascontiguousarray(master.data).view(np.uint8))
             digest.update(np.ascontiguousarray(master.mask, dtype=bool).view(np.uint8))

@@ -1,8 +1,4 @@
-"""EXOTIC must import offline with identical timing tables on both hosts.
-
-Also exercise Astropy's real download cache across two fresh server interpreters.
-Only synthetic reference bytes are written, in the caller's temporary directory.
-"""
+"""exotic imports offline on both hosts"""
 import argparse
 import asyncio
 import importlib.util

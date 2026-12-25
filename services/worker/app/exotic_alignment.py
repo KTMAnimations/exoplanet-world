@@ -1,4 +1,4 @@
-"""Bound and reuse the pinned alignment fallback's exact 5x5 median filter."""
+"""bound and reuse 5x5 median filter"""
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -24,22 +24,14 @@ def _host_median_result(source):
         shape = (source.shape[0] - 4, source.shape[1] - 4)
         if memoryview(data).nbytes != shape[0] * shape[1] * 8:
             return None
-        # Neither subsequent host calls nor downstream source extraction can
-        # mutate another call's result or an immutable input buffer.
+        #results cannot be mutated by other calls
         return np.frombuffer(data, dtype=np.float64).reshape(shape).copy()
     except Exception:
-        return None  # The independently implemented SciPy selector remains available.
+        return None  #scipy selector stays available
 
 
 def _compiled_median(image):
-    """Exact odd-window selection for the pinned float64 alignment images.
-
-    Twenty-five finite samples have one middle value, so the compiled filter
-    can select that value without materializing every overlapping window.
-    NumPy's one-value mean normalizes signed zero. Its NaN check propagates
-    the selected NaN payload; accept only the canonical quiet NaN here and
-    retain NumPy for infinities, other payloads and other representations.
-    """
+    """exact odd window selection for alignment images"""
     if (np.__version__ != "1.26.4" or type(image) is not np.ndarray
             or image.ndim != 2 or image.dtype != np.dtype("float64")
             or min(image.shape) < 5 or image.size > 16 * 1024**2):
@@ -52,8 +44,7 @@ def _compiled_median(image):
             return None
         from scipy.ndimage import maximum_filter
         from scipy.signal import medfilt2d
-        # This temporary is only for alignment. Any window touching a missing
-        # sample becomes NaN again; no detector pixel or scientific mask changes.
+        #temporary for alignment, missing samples return nan
         source = np.where(special, 0.0, image) if has_nan else image
         result = _host_median_result(source)
         if result is None:
@@ -64,16 +55,11 @@ def _compiled_median(image):
             result[invalid] = np.nan
         return result
     except (ImportError, MemoryError):
-        return None  # The bounded NumPy implementation remains available.
+        return None  #bounded numpy version stays available
 
 
 class _MedianWindow:
-    """Stand in for the 5x5 window view without creating it.
-
-    A 4096x4096 float64 image has a 3.3 GB window view. A 32-bit runtime
-    cannot describe an array that large, even as a view, so the full view is
-    built only for a median this adapter does not compute itself.
-    """
+    """stand in for 5x5 window view"""
     def __init__(self, owner, image):
         self.owner, self.image = owner, image
 
@@ -88,13 +74,7 @@ class _MedianWindow:
 
 
 class AlignmentMedian:
-    """Adapt only view_as_windows(..., (5, 5), step=1) in transformation().
-
-    Each output is the same median of the same ordered 25 pixels. The compiled
-    selector handles ordinary float64 images; bounded NumPy row chunks preserve
-    all other cases. A content key recognizes the unchanged reference image
-    even though EXOTIC copies it into a new two-image array for each frame.
-    """
+    """adapt view_as_windows in transformation"""
     def __init__(self, view_as_windows, *, workers=None, cache_bytes=128 * 1024**2,
                  chunk_bytes=16 * 1024**2):
         self.view_as_windows = view_as_windows
@@ -117,8 +97,7 @@ class AlignmentMedian:
                hashlib.sha256(memoryview(contiguous).cast("B")).digest())
         if key in self.cache:
             self.cache.move_to_end(key)
-            # Source extraction may mutate its input. Keep the cached result
-            # private and give the pinned function its own ordinary array.
+            #keep cached result private
             return self.cache[key].copy()
         result = _compiled_median(image)
         if result is None:
@@ -128,8 +107,7 @@ class AlignmentMedian:
             starts = range(0, rows, chunk_rows)
 
             def calculate(start):
-                # Output row r reads image rows r to r + 4, so each chunk's
-                # windows are the same pixels the full view would give.
+                #chunk windows match full view pixels
                 windows = self.view_as_windows(image[start:start + chunk_rows + 4], (5, 5), step=1)
                 return np.median(windows, axis=(2, 3))
 
@@ -153,7 +131,7 @@ class AlignmentMedian:
             if callable(release):
                 release()
         except Exception:
-            pass  # Optional host memory cleanup does not change scientific output.
+            pass  #optional memory cleanup, output unchanged
 
 
 @contextmanager
@@ -164,8 +142,7 @@ def accelerated_alignment(namespace, *, workers=None):
         yield
         return
     adapter = AlignmentMedian(view, workers=workers)
-    # Give this one unchanged upstream function a scoped window adapter. Other
-    # EXOTIC/NumPy functions retain their original globals and dispatch.
+    #scoped window adapter for one upstream function
     globals_ = {**original.__globals__, "view_as_windows": adapter}
     patched = FunctionType(original.__code__, globals_, original.__name__,
                            original.__defaults__, original.__closure__)
