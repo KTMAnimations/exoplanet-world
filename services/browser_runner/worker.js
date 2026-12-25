@@ -9,6 +9,13 @@ let diskFailure;
 let diskRoot;
 let inspectionVersion;
 let mountedZip = false;
+// Whether Python holds original frames this browser verified while saving them.
+let browserVerifiedFrames = false;
+function forgetBrowserVerifiedFrames() {
+  if (!browserVerifiedFrames) return;
+  python.runPython("from app.file_integrity import remember_browser_frames\nremember_browser_frames({})");
+  browserVerifiedFrames = false;
+}
 let chain = Promise.resolve();
 let preparationInput = null;
 let preparationOnly = false;
@@ -312,8 +319,15 @@ async function execute(message) {
       const prepared = python.runPython(`
 from pathlib import Path
 from app.browser_frame_preparation import warm_archive_frame
+from app.file_integrity import add_browser_frames, browser_verified
 _warm_root, _warm_path, _warm_sha = json.loads(_archive_frame)
-warm_archive_frame(Path(_warm_root), _runtime_digest, _warm_path, _warm_sha, Path('/tmp/archive-frame/original'))
+_warm_source = Path('/tmp/archive-frame/original')
+add_browser_frames({str(_warm_source): [_warm_source.stat().st_size, _warm_sha]})
+try:
+    _warm_result = warm_archive_frame(Path(_warm_root), _runtime_digest, _warm_path, _warm_sha, _warm_source)
+finally:
+    browser_verified.pop(str(_warm_source.resolve()), None)
+_warm_result
 `);
       diskStore.checkpoint();
       return send({id, result:prepared});
@@ -324,6 +338,7 @@ warm_archive_frame(Path(_warm_root), _runtime_digest, _warm_path, _warm_sha, Pat
     // The interpreter is ready; what follows can take a while on a large night, so each part is named.
     send({ event: "progress", message: "Opening this observation's saved files" });
     if (message.resultsOnly) {
+      forgetBrowserVerifiedFrames();
       // AAVSO confirmed this result and its original frames were released.
       // Outputs, review choices and settings remain on the disk-backed filesystem.
       if (!diskStore) throw new Error('Saved browser results need local disk storage. Reload this observation.');
@@ -360,6 +375,7 @@ warm_archive_frame(Path(_warm_root), _runtime_digest, _warm_path, _warm_sha, Pat
       fs.writeFile(`${root}/${provider}-source.json`, message.directory.manifest_json);
       fs.writeFile(`${root}/dataset/${provider}-provenance.json`, message.directory.provenance_json);
     } else {
+      forgetBrowserVerifiedFrames();
       await mountFileSource(message, root);
       mountedZip = !message.report;
     }
@@ -374,7 +390,15 @@ warm_archive_frame(Path(_warm_root), _runtime_digest, _warm_path, _warm_sha, Pat
       send({ event: "progress", message: `Checking ${message.directory.files.length.toLocaleString()} original frames` });
       python.globals.set('_directory_root', root);
       python.globals.set('_directory_provider', globalThis.ArchiveProviders.directoryProvider(message.directory.kind));
-      const checksum = python.runPython("from app.browser_lco_inputs import directory_source\ndirectory_source(__import__('pathlib').Path(_directory_root), check_files=False, provider=_directory_provider)['source_sha256']");
+      // A frame whose SHA-256 this browser computed while saving it, equal to the manifest's, is not hashed again.
+      const hashes = Array.isArray(message.directoryHashes) ? message.directoryHashes : [];
+      const verified = {};
+      message.directory.files.forEach((frame, index) => {
+        if (typeof frame.sha256 === 'string' && hashes[index] === frame.sha256) verified[`${root}/dataset/${frame.path}`] = [frame.bytes, frame.sha256];
+      });
+      python.globals.set('_verified_frames', JSON.stringify(verified));
+      browserVerifiedFrames = true;
+      const checksum = python.runPython("import json\nfrom app.file_integrity import remember_browser_frames\nremember_browser_frames(json.loads(_verified_frames))\nfrom app.browser_lco_inputs import directory_source\ndirectory_source(__import__('pathlib').Path(_directory_root), check_files=False, provider=_directory_provider)['source_sha256']");
       if (checksum !== message.directory.source_sha256 || message.expectedSha256 && checksum !== message.expectedSha256) {
         throw new Error('The original sequence does not match this observation. Download it again; your saved review choices are preserved.');
       }

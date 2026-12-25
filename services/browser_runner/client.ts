@@ -1087,6 +1087,8 @@ export class BrowserWorkspace {
           signal?.throwIfAborted();
           const mounted = await this.rpc<true | { inspected: true }>("mount", job, { file: this.files.get(job.id), storageKey: job.storageKey,
             directory: directory?.descriptor, directoryFiles,
+            // Each saved frame's SHA-256, computed and checked against the manifest as it was written.
+            directoryHashes: directory?.files.map(file => file.sha256 ?? null),
             expectedSha256: job.checksumSha256,
             report: job.sourceName.toLowerCase().endsWith(".txt"), snapshot: this.snapshots.get(job.id) });
           if (typeof mounted === "object" && mounted?.inspected === true) this.inspected = job.id;

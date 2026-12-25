@@ -2631,6 +2631,31 @@ test('browser mounting verifies Liverpool metadata with its own provider and pre
   }
 });
 
+test('mounting tells Python which frames were verified as they were saved, and forgets them for another source', async () => {
+  const blobs = [new Blob(['frame one']), new Blob(['frame two'])];
+  const files = blobs.map((blob, index) => ({ index, path: `science/test-${index}-e91.fits.fz`, bytes: blob.size, sha256: String(index + 1).repeat(64) }));
+  const ran = [], globals = new Map(), posted = [];
+  const checksum = 'a'.repeat(64);
+  const python = { FS: { mkdirTree() {}, unmount() {}, mount() {}, writeFile() {}, analyzePath: () => ({ exists: true }), filesystems: { WORKERFS: {} } },
+    globals: { set: (key, value) => globals.set(key, value) }, runPython: code => { ran.push(code); return checksum; } };
+  const scope = { Blob, postMessage: value => posted.push(value), testPython: python, ArchiveProviders: archiveProviders };
+  vm.runInNewContext(readFileSync(new URL('../services/browser_runner/worker.js', import.meta.url), 'utf8') + '\nglobalThis.testExecute = execute; globalThis.testDisk = root => { python = testPython; boot = Promise.resolve(); initialized = true; diskStore = { checkpoint() {} }; diskRoot = root; };', scope);
+  const root = '/observations/00000000-0000-4000-8000-000000000003';
+  scope.testDisk(root);
+  // The second saved frame has no recorded hash, so Python still hashes it.
+  await scope.testExecute({ id: 1, command: 'mount', jobId: root.slice(14), storageKey: 'c'.repeat(64), expectedSha256: checksum,
+    directory: { version: 1, kind: 'lco-directory', source_sha256: checksum, manifest_json: 'manifest', provenance_json: 'provenance', files },
+    directoryFiles: blobs, directoryHashes: [files[0].sha256, null] });
+  assert.match(ran[0], /remember_browser_frames\(json\.loads\(_verified_frames\)\)/);
+  assert.deepEqual(JSON.parse(globals.get('_verified_frames')), { [`${root}/dataset/${files[0].path}`]: [files[0].bytes, files[0].sha256] });
+  ran.length = 0;
+  await scope.testExecute({ id: 2, command: 'mount', jobId: root.slice(14), storageKey: 'c'.repeat(64), resultsOnly: true });
+  assert.deepEqual(ran, ['from app.file_integrity import remember_browser_frames\nremember_browser_frames({})']);
+  ran.length = 0;
+  await scope.testExecute({ id: 3, command: 'mount', jobId: root.slice(14), storageKey: 'c'.repeat(64), resultsOnly: true });
+  assert.deepEqual(ran, [], 'nothing to forget twice');
+});
+
 test('raw archive originals mount each role folder and place every frame at its path', async () => {
   const names = { science: ['SPECU1.2025-03-04T05-06-30.000.fits.fz', 'SPECU1.2025-03-04T05-07-30.000.fits.fz'],
     bias: ['SPECU1.2025-03-04T01-00-00.000.fits.fz'], darks: ['SPECU1.2025-03-04T01-10-00.000.fits.fz'], flats: ['SPECU1.2025-03-04T01-20-00.000.fits.fz'] };

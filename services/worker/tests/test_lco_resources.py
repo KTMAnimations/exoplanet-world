@@ -286,6 +286,26 @@ print("native preview ready; ordinary upload preparation guard preserved")
             _safe_extract(archive, dataset)
         self.assertFalse((dataset / "unexpected.fits").exists())
 
+    def test_browser_verified_frames_skip_the_second_hash_and_a_wrong_one_still_fails(self):
+        from app import file_integrity
+        self.source(6)
+        self.publish()
+        dataset = self.root / "dataset"
+        archive = dataset / "lco-provenance.json"
+        provenance = json.loads(archive.read_text())["files"]
+        frames = {str(dataset / item["path"]): [item["bytes"], item["sha256"]] for item in provenance}
+        self.addCleanup(file_integrity.remember_browser_frames, {})
+        file_integrity.remember_browser_frames(frames)
+        with patch("app.file_integrity_receipts.sys.platform", "emscripten"), \
+                patch.object(file_integrity.hashlib, "file_digest", side_effect=AssertionError("reread a verified frame")):
+            self.assertTrue(directory_members(archive, dataset))
+        # A registered digest that differs from the provenance never passes a frame.
+        first = provenance[0]
+        file_integrity.remember_browser_frames({**frames, str(dataset / first["path"]): [first["bytes"], "0" * 64]})
+        with patch("app.file_integrity_receipts.sys.platform", "emscripten"):
+            with self.assertRaisesRegex(ValueError, "integrity check"):
+                directory_members(archive, dataset)
+
     def test_native_directory_rejects_extra_missing_changed_or_symlinked_originals(self):
         self.source(6)
         self.publish()
