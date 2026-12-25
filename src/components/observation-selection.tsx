@@ -7,7 +7,7 @@ import { ActivityElapsed } from "@/components/activity-elapsed";
 
 import { ComparisonDiagnostics } from "@/components/comparison-diagnostics";
 import { ReferenceTargetCheck } from "@/components/reference-target-check";
-import { targetCheckIdentity, type TargetCheckNotice } from "@/lib/target-check";
+import { targetCheckIdentity, unmeasurableTarget, type TargetCheckNotice } from "@/lib/target-check";
 
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -1121,6 +1121,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       return { kind: "act", step: "published", key: `published:${autoPublished.midpoint}`, message: "Using the published transit time", note: "Search started at the published transit time" };
     }
     if (transitWarning) return transitUnusable ? unusable(transitUnusable.bad, transitUnusable.note) : stop(transitWarning);
+    const unmeasurable = unmeasurableTarget(targetWarning);
+    if (unmeasurable) return unusable(unmeasurable, targetWarning!.message);
     if (targetWarningUnaccepted) {
       return { kind: "act", step: "warning", key: `warning:${targetWarningKey}`, message: "Accepting the target warning", note: `Target warning accepted: ${targetWarning?.message ?? ""}`.trim() };
     }

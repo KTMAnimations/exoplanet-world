@@ -12,8 +12,8 @@ from .frame_checks import FRAME_CHECKS_VERSION, frame_warning, image_statistics
 from .image_analysis import ImageAnalysis
 from .sequence_screening import VERSION as SCREENING_VERSION, measure_background, measure_background_pixels, screen_sequence
 
-# Recheck browser originals previously flagged by unsupported WORKERFS mmap.
-VERSION = 3
+# 4: LCO frames whose BANZAI astrometry failed are flagged.
+VERSION = 4
 BATCH_FRAMES = 8
 
 
@@ -32,6 +32,25 @@ def _read_preparation(path, identity):
 
 def preview_view(report):
     return "calibrated" if report.get("applied") or report.get("existing_calibration") else "uploaded"
+
+
+ASTROMETRY_FAILED = "LCO's astrometry failed for this frame."
+
+
+def lco_astrometry_warning(path):
+    """BANZAI records a failed astrometric fit as a nonzero WCSERR and leaves the pointing WCS in place.
+
+    EXOTIC places the target from each frame's own WCS, so such a frame points it at the wrong pixels."""
+    from astropy.io import fits
+    from .lco_pixels import is_banzai
+    try:
+        with fits.open(path, memmap=False) as hdus:
+            header = hdus["SCI"].header if "SCI" in hdus else hdus[0].header
+            if not is_banzai(header):
+                return None
+            return None if str(header.get("WCSERR", 0)).strip() in {"0", "0.0"} else ASTROMETRY_FAILED
+    except (OSError, ValueError, KeyError, IndexError):
+        return None
 
 
 class FramePreparation:
@@ -228,7 +247,7 @@ class FramePreparation:
                                                            lossless_full=True))
                     except (OSError, ValueError, TypeError):
                         pass
-            info.update(view=preview_view(report), calibration=report, warning=warning)
+            info.update(view=preview_view(report), calibration=report, warning=warning or lco_astrometry_warning(session.dataset / frame["path"]))
             try:
                 measured = measure_background_pixels(pixels, header) if pixels is not None else measure_background(file)
             except (OSError, ValueError, TypeError) as exc:

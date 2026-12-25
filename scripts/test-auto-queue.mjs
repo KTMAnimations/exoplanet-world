@@ -200,6 +200,7 @@ test("a run cut off by a reload is restored each time, and a failed run is run a
   // The page holds program files a release replaced: the queue holds until it is reloaded, then restores the run.
   assert.deepEqual(autoStep(working, { state: "failed", error: "Scientific files unavailable. Reload this page." }, undefined), { kind: "wait", message: "Reload this page to continue" });
   assert.deepEqual(autoFailure({ error: "The site was updated while this observation was open. Try again to restore it.", message: "Browser science stopped" }), { kind: "retry" });
+  assert.deepEqual(autoFailure({ error: "EXOTIC reduction failed: LostTarget: EXOTIC lost the target star in 57 of 60 frames: it was measuring empty sky." }), { kind: "data", reason: "Target lost" });
 });
 
 test("a pick refused while the site updates waits without using up its tries", () => {

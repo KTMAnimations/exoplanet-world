@@ -1514,6 +1514,14 @@ test('a target saturated in most frames sampled across the night is warned about
   assert.equal(nightTargetNotice({ ...answer, frames: frames.slice(0, 3) }, []).state, 'clear');
   assert.equal(nightTargetNotice({ ...answer, frames: frames.map(frame => ({ ...frame, saturated: false, masked: frame.file.endsWith('1.fits.fz') })) }, []).state, 'clear');
   assert.match(nightTargetNotice({ ...answer, frames: frames.map(frame => ({ ...frame, saturated: false })) }, []).message, /^LCO flags invalid pixels at the target in 10 of 11 frames/);
+  // Auto mode stops on a target unmeasurable in three quarters of the night instead of running EXOTIC over nothing.
+  const { unmeasurableTarget } = h.lib;
+  assert.equal(unmeasurableTarget(nightTargetNotice(answer, [])), 'Target saturated');
+  assert.equal(unmeasurableTarget(nightTargetNotice({ ...answer, frames: frames.map(frame => ({ ...frame, saturated: false })) }, [])), 'Target not measurable');
+  assert.equal(unmeasurableTarget(nightTargetNotice(answer, saturatedFiles.slice(0, 6))), 'Target saturated');
+  assert.equal(unmeasurableTarget(nightTargetNotice(answer, saturatedFiles.slice(0, 8))), null);
+  assert.equal(unmeasurableTarget(nightTargetNotice(answer, saturatedFiles)), null);
+  assert.equal(unmeasurableTarget(null), null);
   assert.equal(nightTargetNotice({ ...answer, state: 'not_applicable' }, []).state, 'not_applicable');
   assert.equal(targetFrameFlags([{ file: 'a', saturated: true, masked: true }, { file: 1 }, null, { file: 'b', saturated: 'yes', masked: false }]).length, 1);
   assert.equal(targetFrameFlags(undefined).length, 0);

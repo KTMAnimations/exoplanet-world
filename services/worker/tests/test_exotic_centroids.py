@@ -315,3 +315,52 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual(output.call_args.kwargs, {"flush": True})
         finally:
             NASAExoplanetArchive._tap_query = original
+
+
+class LostTargetTests(unittest.TestCase):
+    def test_rule_waits_for_enough_frames_then_needs_most_of_them_lost(self):
+        from app.exotic_process import lost_target
+        self.assertIsNone(lost_target([False] * 59, 1596))
+        self.assertIn("in 60 of 60 frames", lost_target([False] * 60, 1596))
+        self.assertIsNone(lost_target([True] * 16 + [False] * 44, 1596))
+        self.assertIn("45 of 60", lost_target([True] * 15 + [False] * 45, 1596))
+        # A shorter night is judged at its last frame.
+        self.assertIsNone(lost_target([False] * 18, 20))
+        self.assertIn("19 of 19", lost_target([False] * 19, 20))
+
+    def photometry_main(self, peaks):
+        """EXOTIC's two loops in miniature: the starting-frame search, then one target fit per frame of photometry."""
+        namespace, status, _ = image_helpers()
+        names = [f"{index:06d}.fits" for index in range(len(peaks))]
+        status.initializeFilenames(names)
+        yy, xx = np.mgrid[:80, :90]
+        images = [100. + peak * np.exp(-((xx - 40.2)**2 + (yy - 35.4)**2) / 6.) for peak in peaks]
+        measured = []
+        # Defined inside the namespace, as EXOTIC's main is, so the wrapper swaps fit_centroid there.
+        exec("def main():\n"
+             "    inputfiles = names\n"
+             "    for ifile in inputfiles[:1]:\n"
+             "        plateStatus.setCurrentFilename(ifile)\n"
+             "        fit_centroid(images[0], [40, 35], 0)\n"
+             "    psf_data = {'target': np.zeros((len(inputfiles), 7))}\n"
+             "    for i, fileName in enumerate(inputfiles):\n"
+             "        plateStatus.setCurrentFilename(fileName)\n"
+             "        psf_data['target'][i] = fit_centroid(images[i], [40, 35], 0)\n"
+             "        measured.append(fileName)\n", namespace)
+        namespace.update(names=names, images=images, measured=measured)
+        main = namespace["main"]
+        return namespace, main, measured
+
+    def test_a_night_measuring_empty_sky_stops_once_most_frames_are_lost(self):
+        from app.exotic_process import LostTarget
+        namespace, main, measured = self.photometry_main([800.] * 3 + [0.] * 97)
+        with patch("app.exotic_process.runpy.run_module", return_value=namespace), patch("app.exotic_process.report_startup"):
+            with self.assertRaisesRegex(LostTarget, "EXOTIC lost the target star in 57 of 60 frames"):
+                run_exotic()
+        self.assertEqual(len(measured), 60)
+
+    def test_a_dimmed_star_is_still_found(self):
+        namespace, main, measured = self.photometry_main([800.] * 30 + [200.] * 50)
+        with patch("app.exotic_process.runpy.run_module", return_value=namespace), patch("app.exotic_process.report_startup"):
+            run_exotic()
+        self.assertEqual(len(measured), 80)

@@ -233,6 +233,7 @@ export type AutoFailure = { kind: "data"; reason: string } | { kind: "person" } 
 const DATA_FAILURES: [RegExp, string][] = [
   [/No usable target measurement was found in any retained frame|could not measure the selected target in any frame/, "Target not measurable"],
   [/predicted mid-transit is outside these frames/, "No transit in these frames"],
+  [/EXOTIC lost the target star in \d+ of \d+ frames/, "Target lost"],
   [/Fewer than \d+ usable measurements remain/, "Too few usable measurements"],
   [/Flux, uncertainty and airmass must be positive/, "Unusable measurements"],
   [/EXOTIC needs at least \d+ retained science frames|At least five frames are needed/, "Too few frames"],

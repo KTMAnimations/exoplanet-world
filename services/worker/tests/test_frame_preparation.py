@@ -446,3 +446,21 @@ class FramePreparationTests(unittest.TestCase):
             self.assertFalse(self.dataset.parent.exists())
         finally:
             release.set()
+
+
+class LcoAstrometryWarningTests(unittest.TestCase):
+    def frame(self, directory, **cards):
+        from astropy.io import fits
+        header = fits.Header({"ORIGIN": "LCOGT", "RLEVEL": 91, **cards})
+        path = Path(directory) / "frame.fits.fz"
+        fits.HDUList([fits.PrimaryHDU(), fits.CompImageHDU(np.zeros((8, 8), dtype=np.float32), header, name="SCI")]).writeto(path)
+        return path
+
+    def test_a_failed_banzai_solution_is_flagged_and_a_good_one_is_not(self):
+        from app.frame_preparation import ASTROMETRY_FAILED, lco_astrometry_warning
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertEqual(lco_astrometry_warning(self.frame(directory, WCSERR=4)), ASTROMETRY_FAILED)
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertIsNone(lco_astrometry_warning(self.frame(directory, WCSERR=0)))
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertIsNone(lco_astrometry_warning(self.frame(directory, WCSERR=4, ORIGIN="Other")))

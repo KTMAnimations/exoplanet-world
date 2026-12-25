@@ -23,6 +23,10 @@ export function reductionFailure(job: { target?: string | null; message: string;
     return { needsUpload: false, needsReload: false, needsArchive: false, needsParameters: false,
       title: "Unusable target data", message: conciseErrorMessage(job.error!), action: "Review target" };
   }
+  if (/EXOTIC lost the target star in \d+ of \d+ frames/.test(job.error ?? "")) {
+    return { needsUpload: false, needsReload: false, needsArchive: false, needsParameters: false,
+      title: "Target lost", message: conciseErrorMessage(job.error!), action: "Review frames" };
+  }
   if (job.error?.includes("predicted mid-transit is outside these frames")) {
     return { needsUpload: false, needsReload: false, needsArchive: false, needsParameters: true, title: "Transit outside these frames",
       message: conciseErrorMessage(job.error), action: "Review fit parameters" };

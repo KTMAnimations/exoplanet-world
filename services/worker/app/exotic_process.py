@@ -83,6 +83,31 @@ class _ReferenceStarAbort(BaseException):
         self.error = error
 
 
+class LostTarget(ValueError):
+    """EXOTIC's own target fits show it measuring empty sky for most of the night."""
+
+
+# A frame counts as lost when EXOTIC's fitted target peak is under this share of its peak in the starting frame:
+# a transit or thin cloud dims the star by a few percent, an empty patch of sky leaves almost nothing.
+LOST_PEAK = 0.1
+# Judged once this many frames are done (or at the last frame of a shorter night), then after every frame.
+LOST_AFTER = 60
+LOST_SHARE = 0.75
+
+
+def lost_target(found, total):
+    """The stop message once the target is lost in most completed frames, else None. `found` holds one bool per
+    completed frame, in order."""
+    done = len(found)
+    if done < min(LOST_AFTER, max(total - 1, 1)):
+        return None
+    lost = done - sum(found)
+    if lost < LOST_SHARE * done:
+        return None
+    return (f"EXOTIC lost the target star in {lost} of {done} frames: it was measuring empty sky. "
+            "The telescope drifted or the frames' sky coordinates are wrong, and EXOTIC's image alignment could not recover the star.")
+
+
 class NasaCatalogError(RuntimeError):
     """No validated NASA response is available for this reduction."""
 
@@ -339,6 +364,9 @@ def run_exotic():
     guarded = guarded_centroid(original, globals_["mesh_box"], globals_["plateStatus"])
     initialization = {"skipped_leading_targets": [], "omitted_comparisons": [], "wcs_target_disagreements": []}
     target_validity = {}
+    # The photometry loop's last target fit in each frame, as found or lost; EXOTIC may refit a frame after alignment.
+    target_found = {}
+    starting_peak = []
 
     @wraps(original)
     def fit_centroid(data, pos, starIndex, *args, **kwargs):
@@ -359,7 +387,16 @@ def run_exotic():
                 raise _ReferenceStarAbort(error) from None
             raise
         if starIndex == 0 and frame is not None:
-            target_validity[str(globals_["plateStatus"].filename)] = target_measurement_available(parameters)
+            filename = str(globals_["plateStatus"].filename)
+            target_validity[filename] = target_measurement_available(parameters)
+            if not initializing and "psf_data" in local and starting_peak:
+                if filename not in target_found:
+                    # A new frame: judge the frames already finished.
+                    stop = lost_target(list(target_found.values()), len(local.get("inputfiles") or ()))
+                    if stop:
+                        raise _ReferenceStarAbort(LostTarget(stop))
+                peak = float(parameters[2]) if target_validity[filename] else float("nan")
+                target_found[filename] = bool(np.isfinite(peak) and peak >= LOST_PEAK * starting_peak[0])
         info = local.get("exotic_infoDict")
         if guarded.masked_fits and isinstance(info, dict):
             note = "Masked PSF fitting uses finite wing samples only; masked cores are rejected."
@@ -375,6 +412,7 @@ def run_exotic():
                         "The selected target cores are masked or cannot be fitted; review the target and data quality."))
             else:
                 initialization["reference_frame"] = Path(filename).name
+                starting_peak[:] = [abs(float(parameters[2]))]
                 if isinstance(info, dict):
                     retained = []
                     for index, pixel in enumerate(info["comp_stars"]):
