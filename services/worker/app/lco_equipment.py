@@ -50,13 +50,26 @@ def setup_from_metadata(metadata):
         source = MUSCAT_SOURCE
         #derive focal length from pixel pitch
         expected_scale = .27
+        model = f"Princeton Instruments {detector}" if detector else f"{family} {channel}-channel camera ({camera})"
     elif qhy:
         #nominal 0m4 ids kept after upgrade
         family, aperture, width, height, pitch, detector = "QHY600", 350, 9576, 6388, 3.76, "Sony IMX455"
-        source, expected_scale = PROFILES["qhy_source"], .734
+        source, expected_scale, model = PROFILES["qhy_source"], .734, f"QHY600 CMOS ({detector})"
     elif re.fullmatch(PROFILES["sinistro_camera_pattern"], camera) and re.fullmatch(r"1m0[a-z]", telescope):
         family, aperture, width, height, pitch, detector = "Sinistro", 1000, 4096, 4096, 15, "Fairchild CCD486"
-        source, expected_scale = SINISTRO_SOURCE, .389
+        source, expected_scale, model = SINISTRO_SOURCE, .389, f"Sinistro {detector} ({camera})"
+    #sbig before the 0m4 qhy upgrade
+    elif re.fullmatch(PROFILES["sbig_camera_pattern"], camera) and re.fullmatch(r"0m4[a-c]", telescope):
+        family, aperture, width, height, pitch, detector = "SBIG STL-6303", 400, 3072, 2048, 9, None
+        source, expected_scale, model = PROFILES["sbig_04m_source"], .571, f"SBIG STL-6303 ({camera})"
+    #sbig before sinistro
+    elif re.fullmatch(PROFILES["sbig_camera_pattern"], camera) and re.fullmatch(r"1m0[a-z]", telescope):
+        family, aperture, width, height, pitch, detector = "SBIG", 1000, 4096, 4096, 9, None
+        source, expected_scale, model = PROFILES["sbig_1m_source"], .232, f"SBIG 4K x 4K CCD ({camera})"
+    #spectral before muscat
+    elif re.fullmatch(PROFILES["spectral_camera_pattern"], camera) and telescope == "2m0a":
+        family, aperture, width, height, pitch, detector = "Spectral", 2000, 4096, 4096, 15, None
+        source, expected_scale, model = PROFILES["spectral_source"], .152, f"Spectral 4K x 4K CCD ({camera})"
     else:
         raise ValueError(
             f"LCO {site.upper()} {telescope} / {camera} has no verified equipment profile yet. Use the download package for manual submission.")
@@ -93,7 +106,7 @@ def setup_from_metadata(metadata):
         "telescope": f"PlaneWave DeltaRho 350 (LCO {telescope})" if qhy else f"LCO {telescope} ({aperture / 1000:g} m)",
         "aperture": str(aperture), "focal_length": str(focal),
         #aavso caps camera model at 45
-        "camera": f"QHY600 CMOS ({detector})" if qhy else (f"Princeton Instruments {detector}" if detector else f"{family} {channel}-channel camera ({camera})") if channel else f"Sinistro {detector} ({camera})",
+        "camera": model,
         "gain": str(number(header.get("GAIN"), "processed-image gain", .001, 1000)),
         "readout_noise": str(number(header.get("RDNOISE"), "read noise", 0, 1000)),
         "dark_current": "", "linearity": "", "width": str(width), "height": str(height),

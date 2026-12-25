@@ -83,7 +83,7 @@ class LcoAuditTests(unittest.TestCase):
         self.assertEqual(equipment_readiness(self.cpt)["status"], "automatic")
         with self.assertRaises(ValueError):
             setup_from_metadata(self.cpt)
-        for change in ({"INSTRUME":"kb92"}, {"INSTRUME":"ep60"}, {"PIXSCALE":4.5}, {"GAIN":None}):
+        for change in ({"INSTRUME":"xx92"}, {"INSTRUME":"ep60"}, {"PIXSCALE":4.5}, {"GAIN":None}):
             metadata = copy.deepcopy(FIXTURE["cases"][0]["metadata"])
             metadata["lco"].update(change)
             self.assertEqual(equipment_readiness(metadata)["status"], "manual")
@@ -156,13 +156,13 @@ class LcoAuditTests(unittest.TestCase):
 
     def test_unsupported_hardware_keeps_original_metadata_for_manual_submission(self):
         output=self.completed()
-        self.cpt["lco"]["INSTRUME"]="kb92"
+        self.cpt["lco"]["INSTRUME"]="xx92"
         (self.root/"observing-setup.json").write_text(json.dumps(self.cpt))
         _create_submission_package(output)
         with zipfile.ZipFile(self.root/"submission.zip") as archive:
             equipment=json.loads(archive.read("equipment.json"))
             self.assertEqual(equipment["status"],"manual")
-            self.assertEqual(equipment["original_setup"]["lco"]["INSTRUME"],"kb92")
+            self.assertEqual(equipment["original_setup"]["lco"]["INSTRUME"],"xx92")
 
     def test_portable_lco_results_keep_provenance_without_transferring_originals(self):
         self.cpt["telescope"]="LCO CPT 0m4b"

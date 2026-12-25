@@ -139,6 +139,26 @@ class LcoSetupTests(unittest.TestCase):
         self.assertEqual((setup["aperture"], setup["width"], setup["pixel_width"]), ("1000", "4096", "15"))
         self.assertIn("Fairchild", setup["camera"])
 
+    def test_retired_lco_cameras_have_their_own_verified_profiles(self):
+        #values from real processed frames
+        cases = [("tfn", "0m4b", "kb98", .58, (3054, 2042), ("400", "3072", "2048", "9", "3201"), "SBIG STL-6303 (kb98)"),
+                 ("lsc", "1m0a", "fl03", .387, (4096, 4096), ("1000", "4096", "4096", "15", "7995"), "Sinistro Fairchild CCD486 (fl03)"),
+                 ("elp", "1m0a", "kb74", .467, (2045, 2048), ("1000", "4096", "4096", "9", "7950"), "SBIG 4K x 4K CCD (kb74)", "2 2"),
+                 ("ogg", "2m0a", "fs02", .30104, (2009, 2009), ("2000", "4096", "4096", "15", "20555"), "Spectral 4K x 4K CCD (fs02)", "2 2")]
+        for site, telescope, camera, scale, (width, height), geometry, model, *binning in cases:
+            m = metadata()
+            m.update(width=width, height=height, filter="Sloan r")
+            m["lco"].update(SITEID=site, TELID=telescope, INSTRUME=camera, PIXSCALE=scale, FILTER="rp", CONFMODE="default",
+                            CCDSUM=binning[0] if binning else "1 1")
+            with self.subTest(camera=camera):
+                setup = setup_from_metadata(m)
+                self.assertEqual((setup["aperture"], setup["width"], setup["height"], setup["pixel_width"], setup["focal_length"]), geometry)
+                self.assertEqual(setup["camera"], model)
+                #another camera's scale is refused
+                m["lco"].update(PIXSCALE=scale * 1.5)
+                with self.assertRaises(SubmissionError):
+                    setup_from_metadata(m)
+
     def test_historical_cropped_qhy_uses_documented_physical_hardware(self):
         setup = setup_from_metadata(qhy_metadata())
         self.assertEqual(setup["site_name"], "LCO OGG 0m4c")
