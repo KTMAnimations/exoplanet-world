@@ -43,7 +43,7 @@ function pictureInPicture() {
 // Document PiP floats a real window on desktop Chrome/Edge. Where it is absent,
 // window.open still makes a separate window on a desktop browser (Safari,
 // Firefox) but a disruptive new tab on phones, which cannot float anything. Only
-// offer "Show progress" where it actually floats; on phones the on-page progress stays.
+// offer "Pop out" where it actually floats; on phones the on-page progress stays.
 function canPopOut() {
   if (typeof window === "undefined") return false;
   if (pictureInPicture()) return true;
@@ -368,7 +368,7 @@ export function ProgressWindowButton() {
   if (!available) return null;
   return <span className="keep-running-action"><button type="button" className="text-button" onClick={() => {
     setError(""); void openProgressWindow().catch(reason => setError(reason instanceof Error ? reason.message : "Could not open progress. Retry."));
-  }}>Show progress</button>{error && <span role="alert" style={{ display: "block", whiteSpace: "normal" }}>{error}</span>}</span>;
+  }}>Pop out</button>{error && <span role="alert" style={{ display: "block", whiteSpace: "normal" }}>{error}</span>}</span>;
 }
 
 export function KeepRunningTasks({ activities: tasks }: { activities: (KeepRunningActivity & { id: string })[] }) {
