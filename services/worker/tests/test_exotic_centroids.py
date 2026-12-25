@@ -315,12 +315,15 @@ class LauncherTests(unittest.TestCase):
 
 
 class LostTargetTests(unittest.TestCase):
-    def test_rule_waits_for_enough_frames_then_needs_most_of_them_lost(self):
+    def test_rule_waits_for_enough_frames_then_needs_a_tenth_lost(self):
         from app.exotic_process import lost_target
         self.assertIsNone(lost_target([False] * 59, 1596))
         self.assertIn("in 60 of 60 frames", lost_target([False] * 60, 1596))
-        self.assertIsNone(lost_target([True] * 16 + [False] * 44, 1596))
-        self.assertIn("45 of 60", lost_target([True] * 15 + [False] * 45, 1596))
+        self.assertIsNone(lost_target([True] * 55 + [False] * 5, 1596))
+        self.assertIn("6 of 60", lost_target([True] * 54 + [False] * 6, 1596))
+        #wasp-35 lost frames between good ones
+        night = [index not in {3, 21, 32, 33, 46, 47, 49, 52, 53, 56, 59} for index in range(60)]
+        self.assertIn("11 of 60", lost_target(night, 1337))
         #shorter night judged at last frame
         self.assertIsNone(lost_target([False] * 18, 20))
         self.assertIn("19 of 19", lost_target([False] * 19, 20))

@@ -83,11 +83,12 @@ class LostTarget(ValueError):
 LOST_PEAK = 0.1
 #judge after enough frames, then every frame
 LOST_AFTER = 60
-LOST_SHARE = 0.75
+#good nights lose under three percent
+LOST_SHARE = 0.1
 
 
 def lost_target(found, total):
-    """stop message when target mostly lost"""
+    """stop message when target often lost"""
     done = len(found)
     if done < min(LOST_AFTER, max(total - 1, 1)):
         return None
