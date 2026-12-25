@@ -1,3 +1,4 @@
+import * as reloadHolds from "../src/lib/reload-holds.ts";
 import { downloadDirectoryFrames, frameTransferReport, ORIGINAL_DOWNLOAD_CONCURRENCY, passingTransferFailure } from "../src/lib/browser-directory-transfer.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -2354,7 +2355,7 @@ function progressWindowHarness({ active = true, supported = true, deferred = fal
     useRef(value){const index=cursor++;return slots[index]??(slots[index]={current:value});},
     useSyncExternalStore(_subscribe,snapshot){cursor++;return snapshot();},
     useEffect(callback,deps){const index=cursor++,old=slots[index];if(!old||deps.some((value,i)=>!Object.is(value,old.deps[i])))pendingEffects.push(()=>{old?.cleanup?.();slots[index]={deps,cleanup:callback()};});},
-  }:name==='react/jsx-runtime'?{jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})}:{}});
+  }:name==='react/jsx-runtime'?{jsx:(type,props)=>({type,props}),jsxs:(type,props)=>({type,props})}:name==='@/lib/reload-holds'?reloadHolds:{}});
   return {api:exports,windows,activation,picture,scheme,popups:()=>popups,leave:()=>(parentListeners.get("pagehide")??[]).forEach(callback=>callback({persisted:false})),unblock:()=>{blocked=false;},unmount:()=>{slots.forEach(slot=>slot?.cleanup?.());},requests:()=>requests,release:()=>release(),allow:()=>{denied=false;},
     async tick(ms){now+=ms;for(const timer of [...timers].sort((a,b)=>a.at-b.at))if(timer.at<=now){timers.splice(timers.indexOf(timer),1);timer.callback();}await new Promise(resolve=>setImmediate(resolve));},
     async renderTasks(tasks){cursor=0;exports.useKeepRunningTasks(tasks);pendingEffects.splice(0).forEach(effect=>effect());await new Promise(resolve=>setImmediate(resolve));},
@@ -2378,10 +2379,12 @@ test('closing automatic PiP opts out for that activity while allowing the next L
 
 test('an idle progress window closes itself after a short pause without opting out of the next task',async()=>{
   const h=progressWindowHarness({clock:true});await h.render(pipActivity(10));
+  assert.equal(reloadHolds.reloadClosesSomething(),true,'An open window holds the self-update reload');
   await h.render(null);assert.equal(h.windows[0].document.getElementById('hint').textContent,'No active tasks.');
   await h.tick(2000);assert.equal(h.windows[0].closed,false,'A pause between consecutive tasks keeps the window');
   await h.render(pipActivity(0));await h.tick(5000);assert.equal(h.windows[0].closed,false,'A new task cancels the idle close');
   await h.render(null);await h.tick(3000);assert.equal(h.windows[0].closed,true);
+  assert.equal(reloadHolds.reloadClosesSomething(),false,'A closed window no longer holds it');
   await h.render({title:'Another Local task',message:'Starting',percent:0});assert.equal(h.requests(),2,'Closing an idle window is not a dismissal');
 });
 

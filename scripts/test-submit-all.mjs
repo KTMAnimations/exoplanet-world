@@ -7,6 +7,7 @@ import * as submitAll from "../src/lib/submit-all.ts";
 import * as fitSnr from "../src/lib/fit-snr.ts";
 import * as support from "../src/lib/support.ts";
 import * as archiveProviders from "../src/lib/archive-providers.ts";
+import * as reloadHolds from "../src/lib/reload-holds.ts";
 //routes import the real archive registry
 const archiveRegistry = name => /^(?:@\/lib\/|\.\/)archive-providers(?:\.ts)?$/.test(name) ? archiveProviders : undefined;
 
@@ -90,7 +91,8 @@ function page(initial, globals = {}, extra = {}) {
     onDelete: job => { deleted.push(job.id); jobs = jobs.filter(item => item.id !== job.id); h.view({ jobs }); }, ...extra.props }, {
     "@/lib/submit-all": submitAll, "@/lib/fit-snr": fitSnr, "@/lib/support": support, "@/components/result-plot": { ResultPlot: "ResultPlot" },
     "next/link": { default: "Link" }, "react-dom": { createPortal: (child, target) => ({ type: "Portal", props: { children: child, target } }) },
-    "@/lib/background-timer": { backgroundTimeout: (callback, delay) => { const timer = setTimeout(callback, delay); return () => clearTimeout(timer); } }, ...extra.mocks,
+    "@/lib/background-timer": { backgroundTimeout: (callback, delay) => { const timer = setTimeout(callback, delay); return () => clearTimeout(timer); } },
+    "@/lib/reload-holds": reloadHolds, ...extra.mocks,
   }, { fetch: async (...request) => { requests.push(request); return Response.json({}); }, ...globals });
   const view = () => h.view();
   const button = label => view().find(node => node.type === "button" && text(node).startsWith(label));
@@ -377,8 +379,11 @@ test("while AAVSO is down Submit all says so, waits, and sends the same run agai
       : { state: "submitted", attemptedAt: `t${original.calls.length}`, message: "Submitted." } });
   } });
   p.open(); p.plots({});
+  assert.equal(reloadHolds.reloadCutsWork(), false);
   p.button("Submit 2 to AAVSO").props.onClick(); await settle();
   assert.deepEqual(original.calls, ["a"]);
+  //a self-update reload would stop sending, so it waits
+  assert.equal(reloadHolds.reloadCutsWork(), true);
   assert.equal(waits.length, 1); assert.equal(waits[0].delay, 60_000);
   assert.match(text(p.view().find(node => node.props?.role === "alert")), /^AAVSO is down\. Trying again at /);
   assert.ok(p.view().some(node => node.type === "button" && text(node) === "Waiting for AAVSO"));
@@ -389,6 +394,7 @@ test("while AAVSO is down Submit all says so, waits, and sends the same run agai
   assert.deepEqual(original.calls, ["a", "a", "a", "b"], "the same run is sent again, then the rest");
   assert.match(p.rows().a.words, /Submitted/); assert.match(p.rows().b.words, /Submitted/);
   assert.equal(p.view().find(node => node.props?.role === "alert"), undefined);
+  assert.equal(reloadHolds.reloadCutsWork(), false, "the hold ends with the queue");
 
   const q = page([run("c"), run("d")], {}, { mocks: timer });
   const calls = [];

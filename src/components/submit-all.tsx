@@ -12,6 +12,7 @@ import { ResultPlot } from "@/components/result-plot";
 import type { SubmissionServiceProgress } from "@/lib/submission";
 import { supportUrl } from "@/lib/support";
 import { backgroundTimeout } from "@/lib/background-timer";
+import { holdReloadForWork } from "@/lib/reload-holds";
 
 const observationPath = (id: string) => `/observations/${encodeURIComponent(id)}`;
 
@@ -81,6 +82,8 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete, s
     receiptChanged.current?.();
   }, [jobs, pipeline]);
   useEffect(() => () => { stopping.current = true; receiptChanged.current = null; wake.current?.(); }, []);
+  //a reload mid-queue stops sending
+  useEffect(() => { holdReloadForWork("submit-all", running); return () => holdReloadForWork("submit-all", false); }, [running]);
   //trash goes grey without second press
   useEffect(() => {
     if (!deleting) return;

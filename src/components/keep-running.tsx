@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { holdReloadForWindow } from "@/lib/reload-holds";
 
 //progress watches tasks, never owns them
 export type KeepRunningActivity = { id?: string; title: string; message: string; percent: number | null; showPercent?: boolean; runtime?: "browser" | "helper" };
@@ -269,6 +270,7 @@ function requestProgressWindow(automatic: boolean): Promise<void> {
       scheme?.removeEventListener("change", theme);
       if (progressWindow !== opened) return;
       progressWindow = null;
+      holdReloadForWindow("pop-out", false);
       progressView = null;
       if (idleClose) { clearTimeout(idleClose); idleClose = null; }
       const automatic = autoClosed === opened;
@@ -280,6 +282,7 @@ function requestProgressWindow(automatic: boolean): Promise<void> {
       changed();
     });
     progressWindow = opened;
+    holdReloadForWindow("pop-out", true);
     progressView = { tasks, hint, rows: new Map() };
     host = null;
     post({ type: "host", tab });

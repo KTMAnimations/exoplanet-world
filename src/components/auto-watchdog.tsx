@@ -7,6 +7,7 @@ import { AUTO_MOVE_IDLE_MS, AUTO_STATUS_MS, AUTO_UPDATE_ALLOWANCE_MS, WHOLE_QUEU
 import { AUTO_STALL_NOTE } from "@/lib/auto-queue";
 import { backgroundTimeout } from "@/lib/background-timer";
 import { canReloadForUpdate, reloadForUpdateOnce, reportClientProblem } from "@/lib/client-log";
+import { reloadClosesSomething, reloadCutsWork } from "@/lib/reload-holds";
 
 type Listed = WatchedJob & { id: string; logTail?: string | null; controlledHere?: boolean; serverMode?: boolean };
 //whether site answers and which release
@@ -59,7 +60,7 @@ export function AutoWatchdog({ user, jobs, browserJobs }: { user: { id: string }
           context: { updating: current.updating, outdated: siteOutdated(), site: currentSiteBuild(), hidden: document.visibilityState === "hidden" } });
       }
       //reload onto newer release when idle
-      const move = current.elsewhere || !canReloadForUpdate() ? "stay" : autoMoveStep({ outdated: siteOutdated(), fitting: autoFitting(current.browserJobs) || current.lanes !== "",
+      const move = current.elsewhere || !canReloadForUpdate() || reloadClosesSomething() ? "stay" : autoMoveStep({ outdated: siteOutdated(), fitting: autoFitting(current.browserJobs) || current.lanes !== "",
         idle: document.visibilityState === "hidden" || now - lastInput >= AUTO_MOVE_IDLE_MS });
       setAutoMoving(move !== "stay");
       if (move === "reload") {
@@ -86,6 +87,8 @@ export function AutoWatchdog({ user, jobs, browserJobs }: { user: { id: string }
       const { watch, action } = autoWatchTick(saved, subjects, current.items.map(item => item.id), now, paused);
       const save = (value: typeof watch) => { try { window.localStorage.setItem(watchKey(userId), JSON.stringify(value)); } catch { /*same as above*/ } };
       if (!action) { save(watch); return; }
+      //submit all still sending: watch stays so next look retries
+      if (reloadCutsWork()) return;
       acting = true;
       try {
         if (!site.up) return;  //watch stays so next look retries
