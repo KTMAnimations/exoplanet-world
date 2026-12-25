@@ -248,6 +248,8 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
   const [starting, setStarting] = useState(false);
   const acquiring = useRef(false);
   const restoring = useRef<"attempts" | "interruptions" | null>(null);
+  // Bumped to ask again after the browser was busy with another calculation.
+  const [restoreTry, setRestoreTry] = useState(0);
   const retrying = useRef(false);
   const reclaiming = useRef(false);
 
@@ -339,11 +341,18 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
     if (step.kind === "restore" && held && !restoring.current) {
       restoring.current = step.count;
       void held.fetch(`/api/jobs/${id}/retry`, { method: "POST" }).then(response => readApiResponse(response, "Could not restore this observation"))
-        .catch(reason => change(list => updateAutoItem(list, id, { state: "failed", note: apiErrorMessage(reason, "Could not restore this observation") })));
+        .catch(reason => {
+          // Busy with another calculation: that says nothing about this observation. Ask again shortly.
+          if (reason instanceof ApiResponseError && reason.status === 409) {
+            backgroundTimeout(() => { restoring.current = null; setRestoreTry(count => count + 1); }, 20_000);
+            return;
+          }
+          change(list => updateAutoItem(list, id, { state: "failed", note: apiErrorMessage(reason, "Could not restore this observation") }));
+        });
     }
     // `step` is compared by value through stepKey.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, userId, stepKey, itemState, itemNote, execution, controlledState, held, acquire, change]);
+  }, [id, userId, stepKey, itemState, itemNote, execution, controlledState, held, acquire, change, restoreTry]);
 
   const reviewJob = step.kind === "review" ? current.execution === "server" ? account : held ? controlled : undefined : undefined;
   const report = reviewJob?.sourceName.toLowerCase().endsWith(".txt");

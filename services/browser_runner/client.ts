@@ -2332,7 +2332,9 @@ export class BrowserWorkspace {
       }
       if (action === "retry") {
         await this.stopAnalysis(id);
-        if (this.active || this.mounting) throw new Error("Wait for the current calculation to finish before restoring an observation.");
+        // Opening this observation's worker finishes first. Any other calculation answers busy, and the caller asks again.
+        if (this.mounting) await this.mounting.promise.catch(() => {});
+        if (this.active || this.mounting) return json({ error: "Wait for the current calculation to finish before restoring an observation." }, 409);
         this.stopWorker();
         for (const key of this.cache.keys()) if (key.startsWith(id + "/")) this.cache.delete(key);
         void this.inspect(job); return json({ job });

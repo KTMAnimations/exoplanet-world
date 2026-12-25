@@ -503,9 +503,12 @@ test("a review that stops ends as bad data or as a failure, and waits for a pers
   const older = [{ ...item("restart"), state: "failed", note: busy, stops: 1, retriedAt: 5 },
     { ...item("spent"), state: "failed", note: busy, stops: 4, retriedAt: 5 },
     { ...item("bad"), state: "failed", note: busy, bad: "Star field not recognised" },
-    { ...item("other"), state: "failed", note: "Plate solving failed. Local observation not found.", stops: 1, retriedAt: 5 }];
+    { ...item("other"), state: "failed", note: "Plate solving failed. Local observation not found.", stops: 1, retriedAt: 5 },
+    // A dropped request as the page words it, and a restore refused while the browser was busy, pass too.
+    { ...item("dropped"), state: "failed", note: "Plate solving failed. Local computation failed. Check your connection." },
+    { ...item("busy"), state: "failed", note: "Wait for the current calculation to finish before restoring an observation." }];
   assert.deepEqual(parseAutoQueue(JSON.stringify(older)).map(entry => [entry.id, entry.state, entry.stops]),
-    [["restart", "waiting", 1], ["spent", "failed", 4], ["bad", "failed", undefined], ["other", "failed", 1]]);
+    [["restart", "waiting", 1], ["spent", "failed", 4], ["bad", "failed", undefined], ["other", "failed", 1], ["dropped", "waiting", 1], ["busy", "waiting", 1]]);
   // A paused entry is not picked up, whatever copies of it exist; afterwards it is.
   const entry = { ...item("night"), ...first }, facts = { stored: true, account: { state: "ready" } };
   assert.equal(autoReady(entry, facts, null, 1_030_000), false);

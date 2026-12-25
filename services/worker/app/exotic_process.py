@@ -392,7 +392,9 @@ def run_exotic():
             if not initializing and "psf_data" in local and starting_peak:
                 if filename not in target_found:
                     # A new frame: judge the frames already finished.
-                    stop = lost_target(list(target_found.values()), len(local.get("inputfiles") or ()))
+                    # EXOTIC sorts its input names into a NumPy array, which has no truth value.
+                    files = local.get("inputfiles")
+                    stop = lost_target(list(target_found.values()), 0 if files is None else len(files))
                     if stop:
                         raise _ReferenceStarAbort(LostTarget(stop))
                 peak = float(parameters[2]) if target_validity[filename] else float("nan")

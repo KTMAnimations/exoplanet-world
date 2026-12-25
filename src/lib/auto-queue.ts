@@ -175,7 +175,8 @@ const DATA_STOPS: [RegExp, string][] = [
 ];
 const dataStop = (message: string) => DATA_STOPS.find(([pattern]) => pattern.test(message))?.[1];
 // What the site says while it restarts or is busy. That passes within minutes, so these runs keep trying for longer.
-const PASSING_STOP = /Service unavailable|Request timed out|Too many requests|Try again shortly|The site is updating|Failed to fetch|NetworkError|Load failed|network error/i;
+// "Check your connection" is how a dropped request reads once worded for the page.
+const PASSING_STOP = /Service unavailable|Request timed out|Too many requests|Try again shortly|The site is updating|Failed to fetch|NetworkError|Load failed|network error|Check your connection|Wait for the current calculation to finish/i;
 /** The pause before each further run of an entry that stopped for a passing reason: about 45 minutes in all. */
 const PASSING_PAUSES = [60_000, 180_000, 600_000, 1_800_000];
 const stopPause = (stops: number) => PASSING_PAUSES[Math.min(stops, PASSING_PAUSES.length) - 1];

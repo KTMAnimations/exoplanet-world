@@ -582,7 +582,8 @@ test('Restore starts a fresh interpreter using the same source, checkpoint and a
 test('Restore and source reconnection cannot interrupt another active browser calculation', async () => {
   const h = browserAdapter(); h.workspace.active = 'another-job'; h.job.state = 'failed';
   const response = await h.workspace.fetch('/api/jobs/job/retry', { method: 'POST' });
-  assert.equal(response.status, 422); assert.match((await response.json()).error, /calculation to finish/);
+  // Busy, not refused: auto mode asks again once the other calculation is done.
+  assert.equal(response.status, 409); assert.match((await response.json()).error, /calculation to finish/);
   await assert.rejects(h.workspace.reconnectSource(h.job, h.file), /calculation to finish/);
   assert.equal(h.workers.length, 0); assert.equal(h.workspace.active, 'another-job');
   h.workspace.dispose();

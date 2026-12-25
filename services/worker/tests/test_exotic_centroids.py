@@ -338,7 +338,7 @@ class LostTargetTests(unittest.TestCase):
         measured = []
         # Defined inside the namespace, as EXOTIC's main is, so the wrapper swaps fit_centroid there.
         exec("def main():\n"
-             "    inputfiles = names\n"
+             "    inputfiles = np.array(names)\n"
              "    for ifile in inputfiles[:1]:\n"
              "        plateStatus.setCurrentFilename(ifile)\n"
              "        fit_centroid(images[0], [40, 35], 0)\n"
