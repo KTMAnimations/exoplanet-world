@@ -29,6 +29,9 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
   const [preparation, setPreparation] = useState<Record<string, "preparing" | "ready">>({});
   // The account whose saved copies were actually read. A failed read leaves the list empty without meaning there are none.
   const [inventory, setInventory] = useState<string | null>(null);
+  // How far each observation being opened in this browser has got, for auto mode's rows. Kept only while it
+  // reports measured progress, and updated once per whole percent so a large download does not re-render often.
+  const [openingProgress, setOpeningProgress] = useState<Record<string, string>>({});
   const controllers = useRef(new Map<string, { client: BrowserWorkspace; ready: Promise<BrowserWorkspace> }>());
   const opening = useRef(new Map<string, Promise<void>>());
   const cancelledOpenings = useRef(new WeakMap<Promise<void>, { cancelled: boolean }>());
@@ -117,6 +120,16 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
             });
           }
           if (selected.current === id) setOpeningMessage(client.message);
+          const measured = reductionProgress(client.message);
+          setOpeningProgress(current => {
+            const previous = current[id] === undefined ? null : reductionProgress(current[id]);
+            if (!measured) {
+              if (!(id in current)) return current;
+              const next = { ...current }; delete next[id]; return next;
+            }
+            if (previous && previous.label === measured.label && Math.floor(previous.percent) === Math.floor(measured.percent)) return current;
+            return { ...current, [id]: client.message };
+          });
           setOwner(userId);
         }
       };
@@ -303,7 +316,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
   useKeepRunningTasks((owner === userId ? jobs : []).filter(job => job.controlledHere && !job.serverMode && ["queued", "running"].includes(job.state)).map(job => ({
     id: `observation:${job.id}`, title: job.target || job.sourceName, message: job.message, percent: reductionProgress(job.message)?.percent ?? null,
   })));
-  return { workspace: workspace?.user.id === userId ? workspace : null, jobs: owner === userId ? jobs : [], savedLoaded: Boolean(userId) && owner === userId && inventory === userId, error, requiresServer, openingMessage, waitingForLock, preparation, takeControl, open, acquire, release, prepare, prefetch, cancelPrefetch, cancelOpening, stop, discard };
+  return { workspace: workspace?.user.id === userId ? workspace : null, jobs: owner === userId ? jobs : [], savedLoaded: Boolean(userId) && owner === userId && inventory === userId, error, requiresServer, openingMessage, openingProgress, waitingForLock, preparation, takeControl, open, acquire, release, prepare, prefetch, cancelPrefetch, cancelOpening, stop, discard };
 }
 
 // The account refuses a download while it still assigns the observation to a browser copy.

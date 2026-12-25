@@ -13,7 +13,7 @@ import { ARCHIVE_NAME as ARCHIVE_NAMES } from "@/lib/archive-providers";
 import type { ReductionSelection } from "@/lib/reduction-selection";
 import { reductionProgress } from "@/lib/reduction-progress";
 import { saveExecutionChoice } from "@/lib/reduction-execution";
-import { AUTO_IMPORT_AHEAD, AUTO_IMPORT_ENDPOINT, appendAutoNote, autoActivity, autoCandidate, autoReclaims, autoImportOutcome, autoQueueSummary, autoReady, autoStep, autoWeight, currentAutoItems, enqueueAuto, retryFailedAuto, retryFailedImports, reconcileAuto, removeAutoImport, retryStoppedAuto,
+import { AUTO_IMPORT_AHEAD, AUTO_IMPORT_ENDPOINT, appendAutoNote, autoOpeningMessage, autoActivity, autoCandidate, autoReclaims, autoImportOutcome, autoQueueSummary, autoReady, autoStep, autoWeight, currentAutoItems, enqueueAuto, retryFailedAuto, retryFailedImports, reconcileAuto, removeAutoImport, retryStoppedAuto,
   settleAutoImport, updateAutoItem, type AutoFacts, type AutoImportProvider, type AutoQueueItem } from "@/lib/auto-queue";
 import { backgroundTimeout } from "@/lib/background-timer";
 import { noteAutoImported, reportAutoReview, useBrowserDevice, setAutoHost, setAutoImportStage, setAutoLaneStage, setAutoQueueStage, useAutoCapacity, useAutoHost, useAutoImports, useAutoLane, useAutoMode, useAutoQueue, useAutoMoving, useAutoReviewMessage, useAutoStage, useSiteUpdating } from "@/lib/auto-mode";
@@ -33,7 +33,7 @@ type Change = (update: (items: AutoQueueItem[]) => AutoQueueItem[]) => void;
 /** Runs the auto queue: several observations at a time, each through the same opening, review and EXOTIC run a
  *  person would take, in its own worker. It lives in the dashboard layout so the queue keeps going on any page.
  *  Shows nothing. */
-export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, executionFor, onImported, onChanged, acquire, release, startServer }: {
+export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, executionFor, onImported, onChanged, acquire, release, startServer, openingProgress = {} }: {
   user: { id: string; observerCode: string | null } | null;
   /** The account's records. */
   jobs: JobRecord[];
@@ -52,6 +52,8 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   acquire: (id: string) => Promise<BrowserWorkspace>;
   release: (id: string) => void;
   startServer: (job: JobRecord, selection: ReductionSelection) => Promise<unknown>;
+  /** How far each observation being copied into this browser has got. */
+  openingProgress?: Record<string, string>;
 }) {
   const { enabled } = useAutoMode();
   const userId = user?.id;
@@ -202,12 +204,12 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   if (!userId) return null;
   return <>{lanes.map(item => <AutoLane key={item.id} item={item} userId={userId} connected={Boolean(user?.observerCode)} device={device} change={change}
     controlled={browserJobs.find(job => job.id === item.id && job.controlledHere && !job.serverMode)} account={jobs.find(job => job.id === item.id)} savedHere={stored.has(item.id)}
-    onChanged={onChanged} acquire={acquire} startServer={startServer} />)}</>;
+    onChanged={onChanged} acquire={acquire} startServer={startServer} opening={openingProgress[item.id]} />)}</>;
 }
 
 /** One observation the queue is working on: brings it into this browser, restores or retries it after a failure,
  *  and drives a hidden copy of its review until EXOTIC has started. Shows nothing. */
-function AutoLane({ item: current, userId, connected, device, change, controlled, account, savedHere, onChanged, acquire, startServer }: {
+function AutoLane({ item: current, userId, connected, device, change, controlled, account, savedHere, onChanged, acquire, startServer, opening }: {
   item: AutoQueueItem; userId: string; connected: boolean; device: string | null; change: Change;
   /** The copy this tab controls, and the account's record. */
   controlled: (BrowserJob & { controlledHere?: true }) | undefined; account: JobRecord | undefined;
@@ -216,6 +218,8 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
   onChanged: (job: JobRecord) => void;
   acquire: (id: string) => Promise<BrowserWorkspace>;
   startServer: (job: JobRecord, selection: ReductionSelection) => Promise<unknown>;
+  /** The measured copy into this browser, while it runs. */
+  opening?: string;
 }) {
   const id = current.id;
   const [held, setHeld] = useState<BrowserWorkspace | null>(null);
@@ -335,8 +339,8 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
 
   const message = step.kind === "wait" ? step.message : step.kind === "restore" ? step.count === "interruptions" ? "Restoring the interrupted run" : "Running it again after a failure" : step.kind === "again" ? "Trying again"
     : step.kind === "fetch" ? "Getting the data again"
-    : step.kind === "review" && reviewMessage ? reviewMessage : "Opening";
-  const percent = step.kind === "wait" ? reductionProgress(step.message)?.percent ?? null : null;
+    : step.kind === "review" && reviewMessage ? reviewMessage : step.kind === "open" ? autoOpeningMessage(opening) : "Opening";
+  const percent = step.kind === "wait" || step.kind === "open" ? reductionProgress(message)?.percent ?? null : null;
   const headless = reviewing && !hosted;
   useEffect(() => {
     setAutoLaneStage(id, { id, message, percent, reviewing, headless });

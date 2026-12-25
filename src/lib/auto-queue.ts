@@ -3,6 +3,7 @@
 // in its own worker.
 import { scienceRuntimeNeedsReload } from "./api-response.ts";
 import { archiveProviderOf, type ArchiveProvider } from "./archive-providers.ts";
+import { reductionProgress } from "./reduction-progress.ts";
 
 /** waiting: not started. working: being opened, reviewed or reduced. done: EXOTIC finished.
  *  review: auto mode stopped and a person has to continue. failed: the import or the run failed. */
@@ -379,6 +380,12 @@ function failedStep(item: AutoQueueItem, job: JobFacts, where: "local" | "accoun
   }
   if ((item.attempts ?? 0) >= AUTO_RETRIES) return { kind: "settle", state: "failed", note: `${note} Tried ${AUTO_RETRIES + 1} times.` };
   return where === "local" ? { kind: "restore", count: "attempts" } : { kind: "again" };
+}
+
+/** What a row says while its observation's files are copied into this browser: the measured transfer once the
+ *  browser reports one ("Downloaded 7600 of 8820 MB · 210 of 246 original frames"), otherwise "Opening". */
+export function autoOpeningMessage(progress: string | undefined) {
+  return progress && reductionProgress(progress) ? progress : "Opening";
 }
 
 export function autoStep(item: AutoQueueItem, local: JobFacts | undefined, account: JobFacts | undefined, stored = false, device?: string | null, now = Date.now()): AutoStep {

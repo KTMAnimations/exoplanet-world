@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { autoQueueSummary, autoReviewStop, autoStopPaused, retryFailedAuto, retryFailedImports, AUTO_ELSEWHERE_NOTE, AUTO_HELD_NOTE, AUTO_INTERRUPTIONS, AUTO_RECLAIMS, AUTO_RETRIES, autoFailure, badDataReason, AUTO_IMPORT_LIMIT, addAutoImport, autoImportKey, autoImportOutcome, parseAutoImports, removeAutoImport, settleAutoImport, AUTO_QUEUE_LIMIT, autoCandidate, autoQueueCounts, autoReady, autoStep, currentAutoItem, enqueueAuto, parseAutoQueue, reconcileAuto, retryStoppedAuto, updateAutoItem } from "../src/lib/auto-queue.ts";
+import { autoOpeningMessage, autoQueueSummary, autoReviewStop, autoStopPaused, retryFailedAuto, retryFailedImports, AUTO_ELSEWHERE_NOTE, AUTO_HELD_NOTE, AUTO_INTERRUPTIONS, AUTO_RECLAIMS, AUTO_RETRIES, autoFailure, badDataReason, AUTO_IMPORT_LIMIT, addAutoImport, autoImportKey, autoImportOutcome, parseAutoImports, removeAutoImport, settleAutoImport, AUTO_QUEUE_LIMIT, autoCandidate, autoQueueCounts, autoReady, autoStep, currentAutoItem, enqueueAuto, parseAutoQueue, reconcileAuto, retryStoppedAuto, updateAutoItem } from "../src/lib/auto-queue.ts";
 
 const item = (id, changes = {}) => ({ id, name: `${id}.zip`, addedAt: 1, state: "waiting", execution: "browser", ...changes });
 
@@ -558,4 +558,12 @@ test("the queue's summary counts the runs that succeeded until they are submitte
   assert.equal(autoQueueSummary(items, [], new Set(["c"])), "1 running · 1 waiting · 1 succeeded · 1 failed · 1 bad data");
   assert.equal(autoQueueSummary([item("c", { state: "done" })], []), "");
   assert.equal(autoQueueSummary([], []), "");
+});
+
+test("a row being copied into the browser shows the measured transfer, not a bare Opening", () => {
+  assert.equal(autoOpeningMessage(undefined), "Opening");
+  assert.equal(autoOpeningMessage("Opening browser storage…"), "Opening");
+  assert.equal(autoOpeningMessage("Control moved to another tab."), "Opening");
+  const transfer = "Downloaded 7600 of 8820 MB · 210 of 246 original frames";
+  assert.equal(autoOpeningMessage(transfer), transfer);
 });

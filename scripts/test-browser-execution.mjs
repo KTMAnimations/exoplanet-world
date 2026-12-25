@@ -1119,7 +1119,7 @@ test('returning to an observation while its source is opening reattaches its exi
   };
   const source = ts.transpileModule(readFileSync(new URL('../src/components/browser-observation-workspace.tsx', import.meta.url), 'utf8'),
     { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText;
-  vm.runInNewContext(source, { exports, require: name => name === 'react' ? react
+  vm.runInNewContext(source, { exports, require: name => name === '@/lib/reduction-progress' ? { reductionProgress } : name === 'react' ? react
     : name === './keep-running' ? { useKeepRunningTasks() {} }
     : name.includes('services/browser_runner/client') ? { BrowserWorkspace: Workspace }
     : name === '@/lib/api-response' ? { ApiResponseError, apiErrorMessage: error => error.message } : {} });
@@ -2540,7 +2540,7 @@ test('switching during a local download suppresses late inspection and cancellat
   };
   const source = ts.transpileModule(readFileSync(new URL('../src/components/browser-observation-workspace.tsx', import.meta.url), 'utf8'),
     { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText;
-  vm.runInNewContext(source, { exports, require: name => name === 'react' ? react
+  vm.runInNewContext(source, { exports, require: name => name === '@/lib/reduction-progress' ? { reductionProgress } : name === 'react' ? react
     : name === './keep-running' ? { useKeepRunningTasks() {} }
     : name.includes('services/browser_runner/client') ? { BrowserWorkspace: Workspace }
     : name === '@/lib/api-response' ? { ApiResponseError, apiErrorMessage: error => error.message } : {} });
@@ -3048,7 +3048,7 @@ test('the workspace hook replaces a relinquished controller before taking contro
     useRef:current=>({current}),useCallback:callback=>callback,useEffect(){}};
   const source = ts.transpileModule(readFileSync(new URL('../src/components/browser-observation-workspace.tsx',import.meta.url),'utf8'),
     {compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
-  vm.runInNewContext(source,{exports,require:name=>name==='react'?react:name==='./keep-running'?{useKeepRunningTasks(){}}:
+  vm.runInNewContext(source,{exports,require:name=>name==='@/lib/reduction-progress'?{reductionProgress}:name==='react'?react:name==='./keep-running'?{useKeepRunningTasks(){}}:
     name.includes('services/browser_runner/client')?{BrowserWorkspace:Workspace}:name==='@/lib/api-response'?{ApiResponseError,apiErrorMessage:e=>e.message}:{}});
   const hook=exports.useBrowserWorkspace({id:'owner',observerCode:'TEST'});
   await hook.open('job');const old=clients[0];old.controlTransferred=true;old.message='Control moved to another tab.';old.onChange();
@@ -3078,7 +3078,7 @@ test('Use this tab replaces an unresponsive waiting controller with isolated rec
     useRef:current=>({current}),useCallback:callback=>callback,useEffect(){}};
   const source=ts.transpileModule(readFileSync(new URL('../src/components/browser-observation-workspace.tsx',import.meta.url),'utf8'),
     {compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
-  vm.runInNewContext(source,{exports,require:name=>name==='react'?react:name==='./keep-running'?{useKeepRunningTasks(){}}:
+  vm.runInNewContext(source,{exports,require:name=>name==='@/lib/reduction-progress'?{reductionProgress}:name==='react'?react:name==='./keep-running'?{useKeepRunningTasks(){}}:
     name.includes('services/browser_runner/client')?{BrowserWorkspace:Workspace,BrowserControlUnavailable:Unavailable}:name==='@/lib/api-response'?{ApiResponseError,apiErrorMessage:e=>e.message}:{}});
   const hook=exports.useBrowserWorkspace({id:'owner',observerCode:'TEST'});
   await hook.takeControl('job');
@@ -3337,7 +3337,7 @@ test('private prepared jobs stay out of the visible account workspace until Loca
     useRef:current=>({current}),useCallback:callback=>callback,useEffect(){}};
   const source=ts.transpileModule(readFileSync(new URL('../src/components/browser-observation-workspace.tsx',import.meta.url),'utf8'),
     {compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
-  vm.runInNewContext(source,{exports,require:name=>name==='react'?react:name==='./keep-running'?{useKeepRunningTasks(){}}:
+  vm.runInNewContext(source,{exports,require:name=>name==='@/lib/reduction-progress'?{reductionProgress}:name==='react'?react:name==='./keep-running'?{useKeepRunningTasks(){}}:
     name.includes('services/browser_runner/client')?{BrowserWorkspace:Workspace}:name==='@/lib/api-response'?{ApiResponseError,apiErrorMessage:error=>error.message}:{}});
   const hook=exports.useBrowserWorkspace({id:'owner',observerCode:'TEST'});
   await hook.prepare('job',true);
