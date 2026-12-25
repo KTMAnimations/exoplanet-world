@@ -7,6 +7,7 @@ import { LoaderCircle } from "lucide-react";
 import type { Pixel } from "@/lib/reduction-selection";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import { validateAidReference, type ReferenceActivity } from "@/lib/reference-aids";
+import { useSpreadFrames } from "@/lib/star-check-frames";
 
 type SuggestedStar = { pixel: Pixel; label: string; source: string; fwhm: number | null; snr: number | null;
   magnitude: number | null; magnitude_band: string | null; reasons: string[] };
@@ -34,21 +35,24 @@ export type SuggestionRequest = Pick<Reference, "reference_file" | "frame_review
   planet_name: string; calibrated: boolean; wcsDigest?: string; target: Pixel;
 };
 
-export function ComparisonSuggestions({ jobId, reference, planetName, target, filterName, calibrated, ready, disabled, onApply, wcsDigest, onMarkers, selectedComparisons = [], comparisonLabels = [], onRemove, onActivity, autoRequest }: {
+export function ComparisonSuggestions({ jobId, reference, planetName, target, filterName, calibrated, ready, disabled, onApply, wcsDigest, onMarkers, selectedComparisons = [], comparisonLabels = [], onRemove, onActivity, autoRequest, auto = false }: {
   jobId: string; reference: Reference; planetName: string; target: Pixel | null; filterName: string; calibrated: boolean;
   ready: boolean; disabled: boolean; onApply: (pixels: Pixel[]) => void;
   selectedComparisons?: Pixel[];
   comparisonLabels?: string[]; onRemove?: (pixel: Pixel) => void; onActivity?: (activity: ReferenceActivity | null) => void;
   wcsDigest?: string; onMarkers?: (markers: SuggestedMarker[]) => void;
   autoRequest?: SuggestionRequest | null;
+  /** Auto mode checks a spread of frames whatever this browser's choice. */
+  auto?: boolean;
 }) {
   const fetch = useObservationFetch();
+  const { spreadFrames, setSpreadFrames } = useSpreadFrames(auto);
   const [method, setMethod] = useState("hybrid");
   const [result, setResult] = useState<Suggestions | null>(null);
   const [resultIdentity, setResultIdentity] = useState("");
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState("");
-  const identity = JSON.stringify([jobId, reference.reference_file, reference.frame_review_revision, planetName, target, filterName, calibrated, method, wcsDigest]);
+  const identity = JSON.stringify([jobId, reference.reference_file, reference.frame_review_revision, planetName, target, filterName, calibrated, method, wcsDigest, spreadFrames]);
   const currentIdentity = useRef(identity);
   const consumedRequest = useRef<SuggestionRequest | null>(null);
   const pendingAcceptance = useRef<string | null>(null);
@@ -83,7 +87,7 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
       try {
         const search = new URLSearchParams({ reference_file: reference.reference_file, revision: reference.frame_review_revision,
           planet_name: planetName, target_x: String(targetX), target_y: String(targetY), filter_name: filterName,
-          calibrated: String(calibrated), method, ...(wcsDigest ? { wcs_digest: wcsDigest } : {}) });
+          calibrated: String(calibrated), method, ...(wcsDigest ? { wcs_digest: wcsDigest } : {}), ...(spreadFrames ? { spread_frames: "true" } : {}) });
         const response = await fetch(`/api/jobs/${jobId}/selection/suggestions?${search}`, { cache: "no-store", signal: abort.signal });
         const next = await readApiResponse<Suggestions>(response, "Could not check star suggestions");
         validateAidReference(next, { ...reference, planet_name: planetName });
@@ -102,7 +106,7 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
     };
     void poll();
     return () => { abort.abort(); clearTimeout(timer); };
-  }, [fetch, jobId, reference, planetName, targetX, targetY, filterName, calibrated, method, wcsDigest, ready, identity, active]);
+  }, [fetch, jobId, reference, planetName, targetX, targetY, filterName, calibrated, method, wcsDigest, spreadFrames, ready, identity, active]);
 
   const suggest = useCallback(async () => {
     if (!canSuggest) return;
@@ -111,14 +115,14 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
     try {
       const response = await fetch(`/api/jobs/${jobId}/selection/suggestions`, { method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ reference_file: reference.reference_file, revision: reference.frame_review_revision, planet_name: planetName,
-          target, filter_name: filterName, calibrated, method, ...(wcsDigest ? { wcs_digest: wcsDigest } : {}) }), signal: AbortSignal.timeout(30_000), keepalive: true });
+          target, filter_name: filterName, calibrated, method, ...(wcsDigest ? { wcs_digest: wcsDigest } : {}), ...(spreadFrames ? { spread_frames: true } : {}) }), signal: AbortSignal.timeout(30_000), keepalive: true });
       const next = await readApiResponse<Suggestions>(response, "Could not suggest comparison stars");
       validateAidReference(next, { ...reference, planet_name: planetName });
       if (currentIdentity.current === identity) { setResult(next); setResultIdentity(identity); }
     } catch (reason) {
       if (currentIdentity.current === identity) { pendingAcceptance.current = null; setError(apiErrorMessage(reason, "Could not suggest comparison stars")); }
     } finally { setStarting(false); }
-  }, [fetch, canSuggest, jobId, reference, planetName, target, filterName, calibrated, method, wcsDigest, identity]);
+  }, [fetch, canSuggest, jobId, reference, planetName, target, filterName, calibrated, method, wcsDigest, spreadFrames, identity]);
 
   useEffect(() => {
     if (!autoRequest || consumedRequest.current === autoRequest || disabled || starting || !canSuggest || (!current && !error)
@@ -169,6 +173,8 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
         <option value="hybrid">AAVSO + Gaia</option><option value="aavso">AAVSO</option><option value="gaia">Gaia</option>
       </select></label>
       <button className="secondary-button" disabled={disabled || !canSuggest || active} onClick={suggest}>{active && <LoaderCircle className="spin" />}{active ? "Checking comparison stars…" : "Suggest comparison stars"}</button>
+      <label className="reference-aid-toggle"><input type="checkbox" checked={spreadFrames} disabled={disabled || active || auto}
+        onChange={event => setSpreadFrames(event.target.checked)} />Check a spread of frames</label>
     </div>
     {prerequisite && <p className="reference-aid-note">{prerequisite}</p>}
     {current?.message && <p role="status" className="reference-aid-note">{current.message}</p>}

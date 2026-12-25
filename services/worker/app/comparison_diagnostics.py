@@ -152,6 +152,17 @@ def summarize(points, count):
     return summaries
 
 
+SPREAD_FRAMES = 100
+
+
+def spread_frames(frames, limit=SPREAD_FRAMES):
+    """An even spread across the night, first and last frames included, in review order."""
+    if len(frames) <= limit:
+        return list(frames)
+    step = (len(frames) - 1) / (limit - 1)
+    return [frames[round(index * step)] for index in range(limit)]
+
+
 def diagnose(dataset, request, frames, event, progress):
     from .alignment_reference import ReferenceAlignment
     reference, reference_header = read_identification_image(dataset / request.reference_file)
@@ -223,8 +234,13 @@ class DiagnosticsManager:
         frames = [frame for frame in review["frames"] if frame["path"] not in excluded and not frame["error"]]
         if not frames:
             raise ValueError("No retained readable frames")
+        if request.spread_frames:
+            frames = spread_frames(frames)
         identity = request.model_dump(mode="json")
         identity["excluded_frames"] = sorted(excluded)
+        # Checks of every frame keep the keys their saved measurements already have.
+        if not request.spread_frames:
+            identity.pop("spread_frames")
         key = cache_key(identity)
         return dataset.parent / f"plate-solve-diagnostics-{key}.json", frames, identity
 

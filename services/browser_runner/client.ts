@@ -2409,8 +2409,10 @@ export class BrowserWorkspace {
       if (action === "quick-look" && job.state === "failed") return json({ preview: job.quickLook ?? null });
       if (["selection/suggestions", "diagnostics"].includes(action)) {
         const request: Json = action === "diagnostics" ? body : method === "POST" ? body : { ...parameters,
-          target: [Number(parameters.target_x), Number(parameters.target_y)], calibrated: parameters.calibrated === "true" };
+          target: [Number(parameters.target_x), Number(parameters.target_y)], calibrated: parameters.calibrated === "true",
+          ...(parameters.spread_frames === "true" ? { spread_frames: true } : {}) };
         delete request.target_x; delete request.target_y;
+        if (request.spread_frames !== true) delete request.spread_frames;
         const analysisKey = `${id}/${action}:${canonical(request)}`;
         const current = this.cache.get(analysisKey) as Json | undefined;
         if (parameters.stop === "true") { await this.stopAnalysis(id, analysisKey); return json({ ...current, state: "cancelled" }); }

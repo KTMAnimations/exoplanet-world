@@ -455,7 +455,8 @@ def suggestions(root, request):
     result = check_recommendations(root / "dataset", parsed.reference_file, parsed.revision, parsed.target,
                                   excluded, result, event,
                                   lambda message, completed=None, total=None: emit(message=message, **(
-                                      {"completed": completed, "total": total} if completed is not None else {})))
+                                      {"completed": completed, "total": total} if completed is not None else {})),
+                                  spread=parsed.spread_frames)
     return {**result, "state": "succeeded", "reference_file": parsed.reference_file, "frame_review_revision": parsed.revision,
         "planet_name": parsed.planet_name, "target": list(parsed.target), "filter_name": parsed.filter_name,
         "calibrated": parsed.calibrated, "method": parsed.method, "width": data.shape[1], "height": data.shape[0]}

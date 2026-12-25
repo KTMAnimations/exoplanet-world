@@ -6,6 +6,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Pixel } from "@/lib/reduction-selection";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import type { ReferenceActivity } from "@/lib/reference-aids";
+import { useSpreadFrames } from "@/lib/star-check-frames";
 
 type Result = { state: string; source?: "suggestions"; message?: string; completed_frames?: number; total_frames?: number; started_at?: number;
   screening?: { retained: Pixel[]; removed: { label: string; pixel: Pixel; reason: string }[]; warnings: string[] };
@@ -14,14 +15,18 @@ type Result = { state: string; source?: "suggestions"; message?: string; complet
     median_fwhm: number | null; median_snr: number | null; saturated_frames: number; unknown_saturation_frames: number; relative_flux: (number | null)[] }[];
   points?: { file: string; observed_at: string | null; stars: { error?: string }[] }[] };
 
-export function ComparisonDiagnostics({ jobId, reference, revision, target, comparisons, comparisonLabels = [], excluded, disabled, onActivity, onCull }: {
+export function ComparisonDiagnostics({ jobId, reference, revision, target, comparisons, comparisonLabels = [], excluded, disabled, onActivity, onCull, auto = false }: {
   jobId: string; reference: string; revision: string; target: Pixel | null; comparisons: Pixel[]; excluded: string[]; disabled: boolean;
   comparisonLabels?: string[]; onActivity?: (activity: ReferenceActivity | null) => void;
   onCull?: (retained: Pixel[]) => void;
+  /** Auto mode checks a spread of frames whatever this browser's choice. */
+  auto?: boolean;
 }) {
   const fetch = useObservationFetch();
-  const selection = JSON.stringify({ reference_file: reference, revision, target, comparisons, excluded_frames: [...excluded].sort() });
-  const scope = JSON.stringify({ jobId, reference, revision, target, excluded: [...excluded].sort() });
+  // The same frames the suggestions were checked on, so their measurements are reused.
+  const { spreadFrames } = useSpreadFrames(auto);
+  const selection = JSON.stringify({ reference_file: reference, revision, target, comparisons, excluded_frames: [...excluded].sort(), ...(spreadFrames ? { spread_frames: true } : {}) });
+  const scope = JSON.stringify({ jobId, reference, revision, target, excluded: [...excluded].sort(), spreadFrames });
   const identity = useRef(selection);
   const appliedChecks = useRef(new Set<string>());
   useLayoutEffect(() => { identity.current = selection; }, [selection]);

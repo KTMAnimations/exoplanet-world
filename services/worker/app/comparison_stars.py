@@ -426,7 +426,8 @@ def recommend(data, raw, header, wcs, target, filter_name, method, event, progre
 
 
 def candidate_identity(request, wcs_digest, image_digest=None):
-    return {**request.model_dump(exclude={"api_key"}), "wcs_sha256": wcs_digest,
+    # The candidates come from the reference frame alone, however many frames check them.
+    return {**request.model_dump(exclude={"api_key", "spread_frames"}), "wcs_sha256": wcs_digest,
             "image_sha256": image_digest, "version": 8}
 
 
@@ -446,14 +447,15 @@ def reference_candidates(dataset, identity, compute):
     return result
 
 
-def check_recommendations(dataset, reference_file, revision, target, excluded_frames, result, event, progress):
+def check_recommendations(dataset, reference_file, revision, target, excluded_frames, result, event, progress, spread=False):
     if not result["stars"]:
         return result
     from .comparison_diagnostics import diagnostics, diagnose
     from .comparison_screening import screen_candidates
     from .models import ComparisonDiagnosticsRequest
     check = ComparisonDiagnosticsRequest(reference_file=reference_file, revision=revision,
-        target=target, comparisons=[star["pixel"] for star in result["stars"]], excluded_frames=excluded_frames)
+        target=target, comparisons=[star["pixel"] for star in result["stars"]], excluded_frames=excluded_frames,
+        spread_frames=spread)
     diagnostic_path, frames, diagnostic_identity = diagnostics.context(dataset, check)
     saved = diagnostics.status(dataset, check)
     if saved.get("state") == "succeeded":
@@ -500,7 +502,8 @@ class ComparisonSuggester:
             raise ValueError("Select a target inside this frame.")
         context["candidate_identity"] = candidate_identity(request, hashlib.sha256(wcs_path.read_bytes()).hexdigest(),
                                                            solved.get("upload_sha256"))
-        identity = {**context["candidate_identity"], "excluded_frames": sorted(context["suggestion_excluded_frames"])}
+        identity = {**context["candidate_identity"], "excluded_frames": sorted(context["suggestion_excluded_frames"]),
+                    **({"spread_frames": True} if request.spread_frames else {})}
         token = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
         # Existing deployment idle checks already recognize this prefix/state.
         return dataset.parent / f"plate-solve-suggestions-{token}.json", wcs_path, solved
@@ -555,7 +558,8 @@ class ComparisonSuggester:
                 return recommend(data, raw, header, wcs, request.target, request.filter_name, request.method, event, progress)
             result = reference_candidates(dataset, context["candidate_identity"], compute)
             result = check_recommendations(dataset, context["reference_file"], context["revision"], request.target,
-                                           context["suggestion_excluded_frames"], result, event, progress)
+                                           context["suggestion_excluded_frames"], result, event, progress,
+                                           spread=request.spread_frames)
             with self.lock:
                 if not event.is_set():
                     PlateSolver._write(path, {**payload, **result, "state": "succeeded"})

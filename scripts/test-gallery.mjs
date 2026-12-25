@@ -157,14 +157,15 @@ test('reports without refit metadata open another upload instead of retrying the
   }
 });
 
-test("reductions stay newest-upload-first when an older observation is opened or updated", () => {
+test("reductions stay oldest-upload-first, as the queue runs them, with runs in progress on top", () => {
   const jobs = [1, 3, 2].map(day => ({ id: `job-${day}`, sourceName: "observation.zip", state: "ready", progress: 18,
     createdAt: `2026-10-0${day}T00:00:00Z`, updatedAt: day === 1 ? "2026-10-20T00:00:00Z" : `2026-10-0${day}T00:00:00Z` }));
   const order = items => [...renderToStaticMarkup(React.createElement(views.observations, {
     loading: false, user: { id: "owner" }, jobs: items,
   })).matchAll(/href="\/observations\/(job-\d)"/g)].map(match => match[1]);
-  assert.deepEqual(order(jobs), ["job-3", "job-2", "job-1"]);
-  assert.deepEqual(order([jobs[0], jobs[2], jobs[1]]), ["job-3", "job-2", "job-1"]);
+  assert.deepEqual(order(jobs), ["job-1", "job-2", "job-3"]);
+  assert.deepEqual(order([jobs[0], jobs[2], jobs[1]]), ["job-1", "job-2", "job-3"]);
+  assert.deepEqual(order([jobs[0], { ...jobs[1], state: "running", progress: 40 }, jobs[2]]), ["job-3", "job-1", "job-2"]);
   assert.deepEqual(jobs.map(job => job.id), ["job-1", "job-3", "job-2"], "Rendering must not mutate stored jobs");
 });
 

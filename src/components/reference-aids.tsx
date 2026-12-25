@@ -11,6 +11,7 @@ import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import { DetectedSourcesPreview } from "./detected-sources-preview";
 import { pixelsForFrame } from "@/lib/fits-display";
 import { backgroundTimeout } from "@/lib/background-timer";
+import { useSpreadFrames } from "@/lib/star-check-frames";
 import { ComparisonSuggestions, type SuggestedMarker, type SuggestionRequest } from "./comparison-suggestions";
 import type { Pixel } from "@/lib/reduction-selection";
 import { catalogHost, needsAstrometryKey, plateSolutionMessage, plateSolveActive, solvedTargetPixel, validateAidReference, type CalibrationReport, type CalibratedPreview, type PlateSolution, type PlateSolverName, type ReferenceActivity } from "@/lib/reference-aids";
@@ -18,8 +19,10 @@ import { catalogHost, needsAstrometryKey, plateSolutionMessage, plateSolveActive
 type Reference = { width: number; height: number; reference_file: string; frame_review_revision: string; calibration: CalibrationReport };
 type ActionError = { action: "calibrate" | "solve" | "stop" | "catalog"; message: string };
 
-export function ReferenceAids({ jobId, reference, planetName, disabled, autoStart = false, preparingDuringReview = false, suggestDuringReview = false, excludedFrames, pixelScale, preparedPreview, onPreview, onSolution, target, filterName, onApplySuggestions, onSuggestedMarkers, onApplyTarget, selectedComparisons, comparisonLabels, onRemoveComparison, onActivity, visibleGuideCount }: {
+export function ReferenceAids({ jobId, reference, planetName, disabled, auto = false, autoStart = false, preparingDuringReview = false, suggestDuringReview = false, excludedFrames, pixelScale, preparedPreview, onPreview, onSolution, target, filterName, onApplySuggestions, onSuggestedMarkers, onApplyTarget, selectedComparisons, comparisonLabels, onRemoveComparison, onActivity, visibleGuideCount }: {
   jobId: string; reference: Reference; planetName: string; disabled: boolean;
+  /** Auto mode is reviewing this observation. */
+  auto?: boolean;
   autoStart?: boolean; preparingDuringReview?: boolean; suggestDuringReview?: boolean; pixelScale?: number | null;
   excludedFrames?: string[];
   preparedPreview?: CalibratedPreview | null;
@@ -31,6 +34,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
   onActivity?: (activity: ReferenceActivity | null) => void;
 }) {
   const fetch = useObservationFetch();
+  const { spreadFrames } = useSpreadFrames(auto);
   const browser = useContext(ExecutionContext) === "browser";
   const lightweightStatus = browser && preparingDuringReview && !suggestDuringReview;
   const [calibrated, setCalibrated] = useState<CalibratedPreview | null>(null);
@@ -317,16 +321,16 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
     if (!suggestDuringReview || disabled || calibrating || !solutionReady || currentSolution?.solver === "header"
       || !pixel || selectedComparisons?.length || !filterName?.trim()) return;
     const key = JSON.stringify([jobId, reference.reference_file, reference.frame_review_revision, planetName, showCalibrated,
-      currentSolution?.wcs_sha256, pixel, filterName, excludedFrames]);
+      currentSolution?.wcs_sha256, pixel, filterName, excludedFrames, spreadFrames]);
     if (earlySuggestions.current === key) return;
     earlySuggestions.current = key;
     void fetch(`/api/jobs/${jobId}/selection/suggestions`, { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ reference_file: reference.reference_file, revision: reference.frame_review_revision, planet_name: planetName,
         target: pixel, filter_name: filterName, calibrated: showCalibrated, method: "hybrid",
-        ...(browser ? { wcs_digest: currentSolution?.wcs_sha256 } : {}) }), signal: AbortSignal.timeout(30_000), keepalive: true })
+        ...(browser ? { wcs_digest: currentSolution?.wcs_sha256 } : {}), ...(spreadFrames ? { spread_frames: true } : {}) }), signal: AbortSignal.timeout(30_000), keepalive: true })
       .then(response => response.body?.cancel(), () => { /* Select stars starts the check itself. */ });
   }, [fetch, suggestDuringReview, browser, disabled, calibrating, solutionReady, targetX, targetY, solvedX, solvedY, selectedComparisons?.length,
-    filterName, jobId, reference, planetName, showCalibrated, currentSolution?.wcs_sha256, currentSolution?.solver, excludedFrames]);
+    filterName, jobId, reference, planetName, showCalibrated, currentSolution?.wcs_sha256, currentSolution?.solver, excludedFrames, spreadFrames]);
   const report = calibrated?.calibration ?? reference.calibration;
   const applied = report.applied?.map((step) => `${step[0].toUpperCase()}${step.slice(1)} corrected`).join(" · ");
   return <div className="reference-aids">
@@ -368,6 +372,6 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, autoStar
     {onApplySuggestions && !preparingDuringReview && <ComparisonSuggestions jobId={jobId} reference={reference} planetName={planetName} target={target ?? null} selectedComparisons={selectedComparisons} comparisonLabels={comparisonLabels} onRemove={onRemoveComparison} onActivity={setSuggestionActivity} filterName={filterName ?? ""}
       calibrated={showCalibrated} ready={currentSolution?.state === "succeeded" && Boolean(currentSolution.calibrated) === showCalibrated}
       disabled={disabled || calibrating || active} onApply={pixels => { setSuggestionRequest(null); onApplySuggestions(pixels); }}
-      wcsDigest={currentSolution?.wcs_sha256} onMarkers={onSuggestedMarkers} autoRequest={selectedComparisons?.length ? null : suggestionRequest} />}
+      wcsDigest={currentSolution?.wcs_sha256} onMarkers={onSuggestedMarkers} autoRequest={selectedComparisons?.length ? null : suggestionRequest} auto={auto} />}
   </div>;
 }

@@ -687,6 +687,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .reference-aid-buttons { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .reference-aid-buttons .secondary-button { min-height: 34px; font-size: 12px; }
 .reference-aid-buttons .secondary-button svg { width: 14px; height: 14px; }
+.reference-aid-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
 .reference-aid-buttons label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
 .reference-aid-buttons select { max-width: 100%; padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: inherit; }
 .comparison-suggestions { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }

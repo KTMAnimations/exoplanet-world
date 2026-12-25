@@ -129,6 +129,8 @@ class ComparisonSuggestionRequest(ReferenceAidRequest):
     target: tuple[Pixel, Pixel]
     filter_name: str = Field(min_length=1, max_length=80)
     method: Literal["aavso", "gaia", "hybrid"] = "hybrid"
+    # Check the suggested stars on an even spread of the retained frames instead of every one.
+    spread_frames: bool = False
 
 
 class ComparisonDiagnosticsRequest(BaseModel):
@@ -137,6 +139,7 @@ class ComparisonDiagnosticsRequest(BaseModel):
     target: tuple[Pixel, Pixel]
     comparisons: list[tuple[Pixel, Pixel]] = Field(min_length=1, max_length=10)
     excluded_frames: list[Annotated[str, StringConstraints(min_length=1, max_length=260)]] = Field(default_factory=list, max_length=10000)
+    spread_frames: bool = False
 
     @model_validator(mode="after")
     def distinct_stars(self):

@@ -856,10 +856,10 @@ def suggest_comparisons(job_id: UUID, request: ComparisonSuggestionRequest, _: A
 def comparison_status(job_id: UUID, _: Auth, reference_file: str, revision: str, planet_name: PlanetName,
                       target_x: Annotated[int, Field(ge=0)], target_y: Annotated[int, Field(ge=0)],
                       filter_name: Annotated[str, Field(min_length=1, max_length=80)], calibrated: bool = False,
-                      method: Literal["aavso", "gaia", "hybrid"] = "hybrid") -> dict:
+                      method: Literal["aavso", "gaia", "hybrid"] = "hybrid", spread_frames: bool = False) -> dict:
     dataset, context = aid_context(job_id, reference_file, revision)
     request = ComparisonSuggestionRequest(reference_file=reference_file, revision=revision, planet_name=planet_name,
-        target=(target_x, target_y), filter_name=filter_name, calibrated=calibrated, method=method)
+        target=(target_x, target_y), filter_name=filter_name, calibrated=calibrated, method=method, spread_frames=spread_frames)
     try:
         return comparison_suggester.status(dataset, context, request)
     except StorageFullError as exc:

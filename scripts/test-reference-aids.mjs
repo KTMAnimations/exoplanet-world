@@ -14,6 +14,8 @@ function moduleAt(path, mocks, globals = {}) {
   }
   // The review paces its debounces from a worker (src/lib/background-timer.ts). A test that does not
   // supply that timer receives them through its own setTimeout.
+  // Requests checked here are for every frame unless a test asks for the spread.
+  mocks['@/lib/star-check-frames'] ??= { useSpreadFrames: forced => ({ spreadFrames: Boolean(forced), setSpreadFrames() {} }) };
   mocks['@/lib/background-timer'] ??= { backgroundTimeout: (callback, delay) => {
     const timer = (globals.setTimeout ?? setTimeout)(callback, delay);
     return () => (globals.clearTimeout ?? clearTimeout)(timer);

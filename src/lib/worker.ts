@@ -301,11 +301,12 @@ export async function workerAction(jobId: string, action: "diagnostics" | "diagn
 
 export async function referenceAid(jobId: string, aid: "target-check" | "calibrate" | "solve" | "suggestions" | "catalog", method: "GET" | "POST" | "DELETE",
   body?: { reference_file: string; revision: string; calibrated?: boolean; api_key?: string; planet_name?: string;
-    solver?: string; force?: boolean; target?: [number, number]; filter_name?: string; method?: string }) {
+    solver?: string; force?: boolean; target?: [number, number]; filter_name?: string; method?: string; spread_frames?: boolean }) {
   const search = method !== "POST" && body ? `?${new URLSearchParams({ reference_file: body.reference_file, revision: body.revision,
     ...(body.planet_name ? { planet_name: body.planet_name } : {}),
     ...(aid === "suggestions" && body.target ? { target_x: String(body.target[0]), target_y: String(body.target[1]),
-      filter_name: body.filter_name ?? "", calibrated: String(Boolean(body.calibrated)), method: body.method ?? "hybrid" } : {}) })}` : "";
+      filter_name: body.filter_name ?? "", calibrated: String(Boolean(body.calibrated)), method: body.method ?? "hybrid",
+      ...(body.spread_frames ? { spread_frames: "true" } : {}) } : {}) })}` : "";
   const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/selection/${aid}${search}`, {
     method, headers: headers(), cache: "no-store", ...(method === "POST" ? { body: JSON.stringify(body) } : {}),
   }, 1, aid === "target-check" ? 75_000 : aid === "calibrate" || method === "GET" ? 60_000 : 25_000);

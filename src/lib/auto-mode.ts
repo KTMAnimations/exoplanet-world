@@ -25,10 +25,10 @@ function write(key: string, value: string | null) {
   for (const listener of [...listeners]) listener();
 }
 
-/** Auto mode starts off in each browser. */
+/** Auto mode is on in each browser until it is switched off there. */
 export function useAutoMode() {
-  const enabled = useSyncExternalStore(subscribe, () => read(ENABLED) === "1", () => false);
-  const setEnabled = useCallback((value: boolean) => write(ENABLED, value ? "1" : null), []);
+  const enabled = useSyncExternalStore(subscribe, () => read(ENABLED) !== "0", () => false);
+  const setEnabled = useCallback((value: boolean) => write(ENABLED, value ? "1" : "0"), []);
   return { enabled, setEnabled };
 }
 

@@ -23,7 +23,7 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
     if (result.rows[0].execution?.kind === "local") throw new Response("Analyze this observation in the browser where it runs.", { status: 409 });
     if (result.rows[0].state !== "ready") throw new Response("Identify stars before starting EXOTIC.", { status: 409 });
     let body: { reference_file: string; revision: string; calibrated?: boolean; api_key?: string; planet_name?: string;
-      solver?: PlateSolverName; force?: boolean; target?: [number, number]; filter_name?: string; method?: string };
+      solver?: PlateSolverName; force?: boolean; target?: [number, number]; filter_name?: string; method?: string; spread_frames?: boolean };
     if (method === "POST") {
       if (Number(request.headers.get("content-length") ?? 0) > 2000) throw new Response("Request is too large.", { status: 413 });
       const raw = await request.text();
@@ -66,6 +66,7 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
             || typeof input.filter_name !== "string" || !input.filter_name.trim() || input.filter_name.length > 80
             || !["hybrid", "aavso", "gaia"].includes(input.method)) throw new Response("Choose a target, filter and suggestion method.", { status: 422 });
           body.target = input.target; body.filter_name = input.filter_name; body.method = input.method;
+          if (input.spread_frames === true) body.spread_frames = true;
         }
       }
     } else {
@@ -88,6 +89,7 @@ async function handle(request: Request, context: Context, method: "GET" | "POST"
           throw new Response("Choose a target, filter and suggestion method.", { status: 422 });
         }
         body.target = [Number(x), Number(y)]; body.filter_name = filter; body.method = suggestionMethod; body.calibrated = calibration === "true";
+        if (search.get("spread_frames") === "true") body.spread_frames = true;
       }
     }
     let accountKey: string | null = null;

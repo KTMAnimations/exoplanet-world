@@ -172,10 +172,9 @@ async def main():
             await page.goto(f'{origin}/observations')
             toggle = page.get_by_role('switch', name='Auto mode', exact=True)
             await toggle.wait_for(timeout=120000)
-            assert not await toggle.is_checked(), 'auto mode must start off'
+            assert await toggle.is_checked(), 'auto mode must start on'
             await page.screenshot(path=str(args.output / 'auto-mode-switch.png'))
-            await toggle.check()
-            print('Observations: the auto mode switch starts off: PASS', flush=True)
+            print('Observations: the auto mode switch starts on: PASS', flush=True)
 
             if args.picks:
                 picked = [dict(key=f'microobservatory:run-{index}', provider='microobservatory', runId=f'run-{index}', name=f'Night run-{index}', addedAt=index, state='waiting', night='2026-12-01', frames=40) for index in range(args.picks)]

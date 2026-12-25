@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 from astropy.io import fits
 
-from app.comparison_diagnostics import DiagnosticsManager, aperture_measurement, diagnose, summarize, SINGLE_COMPARISON_WARNING
+from app.comparison_diagnostics import DiagnosticsManager, aperture_measurement, diagnose, summarize, spread_frames, cache_key, SINGLE_COMPARISON_WARNING
 from app.models import ComparisonDiagnosticsRequest
 
 
@@ -88,6 +88,41 @@ class ComparisonDiagnosticTests(unittest.TestCase):
         self.assertEqual(result["alignment_failures"], 0)
         self.assertTrue(all(star["measured_frames"] == 6 for star in result["stars"]))
         self.assertTrue(all(star["relative_scatter_percent"] < 1 for star in result["stars"]))
+
+
+class SpreadFrameTests(unittest.TestCase):
+    def test_a_spread_covers_the_night_evenly_with_both_ends(self):
+        frames = [{"path": f"{index:04}.fits"} for index in range(1596)]
+        chosen = spread_frames(frames)
+        self.assertEqual(len(chosen), 100)
+        self.assertEqual((chosen[0], chosen[-1]), (frames[0], frames[-1]))
+        self.assertEqual(chosen, sorted(chosen, key=lambda frame: frame["path"]))
+        gaps = {int(b["path"][:4]) - int(a["path"][:4]) for a, b in zip(chosen, chosen[1:])}
+        self.assertLessEqual(max(gaps) - min(gaps), 1)
+        self.assertEqual(spread_frames(frames[:60]), frames[:60])
+
+    def test_a_spread_check_has_its_own_key_and_a_full_check_keeps_the_old_one(self):
+        import json
+        from app.reference_context import review_revision
+        with tempfile.TemporaryDirectory() as temporary:
+            dataset = Path(temporary) / "dataset"
+            dataset.mkdir()
+            frames = [{"path": f"{index:03}.fits", "width": 100, "height": 100, "error": None} for index in range(150)]
+            for frame in frames:
+                fits.writeto(dataset/frame["path"], np.ones((100, 100)))
+            review = {"frames": frames}
+            (dataset.parent/"observation-review.json").write_text(json.dumps(review))
+            request = ComparisonDiagnosticsRequest(reference_file="000.fits", revision=review_revision(review), target=(30, 30), comparisons=[(50, 50)])
+            manager = DiagnosticsManager()
+            full_path, full_frames, full_identity = manager.context(dataset, request)
+            self.assertEqual(len(full_frames), 150)
+            self.assertNotIn("spread_frames", full_identity)
+            legacy = {**request.model_dump(mode="json"), "excluded_frames": []}
+            legacy.pop("spread_frames")
+            self.assertEqual(full_path.name, f"plate-solve-diagnostics-{cache_key(legacy)}.json")
+            spread_path, chosen, _ = manager.context(dataset, request.model_copy(update={"spread_frames": True}))
+            self.assertEqual(len(chosen), 100)
+            self.assertNotEqual(spread_path, full_path)
 
 
 class DiagnosticsPersistenceTests(unittest.TestCase):

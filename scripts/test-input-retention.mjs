@@ -75,7 +75,7 @@ test('one button above the list deletes every bad-data row after a second press'
     const node = nodes(tree).find(item => item.type?.name === 'DeleteBadData');
     return { jobs: node.props.jobs.map(job => job.id), view: nodes(node.type(node.props)) };
   };
-  assert.deepEqual(control().jobs, ['short', 'none']);
+  assert.deepEqual(control().jobs, ['none', 'short']);
   const words = node => [].concat(node.props.children).flat(Infinity).filter(part => typeof part === 'string' || typeof part === 'number').join('');
   let buttons = control().view.filter(node => node.type === 'button');
   assert.deepEqual(buttons.map(words), ['Delete bad data (2)']);
@@ -88,7 +88,7 @@ test('one button above the list deletes every bad-data row after a second press'
   assert.deepEqual([deleted, control().view.filter(node => node.type === 'button').map(words)], [[], ['Delete bad data (2)']]);
   control().view.find(node => node.type === 'button').props.onClick();
   control().view.find(node => node.type === 'button').props.onClick();
-  assert.deepEqual(deleted, [['short', 'none']]);
+  assert.deepEqual(deleted, [['none', 'short']]);
   // No bad-data rows, no button. Without a way to delete, the page does not offer one.
   const none = nodes(observationsIndex(new Map(), hooks)({ loading: false, user: { id: 'owner' }, jobs, onDelete() {}, onDeleteAll() {} })).find(item => item.type?.name === 'DeleteBadData');
   assert.equal(none.type(none.props), null);

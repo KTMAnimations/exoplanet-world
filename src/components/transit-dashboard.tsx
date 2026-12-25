@@ -1442,8 +1442,11 @@ function ObservationsIndex({ loading, user, jobs, browserJobIds = [], onDelete, 
     const timer = window.setInterval(() => setExpiryNow(Date.now()), 60_000);
     return () => window.clearInterval(timer);
   }, []);
+  // Oldest first, as the queue runs them, with the runs in progress above the rest.
+  const active = (job: JobRecord) => ["queued", "running", "uploading"].includes(job.state) || opening.has(job.id);
   const visible = jobs.filter((job) => job.submission?.state !== "submitted")
-    .sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt) || right.id.localeCompare(left.id));
+    .sort((left, right) => Number(active(right)) - Number(active(left))
+      || Date.parse(left.createdAt) - Date.parse(right.createdAt) || left.id.localeCompare(right.id));
   // Why a row's data is unusable: its own failure, or what the auto queue found while reviewing it.
   const badData = (job: JobRecord) => badDataReason(job) ?? (["ready", "failed", "cancelled"].includes(job.state) ? queueBad.get(job.id) : undefined) ?? null;
   const badRows = visible.filter(job => badData(job));
@@ -1455,7 +1458,7 @@ function ObservationsIndex({ loading, user, jobs, browserJobIds = [], onDelete, 
       : !user ? <section className="records-empty records-empty--message"><strong>Sign in with AAVSO to see your observations</strong><button className="secondary-button" onClick={onSignIn}>Sign in</button></section>
       : section === "archive" ? <AccountSubmittedObservations key={user.id} jobs={jobs} />
       : !visible.length && !picked ? <section className="records-empty records-empty--message"><strong>No active reductions</strong><button className="secondary-button" onClick={onNew}>Start a reduction <ArrowRight /></button></section>
-      : <section className="observation-list"><AutoPickRows userId={user.id} />{visible.map((job) => {
+      : <section className="observation-list">{visible.map((job) => {
         const expiry = inputExpiryLabel(job, expiryNow, browserJobIds.includes(job.id));
         const warmReview = () => { if (job.state === "ready" && allowListingPreload()) void import("./observation-selection").catch(() => {}); };
         const bad = badData(job);
@@ -1468,7 +1471,7 @@ function ObservationsIndex({ loading, user, jobs, browserJobIds = [], onDelete, 
           {serverProgress && <span className="run-meter auto-queue-meter" role="progressbar" aria-label={serverStep} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(serverProgress.percent)}><i style={{ width: `${serverProgress.percent}%` }} /></span>}{user && <AutoQueueRow userId={user.id} id={job.id} bad={badDataReason(job)} />}{expiry && <small className="observation-expiry" title={job.inputs?.expires_at ? new Date(job.inputs.expires_at * 1000).toLocaleString() : undefined}>{expiry}</small>}</div><span>{job.frameCount ? `${job.frameCount} ${job.sourceName.toLowerCase().endsWith(".txt") ? "measurements" : "frames"}` : ""}</span><time>{new Date(job.createdAt).toLocaleDateString()}</time>{bad && onDelete
           ? <button type="button" className="observation-row__remove observation-row__remove--delete" aria-label={`Delete ${job.target ?? job.sourceName}`} title="Delete"
               onClick={event => { event.preventDefault(); event.stopPropagation(); onDelete(job); }}><Trash2 aria-hidden="true" /></button>
-          : <ArrowRight />}<NavigationProgress /></Link>; })}</section>}
+          : <ArrowRight />}<NavigationProgress /></Link>; })}<AutoPickRows userId={user.id} /></section>}
   </div>;
 }
 
