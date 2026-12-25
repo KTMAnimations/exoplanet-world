@@ -448,6 +448,14 @@ test("gallery fit metrics use saved values and backfill only missing metrics fro
   assert.equal(partial, true);
   assert.ok(verified.length > 0);
   assert.ok(verified.every(row => !row.receiptUrl.includes("/127/") && row.source !== "imported"));
+  // AAVSO down: neither the observer's list nor the record answers. Recorded receipts stay; only the card read from
+  // AAVSO's own archive is missing.
+  mocks["@/lib/aavso-submission-presence"].aavsoSubmissionPresent = async () => null;
+  mocks["@/lib/aavso-archive"].recordExists = async () => { throw Error("AAVSO archive unavailable."); };
+  partial = false;
+  const outage = await exports.verifiedGallery(() => { partial = true; });
+  assert.equal(outage.filter(row => row.id !== "aavso-18518").length, result.filter(row => row.id !== "aavso-18518").length);
+  assert.equal(partial, true);
 });
 
 

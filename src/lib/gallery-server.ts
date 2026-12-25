@@ -84,8 +84,11 @@ async function jobContribution(row: GalleryRow, directCheck = false) {
   if (!summary) return null;
   // Group exact receipt checks by the submitted observer code for the full
   // index. The first cards and all file downloads can check a receipt directly.
-  const published = directCheck ? await recordExists(record)
-    : await aavsoSubmissionPresent(summary.observerCode, record) ?? await recordExists(record);
+  // AAVSO being unreachable never means a record was removed: a removal it reports is recorded on the row as
+  // "removed", which takes the row out of this list. Until AAVSO answers, a recorded receipt stays shown.
+  const exists = () => recordExists(record).catch(() => true);
+  const published = directCheck ? await exists()
+    : await aavsoSubmissionPresent(summary.observerCode, record) ?? await exists();
   return published ? summary : null;
 }
 
