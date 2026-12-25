@@ -1331,9 +1331,9 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         </div>
         <nav className="site-nav" aria-label="Main navigation">
           <NavItem pinned active={view === "observations"} href="/observations">Observations</NavItem>
-          <NavItem active={view === "workbench"} href="/observations/new" onIntent={prepareArchive} onNavigate={prepareNew}>New reductions</NavItem>
+          <NavItem repeated active={view === "workbench"} href="/observations/new" onIntent={prepareArchive} onNavigate={prepareNew}>New reductions</NavItem>
           <NavItem active={view === "gallery"} href="/gallery">Gallery</NavItem>
-          <NavItem active={view === "settings"} href="/settings">Settings</NavItem>
+          <NavItem repeated active={view === "settings"} href="/settings">Settings</NavItem>
         </nav>
         <div className="header-actions">
           <button className="mobile-trigger" onClick={() => setMobileNav(true)} aria-label="Open navigation"><Menu /></button>
@@ -1411,8 +1411,9 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
 }
 
 // A pinned item stays in the header when the rest of the navigation folds into the menu.
-function NavItem({ children, active, href, pinned = false, onNavigate, onIntent }: { children: React.ReactNode; active: boolean; href: string; pinned?: boolean; onNavigate?: () => void; onIntent?: () => void }) {
-  return <Link className={`nav-item${active ? " nav-item--active" : ""}${pinned ? " nav-item--pinned" : ""}`} href={href} onFocus={onIntent} onPointerEnter={onIntent} aria-current={active ? "page" : undefined} onNavigate={onNavigate}>{children}<NavigationProgress /></Link>;
+/** `repeated`: a page a header button also opens (the + button, the account button). It leaves the bar first when space runs out. */
+function NavItem({ children, active, href, pinned = false, repeated = false, onNavigate, onIntent }: { children: React.ReactNode; active: boolean; href: string; pinned?: boolean; repeated?: boolean; onNavigate?: () => void; onIntent?: () => void }) {
+  return <Link className={`nav-item${active ? " nav-item--active" : ""}${pinned ? " nav-item--pinned" : ""}${repeated ? " nav-item--repeated" : ""}`} href={href} onFocus={onIntent} onPointerEnter={onIntent} aria-current={active ? "page" : undefined} onNavigate={onNavigate}>{children}<NavigationProgress /></Link>;
 }
 
 /** Submit all offers only runs the account holds, not a copy left in this browser. */
