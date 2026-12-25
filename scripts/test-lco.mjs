@@ -338,7 +338,12 @@ test("frame limits default to 25 and unbounded, and include both endpoints for c
   listing.runs.push({...run,id:'candidate',frames:999,query:search,start:'2026-10-21',status:'candidate',target:'TOI-9999'});
   assert.equal(rows().length,4,'Candidates stay hidden by default');
   systems().props.onChange({target:{value:'all'}});
+  const max = () => nodes(render()).find(node => node.props?.placeholder === 'No limit');
+  assert.equal(max().props.value, '350');
+  assert.equal(rows().length,4,'The default cap of 350 frames hides a 999-frame night');
+  max().props.onChange({target: {value:''}});
   assert.equal(rows().length,5,'Candidates remain available through the Systems selector');
+  max().props.onChange({target: {value:'350'}});
   systems().props.onChange({target:{value:'confirmed'}});
   assert.equal(rows().length, 4);
   // The browser's one search box filters this list; the list has no text box of its own.
@@ -356,7 +361,6 @@ test("frame limits default to 25 and unbounded, and include both endpoints for c
   assert.equal(rows().length, 3);
   assert.ok(rows().some(row => row.includes('100 frames')), 'Exactly the requested minimum qualifies');
   assert.match(text(render()), /3 datasets across 1 host/);
-  const max = () => nodes(render()).find(node => node.props?.placeholder === 'No limit');
   max().props.onChange({target: {value:'100'}});
   assert.equal(rows().length, 1);
   assert.ok(rows()[0].includes('100 frames'));

@@ -1,6 +1,6 @@
 // Only these first-page GETs can be started before navigation. No file transfers
 // or per-dataset operations belong in this list.
-export const firstLcoSessions = "/api/lco/recent?limit=12&view=sessions&status=confirmed&search=&sort=coverage&minimum_frames=25";
+export const firstLcoSessions = "/api/lco/recent?limit=12&view=sessions&status=confirmed&search=&sort=coverage&minimum_frames=25&maximum_frames=350";
 export const galleryPreviewURL = "/api/gallery?view=preview";
 const listingURLs = new Set(["/api/microobservatory", firstLcoSessions, "/api/liverpool", "/api/eso", "/api/noirlab", galleryPreviewURL]);
 

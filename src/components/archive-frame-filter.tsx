@@ -1,6 +1,6 @@
 export type ArchiveFrameRange = { minimum: string; maximum: string };
 
-export const defaultFrameRange: ArchiveFrameRange = { minimum: "25", maximum: "" };
+export const defaultFrameRange: ArchiveFrameRange = { minimum: "25", maximum: "350" };
 
 export function frameBounds(range: ArchiveFrameRange) {
   return {
