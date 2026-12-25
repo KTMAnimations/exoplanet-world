@@ -223,7 +223,7 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete, s
       setSending(job.id);
       const outcome = await submitOne(job);
       setSending(null);
-      //aavso down: nothing was sent, so wait and send the same run again
+      //aavso down, resend same run later
       if (outcome.searchUnavailable && !stopping.current) {
         const delay = AAVSO_RETRY_MS[Math.min(outages++, AAVSO_RETRY_MS.length - 1)], at = later(delay);
         setOutcomes(current => ({ ...current, [job.id]: { state: "waiting" } }));
