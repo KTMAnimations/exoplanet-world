@@ -1,19 +1,13 @@
 # Site activity
 
-Run `node scripts/site-activity.mjs` on the operator Mac to print aggregate statistics as JSON.
+`node scripts/site-activity.mjs` prints aggregate usage as JSON. Run it on the operator machine; it uses the operator SSH connection, and the web service user reads the files and runs read-only queries on the host. There is no public endpoint.
 
-## Reading the report
+Ranges (today, 7 days, 30 days) use UTC days and include today. Each has total accounts and new-account progress. Saved reductions group by creation date with their current status. Deleted jobs and work never saved to the server are missing.
 
-Today, 7 days and 30 days use UTC calendar days, including today. Each range includes the total account count and the progress of new accounts. Saved reductions are grouped by creation date and show their current status, including later submissions. Deleted jobs and work never saved to the server are missing from this history.
+Visitor steps count distinct browsers reaching consecutive milestones, with a 3-second allowance for out-of-order events. Idle means 24 hours without activity and without reaching the next step. An issue counts once per browser. A browser must stay open to observe a job outcome. Submissions count attempts and receipt checks made in the period; later confirmed counts distinct jobs with a later successful attempt. Browser figures are estimates. Use the database for confirmed work.
 
-Visitor steps count distinct browsers that reached consecutive milestones in the selected period. A three-second allowance covers events delivered out of order. The same browser can work across visits and reductions. Individual actions also count returning visitors who skip earlier steps. Idle means at least 24 hours since the last measured activity without reaching the next step. An idle visitor might be waiting for a dataset. An issue counts once per browser. Advanced means the browser reached the relevant next milestone after encountering the issue. The browser must still be open to observe a job's outcome. Refreshing a tab can interrupt that observation.
+## Data
 
-Submissions include recorded attempts and receipt checks made during the period, regardless of when the job was created. Later confirmed counts distinct jobs with a subsequent successful attempt. An uncertain result is not proof of rejection. The same job can appear in multiple rows.
+A same-origin POST sends a random browser token and a fixed event name, without cookies. The client skips it when storage or privacy controls block it. The server skips crawlers, Do Not Track and Global Privacy Control.
 
-## Data handling
-
-The same-origin POST endpoint accepts a random browser token and a fixed event name. Requests omit cookies and send only the origin as referrer. The client skips reporting when storage is unavailable or privacy controls disable it. The server skips common crawlers, Do Not Track and Global Privacy Control. Browser measurements are estimates and can miss activity or include automated traffic. Use the database figures for confirmed work.
-
-Files in `site-activity` under the private runtime data root contain a server timestamp, a one-way digest of the random token and a fixed event label. IP logs and accounts remain separate. The client rotates its token after 30 days. The server retains 30 UTC calendar days and prunes at startup and hourly. Per-minute caps are 90 events per token and 3,000 total per web process. The daily file limit is 8 MiB. Logging failures leave reductions and submissions unaffected.
-
-The report command uses the existing operator connection. The web service user reads the activity files and runs read-only aggregate queries on the host. Only aggregates are returned to the operator. There is no public reporting endpoint.
+Files in `site-activity` under the data root hold a server timestamp, a one-way digest of the token and the event label. The client rotates its token every 30 days. The server keeps 30 UTC days and prunes at startup and hourly. Limits: 90 events per token per minute, 3,000 per web process per minute, 8 MiB per daily file. Logging failures do not affect reductions or submissions.

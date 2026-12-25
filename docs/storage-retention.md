@@ -1,129 +1,45 @@
 # Storage retention
 
-Server source files expire after **six hours without use**, including ready uploads,
-failed/cancelled runs and unfinished archive downloads. A **completed reduction**
-releases its source files after **one hour without use**: only a repeat reduction
-needs them, and submission, refits and results do not. A report uploaded for a refit
-stays for 24 hours.
-Opening an observation and actual interaction renew this period; background status
-polling does not. Imports, reductions, frame preparation and image aids protect
-their own inputs until they finish. Maintenance runs every five minutes and also
-checks an observation before opening it. Browser-only files remain on the user's
-device and do not occupy server storage.
+Retention never deletes observations, results, receipts or database records. It removes inputs and regenerable caches.
 
-Browser executions keep original frames in the site's private browser storage for
-review, plate solving and reduction on that device. When the account shows a
-confirmed AAVSO receipt for a completed browser result, the dashboard removes that
-observation's originals from the browser. An observation open in another tab is
-released after that tab closes. The account's saved result, the browser's outputs,
-review snapshot and settings stay; TXT reports used for refits are kept. Frame
-review then needs the observation again, as on the server.
+## Source files
+
+- Server source files expire after 6 hours without use. This covers ready uploads, failed or cancelled runs and unfinished downloads.
+- After a completed reduction they expire after 1 hour. Only a repeat reduction needs them.
+- A report uploaded for a refit stays 24 hours.
+- Opening an observation and real interaction renew the period. Status polling does not. Running imports, reductions, frame preparation and image aids protect their inputs.
+- Maintenance runs every 5 minutes and checks an observation before opening it.
+
+An expired observation stays in its owner's list with selections, exclusions, WCS, fitted outputs, packages, receipts and database rows. Opening an expired archive observation offers **Get data again**, which re-downloads the saved selection under the same ID. Custom uploads ask for the original ZIP or TXT; its SHA256 and size must match. Restored frames are checked against saved per-frame checksums. A failed restore stays recoverable, and a retry renews retention.
+
+Before removing inputs the worker snapshots review and WCS state and the verified LCO observing setup, and keeps archive manifests. The web service removes only `input.zip` and `input.txt` from its own storage, under the database row lock used to claim a restore.
+
+## After AAVSO receipt
+
+After a completed reduction has a confirmed AAVSO receipt, the web service asks the worker (authenticated endpoint) to clean up. The idle-only pass removes FITS, including compressed FITS, from dataset, staged and calibration directories, plus the input ZIP. Outputs, plots, reports, provenance, settings and receipts stay. A per-job record lets a busy worker defer and an interrupted pass retry. Pending, uncertain and failed submissions never trigger it. Submitted observations cannot be rerun from FITS; download or upload them again.
+
+AAVSO receives the TXT report and a few PNG plots, not the FITS.
+
+Browser observations keep frames in the site's private browser storage. When the account shows a confirmed receipt, the dashboard removes the originals from the browser (after any other tab with it open closes). Saved result, outputs, review snapshot, settings and TXT reports stay.
+
+## LCO imports
+
+Verified FITS stay in the observation's download staging across failures and restarts, so retrying the same observation reuses them. Each retry rechecks the archive and validates saved files. Downloads have per-file time limits. Unfinished imports expire after 6 hours; deleting the observation removes them.
 
 ## Deleting an observation
 
-Deleting is something a person asks for; retention never does it. The worker renames
-the observation's folder into `.deleting/` in the work root, which is immediate and
-takes it out of reach under its id, and one background thread removes the files
-(`services/worker/app/removal.py`). The delete request no longer holds the worker's
-job lock while gigabytes are unlinked, so one deletion does not hold up the next.
-Disk space comes back when the background removal finishes, not when the request
-returns. The holding folder's name is not an observation id, so retention, input
-expiry and the listings skip it. Folders a restart leaves there are removed at the
-next startup.
-
-In the page a deleted observation leaves the lists at once and each deletion runs by
-itself. If the account refuses one, its row comes back with the reason.
+Only a person's request deletes. The worker renames the folder into `.deleting/` in the work root, which is immediate, and a background thread removes the files (`services/worker/app/removal.py`). Space returns when that finishes. The folder name is not an observation id, so retention and listings skip it. Leftovers are removed at startup. In the page the row disappears at once and returns with a reason if the account refuses.
 
 ## Account allowance
 
-An account whose observations **not yet reduced** hold more than **3 GB** of source
-files on the server cannot bring more data to it: archive imports, ZIP uploads and
-**Get data again** answer 409 with `storageLimit: true` until the account reduces or
-deletes an observation, or its sources expire. Completed reductions and browser-held
-observations do not count, and TXT reports are always accepted. The check runs before
-anything is downloaded, so one dataset larger than the allowance can still be imported
-by an account under it. Auto mode keeps a refused pick waiting and tries again as its
-queue reduces what the account holds. `EXOPLANET_WORLD_SOURCE_LIMIT_BYTES` on the web
-service changes the allowance.
+An account whose unreduced observations hold more than 3 GB of server source files cannot bring more data: archive imports, ZIP uploads and **Get data again** return 409 with `storageLimit: true` until it reduces or deletes something, or sources expire. Completed reductions and browser-held observations do not count. TXT reports are always accepted. The check runs before downloading, so one dataset larger than the allowance can still be imported. Auto mode retries a refused pick as its queue drains. `EXOPLANET_WORLD_SOURCE_LIMIT_BYTES` on the web service changes the limit.
 
-Expiry retains the observation in its owner's list, along with selection/review
-settings, exclusions, WCS, fitted outputs, submission packages, receipts and
-database records. Opening an expired archive observation shows **Get data again**,
-which downloads its saved archive selection under the same observation ID. Custom
-uploads show a drop zone for the original ZIP or TXT report. The original SHA256
-and size must match before saved selections can be reused. Restored public images
-are checked against retained per-frame checksums and frame identities. A failed
-restore keeps recovery available; retrying renews the source retention period.
+## Generated storage
 
-The worker snapshots review/WCS state and verified LCO observing setup before
-removing input directories. It keeps public archive manifests and provenance.
-The web service removes only `input.zip` and `input.txt` from its separately owned
-storage, under the same database row lock used to claim a restore. An uploading
-claim cannot be overwritten by status polling. No observations or result files
-are deleted by this policy, and it does not apply to discovery evidence.
+- `science-input` holds calibrated copies. It is removed after a successful reduction and restaged on the next one.
+- `preview-calibration` holds calibration data and compressed display overviews, keyed by source file identity, pixel view and display size. While idle, every 5 minutes the worker evicts the oldest inactive caches down to 2 GiB, or after 7 days. Observations used within an hour, running or queued jobs, unknown jobs and symlinks are protected. Evicted pixels are regenerated.
+- `EXOPLANET_WORLD_PREVIEW_CACHE_BYTES` sets the cache budget. `EXOPLANET_WORLD_MIN_FREE_BYTES` (default 1 GiB) stops uploads and heavy processing before they use the reserve.
+- `POST /storage/cleanup` on the worker (authenticated) runs the idle-only pass on demand and reports removed bytes. It takes no paths.
+- Completed observations with a confirmed receipt are compacted by the worker when idle: the whole `output/` tree goes into a private `results.zip`, SHA-256 verified, then loose copies are removed. Plots and artifact URLs read zip members directly. A package, refit or new reduction restores the files, which stay loose for an hour. Per-job `results-storage.json` records sizes. Public downloads still apply the allowlist.
 
-An AAVSO receipt
-is not a raw observation backup: this application sends the final TXT report and a small set
-of PNG plots, not the FITS sequence or complete EXOTIC outputs.
-
-After a completed reduction has a confirmed AAVSO receipt, the web service queues
-FITS retention cleanup through the authenticated worker endpoint. The idle-only
-maintenance pass removes FITS (including compressed FITS) from the dataset and
-staged/calibration input directories, and removes the original input ZIP. This
-applies to archive imports and user uploads. The worker removes its own extracted
-inputs; the web service removes uploaded ZIPs from its separately owned storage.
-It leaves outputs, plots, reports,
-provenance, settings and receipts intact. A durable per-job retention record
-allows busy workers to defer cleanup and interrupted cleanup to retry. Existing
-submitted jobs are queued when reconciled, and can be backfilled with the same
-endpoint after reviewing their saved receipts. Pending, uncertain and failed
-submissions never authorize early deletion. All server inputs remain subject to
-the independent inactivity policy above.
-
-LCO imports keep completed, checksum-verified FITS privately in the observation's
-download staging directory across failures and worker restarts. Retry the same
-observation to reuse them. Each retry rechecks the public archive and validates
-the saved files before publishing the complete dataset. Downloads have per-file
-time limits; a progressing sequence is not stopped after twenty minutes.
-After six hours without use, unfinished imports expire as well. Deleting the
-observation also removes its unfinished import files.
-
-The original FITS are no longer available for rerunning submitted observations;
-download them from their source or upload them again if needed. Removing an
-AAVSO record still returns the saved result to My reductions for resubmission or
-manual deletion. LCO hardware metadata is saved before input cleanup so this
-does not require the expired images.
-
-Generated storage is bounded separately:
-
-- `science-input` contains private calibrated copies with midpoint timestamps.
-  After a successful reduction and persisted results it is removed; a new
-  reduction stages it again from the retained dataset and settings. Other states
-  and observations missing their original science frames are preserved.
-- `preview-calibration` holds content-addressed calibration data and compressed
-  display overviews. Overviews are keyed by source file identity, pixel view and
-  display size; full-resolution FITS are never duplicated for LCO playback.
-  Every five minutes, while
-  reductions, previews, frame preparation and image aids are idle, the worker
-  evicts the oldest inactive caches to a 2 GiB budget, or after seven days.
-  Observations accessed within an hour, running/queued jobs, unknown jobs and
-  symlinked paths are protected. Active caches can exceed the budget temporarily.
-  Missing pixels are regenerated and checked against saved calibration metadata;
-  frame screening is rebuilt without changing original files or selections.
-- `EXOPLANET_WORLD_PREVIEW_CACHE_BYTES` adjusts that budget. `EXOPLANET_WORLD_MIN_FREE_BYTES`
-  defaults to 1 GiB: uploads and expensive processing stop before consuming this
-  reserve. Streaming uploads, FITS extraction/calibration/staging and the EXOTIC
-  child process also check headroom. This is admission control, not a substitute
-  for adequate capacity or storage alerts.
-- The authenticated worker `POST /storage/cleanup` runs the same idle-only pass
-  on demand and reports removed generated bytes. Background cleanup logs its
-  summary. It does not accept arbitrary paths. Original FITS are removed only
-  by the input expiry pass or for completed jobs with an authenticated,
-  saved submission receipt marker.
-
-The worker's cache maintenance starts automatically with the deployed worker.
-
-Release/environment/browser pruning and journal limits remain managed by the
-existing deployment maintenance timer. Confirmed-submission cleanup requires the
-application's saved receipt, not a target-name match or an ambiguous upload
-outcome. The inactivity policy bounds pending source storage independently.
+Release, environment and browser pruning, and journal limits belong to the deployment maintenance timer; see [automatic deployment](automatic-deployment.md#storage-and-maintenance).

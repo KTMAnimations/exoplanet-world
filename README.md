@@ -1,58 +1,12 @@
 # Exoplanet World
 
-Optional local computation, including frame review and star selection:
-[Local workspace setup and operator activation](docs/local-execution.md).
+Web app that helps high-school students reduce exoplanet transit observations with EXOTIC, review the light curve and submit it to AAVSO for NASA Exoplanet Watch. Live at [exoplanet.world](https://exoplanet.world).
 
-We are working to increase accessibility of astronomy and exoplanet research for interested high-school students without access to equipment and resources. Exoplanet World allows students to meaningfully contribute to scientific literature by providing data analysis methods to produce publishable light curve graphs, submitting that data for real astronomers to use, and giving students the opportunity to attain coauthorship status on professional astronomy/astrophysics papers.
+Three services: a Next.js web app, a FastAPI worker that runs EXOTIC (pinned `exotic==4.3.1`), and a FastAPI submission service that drives a headless browser against AAVSO.
 
-The public landing page is at `/`, and public contact information is at `/contact`.
-Research calls to action lead to `/observations`: sign in, import telescope data or upload a NASA Exoplanet Watch checkout ZIP, run EXOTIC, review the light curve, and prepare an AAVSO submission.
+## Run locally
 
-Production domain: [exoplanet.world](https://exoplanet.world)
-
-Exoplanet World connects students with NASA Exoplanet Watch data and prepares
-their research contributions for AAVSO. The homepage includes NASA/JPL/Caltech
-and AAVSO logos alongside Caltech and UC Santa Barbara wordmarks in a banner.
-
-## HCB fiscal sponsorship
-
-Exoplanet World is fiscally sponsored through HCB by The Hack Foundation
-(d.b.a. Hack Club), a 501(c)(3) nonprofit (EIN: 81-2908499).
-The public donation checkout was verified on 5 November 2026:
-
-- [Donate once or monthly](https://hcb.hackclub.com/donations/start/exoplanet-world).
-- Shareable donation URL: [exoplanet.world/donate](https://exoplanet.world/donate), which redirects to the HCB checkout.
-
-The homepage, public navigation and contact page use the donation URL in
-`src/lib/nonprofit.ts`. The site does not link to the public finances page.
-HCB handles payments and emails donation receipts;
-the site does not collect payment details or require HCB credentials.
-Keep fiscal-sponsorship wording consistent with [HCB's brand guidelines](https://hcb.hackclub.com/branding);
-the sponsor's EIN is not a separate EIN for Exoplanet World.
-
-## What works
-
-- Verified AAVSO accounts and private observation history.
-- Safe ZIP inspection and FITS metadata extraction.
-- Direct MicroObservatory imports and public LCO BANZAI sequence search/import.
-- User-selected target and comparison stars, sequence-background screening, comparison diagnostics, and confirmed observation settings before EXOTIC runs.
-- Real-pixel FITS contrast/zoom controls, optional CCDProc calibration previews, and private Astrometry.net/ASTAP plate-solving guides and AAVSO/Gaia comparison-star suggestions.
-- A persistent Python worker running the pinned `exotic==4.3.1` pipeline.
-- Real EXOTIC plots, reports, field images, logs, submission packages, and parsed quality metrics.
-- Supported Bayer green-channel processing, existing EXOTIC report refitting, and an illustrative transit geometry visualizer.
-- A public gallery containing verified records only; people are identified by AAVSO observer code, never by private profile details.
-- One-click AAVSO submission through an isolated, short-lived browser session.
-
-## Run it
-
-Production runs native systemd services and PostgreSQL 17 on Oracle. See
-[production deployment](docs/automatic-deployment.md) for native manual releases.
-For local development, install Node 22+, Python 3.11 and PostgreSQL 17,
-create the `exoplanet_world` database/user matching `.env`, and install the Python requirements
-in separate worker/submission virtual environments.
-
-Existing configuration and sessions remain compatible with the
-[project name migration](docs/project-name-migration.md).
+Needs Node 22+, Python 3.11 and PostgreSQL 17. Create the `exoplanet_world` database and user from `.env`.
 
 ```bash
 cp .env.example .env
@@ -60,81 +14,51 @@ npm ci
 npm run dev
 ```
 
-The web service binds to loopback only. Put Cloudflare Tunnel or another trusted reverse proxy in front of it for an internet-facing deployment.
-
-For local development, set `NEXT_PUBLIC_APP_URL=http://localhost:3000` and open that address; production uses `https://exoplanet.world`. Sign in with a verified AAVSO account, then upload the ZIP supplied by the Exoplanet Watch checkout email; processing may take several minutes.
-
-In separate terminals with the corresponding Python environments activated, set
-`EXOPLANET_WORLD_WORKER_TOKEN` / `EXOPLANET_WORLD_SUBMISSION_TOKEN` to the matching `.env` values and
-run `npm run worker` / `npm run submission`. Install Chromium with
-`python -m playwright install --with-deps --only-shell chromium` in the submission environment.
-
-Runtime inputs and results are stored under `runtime/`; PostgreSQL uses its native data directory.
-
-Stop local processes with Ctrl-C. Production is managed with the `exoplanet-world-*` systemd services.
-
-## AAVSO submission
-
-1. Upload the NASA ZIP and let inspection identify the observation and telescope.
-2. Review the images, optionally exclude visibly unusable frames, and match the target and comparison stars to an AAVSO finder chart on any retained frame. Confirm the planet name, binning, filter, and observatory values against the dataset README and header. Sign in to AAVSO, then explicitly start EXOTIC.
-3. After reviewing a completed reduction, press **Submit with AAVSO** and accept AAVSO's data-sharing terms.
-
-Users sign into AAVSO through a native form. The private submitter authenticates in a headless browser, reads the observer code, prepares site/equipment from the uploaded ZIP, uploads the real EXOTIC report and images when the user submits, and records the receipt. Verified session cookies are saved in private runtime storage and restored after service restarts. With “Remember my AAVSO login for submissions” enabled, account-bound credentials are encrypted using a key derived from the private submission-service token and used for automatic reauthentication. Credentials never enter the database or logs. Sessions last up to four idle hours or twelve total hours; sign-out removes the saved login and cookies. CAPTCHA/additional verification pauses automation and opens the account's existing verification screen.
-
-## Production configuration
-
-Before exposing the app to the internet:
-
-- Set strong independent values for `EXOPLANET_WORLD_SESSION_SECRET`, `EXOPLANET_WORLD_WORKER_TOKEN`, `EXOPLANET_WORLD_SUBMISSION_TOKEN`, and `EXOPLANET_WORLD_POSTGRES_PASSWORD`.
-- Set `NEXT_PUBLIC_APP_URL` to the HTTPS origin.
-- Keep the worker private, set upload/body limits at the reverse proxy, and back up Postgres plus `runtime/`.
-- Keep both internal services private; expose only the HTTPS web origin.
-
-See [architecture](docs/architecture.md) for the trust boundaries and [production notes](docs/production.md) for a deployment checklist.
-
-Production code comes from committed GitHub `main` through the
-[native release command](docs/automatic-deployment.md). GitHub workflows run only
-when manually requested; GitHub CI is not required for native releases. Follow the
-[release quick start](docs/automatic-deployment.md#release-quick-start), which uses the
-ignored operator configuration on the release machine.
-
-## Development
+Set `NEXT_PUBLIC_APP_URL=http://localhost:3000`. In two more terminals, each with its own Python environment, export the matching `EXOPLANET_WORLD_WORKER_TOKEN` / `EXOPLANET_WORLD_SUBMISSION_TOKEN` from `.env` and run:
 
 ```bash
-npm install
-npm run dev
-npm run check
-python3 -m pip install -r services/worker/requirements-test.txt
-python3 -m compileall -q services/worker/app
-PYTHONPATH=services/worker python3 -m unittest discover -s services/worker/tests
-python3 -m compileall -q services/submission/app
-PYTHONPATH=services/submission python3 -m unittest discover -s services/submission/tests
+npm run worker
+npm run submission
 ```
 
-Worker tests require the scientific dependencies and the API test client:
+The submission environment also needs Chromium: `python -m playwright install --with-deps --only-shell chromium`.
+
+Uploads and results go under `runtime/` (ignored by Git). Optional browser and local execution: [docs/local-execution.md](docs/local-execution.md).
+
+Production runs native systemd services and PostgreSQL. All three services bind to loopback; put a reverse proxy in front. Secrets and checklist: [docs/production.md](docs/production.md). Release steps: [release quick start](docs/automatic-deployment.md#release-quick-start).
+
+Settings still read the old `EXORELAY_*` names when the `EXOPLANET_WORLD_*` name is unset, and old session cookies keep working.
+
+## Tests
 
 ```bash
+npm run check
 python3 -m venv .venv
 .venv/bin/python -m pip install -r services/worker/requirements-test.txt
 PYTHONPATH=services/worker .venv/bin/python -m unittest discover -s services/worker/tests
+PYTHONPATH=services/submission .venv/bin/python -m unittest discover -s services/submission/tests
 ```
 
-## Repository
+`npm run check` runs lint, the Node tests and a production build.
 
-```text
-exoplanet-world/
-├── src/                 Next.js interface, auth, job, artifact, and AAVSO routes
-├── services/worker/     FastAPI worker, FITS inspection, and EXOTIC execution
-├── services/submission/ Private, ephemeral AAVSO browser submission service
-├── public/              Verified public contribution artifacts
-├── docs/                Architecture and deployment notes
-└── runtime/             Local uploads and results (ignored by Git)
-```
+## Docs
 
-Exoplanet World orchestrates [EXOTIC](https://github.com/rzellem/EXOTIC), the reduction software used by [NASA Exoplanet Watch](https://science.nasa.gov/citizen-science/exoplanet-watch/), and prepares data for [AAVSO Exosite](https://apps.aavso.org/exosite/submit). Preserve the licenses and attribution requirements of every upstream project and artifact.
+- [Architecture](docs/architecture.md): components, trust boundaries, AAVSO sign-in and submission
+- [Production](docs/production.md): deployment checklist
+- [Automatic deployment](docs/automatic-deployment.md): native release process
+- [Storage retention](docs/storage-retention.md): what expires and when
+- [Site activity](docs/site-activity.md): usage report
+- [Local execution](docs/local-execution.md), [browser execution](docs/browser-execution.md)
+- [Plate solving](docs/plate-solving.md), [scientific review](docs/scientific-review.md)
+- Imports: [LCO](docs/lco-import.md), [MicroObservatory](docs/microobservatory-import.md), [raw archives](docs/raw-archive-import.md)
+- [Planet selection](docs/planet-selection.md), [recommendations](docs/planet-recommendations.md), [name compatibility](docs/planet-name-compatibility.md), [candidate reductions](docs/candidate-reductions.md)
 
-Exoplanet World's original code is available under the [MIT License](LICENSE). Third-party software, artifacts, and services retain their own terms. The logos in `public/affiliations` belong to their owners and are not covered by the MIT License.
+## Fiscal sponsor
 
-Plate-solver setup, compatibility and suggestion checks: [docs/plate-solving.md](docs/plate-solving.md).
+Exoplanet World is fiscally sponsored by The Hack Foundation (Hack Club) through HCB, a 501(c)(3) nonprofit. Donations go through [HCB](https://hcb.hackclub.com/donations/start/exoplanet-world) via `/donate`; the URL lives in `src/lib/nonprofit.ts`. The sponsor's EIN is not an EIN for this project. Follow [HCB's brand guidelines](https://hcb.hackclub.com/branding) for wording.
 
-Additional review tools, color-camera requirements, report refitting and version limitations: [docs/scientific-review.md](docs/scientific-review.md).
+## Licence
+
+Original code is under the [MIT License](LICENSE). Third-party software, data and services keep their own terms; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The logos in `public/affiliations` belong to their owners and are not covered by the MIT License.
+
+Built on [EXOTIC](https://github.com/rzellem/EXOTIC) and [AAVSO Exosite](https://apps.aavso.org/exosite/submit).

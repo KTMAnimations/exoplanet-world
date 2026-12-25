@@ -1,309 +1,115 @@
-# Additional review and refitting tools
+# Scientific review
 
-These tools help inspect an observation. Shared CCDProc calibration prepares
-review images and reduction inputs. EXOTIC 4.3.1 performs photometry, comparison
-optimization and the scientific transit fit; its calibration directories are
-disabled for these prepared inputs to avoid applying corrections twice.
-A successful solve or reduction does not certify the observation's accuracy.
+CCDProc calibrates review images and reduction inputs. EXOTIC 4.3.1 does photometry, comparison optimization and the transit fit, with its own calibration directories disabled so corrections are not applied twice. A completed reduction does not certify an observation's accuracy.
 
-## Masked pixels during reduction
+## Shared runtime
 
-EXOTIC 4.3.1 cannot fit a centroid window containing NaN/Inf pixels. Fully finite
-windows retain its original fitter exactly. A masked window with an intact 5×5
-central area is fitted using the same Gaussian, initial values and parameter
-bounds on finite samples only (at least 32). The resulting center must also have
-an intact 5×5 core. This adapter uses the fitted Gaussian center, avoiding the
-flux-weighted centroid's displacement toward an asymmetrically unmasked wing.
-It never fills missing pixels or repairs saturated cores. This is an explicit
-extension to the pinned fitter, recorded in observing notes and the private
-`photometry-review.json` audit. Aperture photometry and transit fitting are unchanged.
+Both locations run the full EXOTIC calculation from one hash-verified Python archive and WebAssembly libraries. The server hosts it in Node and mounts observation files from disk. The browser hosts it in a worker. Neither delegates to the other.
 
-Unusable cores produce missing measurements; EXOTIC's existing target badmask and
-comparison light-curve filtering omit them. The native chronological target search
-can pass unusable leading images to find a valid starting image. Comparisons are
-checked on that image before EXOTIC allocates photometry arrays; only candidates
-that cannot initialize are omitted. Other selected candidates remain for EXOTIC
-to evaluate. An entirely unusable target sequence or starting comparison set stops
-with a review instruction. The launcher carries this exception past EXOTIC's
-catch-all search, avoiding its empty-image-list IndexError. Original pixels and
-bad-pixel masks remain unchanged; skipped frames and omitted candidates are audited.
-The child uses one captured log stream so exceptions cannot be overwritten by a
-second writer to the same log file, including import-time logging from EXOTIC’s
-inputs module; failure messages include the actual exception. Retries archive the
-prior attempt’s log before entering the running state, so old registration counts
-cannot advance the new attempt’s progress.
+It covers calibration, mapping selected stars to the first retained frame, registration, photometry, comparison and method selection, clipping and the UltraNest fit. Native process-pool accelerators are off. Inspection, queueing, cancellation, storage checks, result validation and publication stay native.
+
+The server once ran photometry on native SciPy 1.14.1 and Astropy 6.1.7 while the browser used Pyodide's SciPy 1.12.0 and Astropy 6.0.1, so equal seeds could not match. Both now use the pinned libraries. Older results keep their provenance. A source/runtime mismatch fails before calculation and never falls back to native libraries.
+
+Inputs and caches:
+
+- Same FITS bytes, exclusions, reference frame, pixels, metadata, filter, priors and models mean the same inputs. A selected pixel scale beats the FITS value.
+- Calibration cache keys include the runtime and dependency versions. A native preview never feeds a WASM reduction.
+- Calibration groups are stored as lossless FITS with masks and uncertainties. CCDProc combines in the original order with its average and 128 MiB budget, one image at a time.
+- Browser files use OPFS and the server uses its filesystem. Storage code does byte I/O only. ZIP CRC and LCO SHA-256 checks stay enforced.
+- Randomness is upstream EXOTIC's. It seeds NumPy from its "Random Seed" setting or from planet name and mid-transit time. The fit continues that stream with the 200,000-call budget. Astroalign's RANSAC keeps its unseeded `default_rng()`, and `science_protocol.seeded_registration` seeds it only for run comparisons.
+- Liverpool RISE airmass uses target coordinates, the LT site and topocentric exposure midpoints.
+- For a one-dimensional airmass fit both hosts export `a1 = median(F / (T * exp(a2 * X)))` at the maximum-likelihood point, and its deviation over the weighted posterior. Sampling protocol 3 checks the reconstructed chi-square against UltraNest's log likelihood. Products are checked against the full-precision curve and AAVSO rounding before submission.
+- astropy-iers-data 0.2026.10.5.1.0.7 ships in both hosts, with automatic updates off. Updating it is a runtime release. The packaging adapter opens the bundled `IERS_B_FILE` because barycorrpy downloads `IERS_B_URL` on import. UT1 conversion selects the bundled A table. EXOTIC imports offline, and dates outside coverage raise errors.
+- The server caches Astropy downloads and Matplotlib fonts in `science-runtime/reference-files`. PHOENIX keeps its own cache.
+- NASA and PHOENIX responses are external inputs and must match when comparing runs.
+
+`science-protocol.json` records the protocol, archive hash, versions and configuration hashes. `sampling-protocol.json` also fingerprints fit arrays, priors, parameter order and starting random state. Configuration hashes include private paths and notes, so they are not a cross-location equality test.
+
+## Parity checks
+
+Build the browser assets, then:
+
+    python scripts/test-science-parity.py --output /tmp/parity-chromium --browser chromium --disk
+    python scripts/test-science-parity.py --output /tmp/parity-webkit --browser webkit --disk
+    python scripts/test-science-startup.py --browser chromium
+    python scripts/test-science-startup.py --browser webkit
+
+The parity script runs the server entry point and a real browser worker on identical synthetic FITS with calibration frames and an exclusion. It requires exact equality of calibrated pixels, PSF arrays, photometry, fit input hashes, light-curve files and final parameters. Plot pixels, timestamps and location notes are not compared.
+
+`--archive PATH --selection PATH --prepare-only` compares calibrated images and PSF and aperture measurements in the first, 32nd and 67th retained frames of a private archive. Keep it outside Git.
+
+The startup script blocks network access during EXOTIC import, compares IERS hashes and Earth-location timing across hosts, and checks a second server interpreter reuses cached reference bytes.
+
+Against unmodified EXOTIC 4.3.1 with native libraries, the wrappers gave byte-identical PSF data, light curves and parameters. The WASM engine reproduced centroids and the normalized curve, with PSF fits near 1e-4 relative and final values within 0.05 sigma. Exact agreement is a reproducibility check, not proof of accuracy.
+
+## Masked pixels
+
+EXOTIC cannot fit a centroid window with NaN or Inf. Finite windows use its original fitter. A masked window with an intact 5x5 core is fitted with the same Gaussian, starting values and bounds on at least 32 finite samples, and the fitted center must keep an intact core. The fitted center is used, not the flux-weighted one. Pixels are never filled and saturated cores are not repaired. This extension is recorded in observing notes and the private `photometry-review.json`.
+
+Unusable cores become missing measurements, which EXOTIC's target badmask and comparison filtering drop. The chronological target search can skip unusable leading images. Comparisons are checked on the starting image and only those that cannot initialize are omitted. A fully unusable target sequence or comparison set stops with a review instruction. The launcher carries that exception past EXOTIC's catch-all, which would otherwise raise an empty-list IndexError. The child uses one captured log stream, and retries archive the earlier log first so old counts cannot advance new progress.
 
 ## Frame screening
 
-The timeline below the image contrast controls lets you scrub through every frame.
-**Play** offers two speeds: **Normal** (the default) gives you time to inspect each
-frame; **Fast** advances as soon as the next preview is ready, without an added
-wait. Actual playback speed depends on preview loading and rendering.
-The next preview is preloaded into the bounded image cache; playback keeps the
-current frame visible until its successor is ready. **Pause**, manual navigation,
-timeline scrubbing, exclusion changes and hiding the browser tab stop playback.
-It stops at the end, and pauses on an unreadable frame or a failed preload.
-Playback never changes which frames are included in EXOTIC.
-Paused review stays on its compact overview. Zooming above 1× requests full
-detail after a short pause, and star selection always requires full pixels.
-LCO background checks cache compressed overviews while each image is decoded;
-older observations cache them on first use. Repeated seeks reuse the overview
-without decompressing the source FITS or recomputing display statistics.
+The timeline below the contrast controls scrubs every frame. **Play** has **Normal** and **Fast**. Playback stops on Pause, navigation, scrubbing, exclusion changes, a hidden tab, the end, an unreadable frame or a failed preload. It never changes which frames EXOTIC uses. Zooming above 1x requests full detail, and star selection always uses full pixels. LCO overviews are cached while decoding and for older observations on first use.
 
-**Exclude frames** shows lower-quartile sky background and robust pixel noise
-in ADU. Background screening uses TransitLab's background estimate: estimate each
-frame's background from the 25th percentile of a regular pixel grid, then compare
-it with the matching group's median. The robust spread is 1.4826 times the median
-absolute deviation (MAD), with a minimum of 1 ADU. As in TransitLab, medians use
-the sorted middle element, including the upper middle for even-sized groups.
+**Exclude frames** shows lower-quartile sky background and robust noise in ADU, following [TransitLab's background estimate](https://github.com/ArtTrail/TransitLab/blob/25cbe7d/Services/FitsImageService.cs#L14-L58): the 25th percentile of a regular pixel grid per frame, compared with the group median. Spread is 1.4826 times the MAD, at least 1 ADU. Medians take the sorted middle element, the upper one for even counts. A frame more than eight robust deviations from the group median shows the difference on its card. Sky brightness alone neither flags nor affects reference selection. Pixel defects still appear under **Flagged**. See also TransitLab's [frame flags](https://github.com/ArtTrail/TransitLab/blob/25cbe7d/ViewModels/FrameAnalysisViewModel.cs#L503-L534).
 
-When a frame differs from the group median by more than eight robust deviations,
-its card shows the difference in image units. Sky brightness alone does not flag
-a frame for exclusion or affect reference selection. A frame with a pixel defect
-still appears under **Flagged**. The comparison uses the whole group. See the [background estimate](https://github.com/ArtTrail/TransitLab/blob/25cbe7d/Services/FitsImageService.cs#L14-L58)
-and [original frame flags](https://github.com/ArtTrail/TransitLab/blob/25cbe7d/ViewModels/FrameAnalysisViewModel.cs#L503-L534).
+Compatibility checks need at least five frames with matching dimensions, exposure, detector, filter, binning and calibration steps. Unknown exposure and short sequences get measurements without an outlier label. Every readable frame is prepared in the background with the same CCDProc routine and content-identified cache as star selection and reduction. Uploaded pixels stay available under **View, Uploaded images**. Failed corrections must be fixed or the frames excluded. Background failures are reported apart from calibration failures. **Exclude flagged** removes flagged frames, or pick individually.
 
-The site's compatibility safeguards remain: compare at least five frames of
-matching dimensions, exposure, detector, filter, binning and calibration steps. Unknown exposure and
-short sequences receive measurements without a background-outlier classification.
-Frame review prepares every readable frame in the background using the same
-CCDProc routine and content-identified cache as star selection and reduction.
-Background and star-field checks use these reduction pixels. Uploaded pixels are
-preserved and remain available through **View → Uploaded images**; switching views
-does not change screening or reduction inputs. Missing, partial, approximate and
-already-recorded calibration are labeled explicitly. Failed corrections remain
-visible and must be resolved or their frames excluded before continuing. Background
-measurement failures are reported separately from calibration failures.
-Existing unreadable-image and geometry checks remain. Use **Exclude flagged** to remove flagged frames
-from the reduction selection, or select exclusions individually.
-
-Checks are cached by screening version; older flags are recomputed on the next
-review request. They never change original FITS files or automatically exclude
-frames. Background changes may arise from clouds, moonlight, pointing or detector
-effects. This is not a cloud detector or a scientific quality score.
-Preparation progress is shown at the top without preventing image navigation.
-Bulk exclusion and continuing to star selection wait for the complete screening.
-Interrupted preparation can resume from cached images; it never records an EXOTIC
-completion or submits results.
+Checks are cached by screening version and never change FITS files or exclude frames automatically. They are not a cloud detector or a quality score. Bulk exclusion and star selection wait for screening to finish. Interrupted preparation resumes from cache.
 
 ## Comparison diagnostics
 
-Browsing frames in **Select stars** preserves the reference frame, target,
-comparisons and their labels, and does not restart preparation or comparison
-checks. Star coordinates and markers belong to the reference image; other frames
-are available for inspection without projecting unverified coordinates onto them.
-Use **Return to reference frame** to edit the stars. **Use this frame as reference**
-is an explicit change and asks before clearing existing star selections, since
-their pixel positions may differ on the new image.
+Browsing frames in **Select stars** keeps the reference frame, target and comparisons. Coordinates belong to the reference image. **Return to reference frame** restores editing. **Use this frame as reference** asks before clearing selections.
 
-Across-frame comparison checks run in the background without locking star selection
-or observation settings. You can add or remove stars while checking; quick changes
-are combined by a 500 ms delay before requesting diagnostics for the latest selection.
-Automatic calibration, plate solving, catalog lookup and comparison suggestions
-still temporarily lock selection while they prepare the reference image and stars.
+Checks run in the background, and edits are debounced by 500 ms. Calibration, plate solving, catalog lookup and suggestions still lock selection while they run.
 
-In **Select stars**, choosing your target and comparisons starts this
-check automatically. The server tracks the reference field through
-retained frames using astroalign and measures each comparison with a fixed aperture
-and local sky subtraction. It reports measured-frame coverage, estimated SNR,
-FWHM, saturation flags and relative scatter. Saturation limits come from available
-header/detector information; unknown limits are explicitly marked.
+Choosing target and comparisons starts the check. The server tracks the field through retained frames with astroalign and measures each comparison with a fixed aperture and local sky. It reports coverage, SNR, FWHM, saturation and relative scatter. Saturation limits come from headers or detector data, and unknown ones are marked.
 
-Relative scatter compares a median-normalized comparison flux with the median
-of the other comparisons on that frame. The target is never used. At least two
-comparisons and five relative measurements are required for a scatter estimate.
-Known saturated measurements are omitted from relative ratios. With two comparisons,
-the ratio alone cannot identify which star caused a change. Instrumental effects,
-tracking, seeing and neighbors also affect these diagnostics.
+Relative scatter compares a median-normalized comparison with the median of the other comparisons, never the target. It needs at least two comparisons and five measurements. Saturated measurements are left out. With two comparisons the culprit is ambiguous.
 
-This check uses uploaded pixels (the derived green channel for supported Bayer
-images), without applying new calibration. It is not EXOTIC photometry. Quality flags (unmeasurable or saturated in more than half the successfully
-tracked frames) are advisory and retain all selected comparisons for EXOTIC to
-evaluate. At least five tracked frames and 80% field alignment are needed for
-these flags; inconclusive tracking retains candidates with a warning. Confirmed
-positions outside the earliest retained frame are still removed when visible
-alternatives exist, because EXOTIC cannot initialize with those coordinates.
-Removing comparisons reuses saved measurements or continues the existing scan.
-Relative scatter is recalculated using only the remaining comparisons. The reference,
-target, exclusions and review revision must match before measurements can be reused;
-previously unmeasured stars require a new scan. Reloading restores an active check.
-Starting EXOTIC, cancelling the job or
-removing the upload cancels it. The check runs in the selected execution location.
-Full EXOTIC reductions use the [shared numerical runtime](scientific-runtime-parity.md)
-in both the browser and server.
+The check uses uploaded pixels (the green channel for Bayer) without new calibration. It is not EXOTIC photometry. Flags (unmeasurable or saturated in over half of tracked frames) are advisory and need at least five tracked frames and 80% alignment. Otherwise candidates stay with a warning. Positions outside the earliest retained frame are removed when alternatives exist, since EXOTIC cannot start from them. Removing a comparison reuses saved measurements if reference, target, exclusions and review revision match. Reload restores an active check. Starting EXOTIC, cancelling or removing the upload cancels it. It runs in the selected location.
 
-EXOTIC 4.3.1 still requires 1–10 input comparison candidates. It evaluates those
-candidates across photometry settings and can choose its internal no-comparison
-fit if that has lower residual scatter. Empty input is not supported by its
-noninteractive FITS workflow: it prompts for comparisons and assumes their
-photometry exists later. It does not construct an ensemble of all ten stars.
+EXOTIC still needs 1 to 10 input comparisons. It tries them across photometry settings and may pick its no-comparison fit if scatter is lower. Empty input is unsupported in its noninteractive FITS flow, and it does not build an ensemble of all ten.
 
-Completed summaries and the submitted gallery show **SNR** as
-`abs(Rp/R*) / uncertainty(Rp/R*)`, matching the EXOTIC/TransitLab fit-parameter
-convention. It is approximate because saved parameters are rounded, and is not
-a model-comparison detection significance. Existing jobs use saved quality metrics
-or the original primary `FinalParams` output; imported historical records use
-their attached fit parameters when available. Missing/invalid uncertainties show
-an em dash. No report, fit, AAVSO submission or source artifact is rewritten.
+**SNR** in summaries and the gallery is `abs(Rp/R*) / uncertainty(Rp/R*)`, the EXOTIC/TransitLab convention. It is approximate and not a detection significance. Missing uncertainties show an em dash. Old jobs use saved metrics or the primary `FinalParams` output.
 
-## Color-camera images
+## Color cameras
 
-Two-dimensional raw FITS mosaics with `BAYERPAT` of RGGB, BGGR, GRBG or GBRG are
-supported. Integer XBAYROFF/YBAYROFF values adjust the effective pattern. Previews,
-plate-solving, suggestions and tracking use bilinear green-channel identification
-images at the original dimensions. Raw science and calibration pixels remain
-unchanged. Shared CCDProc calibration is applied before EXOTIC's green demosaicing during
-the reduction. All retained science frames must have the same effective pattern.
+2D raw mosaics with `BAYERPAT` of RGGB, BGGR, GRBG or GBRG work, with integer XBAYROFF and YBAYROFF adjusting the pattern. Previews, plate solving, suggestions and tracking use bilinear green images at full size. Raw pixels stay unchanged. CCDProc runs before EXOTIC's green demosaic. All retained frames need the same effective pattern. Confirm the filter or bandpass first, since green is not Johnson V. Missing or unsupported patterns need outside preparation, and none is guessed.
 
-Confirm green-channel processing and the actual measured filter/bandpass before
-starting. A camera's green channel is not automatically Johnson V. Unsupported or
-missing mosaic descriptions require preparation outside this workflow; the site
-does not guess a Bayer pattern from pixels.
+## Report refit
 
-## Refit an existing EXOTIC report
+Choose **I already have a ZIP or report** and upload an EXOTIC `AAVSO_<planet>_<date>.txt`. It needs comma-separated BJD_TDB, normalized flux, positive uncertainty and airmass, plus EXOTIC's orbit, result and filter metadata. A fifth detrending column is ignored. Malformed, nonfinite, duplicate or unordered rows are rejected. The original is kept privately.
 
-Choose **I already have a ZIP or report**, then upload an EXOTIC
-`AAVSO_<planet>_<date>.txt` report instead of a ZIP. Supported reports contain
-comma-separated BJD_TDB, normalized flux, positive uncertainty and airmass, plus
-EXOTIC's orbital, result and filter metadata. The optional fifth fitted-detrending
-column is ignored. Malformed, nonfinite, duplicate or unordered measurements are
-rejected. The original report is retained privately.
+Sign into the AAVSO account of the original observer code. Check the recovered orbit and wavelength bounds, then confirm site, telescope, image size and exposure, and review or enter NASA stellar values. Eccentric orbits need the original argument of periastron.
 
-Sign into the AAVSO account matching its original observer code. Review the
-recovered orbital parameters and measured wavelength bounds. Confirm original
-site coordinates, telescope, image dimensions and exposure from observation
-records; the report cannot reconstruct all of these. Review NASA stellar
-parameters and uncertainty magnitudes, or enter verified values when unavailable.
-For an eccentric orbit, supply the original argument of periastron explicitly.
-
-**Start report refit** runs EXOTIC's native `-pre -ov` mode on the original four
-measurement columns. Photometry is not repeated. Orbital priors come from the
-report; its fitted transit time initializes the new fit. EXOTIC recomputes limb
-darkening from the reviewed stellar parameters using the report’s measured wavelength
-bounds. A standard band name is recovered only when those bounds match; otherwise
-the new output is labeled Custom and the original name remains in the provenance. This is a new fit and results
-may differ. A private manifest records the source checksum and reviewed settings.
-Submission remains an explicit action after reviewing the new outputs; refitting
-does not update or remove existing AAVSO records.
+**Start report refit** runs EXOTIC's `-pre -ov` on the four columns without repeating photometry. Orbital priors and the starting transit time come from the report. Limb darkening is recomputed from the stellar parameters and report wavelength bounds. A band name is recovered only when the bounds match, otherwise the band is Custom and the original name stays in provenance. Results may differ from the original. A private manifest records the source checksum and settings. Submission is separate and existing AAVSO records are untouched.
 
 ## Transit geometry visualizer
 
-Expand **Transit geometry visualizer** during star selection or after a reduction.
-The comparison lists your saved EXOTIC radius ratio, radius-ratio depth, inclination
-and duration beside NASA's published PSCompPars values and uncertainties. Orbital
-period and a/R* come from the run's priors and are explicitly labelled **Fixed
-input**, not measurements of that individual transit. Duration is converted from
-EXOTIC days to hours; depth on both sides uses `100 * (Rp/R*)²` and the same linear
-uncertainty propagation. The native saved depth is preferred over recomputing it
-from the rounded saved radius ratio. Display precision follows the uncertainty.
-Raw published transit depth is not mixed with this
-radius-ratio definition. Native primary reports/FinalParams backfill existing
-completed runs without rewriting results or AAVSO submissions. Comparison-star
-diagnostics and results for a different planet are excluded. Ready/running jobs
-never display a previous attempt as a completed fit. Mid-transit epochs are not
-directly compared: published values may refer to different transits and time
-systems (e.g. HJD versus BJD_TDB).
+Expand **Transit geometry visualizer** during star selection or after a reduction. It lists your EXOTIC radius ratio, depth, inclination and duration beside NASA PSCompPars values. Period and a/R* are labelled **Fixed input**. Depth on both sides is `100 * (Rp/R*)^2` with linear uncertainty propagation, and the saved native depth is preferred. Duration converts days to hours. Mid-transit epochs are not compared because time systems differ. Other planets' results never appear, and running jobs never show an earlier attempt.
 
-The visualizer's independent catalog lookup normalizes name casing (`TRES-3 b`
-matches `TrES-3 b`), validates the response's name/schema, and retries a failed
-lookup once within bounded time/size limits. Successful public catalog rows are
-cached under the existing writable work root for 24 hours, independently of
-private jobs. During an outage, a saved row up to 30 days old remains available
-with a saved-value label, lookup date and source link. **Refresh NASA values**
-rechecks the catalog (a 15-second minimum interval avoids duplicate refreshes).
-A missing a/R* can be derived from the published semi-major axis (AU) and
-stellar radius (solar radii), using Astropy's nominal unit constants. Derivation
-requires positive, non-limit measurements with the same publication reference;
-any available radius ratio and inclination must also share that reference.
-Directly published a/R* takes precedence. The derived ratio is labelled, with no
-invented uncertainty or covariance assumption. Older catalog snapshots are
-refreshed for these additional fields, retaining partial saved values on failure.
-Other missing fields and limits remain missing. Partial or unsupported geometry
-opens the parameter table and identifies missing inputs; it neither hides known
-values nor substitutes example geometry for an observation. A separate local-result request makes your values available without
-waiting for NASA; account ownership is checked before either worker request.
+Catalog lookup normalizes name case, validates the response, and retries once under size and time limits. Public rows are cached in the work root for 24 hours. During an outage a row up to 30 days old shows with its date and source. **Refresh NASA values** has a 15-second minimum interval. A missing a/R* is derived from the semi-major axis and stellar radius with Astropy nominal constants, only when positive non-limit values share one publication reference, as do any radius ratio and inclination. A published a/R* wins, and derived values are labelled without invented uncertainty. Missing inputs open the parameter table. A separate local-result request avoids waiting on NASA, and ownership is checked first.
 
-Adjust planet/star radius ratio, orbital distance, inclination and quadratic limb
-darkening; move the orbital-phase slider or play the crossing. **Your calculated values**
-and **NASA values** choose which geometry to illustrate. Editing the
-illustration never changes comparison values, and late catalog responses do not
-overwrite manual edits. Limb-darkening controls remain illustrative.
-The model assumes a circular orbit and uses numerical annular integration for
-limb darkening. It is labeled as an illustration and never replaces the fitted
-EXOTIC light curve or changes reduction settings.
+Adjust radius ratio, distance, inclination and quadratic limb darkening, move the phase slider or play the crossing. **Your calculated values** and **NASA values** choose the geometry. Edits never change the comparison values, and late catalog replies do not overwrite them. The model is a circular-orbit illustration with numerical annular limb-darkening integration and never replaces the EXOTIC fit.
 
-## Version compatibility
+## NASA catalog access
 
-The worker launches EXOTIC through a small process adapter that validates NASA
-TAP HTTP status and requested CSV columns before EXOTIC reads the response.
-Transient network failures, malformed responses and NASA's Oracle connection
-failure (returned as HTTP 400) get at most three requests, with bounded timeouts
-and backoff. If TAP stays unavailable, the adapter uses NASA's own Planetary
-Systems table export from its interactive viewer (PS; DOI 10.26133/NEA12). This
-separate download service remains available during some TAP database outages.
-Only the pinned EXOTIC PS queries are supported: the export must contain every
-requested numeric column, valid planet names and transit/default flags. The
-adapter applies the original filters and descending publication-date order,
-including Oracle's NULLS FIRST behavior; EXOTIC still selects and fills its
-parameters from those published rows. The source is recorded in the run log.
-Downloads have bounded timeouts and size, and a validated table is reused within
-that one catalog lookup. Each observation also keeps EXOTIC's complete selected
-parameters in a private `nasa-parameters.json` snapshot, with source, selection
-version and retrieval time. Retries for the same verified planet reuse this
-selection for 24 hours. Older selections are refreshed; if both NASA services
-fail, a snapshot up to 30 days old can be reused, with its original date recorded
-in the log. Existing jobs can adopt their complete, matching EXOTIC-generated
-`eaConf.json`, retaining that file's original timestamp. Missing columns, invalid
-numbers, different identities, corrupt files and expired snapshots require a
-live lookup. Snapshots are never shared between observations or replaced with
-the visualizer's composite catalog. Without a usable snapshot or a live response,
-the run stops with a retryable explanation. Native reduction/refit flags,
-calibration, parameter conversion and fitting remain unchanged; the adapter
-never invents planetary parameters.
+The worker launches EXOTIC through an adapter that checks NASA TAP's HTTP status and CSV columns first. Transient failures, malformed responses and NASA's Oracle failure (HTTP 400) get at most three requests with timeouts and backoff. If TAP stays down, the adapter uses NASA's Planetary Systems table export (PS, DOI 10.26133/NEA12). Only the pinned EXOTIC PS queries are supported. The export needs every numeric column, valid names and transit/default flags. The adapter applies EXOTIC's filters and descending publication-date order, including NULLS FIRST. EXOTIC still picks the parameters. The source is logged.
 
-Independent aperture trials run in up to two processes using the installed
-EXOTIC `aperPhot`, `skybg_phot` and `mesh_box` bodies, loaded without importing
-the interactive CLI. One anonymous shared image buffer preserves the float64
-pixels and masks. Each worker reuses one exact aperture mask for consecutive
-annulus trials at the same full subpixel position and radius, extracting fresh
-pixels and preserving EXOTIC's original background and flux arithmetic.
-Frame tracking, centroid fitting, the full aperture/annulus
-grid, comparison selection and transit fitting retain their original order and
-parameters. Tests compare complete aperture grids across images, including
-masked pixels, bit for bit against serial EXOTIC. Background warnings return to
-the parent's status logger. One-core hosts and calls outside the pinned reduction
-loop use the original serial function.
+Each observation keeps EXOTIC's selected parameters in a private `nasa-parameters.json` with source, selection version and retrieval time. Retries for the same planet reuse it for 24 hours. If both NASA services fail, a snapshot up to 30 days old is reused with its date logged. A matching EXOTIC `eaConf.json` can be adopted with its original timestamp. Invalid, mismatched, corrupt or expired snapshots need a live lookup. Snapshots are not shared between observations or replaced by the visualizer's catalog. With neither snapshot nor live data the run stops with a retryable message. Parameters are never invented.
 
-Startup progress reports archive extraction, FITS verification/header counts,
-selected-image preparation, EXOTIC input checks and exposure timestamps. Work
-without a known denominator, including reference loading and limb darkening,
-has a named activity instead of a fabricated percentage. The startup adapter
-calls the pinned EXOTIC routines unchanged and restores them on exit.
-The [archived aperture reuse audit](https://github.com/KTMAnimations/exoplanet-world/blob/82a973bbc6f1ff090607f8d18e16055141e46c7a/docs/exotic-aperture-audit.md) records the enabled
-worker integration and its local quality/performance evidence.
+## Performance adapters
 
-Alignment still executes the original `transformation` body. Only its 5x5
-sliding-window median evaluation is adapted: identical NumPy median operations
-run in bounded row chunks with at most two threads, and content-identified
-reference medians are reused. The matcher receives separate arrays with exactly
-the same pixels, including NaNs; a later mutation cannot alter the cached image.
-Tests cover the original fallback call, data types, signed zero, nonfinite
-pixels, strided inputs, cache invalidation/bounds and cleanup.
+Aperture trials run in up to two processes using EXOTIC's installed `aperPhot`, `skybg_phot` and `mesh_box`, loaded without the interactive CLI, with the float64 pixels and masks in one anonymous shared buffer. A worker reuses one aperture mask across annulus trials at the same subpixel position and radius. Tracking, centroiding, the full grid, comparison selection and fitting keep their order and parameters. Tests require bit-identical aperture grids against serial EXOTIC, including masked pixels. One-core hosts use the serial function. The [aperture reuse audit](https://github.com/KTMAnimations/exoplanet-world/blob/82a973bbc6f1ff090607f8d18e16055141e46c7a/docs/exotic-aperture-audit.md) is in git history.
 
-During FITS reductions, Quick-look light curve displays EXOTIC 4.3.1's existing
-selected least-squares fit as soon as aperture/comparison selection finishes,
-before final clipping and posterior inference. It reads the selected fit's
-detrended flux, measurement errors and native transit model without another fit,
-changes to inputs, or random draws. The preview has no parameter uncertainties or
-SNR claims; final results can differ. It still waits for frame photometry and
-comparison selection, and is not available for uploaded report refits. The
-authenticated owner-only endpoint serves an atomically written, bounded private
-snapshot while the run is active. Snapshots are archived before a new attempt,
-excluded from result artifacts and submission packages, and never enable
-submission or mark a run complete. Preview failures cannot interrupt EXOTIC.
+Alignment still runs EXOTIC's `transformation`. Only its 5x5 sliding median is chunked by row over up to two threads, with reference medians reused by content. The matcher gets separate arrays with identical pixels. Tests cover fallback, dtypes, signed zero, nonfinite and strided input, and cache bounds.
 
-TransitLab's standalone Quick Look and ensemble fitting options require EXOTIC
-4.3.2 prerelease APIs. We keep the pinned, supported EXOTIC 4.3.1 and its full
-posterior fit; an engine upgrade requires separate scientific regression review.
-See [plate solving](plate-solving.md) for previously ported solver and comparison
-suggestion features, and [third-party notices](../THIRD_PARTY_NOTICES.md) for attribution.
+Startup progress reports extraction, FITS checks, image preparation, input checks and exposure timestamps. Steps without a known total show a named activity, not a fake percentage.
+
+## Quick-look curve
+
+During FITS reductions the quick-look curve shows EXOTIC's selected least-squares fit once aperture and comparison selection finish, before clipping and posterior inference. It reads the existing detrended flux, errors and model with no new fit or draws, and shows no uncertainties or SNR. It is not available for report refits. An owner-only endpoint serves an atomically written, bounded private snapshot while the run is active. Snapshots are archived before a new attempt, left out of results and submission packages, and cannot enable submission or mark completion. Preview failures never interrupt EXOTIC.
+
+TransitLab's standalone Quick Look and ensemble fitting need EXOTIC 4.3.2 prerelease APIs. We stay on 4.3.1, and an upgrade needs a separate regression review. See [plate solving](plate-solving.md) and [third-party notices](../THIRD_PARTY_NOTICES.md).
