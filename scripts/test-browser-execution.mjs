@@ -1,4 +1,4 @@
-import { downloadDirectoryFrames, ORIGINAL_DOWNLOAD_CONCURRENCY, passingTransferFailure } from "../src/lib/browser-directory-transfer.ts";
+import { downloadDirectoryFrames, frameTransferReport, ORIGINAL_DOWNLOAD_CONCURRENCY, passingTransferFailure } from "../src/lib/browser-directory-transfer.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { allowedBrowserCatalog, browserCatalogCacheControl, validBrowserCatalogQuery } from "../src/lib/browser-catalog.ts";
@@ -3363,4 +3363,13 @@ test('Local source copies report actual streamed bytes while preserving checksum
   assert.deepEqual(removed,[]);
   await assert.rejects(writeLocalSource('a'.repeat(64),'original.zip',stream(),6,undefined,'b'.repeat(64)),/integrity check/);
   assert.equal(removed.length,1);
+});
+
+test("frame transfer progress is reported once per whole percent or finished frame, not every megabyte", () => {
+  const size = 8_820_000_000;
+  const keys = new Set();
+  for (let bytes = 0; bytes <= size; bytes += 1_000_000) keys.add(frameTransferReport(bytes, size, 0, 246).key);
+  assert.equal(keys.size, 101, "8820 megabytes give 101 reports, one per percent");
+  assert.notEqual(frameTransferReport(10_000_000, size, 0, 246).key, frameTransferReport(10_000_000, size, 1, 246).key, "a finished frame is reported");
+  assert.equal(frameTransferReport(7_600_000_000, size, 210, 246).message, "Downloaded 7600 of 8820 MB · 210 of 246 original frames");
 });

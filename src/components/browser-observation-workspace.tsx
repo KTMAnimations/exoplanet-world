@@ -111,7 +111,13 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
           }
           if (selected.current === id) setWaitingForLock(client.waitingForLock);
           if (!client.waitingForLock) {
-            setJobs(current => [...current.filter(job => job.id !== id), ...[...client.jobs.values()].filter(job => !job.preparedOnly).map(job => ({ ...job, controlledHere: true as const }))]);
+            setJobs(current => {
+              const mine = [...client.jobs.values()].filter(job => !job.preparedOnly);
+              // Nothing of this observation is listed yet, as while its frames arrive: keep the list as it is, so
+              // the page around it does not re-render on every progress report.
+              if (!mine.length && !current.some(job => job.id === id)) return current;
+              return [...current.filter(job => job.id !== id), ...mine.map(job => ({ ...job, controlledHere: true as const }))];
+            });
             const status = client.preparationStatus(id);
             setPreparation(current => {
               if (status) return current[id] === status ? current : {...current,[id]:status};

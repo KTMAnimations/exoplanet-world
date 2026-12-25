@@ -7,7 +7,7 @@ import { reloadForUpdateOnce, reportClientProblem, watchUncaughtProblems } from 
 import { checkBrowserArchive, browserArchiveSize } from "@/lib/browser-archive-limit";
 import { browserDiskAvailable, browserStorageBudget, localStorageKey, readLocalSource, writeLocalSource, removeLocalSource, removeLocalObservation,
   removeLocalSources, removeUnreferencedObservations, type LocalSource, type LocalDirectory, type LocalDirectoryDescriptor } from "@/lib/browser-disk-storage";
-import { downloadDirectoryFrames } from "@/lib/browser-directory-transfer";
+import { downloadDirectoryFrames, frameTransferReport } from "@/lib/browser-directory-transfer";
 import { archiveFrameName, directoryProvider } from "@/lib/archive-providers";
 import { prefetchArchive, type ArchivePrefetch, type ArchivePrefetchStatus } from "@/lib/browser-import-prefetch";
 import { backgroundTimeout } from "@/lib/background-timer";
@@ -1563,14 +1563,13 @@ export class BrowserWorkspace {
         const preparation = this.prepareDuringDownload(id, signal);
         // Frames are tens of megabytes each, so count megabytes as they arrive
         // rather than waiting for whole frames to finish.
-        const megabyte = 1_000_000, arriving = new Map<number, number>();
+        const arriving = new Map<number, number>();
         let framesDone = 0, frameTotal = descriptor.files.length, reported = "";
         const reportTransfer = () => {
           let bytes = 0;
           for (const frame of descriptor.files) bytes += arriving.get(frame.index) ?? (transfer.files[frame.index] ? frame.bytes : 0);
-          const total = Math.max(1, Math.ceil(size / megabyte));
-          const message = `Downloaded ${Math.min(total, Math.floor(bytes / megabyte))} of ${total} MB · ${framesDone} of ${frameTotal} original frames`;
-          if (message !== reported) { reported = message; this.message = message; this.onChange(); }
+          const report = frameTransferReport(bytes, size, framesDone, frameTotal);
+          if (report.key !== reported) { reported = report.key; this.message = report.message; this.onChange(); }
         };
         await downloadDirectoryFrames({ descriptor, key, files: transfer.files, signal, frameReady:preparation.frameReady,
           readCached: readLocalSource, remove: removeLocalSource, checkpoint: saveTransfer,
