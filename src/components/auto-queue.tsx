@@ -198,8 +198,9 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   const only = lanes.length === 1 ? stage?.lanes.find(lane => lane.id === lanes[0].id) : undefined;
   const onlyJob = only ? browserJobs.find(job => job.id === only.id && job.controlledHere && !job.serverMode) : undefined;
   const reducing = Boolean(onlyJob && ["queued", "running"].includes(onlyJob.state));
+  const step = only?.message && !reducing ? `${jobs.find(job => job.id === only.id)?.target ?? onlyJob?.target ?? lanes[0].name}: ${only.message}` : "";
   useKeepRunningTasks(owner && pending ? [{ id: "auto-queue", title: "Auto queue", percent: null,
-    message: `${summary}${only?.message && !reducing ? ` · ${jobs.find(job => job.id === only.id)?.target ?? onlyJob?.target ?? lanes[0].name}: ${only.message}` : ""}` }] : []);
+    message: step || summary || "Working" }] : []);
 
   if (!userId) return null;
   return <>{lanes.map(item => <AutoLane key={item.id} item={item} userId={userId} connected={Boolean(user?.observerCode)} device={device} change={change}
@@ -399,8 +400,8 @@ export function AutoQueueStatus({ userId, jobs, away = false }: { userId?: strin
   const summary = autoQueueSummary(items, imports, submitted);
   // Bad data is not offered again: the same frames fail the same way.
   const failed = items.some(item => item.state === "failed" && !item.bad) || imports.some(item => item.state === "failed");
-  // The switch in the page heading already shows that auto mode is on.
-  if (!summary) return null;
+  // The switch in the page heading already shows that auto mode is on; runs that succeeded show it in their rows.
+  if (!items.some(item => item.state !== "done") && !imports.length) return null;
   const label = (job: JobRecord | undefined, fallback: string) => job?.target ?? job?.sourceName.replace(/\.(zip|tar|gz|fits?)$/i, "") ?? fallback;
   const working = new Set(items.filter(item => item.state === "working").map(item => item.id));
   // The bar covers the same runs as the line: one that was submitted has left Your reductions.

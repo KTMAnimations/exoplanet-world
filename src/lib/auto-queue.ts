@@ -187,16 +187,15 @@ export function autoQueueCounts(items: AutoQueueItem[]) {
   return { waiting: count("waiting"), working: count("working"), done: count("done"), review: count("review"), failed: count("failed") - bad, bad };
 }
 
-/** The queue in one line, such as "1 running · 11 waiting · 4 succeeded · 1 failed". A run that succeeded counts
- *  until it is submitted, which moves it out of Your reductions to Submitted. */
+/** What is left in the queue and what needs a person, such as "11 waiting · 1 failed". The run in progress is
+ *  named on its own line, and runs that succeeded show it in their rows. */
 export function autoQueueSummary(items: AutoQueueItem[], imports: AutoImport[], submitted: ReadonlySet<string> = new Set()) {
   const counts = autoQueueCounts(items.filter(item => item.state !== "done" || !submitted.has(item.id)));
   // A dataset not imported yet is in the queue like any other: it waits its turn.
   const toImport = imports.filter(item => item.state === "waiting").length, notImported = imports.length - toImport;
-  const parts = ([[counts.working, "running"], [counts.waiting + toImport, "waiting"], [counts.done, "succeeded"], [counts.review, counts.review === 1 ? "needs review" : "need review"],
+  const parts = ([[counts.waiting + toImport, "waiting"], [counts.review, counts.review === 1 ? "needs review" : "need review"],
     [counts.failed, "failed"], [counts.bad, "bad data"], [notImported, "not imported"]] as const).filter(([count]) => count);
-  // Runs that succeeded and wait to be submitted do not keep the banner up on their own.
-  return parts.every(([, label]) => label === "succeeded") ? "" : parts.map(([count, label]) => `${count} ${label}`).join(" · ");
+  return parts.map(([count, label]) => `${count} ${label}`).join(" · ");
 }
 
 /** A failed run is tried again this many times before auto mode gives up on it. */
@@ -391,7 +390,7 @@ function failedStep(item: AutoQueueItem, job: JobFacts, where: "local" | "accoun
 }
 
 /** What a row says while its observation's files are copied into this browser: the measured transfer once the
- *  browser reports one ("Downloaded 7600 of 8820 MB · 210 of 246 original frames"), otherwise "Opening". */
+ *  browser reports one ("Downloading frames 210 of 246"), otherwise "Opening". */
 export function autoOpeningMessage(progress: string | undefined) {
   return progress && reductionProgress(progress) ? progress : "Opening";
 }

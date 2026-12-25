@@ -1565,26 +1565,18 @@ export class BrowserWorkspace {
       {
         if (!saved) this.warmInterpreter(id);
         const preparation = this.prepareDuringDownload(id, signal);
-        // Frames are tens of megabytes each, so count megabytes as they arrive
-        // rather than waiting for whole frames to finish.
-        const arriving = new Map<number, number>();
-        let framesDone = 0, frameTotal = descriptor.files.length, reported = "";
-        const reportTransfer = () => {
-          let bytes = 0;
-          for (const frame of descriptor.files) bytes += arriving.get(frame.index) ?? (transfer.files[frame.index] ? frame.bytes : 0);
-          const report = frameTransferReport(bytes, size, framesDone, frameTotal);
-          if (report.key !== reported) { reported = report.key; this.message = report.message; this.onChange(); }
+        let reported = "";
+        const reportTransfer = (completed: number, total: number) => {
+          const message = frameTransferReport(completed, total);
+          if (message !== reported) { reported = message; this.message = message; this.onChange(); }
         };
         await downloadDirectoryFrames({ descriptor, key, files: transfer.files, signal, frameReady:preparation.frameReady,
           readCached: readLocalSource, remove: removeLocalSource, checkpoint: saveTransfer,
-          onProgress: (completed, total) => { framesDone = completed; frameTotal = total; reportTransfer(); },
+          onProgress: reportTransfer,
           download: async (frame, transferSignal) => {
             const original = await this.network(`/api/jobs/${id}/browser-source?disk=true&frame=${frame.index}&source=${descriptor.source_sha256}${preparedOnly ? "&prepare=true" : ""}`, { cache: "no-store", signal: transferSignal, priority: "low" });
             if (!original.ok) { await readApiResponse(original, "Could not download this original frame"); throw new Error("Original frame unavailable"); }
-            try {
-              return await writeLocalSource(key, archiveFrameName(frame.path), original.body!, frame.bytes, transferSignal, frame.sha256, false,
-                received => { arriving.set(frame.index, received); reportTransfer(); });
-            } finally { arriving.delete(frame.index); }
+            return writeLocalSource(key, archiveFrameName(frame.path), original.body!, frame.bytes, transferSignal, frame.sha256, false);
           },
         }).finally(preparation.close);
         const files = transfer.files.filter((file): file is LocalSource => !!file);

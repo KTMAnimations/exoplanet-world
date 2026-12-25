@@ -3,14 +3,10 @@ import { ARCHIVE_DIRECTORIES, archiveFrameName, archiveFramePath, directoryProvi
 
 // Each request streams directly to disk. Keep both connections and hashers bounded.
 export const ORIGINAL_DOWNLOAD_CONCURRENCY = 4;
-/** The progress line for original frames arriving in the browser, and a key that changes only once per whole
- *  percent or finished frame. Each new line re-renders the page around it, so reporting every megabyte held a
- *  large night (8.8 GB) to the few megabytes a second the page could re-render at. */
-export function frameTransferReport(bytes: number, size: number, framesDone: number, frameTotal: number) {
-  const megabyte = 1_000_000, total = Math.max(1, Math.ceil(size / megabyte));
-  const percent = Math.floor(Math.min(1, Math.max(0, bytes / Math.max(1, size))) * 100);
-  return { key: `${percent}:${framesDone}:${frameTotal}`,
-    message: `Downloaded ${Math.min(total, Math.floor(bytes / megabyte))} of ${total} MB · ${framesDone} of ${frameTotal} original frames` };
+/** The progress line for original frames arriving in the browser. It changes once per finished frame:
+ *  each new line re-renders the page around it. */
+export function frameTransferReport(framesDone: number, frameTotal: number) {
+  return `Downloading frames ${framesDone} of ${frameTotal}`;
 }
 type Frame = LocalDirectoryDescriptor["files"][number];
 /** Pauses before each further try of a frame whose download failed for a passing reason. Together about

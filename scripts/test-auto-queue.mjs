@@ -553,11 +553,11 @@ test("the banner states one thing: the run in progress, else why the queue is no
   assert.deepEqual(autoActivity({ ...base, items: [item("a", { state: "done" })] }), { line: "Queue finished", percent: 100, active: false });
 });
 
-test("the queue's summary counts the runs that succeeded until they are submitted, and they do not keep it up on their own", () => {
+test("the queue's summary counts what is left and what needs a person, not the run in progress or runs that succeeded", () => {
   const items = [item("a", { state: "working" }), item("b"), item("c", { state: "done" }), item("d", { state: "done" }), item("e", { state: "failed" }), item("f", { state: "failed", bad: "No transit" })];
-  assert.equal(autoQueueSummary(items, [{ state: "waiting" }]), "1 running · 2 waiting · 2 succeeded · 1 failed · 1 bad data");
-  assert.equal(autoQueueSummary(items, [], new Set(["c", "d"])), "1 running · 1 waiting · 1 failed · 1 bad data");
-  assert.equal(autoQueueSummary(items, [], new Set(["c"])), "1 running · 1 waiting · 1 succeeded · 1 failed · 1 bad data");
+  assert.equal(autoQueueSummary(items, [{ state: "waiting" }]), "2 waiting · 1 failed · 1 bad data");
+  assert.equal(autoQueueSummary(items, [], new Set(["c", "d"])), "1 waiting · 1 failed · 1 bad data");
+  assert.equal(autoQueueSummary([item("a", { state: "working" })], []), "");
   assert.equal(autoQueueSummary([item("c", { state: "done" })], []), "");
   assert.equal(autoQueueSummary([], []), "");
 });
@@ -566,7 +566,7 @@ test("a row being copied into the browser shows the measured transfer, not a bar
   assert.equal(autoOpeningMessage(undefined), "Opening");
   assert.equal(autoOpeningMessage("Opening browser storage…"), "Opening");
   assert.equal(autoOpeningMessage("Control moved to another tab."), "Opening");
-  const transfer = "Downloaded 7600 of 8820 MB · 210 of 246 original frames";
+  const transfer = "Downloading frames 210 of 246";
   assert.equal(autoOpeningMessage(transfer), transfer);
 });
 

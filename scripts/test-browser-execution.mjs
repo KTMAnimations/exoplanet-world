@@ -3390,11 +3390,7 @@ test('Local source copies report actual streamed bytes while preserving checksum
   assert.equal(removed.length,1);
 });
 
-test("frame transfer progress is reported once per whole percent or finished frame, not every megabyte", () => {
-  const size = 8_820_000_000;
-  const keys = new Set();
-  for (let bytes = 0; bytes <= size; bytes += 1_000_000) keys.add(frameTransferReport(bytes, size, 0, 246).key);
-  assert.equal(keys.size, 101, "8820 megabytes give 101 reports, one per percent");
-  assert.notEqual(frameTransferReport(10_000_000, size, 0, 246).key, frameTransferReport(10_000_000, size, 1, 246).key, "a finished frame is reported");
-  assert.equal(frameTransferReport(7_600_000_000, size, 210, 246).message, "Downloaded 7600 of 8820 MB · 210 of 246 original frames");
+test("frame transfer progress is one count of finished frames", () => {
+  assert.equal(frameTransferReport(210, 246), "Downloading frames 210 of 246");
+  assert.deepEqual(JSON.parse(JSON.stringify(reductionProgress(frameTransferReport(210, 246)))), { label: "Original frame transfer", percent: 85.4 });
 });
