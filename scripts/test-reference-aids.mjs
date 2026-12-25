@@ -207,6 +207,7 @@ function hookHarness(path, props, fetch, mocks = {}, timers = {}) {
       }];
     },
     useRef(initial) { const index = cursor++; return slots[index] ??= { current: initial }; },
+    useEffectEvent(callback) { const index = cursor++; const slot = slots[index] ??= {}; slot.callback = callback; return (...args) => slot.callback(...args); },
     useCallback(callback, deps) {
       const index = cursor++;
       if (changed(slots[index]?.deps, deps)) slots[index] = { deps, callback };

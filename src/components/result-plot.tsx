@@ -1,9 +1,12 @@
 "use client";
 /* eslint-disable @next/next/no-img-element -- Display the original scientific plot. */
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { ArrowUpRight } from "lucide-react";
 import { useObservationFetch } from "@/lib/execution-context";
+
+/** A plot that neither loads nor fails is fetched again directly, so a busy connection cannot leave it loading forever. */
+const STALL_MS = 20_000;
 
 // The caller keys this component by URL so switching plots cancels an old retry.
 /** `thumbnail` makes the image itself the full-size link. `onStatus` tells the caller whether the plot is on screen. */
@@ -42,7 +45,7 @@ export function ResultPlot({ url, label, target, thumbnail = false, onStatus }: 
     setStatus("loading");
     const timer = window.setTimeout(() => controller.abort(), 15_000);
     try {
-      const response = await fetch(url, { cache: "no-store", signal: controller.signal });
+      const response = await fetch(url, { cache: "no-store", signal: controller.signal, priority: "high" });
       if (!response.ok) throw new Error("Plot unavailable");
       const bytes = await response.blob();
       if (!alive.current || request.current !== controller) return;
@@ -60,7 +63,20 @@ export function ResultPlot({ url, label, target, thumbnail = false, onStatus }: 
     }
   };
 
-  const picture = image && <img key={image} src={image} alt={`EXOTIC ${name} for ${target}`} hidden={status !== "ready"}
+  const stalled = useEffectEvent(() => {
+    if (retried.current) return;
+    retried.current = true;
+    void retry();
+  });
+  // Counted from when loading starts: the page re-rendering does not restart it.
+  useEffect(() => {
+    if (status !== "loading") return;
+    const timer = window.setTimeout(stalled, STALL_MS);
+    return () => window.clearTimeout(timer);
+  }, [status]);
+
+  // A hidden image starts at the browser's lowest priority, behind frame downloads on the same connection.
+  const picture = image && <img key={image} src={image} alt={`EXOTIC ${name} for ${target}`} hidden={status !== "ready"} fetchPriority="high"
     onLoad={() => setStatus("ready")} onError={() => {
       if (!retried.current) {
         retried.current = true;

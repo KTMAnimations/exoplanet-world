@@ -1349,7 +1349,8 @@ export class BrowserWorkspace {
         download: async (query, name, transferSignal, bytes, checksum) => {
           if (!this.hasControl()) throw new Error("Control moved to another tab.");
           if (bytes) await checkBrowserStorage(bytes,0);
-          const response = await this.network(`${url}?${query}`, {cache:"no-store",signal:transferSignal});
+          // Bulk inputs go after everything the page itself asks for, such as plots and the observation list.
+          const response = await this.network(`${url}?${query}`, {cache:"no-store",signal:transferSignal,priority:"low"});
           if (!response.ok) { await readApiResponse(response,"Could not copy downloaded inputs"); throw new Error("Archive input unavailable"); }
           return writeLocalSource(key,name,response.body!,bytes,transferSignal,checksum,true);
         },
@@ -1431,9 +1432,10 @@ export class BrowserWorkspace {
     const sourceParams = new URLSearchParams({...(browserDiskAvailable() ? {disk:"true"} : {}), ...(preparedOnly ? {prepare:"true"} : {})});
     const sourceUrl = `/api/jobs/${id}/browser-source${sourceParams.size ? `?${sourceParams}` : ""}`;
     const cachedQuery = cachedAvailable && saved?.checksumSha256 ? `${sourceUrl.includes("?") ? '&' : '?'}cached=${saved.checksumSha256}&size=${saved.sourceSize}` : '';
-    let response = await this.network(sourceUrl + cachedQuery + (!cachedQuery && prefetch?.zip ? `${sourceUrl.includes("?") ? "&" : "?"}metadata=true` : ""), { cache: "no-store", signal });
+    // The observation's own bytes are bulk: plots and page requests on the same connection go first.
+    let response = await this.network(sourceUrl + cachedQuery + (!cachedQuery && prefetch?.zip ? `${sourceUrl.includes("?") ? "&" : "?"}metadata=true` : ""), { cache: "no-store", signal, priority: "low" });
     if (cachedQuery && response.status === 409 && (await response.clone().json().catch(() => null))?.cacheMiss) {
-      await response.body?.cancel(); response = await this.network(sourceUrl, { cache: 'no-store', signal });
+      await response.body?.cancel(); response = await this.network(sourceUrl, { cache: 'no-store', signal, priority: "low" });
     }
     if (!response.ok) { await readApiResponse(response, "Could not open this observation in the browser"); throw new Error("Observation unavailable"); }
     let prefetchedZip = prefetch?.zip;
@@ -1444,7 +1446,7 @@ export class BrowserWorkspace {
       } catch {
         prefetchedZip = undefined;
         await response.body?.cancel();
-        response = await this.network(sourceUrl,{cache:"no-store",signal});
+        response = await this.network(sourceUrl,{cache:"no-store",signal,priority:"low"});
         if (!response.ok) { await readApiResponse(response,"Could not download this observation"); throw new Error("Observation unavailable"); }
       }
     }
@@ -1575,7 +1577,7 @@ export class BrowserWorkspace {
           readCached: readLocalSource, remove: removeLocalSource, checkpoint: saveTransfer,
           onProgress: (completed, total) => { framesDone = completed; frameTotal = total; reportTransfer(); },
           download: async (frame, transferSignal) => {
-            const original = await this.network(`/api/jobs/${id}/browser-source?disk=true&frame=${frame.index}&source=${descriptor.source_sha256}${preparedOnly ? "&prepare=true" : ""}`, { cache: "no-store", signal: transferSignal });
+            const original = await this.network(`/api/jobs/${id}/browser-source?disk=true&frame=${frame.index}&source=${descriptor.source_sha256}${preparedOnly ? "&prepare=true" : ""}`, { cache: "no-store", signal: transferSignal, priority: "low" });
             if (!original.ok) { await readApiResponse(original, "Could not download this original frame"); throw new Error("Original frame unavailable"); }
             try {
               return await writeLocalSource(key, archiveFrameName(frame.path), original.body!, frame.bytes, transferSignal, frame.sha256, false,

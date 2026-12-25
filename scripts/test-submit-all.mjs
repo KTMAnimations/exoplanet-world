@@ -42,6 +42,7 @@ function mount(path, name, props, mocks = {}, globals = {}) {
       return [slots[index].value, next => { slots[index].value = typeof next === "function" ? next(slots[index].value) : next; }];
     },
     useRef(initial) { const index = cursor++; return slots[index] ??= { current: initial }; },
+    useEffectEvent(callback) { const index = cursor++; const slot = slots[index] ??= {}; slot.callback = callback; return (...args) => slot.callback(...args); },
     useEffect(callback, deps) {
       const index = cursor++;
       if (changed(slots[index]?.deps, deps)) pending.push(() => { slots[index]?.cleanup?.(); slots[index] = { deps, cleanup: callback() }; });
@@ -319,6 +320,22 @@ test("a thumbnail is EXOTIC's image, links to the full-size file and reports whe
   assert.equal(statuses.at(-1), "failed");
   assert.equal(tree.find(node => node.type === "a"), undefined);
   assert.ok(tree.some(node => node.type === "button" && text(node) === "Retry plot"));
+});
+
+test("a plot that neither loads nor fails is fetched again directly at high priority", async () => {
+  const timers = [], requests = [], url = "/api/jobs/a/artifacts/output/FinalLightCurve_a.png?v=1";
+  const h = mount("../src/components/result-plot.tsx", "ResultPlot", { url, label: "Light curve", target: "WASP-12 b", thumbnail: true },
+    { "@/lib/execution-context": { useObservationFetch: () => async (address, init) => { requests.push([address, init.priority]); return new Response(new Uint8Array([1])); } } },
+    { window: { setTimeout: (callback, delay) => timers.push([callback, delay]), clearTimeout() {} }, URL: { createObjectURL: () => "blob:retry", revokeObjectURL() {} } });
+  const image = () => h.nodes(h.view().find(node => node.type === "a")).find(node => node.type === "img");
+  // A hidden image starts at the browser's lowest priority, behind frame downloads.
+  assert.equal(image().props.fetchPriority, "high");
+  // Re-renders while it waits do not restart the wait.
+  h.view(); h.view();
+  assert.deepEqual(timers.map(([, delay]) => delay), [20_000]);
+  timers[0][0](); await settle();
+  assert.deepEqual(requests, [[url, "high"]]);
+  assert.equal(image().props.src, "blob:retry");
 });
 
 test("Submit all keeps sending after leaving Observations, and its button goes back to the page head", async () => {
