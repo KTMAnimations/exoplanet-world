@@ -5,6 +5,7 @@ import { followJob, stopFollowing, track } from "@/lib/activity-client";
 import { JobActivity } from "@/components/site-activity";
 import { ReductionRun } from "@/components/reduction-run";
 import { QuickLookCurve } from "@/components/quick-look-curve";
+import { LatestFrame, latestFrameIndex } from "@/components/latest-frame";
 import { KeepRunningNote } from "@/components/keep-running";
 import { ResultPlot } from "@/components/result-plot";
 import { ExecutionContext, ObservationActivityContext, ObservationArtifactContext } from "@/lib/execution-context";
@@ -27,7 +28,8 @@ import { setForegroundComputation } from "@/lib/local-compute-budget";
 import { clearObservationDrafts } from "@/lib/observation-review-draft";
 import Link from "next/link";
 import { NavigationProgress } from "@/components/navigation-progress";
-import { useParams, usePathname, useRouter } from "next/navigation";
+import { usePathname } from "next/navigation";
+import { navigateInPlace, pushInPlace, replaceInPlace } from "@/lib/in-place-navigation";
 import { apiErrorMessage, readApiPayload, readApiResponse } from "@/lib/api-response";
 import { AccountNameForm } from "@/components/account-name";
 import {
@@ -92,7 +94,7 @@ const ObservationSelection = dynamic(() => import("./observation-selection").the
 type View = "observations" | "workbench" | "gallery" | "settings";
 // Route pages consume their screen from the persistent layout so account,
 // uploads, and submission polling survive client-side navigation.
-const DashboardPages = createContext<Record<View, React.ReactNode> | null>(null);
+const DashboardPages = createContext<{ pages: Record<View, React.ReactNode>; view: View } | null>(null);
 
 /** A planet page's planet. Its key and name are missing when the server could not read the gallery. */
 export type GalleryPlanetRef = { slug: string; key?: string; name?: string };
@@ -101,11 +103,13 @@ export type GalleryCatalog = Record<string, PlanetCatalogEntry>;
 type GalleryServerProps = { initial?: GalleryCard[]; complete?: boolean; planets?: boolean; planet?: GalleryPlanetRef; catalog?: GalleryCatalog };
 
 export function DashboardPage({ view, gallery, complete, planets, planet, catalog }: { view: View; gallery?: GalleryCard[]; complete?: boolean; planets?: boolean; planet?: GalleryPlanetRef; catalog?: GalleryCatalog }) {
-  const pages = useContext(DashboardPages);
-  if (!pages) throw new Error("DashboardPage requires the dashboard layout.");
+  const dashboard = useContext(DashboardPages);
+  if (!dashboard) throw new Error("DashboardPage requires the dashboard layout.");
+  // The view follows the address, which moves in place between the dashboard's own views (navigateInPlace).
+  const current = dashboard.view;
   // The gallery page passes the cards it rendered on the server, so they are in the first HTML.
-  if (view === "gallery" && (gallery || planets || planet)) return cloneElement(pages.gallery as React.ReactElement<GalleryServerProps>, { initial: gallery, complete, planets, planet, catalog });
-  return pages[view];
+  if (current === "gallery" && view === "gallery" && (gallery || planets || planet)) return cloneElement(dashboard.pages.gallery as React.ReactElement<GalleryServerProps>, { initial: gallery, complete, planets, planet, catalog });
+  return dashboard.pages[current];
 }
 
 const observationPath = (id: string) => `/observations/${encodeURIComponent(id)}`;
@@ -144,9 +148,11 @@ function Wordmark() {
 const NO_JOBS: ReadonlySet<string> = new Set();
 
 export function TransitDashboard({ children }: { children: React.ReactNode }) {
-  const router = useRouter();
   const pathname = usePathname();
-  const { id: routeJobId } = useParams<{ id?: string }>();
+  // From the address, which navigateInPlace changes without a new route from the server.
+  // The same rule as the /observations/[id] route: one segment, other than the "new" pages.
+  const routeSegment = /^\/observations\/([^/]+)\/?$/.exec(pathname)?.[1];
+  const routeJobId = routeSegment && routeSegment !== "new" ? decodeURIComponent(routeSegment) : undefined;
   const view: View = pathname === "/settings" ? "settings" : pathname === "/gallery" || pathname.startsWith("/gallery/") ? "gallery" : pathname.startsWith("/observations/") ? "workbench" : "observations";
   const [mobileNav, setMobileNav] = useState(false);
   const [user, setUser] = useState<User | null>(null);
@@ -344,7 +350,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       setJobs([]);
       return { user: null, jobs: [] as JobRecord[] };
     }
-  }, []);
+  }, [setJobs]);
 
   const loadGallery = useCallback(async (navigation = false, serverCards?: GalleryCard[]) => {
     const request = ++galleryRequest.current;
@@ -398,12 +404,12 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const openKeySettings = () => {
-      if (window.location.hash === "#astrometry-settings" && window.location.pathname !== "/settings") router.replace("/settings#astrometry-settings");
+      if (window.location.hash === "#astrometry-settings" && window.location.pathname !== "/settings") replaceInPlace("/settings#astrometry-settings");
     };
     openKeySettings();
     window.addEventListener("hashchange", openKeySettings);
     return () => window.removeEventListener("hashchange", openKeySettings);
-  }, [router]);
+  }, []);
 
   const browserView = Boolean(!recoverInputs && user && activeJob && !serverActive && currentExecution === "browser" && (
     ["ready", "failed", "cancelled"].includes(activeJob.state) || browserJob && jobs.find(job => job.id === routeJobId)?.state !== "succeeded"
@@ -597,7 +603,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         if (job.submission?.state === "submitting") {
           setReloadCheckJobId(job.id);
           if (payload.progress?.interaction_required) {
-            if (window.location.pathname !== observationPath(job.id)) router.replace(observationPath(job.id));
+            if (window.location.pathname !== observationPath(job.id)) replaceInPlace(observationPath(job.id));
             setSubmissionOpen(job.id);
           } else if (payload.progress?.upload_acknowledged && payload.progress.attempt_id
             && payload.progress.attempt_id === job.submission.attemptId && acknowledgedAttempt.current !== job.submission.attemptId) {
@@ -622,7 +628,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     void poll();
     const interval = window.setInterval(poll, 1200);
     return () => { cancelled = true; window.clearInterval(interval); };
-  }, [pendingSubmissionId, confirmedSubmission, loadGallery, router]);
+  }, [pendingSubmissionId, confirmedSubmission, loadGallery]);
 
   useEffect(() => {
     if (loading || !user?.observerCode || submissionBusy || pendingSubmissionId || recheckStarting.current || submissionConnectionCheck.current) return;
@@ -698,7 +704,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       setUser(null);
       setJobs([]);
       setToast("Signed out.");
-      router.replace("/observations");
+      replaceInPlace("/observations");
     } catch (error) { setToast(apiErrorMessage(error, "Could not sign out")); }
   };
 
@@ -713,7 +719,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     setExecutionChoices(current => ({ ...current, [job.id]: importedExecution }));
     setJobs(current => [job, ...current.filter(item => item.id !== job.id)]);
     if (queueing && addToQueue(job.id, job.target ?? job.sourceName, importedExecution)) { setToast("Added to the auto queue."); return; }
-    if (isNewObservationPath(window.location.pathname)) router.replace(`${observationPath(job.id)}?execution=${importedExecution}`);
+    if (isNewObservationPath(window.location.pathname)) replaceInPlace(`${observationPath(job.id)}?execution=${importedExecution}`);
   };
 
   const uploadObservation = async (file: File) => {
@@ -747,7 +753,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         followJob(record.id, "input");
         if (queue && addToQueue(record.id, file.name, "browser")) { setToast("Added to the auto queue."); return; }
         if (isNewObservationPath(window.location.pathname)) {
-          router.replace(observationPath(record.id));
+          replaceInPlace(observationPath(record.id));
           void browser.open(record.id).catch(error => { track("inspection_error"); setToast(apiErrorMessage(error, "Could not open this browser observation")); });
         } else setToast("Observation saved in this browser. Open the browser workspace to continue.");
       }).catch(error => { track("upload_error"); setToast(apiErrorMessage(error, "Could not save this observation in the browser")); }).finally(() => setUploadProgress(null));
@@ -779,7 +785,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       if (queue && addToQueue(payload.job.id, file.name, "server")) { setToast("Added to the auto queue."); return; }
       // Completing an upload advances that screen without pulling the user
       // away from another route they opened while it was uploading.
-      if (isNewObservationPath(window.location.pathname)) router.replace(`${observationPath(payload.job.id)}?execution=server`);
+      if (isNewObservationPath(window.location.pathname)) replaceInPlace(`${observationPath(payload.job.id)}?execution=server`);
     };
     request.onerror = () => {
       track("upload_error");
@@ -799,13 +805,13 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
 
   const beginNew = () => {
     prepareNew();
-    router.push("/observations/new");
+    pushInPlace("/observations/new");
   };
 
   const useAnotherZip = () => {
     setExecution(DEFAULT_REDUCTION_EXECUTION);
     setCheckoutOpened(false);
-    router.push("/observations/new");
+    pushInPlace("/observations/new");
   };
 
   // A run deleted from the account in another tab or browser can leave its saved copy here.
@@ -855,7 +861,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       if (window.location.pathname !== observationPath(job.id)) return;
       // The source picker and the upload form share /observations/new.
       setCheckoutOpened(false);
-      router.replace(job.progress >= 19 ? "/observations" : "/observations/new");
+      replaceInPlace(job.progress >= 19 ? "/observations" : "/observations/new");
     };
     let removed = false;
     const finishDeletion = () => {
@@ -1001,7 +1007,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
 
   const prepareDataUpload = () => {
     setCheckoutOpened(true);
-    if (pathname === PUBLIC_ARCHIVE_PATH) router.push("/observations/new");
+    if (pathname === PUBLIC_ARCHIVE_PATH) pushInPlace("/observations/new");
   };
 
   const startReadyJob = async (job: JobRecord, selection: ReductionSelection | RefitSelection) => {
@@ -1324,16 +1330,16 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       <AutoWatchdog user={user} jobs={listedJobs} browserJobs={listedBrowserJobs} />
       {user?.observerCode && <SubmitAll jobs={submitAllJobs(visibleJobs, jobs)} observerCode={user.observerCode} onUpdated={submitted} pipeline={submissionPipeline} onDelete={deleteOne} slot={submitSlot} />}
       <AutoQueueRunner user={user} jobs={listedJobs} browserJobs={listedBrowserJobs} visible={visibleJobs} loaded={!loading && browser.savedLoaded} executionFor={queueExecution} onImported={adoptQueuedImport} onChanged={job => setJobs(current => current.map(item => item.id === job.id ? job : item))}
-        acquire={browser.acquire} release={browser.release} startServer={startReadyJob} openingProgress={browser.openingProgress} />
+        acquire={browser.acquire} release={browser.release} startServer={startReadyJob} prepare={browser.prepare} openingProgress={browser.openingProgress} />
       <header className="site-header">
         <div className="workspace-brand">
           <Link className="brand-button" href="/" aria-label="Exoplanet World home"><Wordmark /><NavigationProgress /></Link>
         </div>
         <nav className="site-nav" aria-label="Main navigation">
-          <NavItem pinned active={view === "observations"} href="/observations">Observations</NavItem>
-          <NavItem repeated active={view === "workbench"} href="/observations/new" onIntent={prepareArchive} onNavigate={prepareNew}>New reductions</NavItem>
+          <NavItem inPlace pinned active={view === "observations"} href="/observations">Observations</NavItem>
+          <NavItem inPlace repeated active={view === "workbench"} href="/observations/new" onIntent={prepareArchive} onNavigate={prepareNew}>New reductions</NavItem>
           <NavItem active={view === "gallery"} href="/gallery">Gallery</NavItem>
-          <NavItem repeated active={view === "settings"} href="/settings">Settings</NavItem>
+          <NavItem inPlace repeated active={view === "settings"} href="/settings">Settings</NavItem>
         </nav>
         <div className="header-actions">
           <button className="mobile-trigger" onClick={() => setMobileNav(true)} aria-label="Open navigation"><Menu /></button>
@@ -1356,7 +1362,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         </div>
       )}
 
-      <main className="app-main"><ListingPreloadsContext.Provider value={preloads}><DashboardPages.Provider value={pages}>{children}</DashboardPages.Provider></ListingPreloadsContext.Provider></main>
+      <main className="app-main"><ListingPreloadsContext.Provider value={preloads}><DashboardPages.Provider value={{ pages, view }}>{children}</DashboardPages.Provider></ListingPreloadsContext.Provider></main>
 
       {authOpen && (
         <Modal onClose={() => setAuthOpen(false)}>
@@ -1412,8 +1418,10 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
 
 // A pinned item stays in the header when the rest of the navigation folds into the menu.
 /** `repeated`: a page a header button also opens (the + button, the account button). It leaves the bar first when space runs out. */
-function NavItem({ children, active, href, pinned = false, repeated = false, onNavigate, onIntent }: { children: React.ReactNode; active: boolean; href: string; pinned?: boolean; repeated?: boolean; onNavigate?: () => void; onIntent?: () => void }) {
-  return <Link className={`nav-item${active ? " nav-item--active" : ""}${pinned ? " nav-item--pinned" : ""}${repeated ? " nav-item--repeated" : ""}`} href={href} onFocus={onIntent} onPointerEnter={onIntent} aria-current={active ? "page" : undefined} onNavigate={onNavigate}>{children}<NavigationProgress /></Link>;
+/** `inPlace`: a view this page already holds, opened without asking the server (navigateInPlace). */
+function NavItem({ children, active, href, pinned = false, repeated = false, inPlace = false, onNavigate, onIntent }: { children: React.ReactNode; active: boolean; href: string; pinned?: boolean; repeated?: boolean; inPlace?: boolean; onNavigate?: () => void; onIntent?: () => void }) {
+  return <Link className={`nav-item${active ? " nav-item--active" : ""}${pinned ? " nav-item--pinned" : ""}${repeated ? " nav-item--repeated" : ""}`} href={href} onFocus={onIntent} onPointerEnter={onIntent} aria-current={active ? "page" : undefined} onNavigate={onNavigate}
+    onClick={inPlace ? event => { if (navigateInPlace(event, href)) onNavigate?.(); } : undefined}>{children}<NavigationProgress /></Link>;
 }
 
 /** Submit all offers only runs the account holds, not a copy left in this browser. */
@@ -1465,7 +1473,7 @@ function ObservationsIndex({ loading, user, jobs, browserJobIds = [], onDelete, 
         // A download, inspection or run on the server: its current step, with a bar when the step counts frames.
         const serverStep = ["queued", "running", "uploading"].includes(job.state) && job.execution?.kind !== "local" && !browserJobIds.includes(job.id) ? job.message : "";
         const serverProgress = serverStep ? reductionProgress(serverStep) : null;
-        return <Link key={job.id} onFocus={warmReview} onPointerEnter={warmReview} className="observation-row" href={observationPath(job.id)}>{opening.has(job.id) && ["ready", "failed", "cancelled"].includes(job.state) ? <span className="job-state job-state--running">running</span>
+        return <Link key={job.id} onFocus={warmReview} onPointerEnter={warmReview} className="observation-row" href={observationPath(job.id)} onClick={event => navigateInPlace(event, observationPath(job.id))}>{opening.has(job.id) && ["ready", "failed", "cancelled"].includes(job.state) ? <span className="job-state job-state--running">running</span>
           : job.state === "failed" && retrying.has(job.id) ? <span className="job-state job-state--ready">ready</span>
           : <span className={`job-state job-state--${bad ? "failed" : job.state}`} title={bad ?? undefined}>{bad ? "bad data" : jobStatusLabel(job)}</span>}<div><strong>{job.target ?? job.sourceName}</strong><small>{job.telescope ?? (job.state === "failed" && retrying.has(job.id) ? "Waiting to run again" : ["failed", "cancelled"].includes(job.state) ? "Open for details" : "Waiting for FITS inspection")}</small>{serverStep && <small className="observation-progress" role="status">{serverStep}</small>}
           {serverProgress && <span className="run-meter auto-queue-meter" role="progressbar" aria-label={serverStep} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(serverProgress.percent)}><i style={{ width: `${serverProgress.percent}%` }} /></span>}{user && <AutoQueueRow userId={user.id} id={job.id} bad={badDataReason(job)} />}{expiry && <small className="observation-expiry" title={job.inputs?.expires_at ? new Date(job.inputs.expires_at * 1000).toLocaleString() : undefined}>{expiry}</small>}</div><span>{job.frameCount ? `${job.frameCount} ${job.sourceName.toLowerCase().endsWith(".txt") ? "measurements" : "frames"}` : ""}</span><time>{new Date(job.createdAt).toLocaleDateString()}</time>{bad && onDelete
@@ -1607,6 +1615,7 @@ function ObservationStage({ local, job, userId, observerCode, disabled, onConnec
 
 function InspectStep({ job }: { job: JobRecord }) {
   const phase = reductionProgress(job.message);
+  const latest = isArchiveSource(job.sourceName) ? latestFrameIndex(job.message) : null;
   const execution = useContext(ExecutionContext);
   return <section className="single-task single-task--run"><span className="single-task__icon"><LoaderCircle className="spin" /></span><h2>{job.message}</h2><p>{job.sourceName}</p>
     {execution === "browser" && <KeepRunningNote activity={{ id: `observation:${job.id}`, title: job.target || job.sourceName, message: job.message, percent: phase?.percent ?? null }} />}
@@ -1617,6 +1626,7 @@ function InspectStep({ job }: { job: JobRecord }) {
         <i style={{ width: `${phase.percent}%` }} />
       </div>
     </div>}
+    {latest !== null && <LatestFrame jobId={job.id} frame={latest} />}
   </section>;
 }
 

@@ -311,7 +311,8 @@ async def main():
                 await status.wait_for(timeout=120000)
                 # As many start as there are lanes, and the rest wait.
                 waiting = args.nights - together
-                await page.wait_for_function("text => (document.querySelector('.auto-banner')?.innerText ?? '').includes(text)", arg=f'{together} running' + (f' · {waiting} waiting' if waiting else ''), timeout=120000)
+                # The banner states what is left; the run in progress is its second line.
+                await page.wait_for_function("text => (document.querySelector('.auto-banner')?.innerText ?? '').includes(text)", arg=f'{waiting} waiting' if waiting else 'night-', timeout=120000)
                 assert page.url == f'{origin}/observations/new', page.url
                 print(f'{args.nights} ZIPs queued from the upload page without opening any:', await status.inner_text(), flush=True)
                 await page.screenshot(path=str(args.output / 'queued.png'), full_page=True)
@@ -324,8 +325,14 @@ async def main():
                 # Opening the observation auto mode is on shows its ordinary review page, in this browser, taking its own steps.
                 working = page.locator('.observation-row').filter(has_text='Auto mode:').first
                 await working.wait_for(timeout=180000)
+                # Opening it must not load the page again: that would stop the run here and ask to leave the page.
+                dialogs = []
+                page.on('dialog', lambda dialog: (dialogs.append(dialog.message), asyncio.ensure_future(dialog.dismiss())))
+                await page.evaluate("() => { window.__samePage = true; }")
                 await working.click()
                 await page.wait_for_url(re.compile(r'/observations/[0-9a-f-]{36}'))
+                assert await page.evaluate("() => window.__samePage === true"), 'opening the running observation loaded the page again'
+                assert not dialogs, dialogs
                 note = page.get_by_text('Auto mode is taking these steps.', exact=False)
                 await note.wait_for(timeout=300000)
                 assert not await page.get_by_role('button', name='Open locally', exact=False).count(), 'asked where to run a queued observation'
@@ -344,6 +351,9 @@ async def main():
                 await page.screenshot(path=str(args.output / 'watched-after.png'), full_page=True)
                 await page.get_by_role('link', name='Observations', exact=True).first.click()
                 await page.locator('.observation-row').nth(1).wait_for(timeout=120000)
+                assert await page.evaluate("() => window.__samePage === true"), 'going back to Observations loaded the page again'
+                assert not dialogs, dialogs
+                print('Opened the running observation and came back without loading the page again', flush=True)
 
             if args.reload:
                 # The queue, its place in it and the observation's saved copy all outlive the page.

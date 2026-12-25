@@ -1161,9 +1161,11 @@ export class BrowserWorkspace {
     return this.archivePreparation?.id === id ? "preparing" : undefined;
   }
 
-  async prepareObservation(id: string, sourceReady: boolean) {
+  /** Copies an archive import into this browser ahead of opening it. `downloadOnly` copies the frames and stops
+   *  there, without starting Python: the auto queue uses it for the next night while another one reduces. */
+  async prepareObservation(id: string, sourceReady: boolean, downloadOnly = false) {
     if (!this.hasControl() || this.jobs.get(id) && !this.jobs.get(id)!.preparedOnly) return;
-    this.warmInterpreter(id);
+    if (!downloadOnly) this.warmInterpreter(id);
     if (this.archivePreparation?.id === id) return this.archivePreparation.promise;
     const controller = new AbortController(), signal = controller.signal;
     let staged!: () => void;
@@ -1173,8 +1175,9 @@ export class BrowserWorkspace {
       signal.throwIfAborted();
       // Save originals while the interpreter loads. Selecting Local waits for
       // these inputs, never for optional inspection or frame preparation.
-      const job = await this.importObservation(id, true);
+      const job = await this.importObservation(id, true, !downloadOnly);
       staged();
+      if (downloadOnly) return;
       await this.warming;
       await this.downloadFrameWork;
       signal.throwIfAborted();
@@ -1382,7 +1385,7 @@ export class BrowserWorkspace {
     if (this.archivePrefetch === task) this.archivePrefetch = null;
   }
 
-  async importObservation(id: string, preparedOnly = false) {
+  async importObservation(id: string, preparedOnly = false, warm = true) {
     if (this.disposed) throw new Error("Browser workspace closed");
     if (this.observationId && id !== this.observationId) throw new Error("Open this observation in its own workspace.");
     if (!preparedOnly && this.archivePreparation) await this.archivePreparation.staged;
@@ -1392,7 +1395,7 @@ export class BrowserWorkspace {
     let settled!: () => void;
     const finished = new Promise<void>(resolve => { settled = resolve; });
     this.importSettled.set(id, finished);
-    try { return await this.importOriginal(id, controller.signal, preparedOnly); }
+    try { return await this.importOriginal(id, controller.signal, preparedOnly, warm); }
     catch (error) { if (controller.signal.aborted) throw new Error("Opening stopped. Your original observation is preserved."); throw error; }
     finally {
       if (this.importing.get(id) === controller) this.importing.delete(id);
@@ -1401,7 +1404,7 @@ export class BrowserWorkspace {
     }
   }
 
-  private async importOriginal(id: string, signal: AbortSignal, preparedOnly = false) {
+  private async importOriginal(id: string, signal: AbortSignal, preparedOnly = false, warm = true) {
     if (!/^[a-f0-9-]{36}$/.test(id)) throw new Error("Invalid observation.");
     if (!this.jobs.has(id)) {
       const record = await stored<Saved | undefined>("readonly", store => store.get(id));
@@ -1563,7 +1566,7 @@ export class BrowserWorkspace {
       const saveTransfer = () => { transfer.updatedAt = Date.now(); return stored("readwrite", store => store.put(transfer), "observation-state"); };
       await saveTransfer();
       {
-        if (!saved) this.warmInterpreter(id);
+        if (!saved && warm) this.warmInterpreter(id);
         const preparation = this.prepareDuringDownload(id, signal);
         let reported = "";
         const reportTransfer = (completed: number, total: number) => {

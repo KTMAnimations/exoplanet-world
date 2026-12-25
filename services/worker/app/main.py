@@ -376,6 +376,39 @@ async def prefetch_browser_source(job_id: UUID, request: Request, _auth: Auth, f
         raise HTTPException(status_code=409, detail=str(error)) from error
 
 
+@app.get("/jobs/{job_id}/import-preview")
+async def import_frame_preview(job_id: UUID, _auth: Auth, frame: int):
+    """A 512-pixel view of one original frame of an archive import, by its place in the copy to the browser.
+
+    Lets the page show the newest frame while the browser is still downloading the night. It reads one
+    original and writes nothing, so it needs no observation lock and no review.
+    """
+    job = store.get(str(job_id))
+    if job is None:
+        raise HTTPException(status_code=404, detail="Observation not found")
+    root = _safe_child(store.path.parent, str(job_id))
+    if input_retention.status(root)["expired"]:
+        raise HTTPException(status_code=410, detail="These inputs are no longer stored.")
+    from .archive_providers import PROVIDERS, provider_for_root
+    from .browser_lco_inputs import frame_index, _frame
+    from .preview import _image_preview
+
+    def render():
+        provider = provider_for_root(root)
+        if not provider or not (root / "dataset" / PROVIDERS[provider]["provenance"]).is_file():
+            raise LookupError("This observation has no archive frames to preview.")
+        _, files, _ = frame_index(root, provider)
+        if not 0 <= frame < len(files):
+            raise LookupError("Frame not found")
+        return {**_image_preview(_frame(root, files[frame]), max_size=512), "index": frame}
+    try:
+        return JSONResponse(await asyncio.to_thread(render), headers={"Cache-Control": "private, no-store"})
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
 @app.get("/jobs/{job_id}/browser-source")
 def export_browser_source(job_id: UUID, _auth: Auth, disk: bool = False, frame: int | None = None, source_sha256: str | None = None, metadata_only: bool = False, prepare_only: bool = False):
     job = store.get(str(job_id))

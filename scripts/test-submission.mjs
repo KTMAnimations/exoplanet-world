@@ -546,6 +546,7 @@ function dashboard(initial, fetcher, windowMocks = {}) {
   let memoIndex = 0;
   let effects = [];
   const refs = [], callbacks = [], memos = [], previousEffects = [];
+  const setters = {};
   const timers=[];
   const jsx = (type, props) => ({ type, props });
   const api = compile('../src/lib/api-response.ts', {}, { Error });
@@ -558,7 +559,9 @@ function dashboard(initial, fetcher, windowMocks = {}) {
       useState: value => {
         const name = names[index++];
         if (!(name in states)) states[name] = typeof value === 'function' ? value() : value;
-        return [states[name], next => { states[name] = typeof next === 'function' ? next(states[name]) : next; }];
+        // Stable across renders, as React's setters are.
+        setters[name] ??= next => { states[name] = typeof next === 'function' ? next(states[name]) : next; };
+        return [states[name], setters[name]];
       },
       useRef: current => refs[refIndex++] ?? (refs[refIndex - 1] = { current }),
       useEffect: (callback, dependencies) => { effects.push({ callback, dependencies }); },
@@ -586,6 +589,8 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     '@/lib/listing-preloads': compile('../src/lib/listing-preloads.ts', {}, { fetch: fetcher }),
     'next/navigation': { useRouter: () => router, usePathname: () => pathname, useParams: () => ({ id: pathname.startsWith('/observations/') && pathname !== '/observations/new' ? pathname.split('/')[2] : undefined }) },
     '@/lib/activity-client': { track: () => {}, followJob: () => {}, stopFollowing: () => {} },
+    '@/lib/in-place-navigation': { navigateInPlace: () => false, pushInPlace: navigate, replaceInPlace: navigate },
+    '@/components/latest-frame': { LatestFrame: 'LatestFrame', latestFrameIndex: () => null },
     '@/lib/api-response': api,
     '@/lib/aavso-poll': compile('../src/lib/aavso-poll.ts', { '@/lib/api-response': api }, {
       performance: windowMocks.performance ?? performance, fetch: fetcher, AbortSignal, TypeError,
@@ -715,7 +720,7 @@ test('one Submit click reuses the AAVSO connection and sends the report without 
     if(requests.length===1)return new Promise(resolve=>{release=()=>resolve(Response.json({state:'connecting',percent:65,message:'Reading your observer code in 6s'}));});
     return Response.json({state:'connected',connected:true});
   }, {performance:{now:()=>now}});
-  const workbench=d.render().find(node=>node.props?.value?.workbench).props.value.workbench;
+  const workbench=d.render().find(node=>node.props?.value?.pages?.workbench).props.value.pages.workbench;
   const flow=workbench.props.onSubmit(job);
   assert.equal(d.states.submissionOpen,'job');assert.equal(d.states.submissionPreparation,'connecting');
   assert.ok(d.render().some(node=>node.type?.name==='Modal'));
@@ -747,7 +752,7 @@ test('opening a finished result warms only its session and Submit joins the in-f
     if (url.startsWith('/api/jobs?') || url === '/api/jobs') return Response.json({jobs:[job]});
     return Response.json({job,contributions:[],checks:{}});
   });
-  const workbench=d.render().find(node=>node.props?.value?.workbench).props.value.workbench;
+  const workbench=d.render().find(node=>node.props?.value?.pages?.workbench).props.value.pages.workbench;
   d.flushEffects();
   assert.deepEqual(requested,[['/api/aavso/connection?preload=1','GET']]);
   const submitting=workbench.props.onSubmit(job);
@@ -784,7 +789,7 @@ test('missing sessions and verification open sign-in without retrying or sending
       requests.push([url,options?.method??'GET']);
       return Response.json({state,connected:false},{status});
     });
-    await d.render().find(node=>node.props?.value?.workbench).props.value.workbench.props.onSubmit(job);
+    await d.render().find(node=>node.props?.value?.pages?.workbench).props.value.pages.workbench.props.onSubmit(job);
     assert.equal(d.states.connectOpen,true);
     assert.equal(d.states.submissionOpen,null);
     assert.deepEqual(requests,[['/api/aavso/connection','GET']]);
@@ -796,7 +801,7 @@ test('closing submission preparation cancels its read and ignores the late conne
   const d=dashboard({loading:false,activeJob:job,user:{id:'owner',observerCode:'REAL'}},async(_url,options)=>{
     signal=options.signal;return new Promise(resolve=>{release=()=>resolve(Response.json({state:'connected',connected:true}));});
   });
-  const flow=d.render().find(node=>node.props?.value?.workbench).props.value.workbench.props.onSubmit(job);
+  const flow=d.render().find(node=>node.props?.value?.pages?.workbench).props.value.pages.workbench.props.onSubmit(job);
   d.render().find(node=>node.type==='button'&&node.props.children==='Cancel').props.onClick();
   assert.ok(signal.aborted);release();await flow;
   assert.equal(d.states.submissionOpen,null);assert.equal(d.states.submissionPreparation,'idle');
@@ -843,7 +848,7 @@ test('a closed submission dialog reopens the same attempt without cancelling or 
   assert.equal(d.states.submissionOpen, null);
   assert.equal(d.states.submissionBusy, true);
   assert.equal(d.states.jobs[0].submission.state, 'submitting');
-  const onSubmit = d.render().find(node => node.props?.value?.workbench).props.value.workbench.props.onSubmit;
+  const onSubmit = d.render().find(node => node.props?.value?.pages?.workbench).props.value.pages.workbench.props.onSubmit;
   const result = d.nodes(d.exports.result({ job, connected: false, checkingSubmission: true,
     onSubmit: () => onSubmit(job), onConnect: () => { throw Error('Viewing an existing attempt needs no new login'); } }));
   const reopen = result.find(node => node.props.className === 'primary-button result-submit');
@@ -861,7 +866,7 @@ test('a saved pending receipt check can reopen before polling resumes without an
   const job = { id: 'job', state: 'succeeded', sourceName: 'frames.zip', artifacts: [], submission: { state: 'submitting', checking: true, attemptId: 'saved-attempt' } };
   const calls = [];
   const d = dashboard({ loading: false, activeJob: job, submissionBusy: false }, async (...args) => { calls.push(args); throw Error('Viewing a saved check must not resend it'); });
-  const onSubmit = d.render().find(node => node.props?.value?.workbench).props.value.workbench.props.onSubmit;
+  const onSubmit = d.render().find(node => node.props?.value?.pages?.workbench).props.value.pages.workbench.props.onSubmit;
   const result = d.nodes(d.exports.result({ job, connected: true, checkingSubmission: false, onSubmit: () => onSubmit(job) }));
   const reopen = result.find(node => node.props.className === 'primary-button result-submit');
   assert.equal(reopen.props.disabled, false);
@@ -894,7 +899,7 @@ test('an acknowledged upload closes its dialog once and a receipt from the accou
     return Response.json({ job: accountJob });
   }, { setInterval(callback, delay) { timers.set(delay, callback); return delay; }, clearInterval(delay) { timers.delete(delay); } });
   const tick = async () => { d.render(); d.flushEffects(); await new Promise(setImmediate); };
-  const workbench = () => d.render().find(node => node.props?.value?.workbench).props.value.workbench.props;
+  const workbench = () => d.render().find(node => node.props?.value?.pages?.workbench).props.value.pages.workbench.props;
   await tick(); await tick();
   await workbench().onSubmit(job);
   release(); await tick();
@@ -935,7 +940,7 @@ test('submission preparation can reopen before its POST returns and stays scoped
       if (url.endsWith('/submit')) return new Promise(resolve => { release = () => resolve(Response.json({ job: { ...job, submission: { state: 'submitting', checking } } }, { status: 202 })); });
       return Response.json({ connected: true });
     });
-    const workbench = () => d.render().find(node => node.props?.value?.workbench).props.value.workbench.props;
+    const workbench = () => d.render().find(node => node.props?.value?.pages?.workbench).props.value.pages.workbench.props;
     const flow = checking ? workbench().onCheckSubmission() : workbench().onSubmit(job);
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(d.states.submissionBusy, true);
@@ -977,7 +982,7 @@ test('a late POST response cannot resurrect an attempt that cancellation already
     if (url.endsWith('/submit')) return new Promise(resolve => { release = () => resolve(Response.json({ job: pending }, { status: 202 })); });
     return Response.json({ state: 'connected', connected: true });
   });
-  const flow = d.render().find(node => node.props?.value?.workbench).props.value.workbench.props.onSubmit(job);
+  const flow = d.render().find(node => node.props?.value?.pages?.workbench).props.value.pages.workbench.props.onSubmit(job);
   await new Promise(resolve => setImmediate(resolve));
   d.states.jobs = [pending];
   d.states.submissionProgress = { percent: 25, active: true, cancellable: true, attempt_id: 'attempt' };
@@ -1000,7 +1005,7 @@ test('an unreadable submit response reconciles the saved outcome without claimin
       if (url === '/api/gallery?view=cards') return Response.json({ contributions: [] });
       return Response.json({ job: { ...job, submission: savedState ? { state: savedState } : null } });
     });
-    await d.render().find(node=>node.props?.value?.workbench).props.value.workbench.props.onSubmit(job);
+    await d.render().find(node=>node.props?.value?.pages?.workbench).props.value.pages.workbench.props.onSubmit(job);
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(requests.filter(request => request.method === 'POST').length, 1);
     assert.ok(requests.some(request => request.url === '/api/jobs/job'));
@@ -1018,7 +1023,7 @@ test('an unreadable submit response reconciles the saved outcome without claimin
 test('confirmed rejection preserves the reason and sign-in opens the existing dialog directly', async () => {
   const job = { id: 'job', state: 'succeeded', artifacts: [{kind:'report'},{kind:'plot'}] };
   const d = dashboard({ loading:false, activeJob: job, user:{id:'owner',observerCode:'REAL'} }, async url => url === '/api/aavso/connection' ? Response.json({connected:true}) : Response.json({ job: { ...job, submission: { state: 'failed' } }, error: 'Report filter is invalid.' }, { status: 409 }));
-  await d.render().find(node=>node.props?.value?.workbench).props.value.workbench.props.onSubmit(job);
+  await d.render().find(node=>node.props?.value?.pages?.workbench).props.value.pages.workbench.props.onSubmit(job);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(d.states.submissionOpen, null, 'A terminal error closes the progress popup');
   assert.equal(d.states.submissionBusy, false);
@@ -1194,7 +1199,7 @@ test("retrying an unconfirmed observation sends the reviewed report once without
       const response = await r.post(body.consent, body.check, body.reportSha256, body.retryOf);
       return Response.json(response.body, { status: response.status });
     });
-    const workbench = d.render().find(node => node.props?.value?.workbench).props.value.workbench.props;
+    const workbench = d.render().find(node => node.props?.value?.pages?.workbench).props.value.pages.workbench.props;
     const controls = d.nodes(d.exports.result({ job, connected: true, checkingSubmission: false,
       onRetrySubmission: () => workbench.onRetrySubmission(job), onCheckSubmission: workbench.onCheckSubmission }));
     const actions = controls.filter(node => node.props.className === "primary-button result-submit");
@@ -1514,7 +1519,7 @@ test('new reductions save files in the browser without making a server upload re
     stageBrowserUpload: async (user,file) => { staged.push({user,file}); return {id:'browser-observation'}; },
     XMLHttpRequest: class { constructor() { uploads.push(this); } },
   });
-  const workbench = d.render().find(node => node.props.value?.workbench).props.value.workbench;
+  const workbench = d.render().find(node => node.props.value?.pages?.workbench).props.value.pages.workbench;
   assert.equal(workbench.props.execution,'browser');
   workbench.props.onUpload({name:'observation.zip'});
   await new Promise(resolve=>setImmediate(resolve));
@@ -1533,7 +1538,7 @@ test('with auto mode on, each ZIP is saved in the browser, queued in order and n
     autoMode: true,
   };
   const d = dashboard({ loading:false, pathname:'/observations/new', user:{id:'owner',observerCode:'TEST'} }, async () => Response.json({}), mocks);
-  const workbench = d.render().find(node => node.props.value?.workbench).props.value.workbench;
+  const workbench = d.render().find(node => node.props.value?.pages?.workbench).props.value.pages.workbench;
   assert.equal(workbench.props.queueing, true);
   await workbench.props.onUpload({name:'first.zip'});
   await workbench.props.onUpload({name:'second.zip'});
@@ -1551,7 +1556,7 @@ test('with auto mode on, a report still opens for refitting and is not queued', 
     stageBrowserUpload: async () => ({id:'report'}), XMLHttpRequest: class {}, autoMode: true,
   };
   const d = dashboard({ loading:false, pathname:'/observations/new', user:{id:'owner',observerCode:'TEST'} }, async () => Response.json({}), mocks);
-  const workbench = d.render().find(node => node.props.value?.workbench).props.value.workbench;
+  const workbench = d.render().find(node => node.props.value?.pages?.workbench).props.value.pages.workbench;
   await workbench.props.onUpload({name:'AAVSO_report.txt'});
   assert.equal((mocks.autoQueue ?? []).length, 0);
   assert.deepEqual(navigations, ['/observations/report']);
@@ -1562,7 +1567,7 @@ test('server uploads require the explicit server choice', () => {
   const d=dashboard({loading:false,pathname:'/observations/new',execution:'server',user:{id:'owner',observerCode:'TEST'}},async()=>Response.json({}),{
     XMLHttpRequest:class { constructor(){this.upload={};uploads.push(this);} open(...args){this.opened=args;} setRequestHeader(){} send(file){this.file=file;} },
   });
-  const workbench=d.render().find(node=>node.props.value?.workbench).props.value.workbench;
+  const workbench=d.render().find(node=>node.props.value?.pages?.workbench).props.value.pages.workbench;
   workbench.props.onUpload({name:'observation.zip'});
   assert.equal(uploads.length,1);
   assert.deepEqual(uploads[0].opened,['POST','/api/jobs']);
@@ -1571,7 +1576,7 @@ test('server uploads require the explicit server choice', () => {
 test('existing server observations keep Server on direct navigation and explicit choices stay scoped',()=>{
   const first={id:'first',state:'ready',sourceName:'one.zip'},second={id:'second',state:'ready',sourceName:'two.zip'};
   const d=dashboard({loading:false,pathname:'/observations/second',jobs:[first,second],user:{id:'owner'},execution:'browser',executionChoices:{first:'browser'}},async()=>Response.json({}));
-  const mode=()=>d.render().find(node=>node.props.value?.workbench).props.value.workbench.props.execution;
+  const mode=()=>d.render().find(node=>node.props.value?.pages?.workbench).props.value.pages.workbench.props.execution;
   assert.equal(mode(),'server');
   d.navigate('/observations/first');assert.equal(mode(),'browser');
   d.navigate('/observations/second');assert.equal(mode(),'server');
@@ -1580,7 +1585,7 @@ test('existing server observations keep Server on direct navigation and explicit
 test('a failed server inspection stays on Server so its retry can run there',()=>{
   const job={id:'11111111-1111-4111-8111-111111111111',state:'failed',progress:1,sourceName:'large.zip',artifacts:[],error:'Inspection stopped'};
   const d=dashboard({loading:false,pathname:'/observations/'+job.id,jobs:[job],user:{id:'owner',observerCode:'TEST'}},async()=>Response.json({}));
-  const workbench=d.render().find(node=>node.props.value?.workbench).props.value.workbench;
+  const workbench=d.render().find(node=>node.props.value?.pages?.workbench).props.value.pages.workbench;
   assert.equal(workbench.props.execution,'server');
   assert.equal(workbench.props.browserView,false);
 });
@@ -1590,7 +1595,7 @@ test('expired sources keep their observation and show recovery before browser st
   const d=dashboard({loading:false,pathname:'/observations/'+job.id,jobs:[job],user:{id:'owner'},executionChoices:{[job.id]:'browser'}},async()=>Response.json({}),{
     inputs:{checking:false,inputs:{expired:true,restore:'archive'}},
   });
-  const workbench=d.render().find(node=>node.props.value?.workbench).props.value.workbench;
+  const workbench=d.render().find(node=>node.props.value?.pages?.workbench).props.value.pages.workbench;
   assert.equal(workbench.props.browserView,false);
   assert.equal(workbench.props.job.id,job.id);
   assert.equal(workbench.props.inputRecovery.type,'ObservationInputRecovery');
@@ -1607,7 +1612,7 @@ test('a failed archive import overrides its saved browser choice and keeps the i
     sourceSize:0,execution:null,artifacts:[],message:'Inspection failed',error:'29.3 GB needed; 29.1 GB available'};
   const d=dashboard({loading:false,pathname:'/observations/'+job.id,jobs:[job],user:{id:'owner',observerCode:'TEST'},
     executionChoices:{[job.id]:'browser'}},async()=>Response.json({}));
-  const workbench=d.render().find(node=>node.props.value?.workbench).props.value.workbench;
+  const workbench=d.render().find(node=>node.props.value?.pages?.workbench).props.value.pages.workbench;
   assert.equal(workbench.props.execution,'server');
   assert.equal(workbench.props.browserView,false);
   assert.equal(workbench.props.job.error,job.error);
@@ -1627,13 +1632,13 @@ test('an early browser inspection failure can switch to a queued server inspecti
   const d=dashboard({loading:false,pathname:'/observations/'+id,user:{id:'owner',observerCode:'TEST'}},async()=>Response.json({}),{
     browserJobs:[local],workspace,location:{pathname:'/observations/'+id,href:'https://example.test/observations/'+id,search:''},history:{replaceState(){}},
   });
-  const workbench=d.render().find(node=>node.props.value?.workbench).props.value.workbench;
+  const workbench=d.render().find(node=>node.props.value?.pages?.workbench).props.value.pages.workbench;
   assert.equal(workbench.props.browserView,true);
   workbench.props.onExecution('server');
   await new Promise(resolve=>setImmediate(resolve));
   assert.deepEqual(transfers,[id]);
   assert.equal(d.states.jobs[0].state,'queued');
-  assert.equal(d.render().find(node=>node.props.value?.workbench).props.value.workbench.props.execution,'server');
+  assert.equal(d.render().find(node=>node.props.value?.pages?.workbench).props.value.pages.workbench.props.execution,'server');
 });
 
 
@@ -1642,7 +1647,7 @@ test('a completed account result takes priority over a stale unsynced browser re
   const d=dashboard({loading:false,pathname:'/observations/'+job.id,user:{id:'owner',observerCode:'TEST'},jobs:[job]},async()=>Response.json({}),{
     browserJobs:[{...job,state:'failed',synced:false,submission:null}],
   });
-  const workbench=d.render().find(node=>node.props.value?.workbench).props.value.workbench;
+  const workbench=d.render().find(node=>node.props.value?.pages?.workbench).props.value.pages.workbench;
   assert.equal(workbench.props.job.state,'succeeded');
   assert.equal(workbench.props.browserView,false);
 });
@@ -1660,12 +1665,12 @@ test('a waiting local-only result discovers its uploaded server copy without acq
     return uploaded ? Response.json({ job: server }) : Response.json({ error: 'Not yet uploaded' }, { status: 404 });
   }, { browserJobs: [local], openBrowser: async () => { opens++; },
     setInterval: (callback, delay) => { intervals.set(delay, callback); return delay; } });
-  let workbench = d.render().find(node => node.props.value?.workbench).props.value.workbench;
+  let workbench = d.render().find(node => node.props.value?.pages?.workbench).props.value.pages.workbench;
   assert.equal(workbench.props.browserView, true);
   d.flushEffects(); await new Promise(setImmediate);
   assert.equal(opens, 1); assert.equal(typeof intervals.get(5000), 'function');
   uploaded = true; intervals.get(5000)(); await new Promise(setImmediate);
-  workbench = d.render().find(node => node.props.value?.workbench).props.value.workbench;
+  workbench = d.render().find(node => node.props.value?.pages?.workbench).props.value.pages.workbench;
   assert.equal(workbench.props.browserView, false);
   assert.equal(workbench.props.job.id, server.id);
   assert.equal(workbench.props.job.execution.phase, 'complete');
@@ -1680,7 +1685,7 @@ test('an active server run takes priority over a stale idle browser checkpoint a
     const d=dashboard({loading:false,pathname:'/observations/'+job.id,user:{id:'owner',observerCode:'TEST'},jobs:[job]},async()=>Response.json({}),{
       browserJobs:[{...job,state:'ready',synced:false}],
     });
-    const workbench=d.render().find(node=>node.props.value?.workbench).props.value.workbench;
+    const workbench=d.render().find(node=>node.props.value?.pages?.workbench).props.value.pages.workbench;
     assert.equal(workbench.props.job.state,state);assert.equal(workbench.props.browserView,false);assert.equal(workbench.props.execution,'server');
     workbench.props.onExecution('browser');
     assert.equal(d.states.jobAction,null);
@@ -1799,7 +1804,7 @@ test('a reconnect survives temporary read failures and only sends one report', a
     if (calls.length === 4) return Response.json({error:'Temporarily unavailable'}, {status:502});
     return Response.json({connected:true});
   }, {performance:{now:()=>now}});
-  const flow = d.render().find(node=>node.props?.value?.workbench).props.value.workbench.props.onSubmit(job);
+  const flow = d.render().find(node=>node.props?.value?.pages?.workbench).props.value.pages.workbench.props.onSubmit(job);
   for (let i = 0; i < 4; i++) {
     await new Promise(setImmediate);
     assert.equal(d.states.submissionProgress.percent, i < 2 ? 1 : 65);
@@ -1818,7 +1823,7 @@ test('a suspended tab or cancellation between status checks cannot start a late 
     let now = 0, calls = 0;
     const d = dashboard({ loading:false, activeJob:job, user:{id:'owner',observerCode:'REAL'} },
       async () => Response.json(++calls === 1 ? {state:'connecting'} : {connected:true}), {performance:{now:()=>now}});
-    const flow = d.render().find(node=>node.props?.value?.workbench).props.value.workbench.props.onSubmit(job);
+    const flow = d.render().find(node=>node.props?.value?.pages?.workbench).props.value.pages.workbench.props.onSubmit(job);
     await new Promise(setImmediate);
     if (cancel) d.render().find(node=>node.type==='button'&&node.props.children==='Cancel').props.onClick();
     else now = 220_000;
@@ -1838,7 +1843,7 @@ test('connection preflight errors close the progress popup and leave a visible r
     calls.push(url);
     return Response.json({error:'AAVSO is unavailable.'},{status:502});
   });
-  const flow=d.render().find(node=>node.props?.value?.workbench).props.value.workbench.props.onSubmit(job);
+  const flow=d.render().find(node=>node.props?.value?.pages?.workbench).props.value.pages.workbench.props.onSubmit(job);
   for(let i=0;i<2;i++){await new Promise(setImmediate);d.advanceTimer();}
   await flow;
   assert.deepEqual(calls,Array(3).fill('/api/aavso/connection'));
@@ -1857,7 +1862,7 @@ test('connecting for an explicitly requested submission resumes it once without 
     if(options?.method==='POST'){posts.push(url);return Response.json({job:{...job,submission:{state:'submitting'}}},{status:202});}
     return Response.json({});
   });
-  await d.render().find(node=>node.props?.value?.workbench).props.value.workbench.props.onSubmit(job);
+  await d.render().find(node=>node.props?.value?.pages?.workbench).props.value.pages.workbench.props.onSubmit(job);
   assert.equal(d.states.connectOpen,true);assert.equal(posts.length,0);
   connected=true;
   const modal=d.render().find(node=>node.props?.jobId==='job'&&typeof node.props.onConnected==='function');
@@ -1877,7 +1882,7 @@ test('reconnecting never resumes an upload whose status or owning account change
       if(options?.method==='POST')posts.push(url);
       return Response.json({state:'verification',connected:false});
     },{workspace:{jobs:new Map([['job',job]])}});
-    await d.render().find(node=>node.props?.value?.workbench).props.value.workbench.props.onSubmit(job);
+    await d.render().find(node=>node.props?.value?.pages?.workbench).props.value.pages.workbench.props.onSubmit(job);
     await d.render().find(node=>node.props?.jobId==='job'&&typeof node.props.onConnected==='function').props.onConnected();
     assert.deepEqual(posts,[],changed+' must not authorize another upload');
   }
@@ -1890,7 +1895,7 @@ test('reconnecting never resumes an upload whose status or owning account change
     openBrowser: async id => opened.push(id), cancelOpening: async id => { cancelled.push(id); return null; },
     location: { pathname: '/observations/archive', href: 'https://example.test/observations/archive', search: '' }, history: { replaceState() {} },
   });
-  const workbench = () => d.render().find(node => node.props.value?.workbench).props.value.workbench;
+  const workbench = () => d.render().find(node => node.props.value?.pages?.workbench).props.value.pages.workbench;
   const first = workbench();
   assert.equal(first.props.browserContent.props.awaitingChoice, true);
   assert.equal(first.props.awaitingExecutionChoice, true);
@@ -1914,7 +1919,7 @@ test('an observation the auto queue will run locally opens in this browser witho
     const d = dashboard({ loading: false, pathname: '/observations/archive', jobs: [job], user: { id: 'owner' } }, async url => Response.json(url === '/api/auth/session' ? { user: { id: 'owner' } } : (url === '/api/jobs' || url === '/api/jobs?snapshot=1') ? { jobs: [job] } : { job }), {
       openBrowser: async id => opened.push(id), location: { pathname: '/observations/archive', href: 'https://example.test/observations/archive', search: '' }, history: { replaceState() {} }, ...windowMocks,
     });
-    const workbench = d.render().find(node => node.props.value?.workbench).props.value.workbench;
+    const workbench = d.render().find(node => node.props.value?.pages?.workbench).props.value.pages.workbench;
     d.flushEffects();
     await new Promise(setImmediate);
     return { awaiting: workbench.props.awaitingExecutionChoice, card: workbench.props.browserContent.props.awaitingChoice, opened };
@@ -1969,7 +1974,7 @@ test('a deleted observation leaves the list at once, deletions do not wait for o
     return new Promise(resolve => { answers[String(url)] = resolve; });
   };
   const d = dashboard({ jobs: [run('a'), run('b'), run('c')], user: { id: 'user', observerCode: 'DOEJ' }, loading: false }, fetcher);
-  const index = () => d.render().find(node => node.props?.value?.observations).props.value.observations;
+  const index = () => d.render().find(node => node.props?.value?.pages?.observations).props.value.pages.observations;
   const listed = () => index().props.jobs.map(job => job.id);
   const turn = async () => { for (let i = 0; i < 6; i++) await new Promise(setImmediate); };
   assert.deepEqual(listed(), ['a', 'b', 'c']);
@@ -2017,7 +2022,7 @@ test('a deletion the server refuses as busy is asked for again while its row sta
     return Promise.resolve(requests.length <= 3 ? Response.json({ error: 'The server is busy. Try deleting it again in a moment.' }, { status: 503 }) : Response.json({ removed: true }));
   };
   const d = dashboard({ jobs: [run('10'), run('keep')], user: { id: 'user', observerCode: 'DOEJ' }, loading: false }, fetcher);
-  const index = () => d.render().find(node => node.props?.value?.observations).props.value.observations;
+  const index = () => d.render().find(node => node.props?.value?.pages?.observations).props.value.pages.observations;
   const listed = () => index().props.jobs.map(job => job.id);
   const turn = async () => { for (let i = 0; i < 6; i++) await new Promise(setImmediate); };
   index().props.onDelete(d.states.jobs[0]);
@@ -2046,7 +2051,7 @@ test('deleting many observations at once hides them all immediately and asks the
     return new Promise(resolve => { answers[String(url)] = resolve; });
   };
   const d = dashboard({ jobs: [...ids.map(run), { ...run('keep'), state: 'ready' }], user: { id: 'user', observerCode: 'DOEJ' }, loading: false }, fetcher);
-  const index = () => d.render().find(node => node.props?.value?.observations).props.value.observations;
+  const index = () => d.render().find(node => node.props?.value?.pages?.observations).props.value.pages.observations;
   const listed = () => index().props.jobs.map(job => job.id);
   const turn = async () => { for (let i = 0; i < 6; i++) await new Promise(setImmediate); };
   index().props.onDeleteAll(d.states.jobs.filter(job => job.id !== 'keep'));

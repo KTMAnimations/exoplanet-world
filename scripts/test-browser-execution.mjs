@@ -20,6 +20,8 @@ import { createHash } from "node:crypto";
 import { reductionProgress } from "../src/lib/reduction-progress.ts";
 import { backgroundTimeout, resetBackgroundTimerForTests, TICKER_SOURCE } from "../src/lib/background-timer.ts";
 import * as archiveProviders from "../src/lib/archive-providers.ts";
+// Modules the observation workspace imports that its tests do not replace.
+const workspaceStubs = { '@/lib/archive-providers': archiveProviders, '@/components/latest-frame': { LatestFrame: 'LatestFrame', latestFrameIndex: () => null } };
 
 test('artificial Chromium estimates do not impose a false 10 GiB cap, while actual budgets remain checked', () => {
   const gib = 1024 ** 3;
@@ -118,7 +120,7 @@ test("uploads use the selected device unless ZIP metadata exceeds the browser li
       checkBrowserArchive: async () => check,
       stageBrowserUpload: async (_user, input) => { stored.push(input); return { id: "browser-job" }; },
       openSignIn: () => { throw Error("Unexpected sign-in"); }, isNewObservationPath: () => true,
-      browser: { open: async () => {} }, router: { replace: path => calls.push({ navigation: path }) }, observationPath: id => `/observations/${id}`,
+      browser: { open: async () => {} }, router: { replace: path => calls.push({ navigation: path }) }, replaceInPlace: path => calls.push({ navigation: path }), observationPath: id => `/observations/${id}`,
       window: { location: { pathname: "/observations/new", assign: path => calls.push({ navigation: path }) } },
       XMLHttpRequest: class { upload = {}; open(method, path) { calls.push({ method, path }); } setRequestHeader() {} send(input) { calls.push({ uploaded: input }); } },
       apiErrorMessage: () => "Unexpected staging error",
@@ -1119,10 +1121,10 @@ test('returning to an observation while its source is opening reattaches its exi
   };
   const source = ts.transpileModule(readFileSync(new URL('../src/components/browser-observation-workspace.tsx', import.meta.url), 'utf8'),
     { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText;
-  vm.runInNewContext(source, { exports, require: name => name === '@/lib/reduction-progress' ? { reductionProgress } : name === 'react' ? react
+  vm.runInNewContext(source, { exports, require: name => workspaceStubs[name] ?? (name === '@/lib/reduction-progress' ? { reductionProgress } : name === 'react' ? react
     : name === './keep-running' ? { useKeepRunningTasks() {} }
     : name.includes('services/browser_runner/client') ? { BrowserWorkspace: Workspace }
-    : name === '@/lib/api-response' ? { ApiResponseError, apiErrorMessage: error => error.message } : {} });
+    : name === '@/lib/api-response' ? { ApiResponseError, apiErrorMessage: error => error.message } : {})});
   const hook = exports.useBrowserWorkspace({ id: 'owner', observerCode: 'TEST' });
   const first = hook.open('first'); await new Promise(setImmediate);
   assert.equal(states[2], clients.get('first'));
@@ -1189,7 +1191,7 @@ test('import completion preserves Local or explicit Server through route navigat
       saveExecutionChoice: (owner, id, value) => saveExecutionChoice(owner, id, value, storage),
       setExecutionChoices: update => Object.assign(choices, update(choices)), setJobs: update => { jobs = update(jobs); },
       isNewObservationPath: path => path === '/observations/new/archive', observationPath: id => `/observations/${id}`,
-      window: { location: { pathname: '/observations/new/archive', search: execution === 'server' ? '?execution=server' : '' } }, router: { replace: url => routes.push(url) } };
+      window: { location: { pathname: '/observations/new/archive', search: execution === 'server' ? '?execution=server' : '' } }, router: { replace: url => routes.push(url) }, replaceInPlace: url => routes.push(url) };
     vm.createContext(context); vm.runInContext(body + '\nglobalThis.imported = openImportedObservation;', context);
     context.imported({ id: 'imported', state: 'running', progress: 3, sourceName: 'LCO-night.zip' });
     assert.equal(choices.imported, execution); assert.equal(jobs[0].id, 'imported');
@@ -1208,7 +1210,7 @@ test("with auto mode on, a ZIP too large for the browser is uploaded and queued 
     setExecution: value => selected.push(value), setToast: () => {}, setUploadProgress: () => {},
     checkBrowserArchive: async () => "too-large", stageBrowserUpload: async () => { throw Error("Unexpected browser save"); },
     openSignIn: () => { throw Error("Unexpected sign-in"); }, isNewObservationPath: () => true,
-    router: { replace: path => calls.push(path) }, observationPath: id => `/observations/${id}`,
+    router: { replace: path => calls.push(path) }, replaceInPlace: path => calls.push(path), observationPath: id => `/observations/${id}`,
     window: { location: { pathname: "/observations/new" } },
     XMLHttpRequest: class { upload = {}; constructor() { requests.push(this); } open() {} setRequestHeader() {} send() {} },
     apiErrorMessage: () => "Unexpected error",
@@ -1239,7 +1241,7 @@ test('with auto mode on, an archive import joins the queue and its review is not
       addToQueue: (...item) => { queued.push(item); return accepts; }, setToast: text => toasts.push(text),
       saveExecutionChoice: () => {}, setExecutionChoices: () => {}, setJobs: update => { jobs = update(jobs); },
       isNewObservationPath: path => path === '/observations/new/archive', observationPath: id => `/observations/${id}`,
-      window: { location: { pathname: '/observations/new/archive', search: '' } }, router: { replace: url => routes.push(url) } };
+      window: { location: { pathname: '/observations/new/archive', search: '' } }, router: { replace: url => routes.push(url) }, replaceInPlace: url => routes.push(url) };
     vm.createContext(context); vm.runInContext(body + '\nglobalThis.imported = openImportedObservation;', context);
     context.imported({ id: 'imported', state: 'running', progress: 3, sourceName: 'MicroObservatory-HAT-P-32-2026-11-02.zip', target: 'HAT-P-32 b' });
     return { routes, queued, toasts, jobs };
@@ -1349,7 +1351,7 @@ test('Deleting a finished browser run stops only an outstanding server sync befo
       setJobAction() {}, setToast: value => notices.push(value), apiErrorMessage: error => error.message,
       readApiResponse: async response => response.json(), clearObservationDrafts() {}, setJobs: update => { remaining = update(remaining); },
       setCheckoutOpened() {}, setDeleteCandidate() {}, observationPath: id => `/observations/${id}`,
-      window: { location: { pathname: '/observations/job' } }, router: { replace: path => calls.push(['route', path]) }, AbortSignal,
+      window: { location: { pathname: '/observations/job' } }, router: { replace: path => calls.push(['route', path]) }, replaceInPlace: path => calls.push(['route', path]), AbortSignal,
       fetch: async (url, init) => { calls.push([init.method, url]); return Response.json({ removed: true }); },
     };
     vm.createContext(context); vm.runInContext(body + '\nglobalThis.remove = stopObservation;', context);
@@ -2247,7 +2249,7 @@ test('removing a failed upload returns to the source picker unless the user has 
       fetch: async () => Response.json({ removed: true }), readApiResponse: response => response.json(),
       clearObservationDrafts() {}, setJobs() {}, setJobAction() {}, setDeleteError() {}, setDeleteCandidate() {}, setToast() {},
       observationPath: id => `/observations/${id}`, window: { location: { pathname: stillHere ? '/observations/job' : '/observations/other' } },
-      setCheckoutOpened: open => calls.push(['checkout', open]), router: { replace: path => calls.push(['route', path]) },
+      setCheckoutOpened: open => calls.push(['checkout', open]), router: { replace: path => calls.push(['route', path]) }, replaceInPlace: path => calls.push(['route', path]),
     };
     vm.createContext(context);
     vm.runInContext(body + '\nglobalThis.stop = stopObservation;', context);
@@ -2268,7 +2270,7 @@ test('deletion finishes local cleanup when its account copy is already gone',asy
     fetch:async(url,init)=>{calls.push(['server',init.method]);assert.ok(init.signal);return new Response(null,{status:404});},
     readApiResponse:response=>response.json(),setJobAction(){},setDeleteError:value=>errors.push(value),setToast(){},setJobs(){},
     observationPath:id=>`/observations/${id}`,window:{location:{pathname:'/observations/job'}},
-    clearObservationDrafts(){},setDeleteCandidate(){},setCheckoutOpened:open=>calls.push(['checkout',open]),router:{replace:path=>calls.push(['route',path])},
+    clearObservationDrafts(){},setDeleteCandidate(){},setCheckoutOpened:open=>calls.push(['checkout',open]),router:{replace:path=>calls.push(['route',path])},replaceInPlace:path=>calls.push(['route',path]),
     apiErrorMessage:error=>error.message,encodeURIComponent};
   vm.createContext(context);vm.runInContext(body+'\nglobalThis.stop=stopObservation;',context);
   await context.stop(job,true);
@@ -2540,10 +2542,10 @@ test('switching during a local download suppresses late inspection and cancellat
   };
   const source = ts.transpileModule(readFileSync(new URL('../src/components/browser-observation-workspace.tsx', import.meta.url), 'utf8'),
     { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 } }).outputText;
-  vm.runInNewContext(source, { exports, require: name => name === '@/lib/reduction-progress' ? { reductionProgress } : name === 'react' ? react
+  vm.runInNewContext(source, { exports, require: name => workspaceStubs[name] ?? (name === '@/lib/reduction-progress' ? { reductionProgress } : name === 'react' ? react
     : name === './keep-running' ? { useKeepRunningTasks() {} }
     : name.includes('services/browser_runner/client') ? { BrowserWorkspace: Workspace }
-    : name === '@/lib/api-response' ? { ApiResponseError, apiErrorMessage: error => error.message } : {} });
+    : name === '@/lib/api-response' ? { ApiResponseError, apiErrorMessage: error => error.message } : {})});
   const hook = exports.useBrowserWorkspace({ id: 'owner', observerCode: 'TEST' });
 
   const opening = hook.open('first'); await new Promise(setImmediate);
@@ -3073,8 +3075,8 @@ test('the workspace hook replaces a relinquished controller before taking contro
     useRef:current=>({current}),useCallback:callback=>callback,useEffect(){}};
   const source = ts.transpileModule(readFileSync(new URL('../src/components/browser-observation-workspace.tsx',import.meta.url),'utf8'),
     {compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
-  vm.runInNewContext(source,{exports,require:name=>name==='@/lib/reduction-progress'?{reductionProgress}:name==='react'?react:name==='./keep-running'?{useKeepRunningTasks(){}}:
-    name.includes('services/browser_runner/client')?{BrowserWorkspace:Workspace}:name==='@/lib/api-response'?{ApiResponseError,apiErrorMessage:e=>e.message}:{}});
+  vm.runInNewContext(source,{exports,require:name=>workspaceStubs[name]??(name==='@/lib/reduction-progress'?{reductionProgress}:name==='react'?react:name==='./keep-running'?{useKeepRunningTasks(){}}:
+    name.includes('services/browser_runner/client')?{BrowserWorkspace:Workspace}:name==='@/lib/api-response'?{ApiResponseError,apiErrorMessage:e=>e.message}:{})});
   const hook=exports.useBrowserWorkspace({id:'owner',observerCode:'TEST'});
   await hook.open('job');const old=clients[0];old.controlTransferred=true;old.message='Control moved to another tab.';old.onChange();
   assert.equal(states[2],null);assert.equal(states[6],true);
@@ -3103,8 +3105,8 @@ test('Use this tab replaces an unresponsive waiting controller with isolated rec
     useRef:current=>({current}),useCallback:callback=>callback,useEffect(){}};
   const source=ts.transpileModule(readFileSync(new URL('../src/components/browser-observation-workspace.tsx',import.meta.url),'utf8'),
     {compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
-  vm.runInNewContext(source,{exports,require:name=>name==='@/lib/reduction-progress'?{reductionProgress}:name==='react'?react:name==='./keep-running'?{useKeepRunningTasks(){}}:
-    name.includes('services/browser_runner/client')?{BrowserWorkspace:Workspace,BrowserControlUnavailable:Unavailable}:name==='@/lib/api-response'?{ApiResponseError,apiErrorMessage:e=>e.message}:{}});
+  vm.runInNewContext(source,{exports,require:name=>workspaceStubs[name]??(name==='@/lib/reduction-progress'?{reductionProgress}:name==='react'?react:name==='./keep-running'?{useKeepRunningTasks(){}}:
+    name.includes('services/browser_runner/client')?{BrowserWorkspace:Workspace,BrowserControlUnavailable:Unavailable}:name==='@/lib/api-response'?{ApiResponseError,apiErrorMessage:e=>e.message}:{})});
   const hook=exports.useBrowserWorkspace({id:'owner',observerCode:'TEST'});
   await hook.takeControl('job');
   assert.equal(clients.length,2);assert.equal(clients[0].disposed,true);
@@ -3133,7 +3135,7 @@ test('the waiting screen exposes Use this tab and keeps transfer errors retryabl
   const react={useState(initial){const i=cursor++;slots[i]??={value:initial};return [slots[i].value,value=>{slots[i].value=value;}];},useEffect(){}};
   const source=ts.transpileModule(readFileSync(new URL('../src/components/browser-observation-workspace.tsx',import.meta.url),'utf8'),
     {compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX,target:ts.ScriptTarget.ES2022}}).outputText;
-  vm.runInNewContext(source,{exports,require:name=>name==='react'?react:name==='react/jsx-runtime'?{jsx,jsxs:jsx}:name==='@/lib/reduction-progress'?{reductionProgress}:name==='@/lib/api-response'?{apiErrorMessage:e=>e.message}:{}});
+  vm.runInNewContext(source,{exports,require:name=>workspaceStubs[name]??(name==='react'?react:name==='react/jsx-runtime'?{jsx,jsxs:jsx}:name==='@/lib/reduction-progress'?{reductionProgress}:name==='@/lib/api-response'?{apiErrorMessage:e=>e.message}:{})});
   const props={workspace:null,waitingForLock:true,openingMessage:'This observation is open in another tab.',onTakeControl:async()=>{calls++;throw Error('The other tab did not respond. Retry.');}};
   const render=()=>{cursor=0;return exports.BrowserObservationWorkspace(props);};
   const nodes=value=>Array.isArray(value)?value.flatMap(nodes):value&&typeof value==='object'?[value,...nodes(value.props?.children)]:[];

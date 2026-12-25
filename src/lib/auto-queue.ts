@@ -2,7 +2,8 @@
 // The queue only orders the work. Each observation still goes through the same review and run as any other,
 // in its own worker.
 import { scienceRuntimeNeedsReload } from "./api-response.ts";
-import { archiveProviderOf, type ArchiveProvider } from "./archive-providers.ts";
+import { archiveProviderOf, isArchiveSource, type ArchiveProvider } from "./archive-providers.ts";
+import type { JobRecord } from "./jobs.ts";
 import { reductionProgress } from "./reduction-progress.ts";
 
 /** waiting: not started. working: being opened, reviewed or reduced. done: EXOTIC finished.
@@ -106,6 +107,18 @@ export function currentAutoItems(items: AutoQueueItem[], ready: (item: AutoQueue
     local += 1; used += cost; chosen.push(item);
   }
   return chosen;
+}
+/** The next night to copy into this browser while the observations in hand reduce: the first waiting archive
+ *  import that runs here and has no copy here yet, once every observation in hand has its own copy. `ready` says
+ *  the server has finished importing it; before that its frames are copied as they arrive. */
+export function autoDownloadAhead(items: AutoQueueItem[], lanes: AutoQueueItem[], jobs: readonly JobRecord[],
+  openHere: ReadonlySet<string>, savedHere: ReadonlySet<string>): { id: string; ready: boolean } | null {
+  if (!lanes.length || lanes.some(item => item.execution === "browser" && !openHere.has(item.id))) return null;
+  const taken = new Set(lanes.map(item => item.id));
+  const next = items.find(item => item.state === "waiting" && item.execution === "browser" && !taken.has(item.id) && !savedHere.has(item.id));
+  const job = next && jobs.find(record => record.id === next.id);
+  if (!job || !isArchiveSource(job.sourceName) || job.progress >= 19 || !["queued", "running", "ready"].includes(job.state)) return null;
+  return { id: job.id, ready: job.state === "ready" };
 }
 /** The first of them, for a queue that works on one at a time. */
 export function currentAutoItem(items: AutoQueueItem[], ready: (item: AutoQueueItem) => boolean = () => true, skip?: string): AutoQueueItem | null {

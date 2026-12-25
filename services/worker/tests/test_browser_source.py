@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -193,3 +194,38 @@ class BrowserSourceTests(unittest.TestCase):
                         self.assertNotIn("Choose the original file", response.json()["detail"])
                         self.assertTrue(saved.exists())
                         saved.unlink()
+
+
+class ImportPreviewTests(unittest.TestCase):
+    def test_newest_original_frame_previews_by_its_place_in_the_browser_copy(self):
+        import numpy as np
+        from astropy.io import fits
+        from fastapi.testclient import TestClient
+        from app.models import ReductionStatus, JobState
+        from app.store import JobStore
+        from test_browser_lco_inputs import BrowserLcoInputTests
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {
+            'EXORELAY_WORK_ROOT': temporary + '/work', 'EXORELAY_DATA_ROOT': temporary + '/data',
+            'EXORELAY_WORKER_TOKEN': 'source-test-token'}):
+            from app import main
+            store = JobStore(); job_id = str(uuid4())
+            store.create(ReductionStatus(job_id=job_id, state=JobState.RUNNING, progress=5, message='Downloading frames 2 of 3'))
+            root = store.path.parent / job_id; root.mkdir()
+            BrowserLcoInputTests().fixture(root)
+            provenance = json.loads((root / 'dataset' / 'lco-provenance.json').read_text())
+            for index, record in enumerate(provenance['files']):
+                frame = root / 'dataset' / record['path']
+                fits.writeto(frame, np.full((64, 48), 100. + index), overwrite=True)
+                record.update(bytes=frame.stat().st_size, sha256=hashlib.sha256(frame.read_bytes()).hexdigest())
+            (root / 'dataset' / 'lco-provenance.json').write_text(json.dumps(provenance, separators=(',', ':')))
+            with patch.object(main, 'store', store):
+                client = TestClient(main.app); headers = {'Authorization': 'Bearer source-test-token'}
+                self.assertEqual(client.get(f'/jobs/{job_id}/import-preview?frame=1').status_code, 401)
+                response = client.get(f'/jobs/{job_id}/import-preview?frame=1', headers=headers)
+                self.assertEqual(response.status_code, 200)
+                preview = response.json()
+                self.assertEqual((preview['index'], preview['width'], preview['height']), (1, 48, 64))
+                self.assertAlmostEqual(preview['mean'], 101.)
+                self.assertEqual(client.get(f'/jobs/{job_id}/import-preview?frame=3', headers=headers).status_code, 404)
+                self.assertEqual(client.get(f'/jobs/{uuid4()}/import-preview?frame=0', headers=headers).status_code, 404)
+                self.assertFalse(list(root.rglob('*preview*')))

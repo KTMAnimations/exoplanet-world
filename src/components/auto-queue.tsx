@@ -13,7 +13,8 @@ import { ARCHIVE_NAME as ARCHIVE_NAMES } from "@/lib/archive-providers";
 import type { ReductionSelection } from "@/lib/reduction-selection";
 import { reductionProgress } from "@/lib/reduction-progress";
 import { saveExecutionChoice } from "@/lib/reduction-execution";
-import { AUTO_IMPORT_AHEAD, AUTO_IMPORT_ENDPOINT, appendAutoNote, autoOpeningMessage, withoutStallNote, autoActivity, autoCandidate, autoReclaims, autoImportOutcome, autoQueueSummary, autoReady, autoStep, autoWeight, currentAutoItems, enqueueAuto, retryFailedAuto, retryFailedImports, reconcileAuto, removeAutoImport, retryStoppedAuto,
+import { navigateInPlace } from "@/lib/in-place-navigation";
+import { AUTO_IMPORT_AHEAD, AUTO_IMPORT_ENDPOINT, autoDownloadAhead, appendAutoNote, autoOpeningMessage, withoutStallNote, autoActivity, autoCandidate, autoReclaims, autoImportOutcome, autoQueueSummary, autoReady, autoStep, autoWeight, currentAutoItems, enqueueAuto, retryFailedAuto, retryFailedImports, reconcileAuto, removeAutoImport, retryStoppedAuto,
   settleAutoImport, updateAutoItem, type AutoFacts, type AutoImportProvider, type AutoQueueItem } from "@/lib/auto-queue";
 import { backgroundTimeout } from "@/lib/background-timer";
 import { noteAutoImported, reportAutoReview, useBrowserDevice, setAutoHost, setAutoImportStage, setAutoLaneStage, setAutoQueueStage, useAutoCapacity, useAutoHost, useAutoImports, useAutoLane, useAutoMode, useAutoQueue, useAutoMoving, useAutoReviewMessage, useAutoStage, useSiteUpdating } from "@/lib/auto-mode";
@@ -33,7 +34,7 @@ type Change = (update: (items: AutoQueueItem[]) => AutoQueueItem[]) => void;
 /** Runs the auto queue: several observations at a time, each through the same opening, review and EXOTIC run a
  *  person would take, in its own worker. It lives in the dashboard layout so the queue keeps going on any page.
  *  Shows nothing. */
-export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, executionFor, onImported, onChanged, acquire, release, startServer, openingProgress = {} }: {
+export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, executionFor, onImported, onChanged, acquire, release, startServer, prepare, openingProgress = {} }: {
   user: { id: string; observerCode: string | null } | null;
   /** The account's records. */
   jobs: JobRecord[];
@@ -52,6 +53,8 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   acquire: (id: string) => Promise<BrowserWorkspace>;
   release: (id: string) => void;
   startServer: (job: JobRecord, selection: ReductionSelection) => Promise<unknown>;
+  /** Copies an archive import's frames into this browser before its turn, without starting its analysis. */
+  prepare?: (id: string, sourceReady: boolean, downloadOnly: true) => Promise<void>;
   /** How far each observation being copied into this browser has got. */
   openingProgress?: Record<string, string>;
 }) {
@@ -170,6 +173,18 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   // The extra interpreters one observation may start are judged against the cores left for each.
   const local = lanes.filter(item => item.execution === "browser").length;
   useEffect(() => { setConcurrentObservations(local); return () => setConcurrentObservations(1); }, [local]);
+
+  // While every observation in hand is past its download, the next night's frames are copied into this browser,
+  // so its turn starts with them in place. Only the frames: its analysis starts when it is taken.
+  const nextNight = updating || moving ? null : autoDownloadAhead(items, lanes, jobs,
+    new Set(browserJobs.filter(job => job.controlledHere).map(job => job.id)), stored);
+  const aheadId = nextNight?.id, aheadReady = nextNight?.ready ?? false;
+  const copied = useRef(new Set<string>());
+  useEffect(() => {
+    if (!aheadId || !prepare || copied.current.has(`${aheadId}:${aheadReady}`)) return;
+    copied.current.add(`${aheadId}:${aheadReady}`);
+    void prepare(aheadId, aheadReady, true);
+  }, [aheadId, aheadReady, prepare]);
 
   // A settled observation gives its worker and memory back, which makes room for the next. One whose results
   // have not reached the account keeps its workspace, which goes on retrying the save.
@@ -416,7 +431,7 @@ export function AutoQueueStatus({ userId, jobs, away = false }: { userId?: strin
       {activity.active ? <LoaderCircle className="spin" aria-hidden="true" /> : <CheckCircle2 aria-hidden="true" />}
       <strong>Auto mode</strong><span>{summary}</span>
       <span className="auto-banner__actions">
-        {away && <Link href="/observations">Observations<NavigationProgress /></Link>}
+        {away && <Link href="/observations" onClick={event => navigateInPlace(event, "/observations")}>Observations<NavigationProgress /></Link>}
         {open && !stage?.elsewhere && <ProgressWindowButton />}
         {failed && !away && <button type="button" className="secondary-button" onClick={() => { change(retryFailedAuto); changeImports(retryFailedImports); }}><RotateCcw aria-hidden="true" />Try failed again</button>}
       </span>

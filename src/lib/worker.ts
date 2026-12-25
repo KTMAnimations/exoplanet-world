@@ -272,6 +272,11 @@ export async function getWorkerReview(jobId: string, prepare = true): Promise<Ob
   return workerPayload<ObservationReview>(response, "Could not load observation images");
 }
 
+/** One original frame of an archive import, by its place in the copy to the browser (512 px). */
+export async function getWorkerImportPreview(jobId: string, frame: number) {
+  return workerFetch(`/jobs/${encodeURIComponent(jobId)}/import-preview?frame=${frame}`, { headers: headers(), cache: "no-store" }, 1, 30_000);
+}
+
 export async function getWorkerFrame(jobId: string, index: number, view: "uploaded" | "calibrated" = "uploaded", resolution: "full" | "preview" = "full", encoding: "float64" | "lossless" = "float64") {
   return workerFetch(`/jobs/${encodeURIComponent(jobId)}/frames/${index}?view=${view}&resolution=${resolution}&pixel_encoding=${encoding}`, { headers: headers(), cache: "no-store" }, 1, 90_000);
 }

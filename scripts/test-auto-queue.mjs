@@ -576,3 +576,25 @@ test("the watchdog's set-aside note describes that pass only and goes once the o
   assert.equal(withoutStallNote("Too large for this browser. Run on the server."), "Too large for this browser. Run on the server.");
   assert.equal(withoutStallNote(undefined), undefined);
 });
+
+test("the next archive night is copied ahead only once every observation in hand has its own copy here", async () => {
+  const { autoDownloadAhead } = await import("../src/lib/auto-queue.ts");
+  const item = (id, state = "waiting", execution = "browser") => ({ id, name: id, execution, state, addedAt: 0 });
+  const job = (id, state = "ready", sourceName = `LCO-WASP-${id}-2024-12-01.zip`, progress = 18) => ({ id, state, sourceName, progress });
+  const items = [item("a", "working"), item("b"), item("c")];
+  const jobs = [job("a", "running"), job("b"), job("c")];
+  const none = new Set();
+  // The night in hand is still downloading: nothing else competes with it.
+  assert.equal(autoDownloadAhead(items, [items[0]], jobs, none, none), null);
+  assert.deepEqual(autoDownloadAhead(items, [items[0]], jobs, new Set(["a"]), none), { id: "b", ready: true });
+  // A night still importing on the server is copied as its frames arrive.
+  assert.deepEqual(autoDownloadAhead(items, [items[0]], [job("a", "running"), job("b", "running", undefined, 5)], new Set(["a"]), none), { id: "b", ready: false });
+  // A night already copied here is passed over.
+  assert.equal(autoDownloadAhead(items, [items[0]], jobs, new Set(["a"]), new Set(["b"]))?.id, "c");
+  // An upload, a server run or one past import comes next in turn, so nothing is copied ahead of it.
+  assert.equal(autoDownloadAhead(items, [items[0]], [job("a", "running"), job("b", "ready", "night.zip")], new Set(["a"]), none), null);
+  assert.equal(autoDownloadAhead([items[0], item("b", "waiting", "server")], [items[0]], jobs, new Set(["a"]), none), null);
+  assert.equal(autoDownloadAhead(items, [items[0]], [job("a", "running"), job("b", "succeeded", undefined, 100)], new Set(["a"]), none), null);
+  // Nothing in hand: the queue takes the next night itself.
+  assert.equal(autoDownloadAhead(items, [], jobs, none, none), null);
+});

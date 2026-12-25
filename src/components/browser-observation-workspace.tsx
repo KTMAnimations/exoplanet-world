@@ -11,6 +11,8 @@ import type { JobRecord } from "@/lib/jobs";
 import type { ReductionSelection, RefitSelection } from "@/lib/reduction-selection";
 import { KeepRunningAction, useKeepRunningTasks } from "./keep-running";
 import { reductionProgress } from "@/lib/reduction-progress";
+import { LatestFrame, latestFrameIndex } from "@/components/latest-frame";
+import { isArchiveSource } from "@/lib/archive-providers";
 
 /** Lives in the dashboard layout so changing tabs does not stop computation. */
 export function useBrowserWorkspace(user: BrowserUser | null) {
@@ -268,10 +270,10 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
     try { await (await ensureClient(id, false)).prefetchObservation(id); }
     catch { /* Another tab or unavailable storage keeps the normal import path. */ }
   }, [ensureClient]);
-  const prepare = useCallback(async (id: string, sourceReady: boolean) => {
+  const prepare = useCallback(async (id: string, sourceReady: boolean, downloadOnly = false) => {
     try {
-      setPreparation(current => ({...current,[id]:current[id] ?? "preparing"}));
-      await (await ensureClient(id, false)).prepareObservation(id, sourceReady);
+      if (!downloadOnly) setPreparation(current => ({...current,[id]:current[id] ?? "preparing"}));
+      await (await ensureClient(id, false)).prepareObservation(id, sourceReady, downloadOnly);
     } catch { /* Keep the explicit Local/Server choice available. */ }
   }, [ensureClient]);
   const cancelPrefetch = useCallback(async (id: string) => {
@@ -355,6 +357,8 @@ export function BrowserObservationWorkspace({ workspace, jobId: routeJobId, job,
   };
   const active = Boolean(job && ["running", "queued"].includes(job.state));
   const openingProgress = reductionProgress(openingMessage ?? "");
+  // Archive imports: the newest frame that has arrived, so the download can be watched.
+  const openingFrame = isArchiveSource(job?.sourceName) ? latestFrameIndex(openingMessage) : null;
   const jobId = job?.id, jobState = job?.state;
   useEffect(() => {
     if (!workspace || !jobId || jobState !== "succeeded") return;
@@ -405,7 +409,7 @@ export function BrowserObservationWorkspace({ workspace, jobId: routeJobId, job,
     ? <button className="secondary-button" onClick={onServer}>Use Server</button>
     : error === HELD_ELSEWHERE && routeJobId ? <><button className="primary-button" disabled={busy} onClick={() => void downloadHere()}>{busy ? "Downloading…" : "Download it to this browser"}</button><p className="execution-note">Review choices saved only in the other copy are not carried over.</p></>
     : scienceRuntimeNeedsReload(error) ? <button className="secondary-button" onClick={() => window.location.reload()}>Reload page</button>
-    : <button className="secondary-button" onClick={onRetry}>Try again</button>}</> : <>{(!waitingForLock || busy) && <LoaderCircle className="spin" />}{openingProgress?.label !== "Original input copy" && <p>{openingMessage ?? "Opening browser storage…"}</p>}{!waitingForLock && openingProgress && <div className="run-progress"><div className="run-progress__label"><span>{openingProgress.label}</span><span>{openingProgress.percent}%</span></div><div className="run-meter" role="progressbar" aria-label={openingProgress.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={openingProgress.percent}><i style={{width:`${openingProgress.percent}%`}} /></div></div>}{waitingForLock && onTakeControl && <>
+    : <button className="secondary-button" onClick={onRetry}>Try again</button>}</> : <>{(!waitingForLock || busy) && <LoaderCircle className="spin" />}{openingProgress?.label !== "Original input copy" && <p>{openingMessage ?? "Opening browser storage…"}</p>}{!waitingForLock && openingProgress && <div className="run-progress"><div className="run-progress__label"><span>{openingProgress.label}</span><span>{openingProgress.percent}%</span></div><div className="run-meter" role="progressbar" aria-label={openingProgress.label} aria-valuemin={0} aria-valuemax={100} aria-valuenow={openingProgress.percent}><i style={{width:`${openingProgress.percent}%`}} /></div></div>}{!waitingForLock && routeJobId && openingFrame !== null && <LatestFrame jobId={routeJobId} frame={openingFrame} />}{waitingForLock && onTakeControl && <>
       <button className="primary-button" disabled={busy} onClick={() => void takeControl()}>{busy ? "Taking control…" : "Use this tab"}</button>
       <p className="field-note">Moves this observation here. If the other tab cannot respond, restores the last saved checkpoint. Saved inputs and results are kept.</p>
       {actionError && <p role="alert">{actionError}</p>}
