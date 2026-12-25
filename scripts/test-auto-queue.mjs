@@ -522,7 +522,7 @@ test("a run is labelled by who made its review choices, and nothing else is acce
   for (const value of ["", "AUTO", "server", null, undefined, 1, {}]) assert.equal(reviewedBy(value), null);
 });
 
-test("the banner says what the queue is doing, so an import or a hold never looks stuck", async () => {
+test("the banner states one thing: the run in progress, else why the queue is not moving", async () => {
   const { autoActivity } = await import("../src/lib/auto-queue.ts");
   const pick = (key, changes = {}) => ({ key, provider: "liverpool", runId: key, name: "TRAPPIST-1", addedAt: 1, state: "waiting", ...changes });
   const base = { items: [], imports: [], lanes: [], serverImports: [], importing: null, importNote: null, updating: false, moving: false, elsewhere: false };
@@ -532,16 +532,18 @@ test("the banner says what the queue is doing, so an import or a hold never look
   assert.equal(held.active, true);
   assert.equal(Math.round(held.percent), 7);
   assert.equal(autoActivity({ ...base, items: [item("a", { state: "working" })], updating: true,
-    lanes: [{ name: "WASP-50", message: "Checking frames", percent: 20 }] }).line, "Finishing the runs in progress while the site updates · WASP-50: Checking frames");
+    lanes: [{ name: "WASP-50", message: "Checking frames", percent: 20 }] }).line, "WASP-50: Checking frames");
   assert.equal(autoActivity({ ...base, imports: [pick("p")], importing: { name: "TRAPPIST-1", night: "2020-07-30" } }).line, "Starting the import of TRAPPIST-1, 2020-07-30");
   assert.equal(autoActivity({ ...base, items: [item("a", { state: "working" })], imports: [pick("p")],
     lanes: [{ name: "TRAPPIST-1", message: "Registered 2 of 66 frames", percent: 40 }],
     serverImports: [{ name: "TRAPPIST-1", message: "Downloading Liverpool FITS 122 of 228" }] }).line,
-    "TRAPPIST-1: Registered 2 of 66 frames · Importing TRAPPIST-1: Downloading Liverpool FITS 122 of 228");
+    "TRAPPIST-1: Registered 2 of 66 frames");
+  assert.equal(autoActivity({ ...base, imports: [pick("p")], importNote: "Your unreduced observations hold 8.0 GB of source data.",
+    serverImports: [{ name: "WASP-35", message: "Downloading LCO FITS 643 of 1596" }] }).line, "Importing WASP-35: Downloading LCO FITS 643 of 1596");
   assert.equal(autoActivity({ ...base, imports: [pick("p")], importNote: "The worker queue is full. Try importing in a moment." }).line,
     "Next import waits: The worker queue is full. Try importing in a moment.");
-  // Imports stay only a few ahead of the observations being run.
-  assert.equal(autoActivity({ ...base, items: ["a", "b", "c"].map(id => item(id)), imports: [pick("p")] }).line, "Imports resume as runs finish");
+  // Imports stay only a few ahead of the observations being run; a held import is not news while one is waiting to run.
+  assert.equal(autoActivity({ ...base, items: ["a", "b", "c"].map(id => item(id)), imports: [pick("p")], importNote: "Your unreduced observations hold 8.0 GB of source data." }).line, "Starting the next observation");
   assert.deepEqual(autoActivity({ ...base, items: [item("a")], elsewhere: true }), { line: "Running in another tab.", percent: 0, active: false });
   // Settled observations and the share of a run in progress move the bar.
   const moving = autoActivity({ ...base, items: [item("a", { state: "done" }), item("b", { state: "failed", bad: "Too short" }), item("c", { state: "working" }), item("d")],

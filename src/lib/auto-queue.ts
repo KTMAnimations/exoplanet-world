@@ -537,16 +537,16 @@ export function autoActivity({ items, imports, lanes, serverImports, importing, 
   const percent = total ? Math.min(100, 100 * (settled + Math.min(partial, working)) / total) : null;
   if (elsewhere) return { line: "Running in another tab.", percent, active: false };
   const active = open.length > 0 || toImport > 0 || Boolean(importing) || serverImports.length > 0;
-  const parts: string[] = [];
-  if (updating) parts.push(working ? "Finishing the runs in progress while the site updates" : "Paused while the site updates");
-  else if (moving) parts.push("Moving onto the new release");
-  if (lanes.length === 1) parts.push(`${lanes[0].name}: ${lanes[0].message || "running"}`);
-  else if (lanes.length > 1) parts.push(`${lanes.length} observations running`);
-  if (serverImports.length === 1) parts.push(`Importing ${serverImports[0].name}: ${serverImports[0].message}`);
-  else if (serverImports.length > 1) parts.push(`Importing ${serverImports.length} datasets on the server`);
-  if (importing) parts.push(`Starting the import of ${importing.name}${importing.night ? `, ${importing.night}` : ""}`);
-  else if (toImport && importNote && !updating) parts.push(`Next import waits: ${importNote}`);
-  else if (toImport && !updating && waiting >= AUTO_IMPORT_AHEAD) parts.push("Imports resume as runs finish");
-  if (!parts.length) parts.push(!active ? "Queue finished" : waiting ? "Starting the next observation" : toImport ? "Starting the next import" : "Working");
-  return { line: parts.join(" · "), percent, active };
+  // One statement: the run in progress, else why nothing runs. Imports show their own progress in their rows.
+  const line = lanes.length === 1 ? `${lanes[0].name}: ${lanes[0].message || "running"}`
+    : lanes.length > 1 ? `${lanes.length} observations running`
+    : updating ? "Paused while the site updates"
+    : moving ? "Moving onto the new release"
+    : serverImports.length === 1 ? `Importing ${serverImports[0].name}: ${serverImports[0].message}`
+    : serverImports.length > 1 ? `Importing ${serverImports.length} datasets on the server`
+    : importing ? `Starting the import of ${importing.name}${importing.night ? `, ${importing.night}` : ""}`
+    : waiting ? "Starting the next observation"
+    : toImport && importNote ? `Next import waits: ${importNote}`
+    : !active ? "Queue finished" : toImport ? "Starting the next import" : "Working";
+  return { line, percent, active };
 }
