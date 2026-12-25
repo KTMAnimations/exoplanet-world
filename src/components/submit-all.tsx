@@ -11,6 +11,7 @@ import { plotKey, plotsShown, resultsUnsaved, reviewPlots, submittable, type Plo
 import { ResultPlot } from "@/components/result-plot";
 import type { SubmissionServiceProgress } from "@/lib/submission";
 import { supportUrl } from "@/lib/support";
+import { backgroundTimeout } from "@/lib/background-timer";
 
 const observationPath = (id: string) => `/observations/${encodeURIComponent(id)}`;
 
@@ -29,6 +30,10 @@ function detail(job: JobRecord) {
 const pause = (milliseconds: number) => new Promise(resolve => setTimeout(resolve, milliseconds));
 //how long trash stays red
 export const DELETE_ARMED_MS = 3000;
+//waits before sending again while aavso is down
+export const AAVSO_RETRY_MS = [60_000, 120_000, 300_000, 600_000];
+const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+const later = (delay: number) => Date.now() + delay;
 
 //single submission pipeline shared with submit all
 export type SubmissionPipeline = {
@@ -59,6 +64,9 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete, s
   const [sending, setSending] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const [stopped, setStopped] = useState(false);
+  //next try while aavso is down
+  const [retryAt, setRetryAt] = useState<number | null>(null);
+  const wake = useRef<(() => void) | null>(null);
   //unticked run awaiting second press to delete
   const [deleting, setDeleting] = useState<string | null>(null);
   //leaving observations hides list, sending continues
@@ -72,7 +80,7 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete, s
     live.current = { jobs, pipeline };
     receiptChanged.current?.();
   }, [jobs, pipeline]);
-  useEffect(() => () => { stopping.current = true; receiptChanged.current = null; }, []);
+  useEffect(() => () => { stopping.current = true; receiptChanged.current = null; wake.current?.(); }, []);
   //trash goes grey without second press
   useEffect(() => {
     if (!deleting) return;
@@ -188,6 +196,7 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete, s
   const cancellable = Boolean(progress?.cancellable && attemptId && progress.attempt_id === attemptId);
   const cancel = async () => {
     stopping.current = true; setStopped(true);
+    if (wake.current) { wake.current(); setNotice("Cancelled. The rest were not sent."); return; }
     if (!sending || !cancellable) { setNotice("The upload in progress can no longer be cancelled. The rest will not be sent."); return; }
     setCancelling(true); setNotice("");
     try {
@@ -199,21 +208,34 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete, s
     } catch { setNotice("Cancellation could not be confirmed. The rest will not be sent."); }
     finally { setCancelling(false); }
   };
+  const wait = (delay: number) => new Promise<void>(resolve => {
+    const clear = backgroundTimeout(() => { wake.current = null; resolve(); }, delay);
+    wake.current = () => { clear(); wake.current = null; resolve(); };
+  });
   const run = async () => {
     if (!selected.length) return;
     stopping.current = false; setStopped(false); setRunning(true); setNotice("");
     setOutcomes(Object.fromEntries(selected.map(job => [job.id, { state: "waiting" } as Outcome])));
-    for (const job of selected) {
+    for (let index = 0, outages = 0; index < selected.length; index++) {
+      const job = selected[index];
       if (stopping.current) break;
       setOutcomes(current => ({ ...current, [job.id]: { state: "submitting" } }));
       setSending(job.id);
       const outcome = await submitOne(job);
       setSending(null);
-      setOutcomes(current => ({ ...current, [job.id]: outcome }));
-      if (outcome.searchUnavailable) {
-        if (job !== selected.at(-1)) setNotice("AAVSO search is unavailable. The remaining observations were not sent.");
-        break;
+      //aavso down: nothing was sent, so wait and send the same run again
+      if (outcome.searchUnavailable && !stopping.current) {
+        const delay = AAVSO_RETRY_MS[Math.min(outages++, AAVSO_RETRY_MS.length - 1)], at = later(delay);
+        setOutcomes(current => ({ ...current, [job.id]: { state: "waiting" } }));
+        setRetryAt(at); setNotice(`AAVSO is down. Trying again at ${clock(at)}.`);
+        await wait(delay);
+        setRetryAt(null);
+        if (stopping.current) break;
+        setNotice(""); index--;
+        continue;
       }
+      outages = 0;
+      setOutcomes(current => ({ ...current, [job.id]: outcome }));
       if (outcome.review) { setNotice("An observation changed. The remaining observations were not sent."); break; }
       if (outcome.reconnect) { setNotice("AAVSO needs you to sign in again. The remaining observations were not sent."); break; }
       //check unconfirmed upload before sending more
@@ -239,7 +261,7 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete, s
   const sent = Object.values(outcomes).filter(outcome => outcome.state === "submitted").length;
   const started = Object.keys(outcomes).length > 0;
 
-  const button = running ? <button className="secondary-button" onClick={() => setOpen(true)}><LoaderCircle className="spin" aria-hidden="true" />Submitting {Math.min(Object.values(outcomes).filter(outcome => outcome.state !== "waiting").length, Object.keys(outcomes).length)} of {Object.keys(outcomes).length}</button>
+  const button = running ? <button className="secondary-button" onClick={() => setOpen(true)}><LoaderCircle className="spin" aria-hidden="true" />{retryAt ? "Waiting for AAVSO" : <>Submitting {Math.min(Object.values(outcomes).filter(outcome => outcome.state !== "waiting").length, Object.keys(outcomes).length)} of {Object.keys(outcomes).length}</>}</button>
     : <button className="secondary-button" onClick={begin}>Submit all ({candidates.length})</button>;
   return <>
     {slot === undefined ? button : slot ? createPortal(button, slot) : null}

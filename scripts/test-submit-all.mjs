@@ -89,7 +89,8 @@ function page(initial, globals = {}, extra = {}) {
     //deleted run leaves the list instantly
     onDelete: job => { deleted.push(job.id); jobs = jobs.filter(item => item.id !== job.id); h.view({ jobs }); }, ...extra.props }, {
     "@/lib/submit-all": submitAll, "@/lib/fit-snr": fitSnr, "@/lib/support": support, "@/components/result-plot": { ResultPlot: "ResultPlot" },
-    "next/link": { default: "Link" }, "react-dom": { createPortal: (child, target) => ({ type: "Portal", props: { children: child, target } }) }, ...extra.mocks,
+    "next/link": { default: "Link" }, "react-dom": { createPortal: (child, target) => ({ type: "Portal", props: { children: child, target } }) },
+    "@/lib/background-timer": { backgroundTimeout: (callback, delay) => { const timer = setTimeout(callback, delay); return () => clearTimeout(timer); } }, ...extra.mocks,
   }, { fetch: async (...request) => { requests.push(request); return Response.json({}); }, ...globals });
   const view = () => h.view();
   const button = label => view().find(node => node.type === "button" && text(node).startsWith(label));
@@ -358,4 +359,47 @@ test("Submit all keeps sending after leaving Observations, and its button goes b
   assert.deepEqual(p.sent, ["a", "b", "c"]);
   //button returns to head with nothing left
   assert.equal(p.h.view({ slot: head }).find(node => node.type === "Portal"), undefined);
+});
+
+test("while AAVSO is down Submit all says so, waits, and sends the same run again; Cancel ends the wait", async () => {
+  const waits = [];
+  const timer = { "@/lib/background-timer": { backgroundTimeout: (callback, delay) => { const entry = { callback, delay, cleared: false };
+    waits.push(entry); return () => { entry.cleared = true; }; } } };
+  const p = page([run("a"), run("b")], {}, { mocks: timer });
+  let down = 2;
+  //aavso search fails twice, then accepts
+  const original = { calls: [] };
+  p.setPipeline({ submit: async job => {
+    original.calls.push(job.id);
+    const outage = down-- > 0;
+    p.update(job.id, { submission: outage
+      ? { state: "failed", searchUnavailable: true, attemptedAt: `t${original.calls.length}`, message: "AAVSO search is unavailable. No report was submitted. Try again shortly." }
+      : { state: "submitted", attemptedAt: `t${original.calls.length}`, message: "Submitted." } });
+  } });
+  p.open(); p.plots({});
+  p.button("Submit 2 to AAVSO").props.onClick(); await settle();
+  assert.deepEqual(original.calls, ["a"]);
+  assert.equal(waits.length, 1); assert.equal(waits[0].delay, 60_000);
+  assert.match(text(p.view().find(node => node.props?.role === "alert")), /^AAVSO is down\. Trying again at /);
+  assert.ok(p.view().some(node => node.type === "button" && text(node) === "Waiting for AAVSO"));
+  waits[0].callback(); await settle();
+  assert.deepEqual(original.calls, ["a", "a"]);
+  assert.equal(waits[1].delay, 120_000, "each wait is longer than the last");
+  waits[1].callback(); await settle();
+  assert.deepEqual(original.calls, ["a", "a", "a", "b"], "the same run is sent again, then the rest");
+  assert.match(p.rows().a.words, /Submitted/); assert.match(p.rows().b.words, /Submitted/);
+  assert.equal(p.view().find(node => node.props?.role === "alert"), undefined);
+
+  const q = page([run("c"), run("d")], {}, { mocks: timer });
+  const calls = [];
+  q.setPipeline({ submit: async job => { calls.push(job.id);
+    q.update(job.id, { submission: { state: "failed", searchUnavailable: true, attemptedAt: `u${calls.length}`, message: "AAVSO search is unavailable." } }); } });
+  q.open(); q.plots({});
+  q.button("Submit 2 to AAVSO").props.onClick(); await settle();
+  const pending = waits.at(-1);
+  q.button("Cancel").props.onClick(); await settle();
+  assert.equal(pending.cleared, true);
+  assert.deepEqual(calls, ["c"], "nothing more is sent after Cancel");
+  assert.equal(text(q.view().find(node => node.props?.role === "alert")), "Cancelled. The rest were not sent.");
+  assert.match(q.rows().c.words, /Not sent/); assert.match(q.rows().d.words, /Not sent/);
 });
