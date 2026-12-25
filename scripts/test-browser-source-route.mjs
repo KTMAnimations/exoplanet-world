@@ -139,7 +139,7 @@ test('server handoff sends saved WCS and exclusions under the same ID and only r
     const updates=r.calls.filter(call=>call.sql?.startsWith('UPDATE'));
     assert.equal(updates.length,2);assert.match(updates[0].sql,/state = 'uploading'/);
     assert.match(updates[1].sql,/execution = NULL/);assert.deepEqual(Array.from(updates[1].values).slice(0,4),[id,'owner','ready',18]);
-    assert.deepEqual(JSON.parse(JSON.stringify(r.calls.find(call=>call.worker && call.body).body)),{workspace,observer_code:'TEST'});
+    assert.deepEqual(JSON.parse(JSON.stringify(r.calls.find(call=>call.worker && call.body).body)),{workspace,observer_code:'TEST',account:'owner'});
   }
   const failed=executionRoute({failTransfer:true});assert.equal((await failed.post()).status,502);
   const updates=failed.calls.filter(call=>call.sql?.startsWith('UPDATE'));
@@ -151,7 +151,7 @@ test('server handoff restores expired public archive inputs while retaining the 
   const source=executionRoute({source:false,sourceRestore:'archive'});
   const response=await source.post({execution:'server',attempt:id,workspace});
   assert.equal(response.status,200);
-  assert.deepEqual(JSON.parse(JSON.stringify(source.calls.find(call=>call.body).body)),{workspace,observer_code:'TEST'});
+  assert.deepEqual(JSON.parse(JSON.stringify(source.calls.find(call=>call.body).body)),{workspace,observer_code:'TEST',account:'owner'});
   const updates=source.calls.filter(call=>call.sql?.startsWith('UPDATE'));
   assert.equal(updates.length,2);
   assert.deepEqual(Array.from(updates[1].values).slice(0,4),[id,'owner','queued',0]);

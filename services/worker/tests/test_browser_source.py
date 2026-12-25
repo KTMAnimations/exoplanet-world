@@ -33,7 +33,42 @@ class BrowserSourceTests(unittest.TestCase):
                 response = client.post(f'/jobs/{job_id}/workspace', headers=headers, json={'workspace': workspace, 'observer_code': 'TEST'})
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response.json()['status']['state'], 'queued')
-                restore.assert_called_once_with(job_id, 'TEST', workspace)
+                restore.assert_called_once_with(job_id, 'TEST', workspace, account='')
+                restore.reset_mock()
+                account = str(uuid4())
+                client.post(f'/jobs/{job_id}/workspace', headers=headers, json={'workspace': workspace, 'observer_code': 'TEST', 'account': account})
+                restore.assert_called_once_with(job_id, 'TEST', workspace, account=account)
+
+    def test_an_account_downloads_one_night_at_a_time(self):
+        from fastapi.testclient import TestClient
+        from app.models import ReductionStatus, JobState
+        from app.store import JobStore
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {'EXORELAY_WORKER_TOKEN': 'source-test-token',
+                'EXORELAY_WORK_ROOT': temporary + '/work', 'EXORELAY_DATA_ROOT': temporary + '/data'}):
+            from app import main
+            store = JobStore(); busy, waiting = str(uuid4()), str(uuid4())
+            account, other = str(uuid4()), str(uuid4())
+            for job in (busy, waiting):
+                store.create(ReductionStatus(job_id=job, state=JobState.READY, progress=18, message='Ready'))
+                (store.path.parent / job).mkdir()
+                (store.path.parent / job / 'lco-source.json').write_text('{}')
+            release = __import__('threading').Event()
+            with patch.object(main, 'store', store), patch.object(main, 'require_capacity'), \
+                 patch.object(main.input_retention, 'status', return_value={'expired': True, 'restore': 'archive'}), \
+                 patch.object(main.input_retention, 'expire'), patch.object(main, '_inspect_job', side_effect=lambda request, cancelled: release.wait(5)):
+                client = TestClient(main.app); headers = {'Authorization': 'Bearer source-test-token'}
+                try:
+                    first = client.post(f'/jobs/{busy}/inputs/restore', headers=headers, json={'observer_code': 'TEST', 'account': account})
+                    self.assertEqual(first.status_code, 202)
+                    second = client.post(f'/jobs/{waiting}/inputs/restore', headers=headers, json={'observer_code': 'TEST', 'account': account})
+                    self.assertEqual((second.status_code, second.json()['detail']), (409, 'Waiting for your other download to finish.'))
+                    self.assertEqual(store.get(waiting).state, JobState.READY)
+                    third = client.post(f'/jobs/{waiting}/inputs/restore', headers=headers, json={'observer_code': 'TEST', 'account': other})
+                    self.assertEqual(third.status_code, 202)
+                finally:
+                    release.set()
+                    for job in (busy, waiting):
+                        main.executions.cancel(job)
 
     def test_native_directory_route_streams_exact_originals_without_building_an_archive(self):
         from fastapi.testclient import TestClient

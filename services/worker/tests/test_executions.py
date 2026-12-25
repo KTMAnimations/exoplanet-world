@@ -25,6 +25,24 @@ class JobExecutionTests(unittest.TestCase):
                 executions.cancel("import")
                 executions.cancel("reduction")
 
+    def test_counts_by_owner_leave_other_accounts_out(self):
+        def operation(request, cancelled):
+            cancelled.wait(3)
+        with ThreadPoolExecutor(max_workers=2) as imports:
+            executions = JobExecutions(imports)
+            try:
+                executions.submit("a1", operation, None, owner="account-a")
+                executions.submit("b1", operation, None, owner="account-b")
+                executions.submit("none", operation, None)
+                self.assertEqual(executions.count(owner="account-a"), 1)
+                self.assertEqual(executions.count(owner="account-b"), 1)
+                self.assertEqual(executions.count(), 3)
+                self.assertTrue(executions.cancel("a1"))
+                self.assertEqual(executions.count(owner="account-a"), 0)
+            finally:
+                for job in ("a1", "b1", "none"):
+                    executions.cancel(job)
+
     def test_pre_cancelled_work_does_not_continue(self):
         cancelled = Event()
         cancelled.set()

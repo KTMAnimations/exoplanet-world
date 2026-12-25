@@ -5,6 +5,7 @@ import asyncio
 import logging
 from contextlib import asynccontextmanager, contextmanager, suppress, ExitStack
 import json
+import re
 import secrets
 import sqlite3
 import time
@@ -115,12 +116,21 @@ executions = JobExecutions(executor)
 import_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="archive-import")
 job_lock = Lock()
 preview_lock = Lock()
+# Both import threads can be held by one account's downloads, one running and one waiting for the LCO
+# download before it. One at a time per account leaves the other thread to everyone else.
+ACCOUNT_DOWNLOADS = 1
+ACCOUNT = re.compile(r"[a-fA-F0-9-]{0,64}")
 
 
-def submit_job(job_id, operation, request, *, executor=None, previous=None):
+def require_download_turn(account: str) -> None:
+    if account and executions.count(executor=import_executor, owner=account) >= ACCOUNT_DOWNLOADS:
+        raise HTTPException(status_code=409, detail="Waiting for your other download to finish.")
+
+
+def submit_job(job_id, operation, request, *, executor=None, previous=None, owner=""):
     """A rejected executor submission must not leave a permanently queued job."""
     try:
-        executions.submit(job_id, operation, request, executor=executor)
+        executions.submit(job_id, operation, request, executor=executor, owner=owner)
     except Exception as exc:
         if previous is None:
             store.update(job_id, state=JobState.FAILED, message="Could not queue this observation",
@@ -293,7 +303,7 @@ def observation_input_touch(job_id: UUID, _: Auth):
         return input_retention.touch(root, idle=input_retention.idle_seconds(job_states([str(job_id)]).get(str(job_id)), root))
 
 
-def queue_input_restore(job: str, observer_code: str | None, workspace=None):
+def queue_input_restore(job: str, observer_code: str | None, workspace=None, account: str = ""):
     if workspace is not None:
         from .execution_workspace import write_json, MAX_STATE_BYTES
         try:
@@ -313,6 +323,8 @@ def queue_input_restore(job: str, observer_code: str | None, workspace=None):
                 return current
             raise HTTPException(status_code=404, detail="Observation inputs are unavailable.")
         archive = any((root / name).is_file() for name in input_retention.MANIFESTS)
+        if archive:
+            require_download_turn(account)
         data = Path(os.environ.get("EXOPLANET_WORLD_DATA_ROOT", os.environ.get("EXORELAY_DATA_ROOT", "/data"))) / job
         source = next((name for name in ("input.zip", "input.txt") if (data / name).is_file()), None)
         if not archive and not source:
@@ -329,16 +341,18 @@ def queue_input_restore(job: str, observer_code: str | None, workspace=None):
         else:
             queued = ReductionStatus(job_id=job, state=JobState.QUEUED, progress=0, message="Restoring observation inputs")
             store.create(queued)
-        request = ReductionRequest(job_id=job, archive_path=f"{job}/{source or 'input.zip'}", observer_code=observer_code, inspect_only=True)
-        submit_job(job, _inspect_job, request, executor=import_executor, previous=current)
+        request = ReductionRequest(job_id=job, archive_path=f"{job}/{source or 'input.zip'}", observer_code=observer_code,
+                                   account=account, inspect_only=True)
+        submit_job(job, _inspect_job, request, executor=import_executor, previous=current, owner=account)
         return queued
 
 
 @app.post("/jobs/{job_id}/inputs/restore", response_model=ReductionStatus, status_code=202)
-def restore_observation_inputs(job_id: UUID, _: Auth, observer_code: Annotated[str | None, Body(embed=True)] = None):
+def restore_observation_inputs(job_id: UUID, _: Auth, observer_code: Annotated[str | None, Body(embed=True)] = None,
+                               account: Annotated[str, Body(embed=True, pattern=r"^[a-fA-F0-9-]{0,64}$")] = ""):
     require_open()
     require_capacity(128 * 1024**2)
-    return queue_input_restore(str(job_id), observer_code)
+    return queue_input_restore(str(job_id), observer_code, account=account)
 
 
 @app.get("/jobs/{job_id}/browser-prefetch")
@@ -600,7 +614,9 @@ def accept_workspace(job_id: UUID, _: Auth, payload: dict = Body(...)):
     if input_retention.status(root)['expired'] and input_retention.status(root)['restore'] == 'archive':
         # Restoring originals is inspection, not a reduction. Keep the browser's
         # latest review pending until all restored file hashes are verified.
-        status = queue_input_restore(job, payload.get('observer_code'), payload.get('workspace'))
+        account = payload.get('account')
+        status = queue_input_restore(job, payload.get('observer_code'), payload.get('workspace'),
+                                     account=account if isinstance(account, str) and ACCOUNT.fullmatch(account) else "")
         return {'status': status.model_dump(mode='json')}
     with job_lock:
         current = store.get(job)
@@ -1329,7 +1345,7 @@ def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
     require_open()
     require_capacity(128 * 1024**2)
     if input_retention.status(store.path.parent / request.job_id)["expired"]:
-        return queue_input_restore(request.job_id, request.observer_code)
+        return queue_input_restore(request.job_id, request.observer_code, account=request.account)
     status = ReductionStatus(
         job_id=request.job_id,
         state=JobState.QUEUED,
@@ -1348,6 +1364,7 @@ def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
     if selected and (known is None or unstarted):
         if not request.inspect_only:
             raise HTTPException(status_code=422, detail="Review the imported observation before running EXOTIC.")
+        require_download_turn(request.account)
         if executions.count() >= 5:
             raise HTTPException(status_code=409, detail="The worker queue is full. Try importing in a moment.")
         # Directory I/O must not hold the lock used by reduction/cancel controls.
@@ -1359,6 +1376,7 @@ def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
         root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve(), request.job_id)
         importing = request.microobservatory_run is not None or request.lco_run is not None or request.liverpool_run is not None or request.archive_run is not None or any((root / name).is_file() for name in input_retention.MANIFESTS)
         if importing and (store.get(request.job_id) is None or manifest is not None):
+            require_download_turn(request.account)
             if executions.count() >= 5:
                 raise HTTPException(status_code=409, detail="The worker queue is full. Try importing in a moment.")
             if not request.inspect_only or manifest is None:
@@ -1383,12 +1401,13 @@ def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
                         message="Queued for inspection",
                         error=None,
                     )
-                    submit_job(request.job_id, _inspect_job, request, executor=import_executor, previous=existing)
+                    submit_job(request.job_id, _inspect_job, request, executor=import_executor, previous=existing,
+                               owner=request.account)
                     return queued
                 return existing
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         submit_job(request.job_id, _inspect_job if request.inspect_only else _run_job, request,
-                          executor=import_executor if request.inspect_only else None)
+                          executor=import_executor if request.inspect_only else None, owner=request.account)
     return status
 
 

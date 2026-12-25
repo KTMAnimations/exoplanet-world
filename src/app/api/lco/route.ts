@@ -101,7 +101,7 @@ export async function POST(request: Request) {
     [id, user.id, `LCO-${run.target}-${run.night}.zip`, run.target, run.telescope, run.frames]);
     try {
       await rememberArchiveImport(user.id, id, run);
-      await timing.measure("worker", createWorkerJob({ jobId: id, archivePath: `${id}/input.zip`, observerCode: user.observerCode, inspectOnly: true, lcoRun: run.id, lcoQuery: listing.query ?? search }));
+      await timing.measure("worker", createWorkerJob({ jobId: id, archivePath: `${id}/input.zip`, observerCode: user.observerCode, account: user.id, inspectOnly: true, lcoRun: run.id, lcoQuery: listing.query ?? search }));
     } catch (error) {
       console.error("Could not start the LCO import", error);
       const cannotSave = ["EACCES", "EPERM"].includes((error as NodeJS.ErrnoException)?.code ?? "");
@@ -111,7 +111,8 @@ export async function POST(request: Request) {
         // The worker had no room. Nothing started, so no observation is left behind and the same night can be asked for again.
         await query("DELETE FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
         await forgetArchiveImport(user.id, id).catch(() => {});
-        throw new Response(message, { status: 409 });
+        // The worker's queue, or this account's other download, is busy: the queue waits its turn.
+        return NextResponse.json({ error: message, busy: true }, { status: 409, headers });
       }
       await query("UPDATE jobs SET state = 'failed', message = 'Import could not start', error = $2 WHERE id = $1", [id, message]);
       throw new Response(message, { status: error instanceof Response ? error.status : cannotSave ? 503 : 502 });

@@ -292,6 +292,9 @@ test("a refused import keeps its place, and only a real refusal fails it", () =>
   assert.deepEqual(autoImportOutcome(409, "The worker queue is full. Try importing in a moment."), { kind: "later", message: "The worker queue is full. Try importing in a moment." });
   assert.equal(autoImportOutcome(409, { error: "Ten of your observations are still opening. Wait for one to finish, or remove one from Observations." }).kind, "later");
   for (const status of [429, 500, 502, 503, 504]) assert.equal(autoImportOutcome(status, "").kind, "later");
+  // The worker is busy downloading, perhaps this account's other night: that ends by itself, so the pick keeps its tries.
+  assert.deepEqual(autoImportOutcome(409, { error: "Waiting for your other download to finish.", busy: true }),
+    { kind: "later", hold: true, message: "Waiting for your other download to finish." });
   // An account at its allowance of unreduced data: the pick waits for the queue to reduce what it holds, however long.
   const full = autoImportOutcome(409, { storageLimit: true, error: "Your unreduced observations hold 4.2 GB of source data. Reduce or delete one to get more." });
   assert.deepEqual(full, { kind: "later", hold: true, message: "Your unreduced observations hold 4.2 GB of source data. Reduce or delete one to get more." });

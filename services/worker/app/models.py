@@ -152,6 +152,8 @@ class ReductionRequest(BaseModel):
     job_id: str = Field(pattern=r"^[a-zA-Z0-9_-]{4,80}$")
     archive_path: str = Field(min_length=1, max_length=260)
     observer_code: str = Field(default="", max_length=16)
+    # The site account asking: its downloads run one at a time.
+    account: str = Field(default="", pattern=r"^[a-fA-F0-9-]{0,64}$")
     inspect_only: bool = False
     microobservatory_run: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     lco_run: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")

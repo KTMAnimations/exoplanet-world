@@ -112,7 +112,7 @@ export async function POST(request: Request) {
     [jobId, user.id, `MicroObservatory-${run.target}-${run.night}.zip`, run.target, run.telescope, run.frames]);
     try {
       await rememberArchiveImport(user.id, jobId, run);
-      await timing.measure("worker", createWorkerJob({ jobId, archivePath: `${jobId}/input.zip`, observerCode: user.observerCode,
+      await timing.measure("worker", createWorkerJob({ jobId, archivePath: `${jobId}/input.zip`, observerCode: user.observerCode, account: user.id,
         inspectOnly: true, microObservatoryRun: run.id }));
     } catch (error) {
       console.error("Could not start the archive import", error);
@@ -123,7 +123,8 @@ export async function POST(request: Request) {
         // The worker had no room. Nothing started, so no observation is left behind and the same night can be asked for again.
         await query("DELETE FROM jobs WHERE id = $1 AND user_id = $2", [jobId, user.id]);
         await forgetArchiveImport(user.id, jobId).catch(() => {});
-        throw new Response(message, { status: 409 });
+        // The worker's queue, or this account's other download, is busy: the queue waits its turn.
+        return NextResponse.json({ error: message, busy: true }, { status: 409, headers });
       }
       await query("UPDATE jobs SET state = 'failed', message = 'Import could not start', error = $2 WHERE id = $1", [jobId, message]);
       throw new Response(message, { status: error instanceof Response ? error.status : cannotSave ? 503 : 502 });

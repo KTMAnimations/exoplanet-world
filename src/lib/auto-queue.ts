@@ -490,7 +490,7 @@ export function parseAutoImports(text: string | null): AutoImport[] {
 /** What the server's answer to an import request means for the queue. */
 export type AutoImportOutcome<Job> = { kind: "imported"; job: Job } | { kind: "present" } | { kind: "confirm" } | { kind: "later"; message: string; hold?: boolean } | { kind: "failed"; message: string };
 export function autoImportOutcome<Job extends { id: string }>(status: number, body: unknown): AutoImportOutcome<Job> {
-  const fields = body && typeof body === "object" ? body as { job?: Job; error?: unknown; confirmationRequired?: unknown; storageLimit?: unknown; updating?: unknown;
+  const fields = body && typeof body === "object" ? body as { job?: Job; error?: unknown; confirmationRequired?: unknown; storageLimit?: unknown; updating?: unknown; busy?: unknown;
     history?: unknown; matches?: unknown; submissionCheckError?: unknown } : null;
   const message = typeof fields?.error === "string" && fields.error ? fields.error : typeof body === "string" && body.trim() && body.length < 300 ? body.trim() : "";
   if (status >= 200 && status < 300) return fields?.job && typeof fields.job.id === "string" ? { kind: "imported", job: fields.job } : { kind: "failed", message: "The import did not start." };
@@ -508,6 +508,8 @@ export function autoImportOutcome<Job extends { id: string }>(status: number, bo
   if (status === 409 && fields?.storageLimit) return { kind: "later", hold: true, message: message || "Waiting for room in your account." };
   // A deployment is letting running work finish. The pick waits for it without using up its tries.
   if (fields?.updating) return { kind: "later", hold: true, message: "Waiting for a site update." };
+  // The server is downloading other nights, perhaps this account's own. That ends by itself, so the pick waits without using up its tries.
+  if (status === 409 && fields?.busy) return { kind: "later", hold: true, message: message || "The server has no room for another import yet." };
   // No room yet, or a passing fault: the dataset keeps its place and is tried again.
   if ([408, 409, 429, 500, 502, 503, 504].includes(status)) return { kind: "later", message: message || "The server has no room for another import yet." };
   if (status === 401) return { kind: "failed", message: "Sign in again, then add it to the queue." };

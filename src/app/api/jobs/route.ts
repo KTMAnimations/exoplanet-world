@@ -134,7 +134,7 @@ export async function POST(request: Request) {
       const status = await createWorkerJob({
         jobId,
         archivePath: `${jobId}/${isReport ? "input.txt" : "input.zip"}`,
-        observerCode: user.observerCode,
+        observerCode: user.observerCode, account: user.id,
         inspectOnly: true,
       });
       await query(

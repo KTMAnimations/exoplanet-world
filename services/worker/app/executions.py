@@ -20,6 +20,7 @@ class Execution:
     cancelled: Event = field(default_factory=Event)
     future: Future | None = None
     executor: ThreadPoolExecutor | None = None
+    owner: str = ""
 
 
 class JobExecutions:
@@ -28,12 +29,12 @@ class JobExecutions:
         self.lock = RLock()
         self.jobs: dict[str, Execution] = {}
 
-    def submit(self, job_id: str, operation: Callable, request, *, executor: ThreadPoolExecutor | None = None) -> None:
+    def submit(self, job_id: str, operation: Callable, request, *, executor: ThreadPoolExecutor | None = None, owner: str = "") -> None:
         with self.lock:
             if self.active(job_id):
                 raise ValueError("This job is still stopping. Try again shortly.")
             selected_executor = executor or self.executor
-            execution = Execution(executor=selected_executor)
+            execution = Execution(executor=selected_executor, owner=owner)
             self.jobs[job_id] = execution
             try:
                 execution.future = selected_executor.submit(operation, request, execution.cancelled)
@@ -52,9 +53,10 @@ class JobExecutions:
             execution = self.jobs.get(job_id)
             return execution is not None and (execution.future is None or not execution.future.done())
 
-    def count(self, *, executor: ThreadPoolExecutor | None = None) -> int:
+    def count(self, *, executor: ThreadPoolExecutor | None = None, owner: str | None = None) -> int:
         with self.lock:
-            return sum(executor is None or job.executor is executor for job in self.jobs.values())
+            return sum((executor is None or job.executor is executor) and (owner is None or job.owner == owner)
+                       for job in self.jobs.values())
 
     def cancel(self, job_id: str, *, wait_seconds: float = 8) -> bool:
         with self.lock:

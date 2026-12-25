@@ -24,7 +24,7 @@ async function owned(id: string, owner: string) {
 }
 
 async function restored(id: string, owner: string, observerCode: string | null) {
-  const status = await restoreObservationInputs(id, observerCode);
+  const status = await restoreObservationInputs(id, observerCode, owner);
   const job = (await query<JobRow>(`UPDATE jobs SET execution=NULL,state=$3,progress=$4,message=$5,error=NULL,updated_at=now()
     WHERE id=$1 AND user_id=$2 RETURNING *`, [id, owner, status.state, status.progress, status.message])).rows[0];
   return Response.json({ job: serializeJob(job) }, { status: 202, headers });

@@ -77,7 +77,7 @@ test("archive retry authorizes the owner and resumes inspection under the existi
       assert.equal((await response.json()).job.id,job.id);
       const worker=calls.find(call=>call.worker).worker;
       // An import the worker never received is asked for again by its night; any other retry resumes what the worker has.
-      assert.deepEqual(JSON.parse(JSON.stringify(worker)),{jobId:job.id,archivePath:`${job.id}/input.zip`,observerCode:'TEST',inspectOnly:true,...(options.run?{microObservatoryRun:options.run}:{})});
+      assert.deepEqual(JSON.parse(JSON.stringify(worker)),{jobId:job.id,archivePath:`${job.id}/input.zip`,observerCode:'TEST',account:'owner',inspectOnly:true,...(options.run?{microObservatoryRun:options.run}:{})});
       assert.deepEqual(calls.find(call=>call.receipt).receipt,['owner',job.id]);assert.equal(calls.some(call=>call.listing),Boolean(options.run));
       assert.ok(calls.filter(call=>call.sql?.startsWith('SELECT')).every(call=>call.values[0]===job.id&&call.values[1]==='owner'));
       assert.equal(calls.some(call=>call.sql?.startsWith('INSERT')),false);
@@ -359,6 +359,8 @@ test("an unavailable worker leaves a visible failed job and browsing is private"
   const result = await full.post();
   assert.equal(result.status, 409);
   assert.match(result.body.error, /worker queue is full/);
+  assert.equal(result.body.busy, true);
+  assert.equal(full.calls.find(call => call.worker).worker.account, "owner");
   // Nothing started: no failed observation or import record stays to make the next attempt "already in your workspace".
   assert.deepEqual([...full.calls.find(call => call.sql?.startsWith("DELETE FROM jobs")).values], ["new-job-id", "owner"]);
   assert.deepEqual(full.calls.find(call => call.forgotOwner), { forgotOwner: "owner", jobId: "new-job-id" });

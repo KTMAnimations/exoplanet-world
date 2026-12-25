@@ -90,9 +90,10 @@ export async function observationInputs(jobId: string, action?: "touch"): Promis
   return result;
 }
 
-export async function restoreObservationInputs(jobId: string, observerCode: string | null): Promise<WorkerStatus> {
+/** `account`: the site account asking. The worker runs each account's downloads one at a time. */
+export async function restoreObservationInputs(jobId: string, observerCode: string | null, account: string): Promise<WorkerStatus> {
   const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/inputs/restore`, {
-    method: "POST", headers: headers(), body: JSON.stringify({ observer_code: observerCode }), cache: "no-store",
+    method: "POST", headers: headers(), body: JSON.stringify({ observer_code: observerCode, account }), cache: "no-store",
   });
   const result = await workerPayload<WorkerStatus & { detail?: string }>(response, "Could not restore observation inputs");
   if (!response.ok) throw new Response(result.detail ?? "Could not restore observation inputs.", { status: response.status });
@@ -166,6 +167,8 @@ export async function createWorkerJob(input: {
   jobId: string;
   archivePath: string;
   observerCode: string | null;
+  /** The site account asking. The worker runs each account's downloads one at a time. */
+  account: string;
   inspectOnly?: boolean;
   microObservatoryRun?: string;
   lcoRun?: string;
@@ -184,6 +187,7 @@ export async function createWorkerJob(input: {
       job_id: input.jobId,
       archive_path: input.archivePath,
       observer_code: input.observerCode ?? "",
+      account: input.account,
       inspect_only: input.inspectOnly ?? false,
       ...(input.microObservatoryRun ? { microobservatory_run: input.microObservatoryRun } : {}),
       ...(input.liverpoolRun ? { liverpool_run: input.liverpoolRun, liverpool_query: input.liverpoolQuery } : {}),

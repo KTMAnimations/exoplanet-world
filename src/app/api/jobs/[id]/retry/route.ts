@@ -39,7 +39,7 @@ export async function POST(request: Request, context: Context) {
     const status = await createWorkerJob({
       jobId: id,
       archivePath: `${id}/${job.source_name.toLowerCase().endsWith(".txt") ? "input.txt" : "input.zip"}`,
-      observerCode: user.observerCode,
+      observerCode: user.observerCode, account: user.id,
       inspectOnly: true,
       ...(microObservatoryRun ? { microObservatoryRun } : {}),
     });
