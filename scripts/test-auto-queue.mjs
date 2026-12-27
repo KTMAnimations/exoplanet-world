@@ -378,6 +378,13 @@ test("auto mode never stops on an observation another browser holds: it takes ba
   assert.equal(autoReady(item("a", { retriedAt: now - 61_000 }), { account: held("here"), stored: false }, "here", now), true);
   //released so it opens like normal
   assert.deepEqual(autoStep({ ...working, reclaims: 1 }, undefined, { state: "ready", execution: null }, false, "here", now), { kind: "open" });
+  //failed run whose copy was cleared
+  const failedHere = held("here", { state: "failed", progress: 19, error: "Local disk storage failed. Free space or reopen this observation to recover its last saved state." }, ago(60 * 24 * 8));
+  assert.equal(autoReady(item("a"), { account: failedHere, stored: false }, "here", now), true);
+  assert.deepEqual(autoStep(working, undefined, failedHere, false, "here", now), { kind: "reclaim", attempt: "attempt-1" });
+  assert.equal(autoReady(item("a", { retriedAt: now - 10_000 }), { account: failedHere, stored: false }, "here", now), false);
+  assert.equal(autoReady(item("a"), { account: held("there", { state: "failed" }, ago(60 * 24)), stored: false }, "here", now), true);
+  assert.equal(autoReady(item("a"), { account: held("there", { state: "failed" }), stored: false }, "here", now), false);
 
   //older rule stops now wait or run
   const stopped = [item("a", { state: "review", note: AUTO_HELD_NOTE }), item("b", { state: "review", note: AUTO_HELD_NOTE }), item("c", { state: "review", note: "Choose an EXOTIC filter." })];

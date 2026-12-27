@@ -333,6 +333,10 @@ export function autoReady(item: AutoQueueItem, facts: AutoFacts | undefined, dev
   if (item.execution === "browser" && ["queued", "running"].includes(facts.account?.state ?? "")) {
     return takeBack(facts.account, device, now) && (!item.retriedAt || now - item.retriedAt >= RETRY_PAUSE);
   }
+  //failed run whose copy is gone
+  if (item.execution === "browser" && facts.account?.state === "failed" && facts.account.execution) {
+    return takeBack(facts.account, device, now) && (!item.retriedAt || now - item.retriedAt >= RETRY_PAUSE);
+  }
   return facts.account?.state === "ready" && (item.execution === "server" || !facts.account.execution
     || takeBack(facts.account, device, now) && (!item.retriedAt || now - item.retriedAt >= RETRY_PAUSE));
 }
