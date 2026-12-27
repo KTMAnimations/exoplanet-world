@@ -365,6 +365,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .modal-close svg { width: 15px; }
 .page-head-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; justify-content: flex-end; }
 .submit-all-slot { display: contents; }
+/*green ring pulses while results wait*/
+.submit-all-button { border-color: var(--green); animation: submit-all-pulse 2.4s ease-in-out infinite; }
+@keyframes submit-all-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(0, 168, 107, .45); } 60% { box-shadow: 0 0 0 5px rgba(0, 168, 107, 0); } }
+@media (prefers-reduced-motion: reduce) { .submit-all-button { animation: none; } }
 .page-head-confirm { display: inline-flex; align-items: center; gap: 12px; }
 .page-head-confirm__delete, .page-head-confirm__delete:hover { border-color: var(--red); color: var(--red); }
 .modal.submit-all { width: min(720px, 100%); max-height: calc(100dvh - 40px); display: flex; flex-direction: column; }
@@ -372,8 +376,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .modal.submit-all > :not(.submit-all-list) { flex: none; }
 .submit-all-list { list-style: none; margin: 0 0 16px; padding: 0; flex: 1 1 auto; min-height: 96px; overflow-y: auto; overscroll-behavior: contain; border-top: 1px solid var(--line); }
 .submit-all-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
-.submit-all-list label { display: flex; align-items: flex-start; gap: 9px; min-width: 0; cursor: pointer; }
-.submit-all-list label > span { min-width: 0; overflow-wrap: anywhere; }
+.submit-all-row { display: flex; align-items: flex-start; gap: 9px; min-width: 0; }
+.submit-all-row > span { min-width: 0; overflow-wrap: anywhere; }
 .submit-all-list small { display: block; margin-top: 2px; color: #59636f; font-size: 11px; }
 .submit-all-state { display: inline-flex; align-items: center; gap: 5px; max-width: 220px; color: #59636f; font-size: 11px; text-align: right; }
 .submit-all-state svg { flex: none; }
@@ -385,7 +389,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .submit-all-links a { color: var(--ink); text-decoration: underline; }
 .submit-all-list small svg { width: 11px; height: 11px; vertical-align: -1px; }
 .submit-all-state svg { width: 13px; height: 13px; }
-.submit-all-plots { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; padding-left: 22px; }
+.submit-all-plots { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; }
 .submit-all-plots > div { min-width: 0; }
 .submit-all-plots > div > a { display: block; color: #59636f; font-size: 11px; text-decoration: none; }
 .submit-all-plots > div > a[hidden] { display: none; }

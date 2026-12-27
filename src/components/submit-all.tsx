@@ -49,7 +49,7 @@ export type SubmissionPipeline = {
 
 export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete, slot }: {
   jobs: readonly JobRecord[]; observerCode: string; onUpdated: (job: JobRecord) => void; pipeline: SubmissionPipeline;
-  //delete unticked run, mark archive data bad
+  //delete run, mark archive data bad
   onDelete?: (job: JobRecord) => void;
   //where the button goes in dashboard
   slot?: HTMLElement | null;
@@ -57,7 +57,6 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete, s
   const candidates = submittable(jobs);
   const [open, setOpen] = useState(false);
   const [queue, setQueue] = useState<JobRecord[]>([]);
-  const [chosen, setChosen] = useState<Set<string>>(new Set());
   const [plots, setPlots] = useState<Record<string, PlotStatus>>({});
   const [outcomes, setOutcomes] = useState<Record<string, Outcome>>({});
   const [running, setRunning] = useState(false);
@@ -68,7 +67,7 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete, s
   //next try while aavso is down
   const [retryAt, setRetryAt] = useState<number | null>(null);
   const wake = useRef<(() => void) | null>(null);
-  //unticked run awaiting second press to delete
+  //run awaiting second press to delete
   const [deleting, setDeleting] = useState<string | null>(null);
   //leaving observations hides list, sending continues
   const [shownIn, setShownIn] = useState(slot);
@@ -90,16 +89,6 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete, s
     const timer = setTimeout(() => setDeleting(null), DELETE_ARMED_MS);
     return () => clearTimeout(timer);
   }, [deleting]);
-  //runs still saving to account get ticked
-  const saving = useRef<Set<string>>(new Set());
-  useEffect(() => {
-    if (!open || Object.keys(outcomes).length || !saving.current.size) return;
-    const landed = queue.map(job => jobs.find(item => item.id === job.id) ?? job)
-      .filter(job => saving.current.has(job.id) && !resultsUnsaved(job)).map(job => job.id);
-    if (!landed.length) return;
-    landed.forEach(id => saving.current.delete(id));
-    setChosen(current => new Set([...current, ...landed]));
-  }, [jobs, open, queue, outcomes]);
   const dialog = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (!open) return;
@@ -117,27 +106,25 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete, s
   if (!candidates.length && !open && !running) return null;
 
   const begin = () => {
-    setQueue(candidates); setChosen(new Set(candidates.filter(job => !resultsUnsaved(job)).map(job => job.id)));
-    saving.current = new Set(candidates.filter(resultsUnsaved).map(job => job.id));
+    setQueue(candidates);
     setPlots({}); setOutcomes({}); setNotice(""); setDeleting(null); setOpen(true);
   };
   const remove = (job: JobRecord) => {
     onDelete?.(job);
     setDeleting(null);
-    setChosen(current => { const next = new Set(current); next.delete(job.id); return next; });
     const rest = queue.filter(item => item.id !== job.id);
     setQueue(rest);
     if (!rest.length) setOpen(false);
   };
   const plotStatus = (key: string, status: PlotStatus) => setPlots(current => current[key] === status ? current : { ...current, [key]: status });
-  //ticked, saved and both plots shown
+  //saved and both plots shown
   const selectable = (job: JobRecord) => !resultsUnsaved(job) && plotsShown(job, plots) === "ready";
   //rows show runs as page has them
   const rows = queue.map(job => jobs.find(item => item.id === job.id) ?? job);
-  const selected = rows.filter(job => chosen.has(job.id) && selectable(job));
-  //tickable unless it cannot be sent
+  const selected = rows.filter(selectable);
+  //sendable once its plots load
   const choosable = (job: JobRecord) => !resultsUnsaved(job) && plotsShown(job, plots) !== "unavailable";
-  const loadingPlots = rows.some(job => chosen.has(job.id) && choosable(job) && !selectable(job));
+  const loadingPlots = rows.some(job => choosable(job) && !selectable(job));
   const idle = async (limit: number) => {
     for (let waited = 0, quiet = 0; waited < limit; waited += 500) {
       if (stopping.current) return false;
@@ -265,7 +252,7 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete, s
   const started = Object.keys(outcomes).length > 0;
 
   const button = running ? <button className="secondary-button" onClick={() => setOpen(true)}><LoaderCircle className="spin" aria-hidden="true" />{retryAt ? "Waiting for AAVSO" : <>Submitting {Math.min(Object.values(outcomes).filter(outcome => outcome.state !== "waiting").length, Object.keys(outcomes).length)} of {Object.keys(outcomes).length}</>}</button>
-    : <button className="secondary-button" onClick={begin}>Submit all ({candidates.length})</button>;
+    : <button className="secondary-button submit-all-button" onClick={begin}>Submit all ({candidates.length})</button>;
   return <>
     {slot === undefined ? button : slot ? createPortal(button, slot) : null}
     {open && <div className="modal-layer" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget) close(); }}>
@@ -281,18 +268,17 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete, s
           //plots are for choosing before sending
           const review = !started && !resultsUnsaved(job);
           const archive = isArchiveSource(job.sourceName);
-          //unticked runs deletable with second press
-          const removable = review && !running && Boolean(onDelete) && !(chosen.has(job.id) && choosable(job));
+          //every run deletable with second press
+          const removable = review && !running && Boolean(onDelete);
           return <li key={job.id}>
-            <label><input type="checkbox" checked={chosen.has(job.id) && choosable(job)} disabled={running || started || !choosable(job)}
-              onChange={() => setChosen(current => { const next = new Set(current); if (!next.delete(job.id)) next.add(job.id); return next; })} />
+            <div className="submit-all-row">
               <span><strong>{name}</strong><small>{detail(job)}</small>
                 {!outcome && resultsUnsaved(job) && <small><LoaderCircle className="spin" aria-hidden="true" /> Saving results to your account{(job as JobRecord & { syncError?: string }).syncError ? `. Last try: ${(job as JobRecord & { syncError?: string }).syncError}` : ""}</small>}
                 {(step?.completed ?? outcome?.steps)?.map(done => <small key={done}><Check aria-hidden="true" /> {done}</small>)}
                 {outcome?.message && <small className={problem ? "star-error" : undefined}>{outcome.message}</small>}
                 {problem && <small className="submit-all-links"><Link href={observationPath(job.id)}>Open observation</Link>
                   {/site|equipment|observing setup|account settings/i.test(outcome?.message ?? "") && <a href="https://apps.aavso.org/v2/accounts/settings/sites/" target="_blank" rel="noreferrer">Review AAVSO setup</a>}
-                  <a href={supportUrl(job.id, "submission")}>Contact support</a></small>}</span></label>
+                  <a href={supportUrl(job.id, "submission")}>Contact support</a></small>}</span></div>
             {outcome && <span className="submit-all-state" role="status">{outcome.state === "submitting" ? <><LoaderCircle className="spin" aria-hidden="true" />{step?.message ?? "Submitting"}</>
               : outcome.state === "submitted" ? <><Check aria-hidden="true" />Submitted</> : outcome.state === "waiting" ? (running ? "Waiting" : "Not sent") : outcome.state === "uncertain" ? "Unconfirmed" : "Not submitted"}</span>}
             {removable && <button type="button" className={`observation-row__remove observation-row__remove--delete${deleting === job.id ? " observation-row__remove--armed" : ""}`}

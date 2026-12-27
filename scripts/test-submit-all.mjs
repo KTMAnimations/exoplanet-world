@@ -98,7 +98,7 @@ function page(initial, globals = {}, extra = {}) {
   const button = label => view().find(node => node.type === "button" && text(node).startsWith(label));
   const rows = () => Object.fromEntries(view().filter(node => node.type === "li").map(row => {
     const inside = h.nodes(row);
-    return [row.key, { box: inside.find(node => node.type === "input").props, plots: inside.filter(node => node.type === "ResultPlot").map(node => node.props),
+    return [row.key, { box: inside.find(node => node.type === "input")?.props, plots: inside.filter(node => node.type === "ResultPlot").map(node => node.props),
       links: inside.filter(node => node.type === "a").map(node => node.props), words: inside.map(text).join(" ") }];
   }));
   //reports whether each plot image loaded
@@ -145,11 +145,10 @@ test("Submit all opens the review list every time and sends nothing by itself", 
       ["Light curve", "WASP-a b", true, "/api/jobs/a/artifacts/output/FinalLightCurve_a.png?v=2026-11-02T03%3A04%3A05Z"],
       ["Corner plot", "WASP-a b", true, "/api/jobs/a/artifacts/output/Triangle_a.png?v=2026-11-02T03%3A04%3A05Z"]]);
     assert.ok(rows.a.links.some(link => link.href === "/observations/a" && link.target === "_blank"));
-    //runs start ticked until plots show
-    assert.deepEqual([rows.a.box.checked, rows.a.box.disabled], [true, false]);
+    //no tick boxes, sending waits on plots
+    assert.deepEqual(Object.values(rows).map(row => row.box), [undefined, undefined]);
     assert.equal(p.button("Loading plots…").props.disabled, true);
     p.plots({});
-    assert.deepEqual(Object.values(p.rows()).map(row => [row.box.checked, row.box.disabled]), [[true, false], [true, false]]);
     assert.equal(p.button("Submit 2 to AAVSO").props.disabled, false);
     //escape and cancel both skip sending
     if (press) p.button("Cancel").props.onClick(); else dialog.props.onKeyDown({ key: "Escape", stopPropagation() {} });
@@ -161,7 +160,7 @@ test("Submit all opens the review list every time and sends nothing by itself", 
   assert.equal(text(p.button("Submit all")), "Submit all (2)");
 });
 
-test("a run left unticked can be deleted from the review list with a second press on its trash; a ticked one cannot", async () => {
+test("every run in the review list can be deleted with a second press on its trash, and the rest are sent", async () => {
   //test controls the three second timer
   const armed = [];
   const timers = { setTimeout: (callback, ms) => ms === 3000 ? armed.push(callback) : setTimeout(callback, ms),
@@ -171,11 +170,9 @@ test("a run left unticked can be deleted from the review list with a second pres
   const red = button => button.props.className.includes("observation-row__remove--armed");
   p.open(); await settle(); p.plots({});
   const trash = () => Object.fromEntries(p.view().filter(node => node.type === "li").map(row => [row.key,
-    p.view().filter(node => node.type === "button" && /^Delete /.test(node.props["aria-label"] ?? "")).find(button => button.props["aria-label"] === `Delete ${text({ props: { children: `WASP-${row.key} b` } })}`)]));
-  //ticked runs offer no deletion
-  assert.deepEqual(Object.values(trash()), [undefined, undefined, undefined]);
-  p.rows().b.box.onChange(); p.rows().c.box.onChange();
-  assert.deepEqual(Object.entries(trash()).map(([id, button]) => [id, Boolean(button)]), [["a", false], ["b", true], ["c", true]]);
+    p.view().filter(node => node.type === "button" && /^Delete /.test(node.props["aria-label"] ?? "")).find(button => button.props["aria-label"] === `Delete WASP-${row.key} b`)]));
+  //trash shows on every row
+  assert.deepEqual(Object.entries(trash()).map(([id, button]) => [id, Boolean(button)]), [["a", true], ["b", true], ["c", true]]);
   //archive imports also get marked bad
   assert.equal(trash().b.props.title, "Delete and mark as bad data");
   assert.equal(trash().c.props.title, "Delete");
@@ -199,108 +196,78 @@ test("a run left unticked can be deleted from the review list with a second pres
   trash().b.props.onClick();
   assert.deepEqual(p.deleted, ["b"]);
   assert.deepEqual(Object.keys(p.rows()), ["a", "c"]);
-  //ticking again removes the delete control
-  p.rows().c.box.onChange();
-  assert.equal(trash().c, undefined);
-  assert.equal(p.button("Submit 2 to AAVSO").props.disabled, false);
-  //deleting the last run closes list
-  p.rows().a.box.onChange(); p.rows().c.box.onChange();
-  for (const id of ["a", "c"]) { trash()[id].props.onClick(); trash()[id].props.onClick(); }
+  //the rest go through the single submission pipeline
+  p.button("Submit 2 to AAVSO").props.onClick(); await settle();
+  assert.deepEqual(p.sent, ["a", "c"]);
+  assert.deepEqual(p.requests, []);
+  //no deleting while sending is done
+  assert.deepEqual(Object.values(trash()), [undefined, undefined]);
+});
+
+test("deleting the last run in the review list closes it", async () => {
+  const p = page([run("a"), run("c")]);
+  p.open(); await settle(); p.plots({});
+  for (const id of ["a", "c"]) {
+    const trash = () => p.view().find(node => node.type === "button" && node.props["aria-label"] === `Delete WASP-${id} b`);
+    trash().props.onClick(); trash().props.onClick();
+  }
   await settle();
-  assert.deepEqual(p.deleted, ["b", "a", "c"]);
+  assert.deepEqual(p.deleted, ["a", "c"]);
   assert.equal(p.dialog(), undefined);
   assert.deepEqual(p.sent, []);
 });
 
-test("only the runs left ticked are sent, through the single-submission pipeline", async () => {
-  const p = page([run("a"), run("b"), run("c")]);
-  p.open(); p.plots({});
-  p.rows().b.box.onChange();
-  assert.equal(p.rows().b.box.checked, false);
-  assert.equal(p.button("Submit 2 to AAVSO").props.disabled, false);
-  p.button("Submit 2 to AAVSO").props.onClick(); await settle();
-  assert.deepEqual(p.sent, ["a", "c"]);
-  assert.deepEqual(p.requests, []);
-  const rows = p.rows();
-  assert.match(rows.a.words, /Submitted/); assert.match(rows.c.words, /Submitted/);
-  assert.doesNotMatch(rows.b.words, /Submitted|Not sent|Waiting/);
-  //skipped run is offered again later
-  p.button("Close").props.onClick();
-  assert.equal(text(p.button("Submit all")), "Submit all (1)");
-  p.open();
-  assert.deepEqual(Object.keys(p.rows()), ["b"]);
-});
-
-test("a run whose plots cannot be shown cannot be ticked or sent", async () => {
+test("a run whose plots cannot be shown is not sent", async () => {
   const p = page([run("a"), run("failed"), run("missing", { artifacts: run("missing").artifacts.slice(0, 2) })]);
   p.open(); p.plots({ failed: ["ready", "failed"] });
   let rows = p.rows();
-  assert.deepEqual([rows.a.box.checked, rows.a.box.disabled], [true, false]);
   for (const id of ["failed", "missing"]) {
-    assert.deepEqual([rows[id].box.checked, rows[id].box.disabled], [false, true], id);
     assert.match(rows[id].words, /A plot could not be shown\. Submit this run from its results page\./);
     assert.ok(rows[id].links.some(link => link.href === `/observations/${id}`), id);
   }
   assert.equal(rows.missing.plots.length, 1);
   assert.match(rows.missing.words, /No corner plot in this run/);
   assert.doesNotMatch(rows.a.words, /could not be shown/);
-  //disabled box still cannot add run
-  rows.failed.box.onChange(); rows.failed.box.onChange(); rows.missing.box.onChange(); rows.missing.box.onChange();
   p.button("Submit 1 to AAVSO").props.onClick(); await settle();
   assert.deepEqual(p.sent, ["a"]);
 });
 
-test("a plot that loads on retry makes its run choosable again", () => {
+test("a plot that loads on retry makes its run sendable again", () => {
   const p = page([run("a")]);
   p.open(); p.plots({ a: ["failed", "ready"] });
-  assert.deepEqual([p.rows().a.box.checked, p.rows().a.box.disabled], [false, true]);
   assert.equal(p.button("Submit 0 to AAVSO").props.disabled, true);
   p.plots({});
-  assert.deepEqual([p.rows().a.box.checked, p.rows().a.box.disabled], [true, false]);
   assert.equal(p.button("Submit 1 to AAVSO").props.disabled, false);
 });
 
-test("every saved run starts ticked, a weak fit included, and one not saved to the account cannot be sent", async () => {
+test("every saved run is sent, a weak fit included, and one not saved to the account is not", async () => {
   const weak = { radiusRatio: 0.05, radiusRatioUncertainty: 0.03, transitOutsideFrames: false };
   const p = page([run("a"), run("weak", { quality: weak }), run("outside", { quality: { radiusRatio: 0.1, radiusRatioUncertainty: 0.01, transitOutsideFrames: true } }), run("local", { synced: false })]);
   p.open(); p.plots({});
   const rows = p.rows();
-  assert.deepEqual([rows.weak.box.checked, rows.weak.box.disabled], [true, false]);
-  assert.deepEqual([rows.outside.box.checked, rows.outside.box.disabled], [true, false]);
   //row still shows weak fit warning
   assert.match(rows.outside.words, /Transit not placed in the frames/);
-  assert.deepEqual([rows.local.box.checked, rows.local.box.disabled, rows.local.plots.length], [false, true, 0]);
+  assert.equal(rows.local.plots.length, 0);
   p.button("Submit 3 to AAVSO").props.onClick(); await settle();
   assert.deepEqual(p.sent.toSorted(), ["a", "outside", "weak"]);
 });
 
-test("a run still saving shows that it is saving, and is ticked and sent once its results reach the account", async () => {
+test("a run still saving shows that it is saving, and is sent once its results reach the account", async () => {
   const p = page([run("a"), run("local", { synced: false })]);
   p.open(); p.plots({});
   let rows = p.rows();
   assert.match(rows.local.words, /Saving results to your account/);
   assert.doesNotMatch(rows.local.words, /Open the observation/);
-  assert.deepEqual([rows.local.box.checked, rows.local.box.disabled], [false, true]);
+  assert.equal(p.button("Submit 1 to AAVSO").props.disabled, false);
   p.update("local", { syncError: "Request timed out" });
   assert.match(p.rows().local.words, /Saving results to your account\. Last try: Request timed out/);
-  //browser saves then list ticks it
+  //browser saves then list sends it
   p.update("local", { synced: true, syncError: "" });
   p.plots({});
   rows = p.rows();
   assert.doesNotMatch(rows.local.words, /Saving results/);
-  assert.deepEqual([rows.local.box.checked, rows.local.box.disabled], [true, false]);
   p.button("Submit 2 to AAVSO").props.onClick(); await settle();
   assert.deepEqual(p.sent.toSorted(), ["a", "local"]);
-});
-
-test("a run unticked by hand stays unticked when another run's save lands", async () => {
-  const p = page([run("a"), run("local", { synced: false })]);
-  p.open(); p.plots({});
-  p.rows().a.box.onChange();
-  p.update("local", { synced: true });
-  p.plots({});
-  const rows = p.rows();
-  assert.deepEqual([rows.a.box.checked, rows.local.box.checked], [false, true]);
 });
 
 test("a thumbnail is EXOTIC's image, links to the full-size file and reports whether it is on screen", async () => {
