@@ -244,9 +244,13 @@ function requestProgressWindow(automatic: boolean): Promise<void> {
   if (opening) return opening;
   const request = (async () => {
     //start at current tasks height
-    const height = Math.min(MAX_HEIGHT, 56 + currentActivities().current.size * 74);
-    const opened = picture ? await picture.requestWindow({ width: 300, height, preferInitialWindowPlacement: true })
-      : window.open("", "", `popup,width=300,height=${height}`);
+    const { current } = currentActivities();
+    //reserve room for queue and import
+    const queue = current.has("auto-queue");
+    const height = Math.min(MAX_HEIGHT, queue ? 92 + Math.max(2, current.size) * 80 : 56 + current.size * 74);
+    const width = queue ? 340 : 300;
+    const opened = picture ? await picture.requestWindow({ width, height, preferInitialWindowPlacement: true })
+      : window.open("", "", `popup,width=${width},height=${height}`);
     if (!opened) throw new Error("Allow popups for this site, then retry.");
     if (automatic && !activities.size) { opened.close(); return; }
     const page = opened.document;

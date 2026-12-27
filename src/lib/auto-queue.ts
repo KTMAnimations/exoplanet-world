@@ -1,6 +1,7 @@
 //queue orders work, each observation runs normally
 import { scienceRuntimeNeedsReload } from "./api-response.ts";
 import { archiveProviderOf, isArchiveSource, type ArchiveProvider } from "./archive-providers.ts";
+import type { AutoStage } from "./auto-mode";
 import type { JobRecord } from "./jobs.ts";
 import { reductionProgress } from "./reduction-progress.ts";
 
@@ -593,4 +594,45 @@ export function autoActivity({ items, imports, lanes, serverImports, importing, 
     : toImport && importNote ? `Next import waits: ${importNote}`
     : !active ? "Queue finished" : toImport ? "Starting the next import" : "Working";
   return { line, percent, active };
+}
+
+type QueueProgress = {
+  items: AutoQueueItem[]; imports: AutoImport[]; jobs: JobRecord[];
+  stage: AutoStage | null; updating: boolean; moving: boolean;
+};
+
+//banner and pop out share status
+export function autoQueueProgress({ items, imports, jobs, stage, updating, moving }: QueueProgress) {
+  const submitted = new Set(jobs.filter(job => job.submission?.state === "submitted").map(job => job.id));
+  const listed = items.filter(item => item.state !== "done" || !submitted.has(item.id));
+  const label = (job: JobRecord | undefined, fallback: string) => job?.target ?? job?.sourceName.replace(/\.(zip|tar|gz|fits?)$/i, "") ?? fallback;
+  const working = new Set(listed.filter(item => item.state === "working").map(item => item.id));
+  const lanes = (stage?.lanes ?? []).map(lane => ({
+    name: label(jobs.find(job => job.id === lane.id), listed.find(item => item.id === lane.id)?.name ?? "Observation"),
+    message: lane.message, percent: lane.percent,
+  }));
+  const serverImports = jobs.filter(job => (job.state === "queued" || job.state === "running")
+    && job.execution?.kind !== "local" && !("attempt" in job) && !working.has(job.id))
+    .map(job => ({ id: job.id, name: label(job, "Dataset"), message: job.message }));
+  const activity = autoActivity({ items: listed, imports, updating, moving, elsewhere: Boolean(stage?.elsewhere), lanes, serverImports,
+    importing: stage?.imports.importing ?? null, importNote: stage?.imports.note ?? null });
+  return { summary: autoQueueSummary(listed, imports), activity, serverImports };
+}
+
+export function autoProgressTasks(progress: QueueProgress) {
+  const { summary, activity, serverImports } = autoQueueProgress(progress);
+  const { items, jobs, stage, updating, moving } = progress;
+  const waiting = new Set(items.filter(item => item.state === "waiting").map(item => item.id));
+  const imports = serverImports.filter(job => waiting.has(job.id));
+  const single = stage?.lanes.length === 1 ? stage.lanes[0] : undefined;
+  const browserRow = single && jobs.some(job => job.id === single.id && "controlledHere" in job && job.controlledHere
+    && (job.state === "queued" || job.state === "running"));
+  const importRow = !stage?.lanes.length && !updating && !moving && imports.length === 1 && serverImports.length === 1;
+  const message = browserRow ? [summary, "1 running"].filter(Boolean).join(" · ")
+    : [summary, importRow ? "" : activity.line].filter(Boolean).join("\n");
+  return [
+    { id: "auto-queue", title: "Auto queue", message: message || activity.line, percent: activity.percent, showPercent: false },
+    ...imports.map(job => ({ id: `observation:${job.id}`, title: job.name, message: job.message,
+      percent: reductionProgress(job.message)?.percent ?? null })),
+  ];
 }

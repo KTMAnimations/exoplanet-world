@@ -2532,6 +2532,55 @@ test('task registration keeps dismissal through progress ticks and reopens for a
   await h.renderTasks([]);assert.equal(h.windows[1].document.getElementById('hint').textContent,'No active tasks.');
 });
 
+test('queue PiP shows the pause and live server frame counts until the import finishes', async () => {
+  const { autoProgressTasks } = await import('../src/lib/auto-queue.ts');
+  const h = progressWindowHarness();
+  const queued = { id: 'night', name: 'HAT-P-1 b', state: 'waiting' };
+  const job = { id: queued.id, state: 'running', sourceName: 'LCO-HAT-P-1 b-2023-10-17.zip', message: 'Verifying imported FITS 60 of 104' };
+  const progress = { items: [queued, { id: 'other', state: 'waiting' }], jobs: [job], stage: null,
+    imports: Array.from({ length: 10 }, () => ({ state: 'waiting' })), updating: true, moving: false };
+  const render = () => h.renderTasks(autoProgressTasks(progress));
+  await render();
+  const page = h.windows[0].document;
+  assert.equal(page.getElementById('message').textContent, '12 waiting\nPaused while the site updates');
+  assert.equal(page.getElementById('bar').style.width, '0%');
+  assert.equal(page.getElementById('title-1').textContent, 'LCO-HAT-P-1 b-2023-10-17');
+  const bar = page.getElementById('bar-1');
+  assert.equal(bar.style.width, '57.7%');
+  assert.equal(page.getElementById('message-1').textContent, 'Verifying imported FITS 60 of 104 · 57.7%');
+  progress.updating = false;
+  job.message = 'Verifying imported FITS 78 of 104';
+  await render();
+  assert.equal(page.getElementById('message').textContent, '12 waiting');
+  assert.equal(bar.style.width, '75%');
+  assert.equal(h.requests(), 1);
+  job.state = 'ready';
+  await render();
+  assert.equal(page.getElementById('title-1'), undefined);
+  assert.match(page.getElementById('message').textContent, /Starting the next observation/);
+  queued.state = 'working';
+  progress.stage = { lanes: [{ id: job.id, message: 'Checking frames', percent: 60 }], imports: {} };
+  await render();
+  assert.equal(page.getElementById('bar').style.width, '5%');
+  assert.match(page.getElementById('message').textContent, /Checking frames/);
+  await h.renderTasks([]);
+  assert.equal(page.getElementById('title'), undefined);
+});
+
+test('queue PiP shows the import hold without duplicating browser work', async () => {
+  const { autoProgressTasks } = await import('../src/lib/auto-queue.ts');
+  const progress = { items: [], jobs: [], stage: { lanes: [], imports: { note: 'Waiting for storage.' } },
+    imports: [{ state: 'waiting' }], updating: false, moving: false };
+  assert.match(autoProgressTasks(progress)[0].message, /Next import waits: Waiting for storage/);
+  progress.items.push({ id: 'local', state: 'working' });
+  progress.jobs.push({ id: 'local', sourceName: 'local.zip', state: 'running', controlledHere: true, attempt: 'first' });
+  progress.stage.lanes.push({ id: 'local', message: 'Registered 20 of 50 frames', percent: 40 });
+  const tasks = autoProgressTasks(progress);
+  assert.equal(tasks.length, 1);
+  assert.equal(tasks[0].message, '1 waiting · 1 running');
+  assert.equal(tasks[0].percent, 20);
+});
+
 test('progress window hides unmeasured phases and recovers without stale widths or bouncing bars',async()=>{
   const h=progressWindowHarness();
   const show=percent=>h.renderTasks([{id:'one',title:'One',message:'Checking frames',percent}]);

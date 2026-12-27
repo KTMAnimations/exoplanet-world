@@ -15,7 +15,7 @@ import type { ReductionSelection } from "@/lib/reduction-selection";
 import { reductionProgress } from "@/lib/reduction-progress";
 import { saveExecutionChoice } from "@/lib/reduction-execution";
 import { navigateInPlace } from "@/lib/in-place-navigation";
-import { AUTO_IMPORT_AHEAD, AUTO_IMPORT_ENDPOINT, autoOpenFailure, autoRetryLater, autoDiskBudget, autoDiskNeed, fitAutoDisk, autoDownloadAhead, appendAutoNote, autoOpeningMessage, withoutStallNote, autoActivity, autoCandidate, autoReclaims, autoImportOutcome, autoQueueSummary, autoReady, autoStep, autoWeight, currentAutoItems, enqueueAuto, retryFailedAuto, retryFailedImports, reconcileAuto, removeAutoImport, retryStoppedAuto,
+import { AUTO_IMPORT_AHEAD, AUTO_IMPORT_ENDPOINT, autoOpenFailure, autoRetryLater, autoDiskBudget, autoDiskNeed, fitAutoDisk, autoDownloadAhead, appendAutoNote, autoOpeningMessage, withoutStallNote, autoQueueProgress, autoProgressTasks, autoCandidate, autoReclaims, autoImportOutcome, autoReady, autoStep, autoWeight, currentAutoItems, enqueueAuto, retryFailedAuto, retryFailedImports, reconcileAuto, removeAutoImport, retryStoppedAuto,
   catalogRetryAt, recheckImports, settleAutoImport, updateAutoItem, type AutoFacts, type AutoImportProvider, type AutoQueueItem } from "@/lib/auto-queue";
 import { backgroundTimeout } from "@/lib/background-timer";
 import { noteAutoImported, reportAutoReview, useBrowserDevice, setAutoHost, setAutoImportStage, setAutoLaneStage, setAutoQueueStage, useAutoCapacity, useAutoHost, useAutoImports, useAutoLane, useAutoMode, useAutoQueue, useAutoMoving, useAutoReviewMessage, useAutoStage, useSiteUpdating } from "@/lib/auto-mode";
@@ -27,9 +27,6 @@ import type { AutoReviewStatus } from "./auto-review";
 const ObservationSelection = dynamic(() => import("./observation-selection").then(module => module.ObservationSelection), { loading: () => null });
 
 const nothing = () => {};
-//submitted observations belong to submitted tab
-const submittedIds = (jobs: JobRecord[]) => new Set(jobs.filter(job => job.submission?.state === "submitted").map(job => job.id));
-
 type Change = (update: (items: AutoQueueItem[]) => AutoQueueItem[]) => void;
 
 //runs the auto queue in background
@@ -285,14 +282,8 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   }, [userId, enabled, elsewhere]);
   useEffect(() => () => { setAutoQueueStage(null); setAutoImportStage({ importing: null, note: null }); }, []);
 
-  //queue keeps one pop out entry
-  const summary = autoQueueSummary(items, imports.items, submittedIds(jobs));
-  const only = lanes.length === 1 ? stage?.lanes.find(lane => lane.id === lanes[0].id) : undefined;
-  const onlyJob = only ? browserJobs.find(job => job.id === only.id && job.controlledHere && !job.serverMode) : undefined;
-  const reducing = Boolean(onlyJob && ["queued", "running"].includes(onlyJob.state));
-  const step = only?.message && !reducing ? `${jobs.find(job => job.id === only.id)?.target ?? onlyJob?.target ?? lanes[0].name}: ${only.message}` : "";
-  useKeepRunningTasks(owner && pending ? [{ id: "auto-queue", title: "Auto queue", percent: null,
-    message: step || summary || "Working" }] : []);
+  //browser reductions publish their own rows
+  useKeepRunningTasks(owner && pending ? autoProgressTasks({ items, imports: imports.items, jobs: visible, stage, updating, moving }) : []);
 
   if (!userId) return null;
   return <>{lanes.map(item => <AutoLane key={item.id} item={item} userId={userId} connected={Boolean(user?.observerCode)} device={device} change={change}
@@ -489,20 +480,11 @@ export function AutoQueueStatus({ userId, jobs, away = false }: { userId?: strin
   const stage = useAutoStage();
   const updating = useSiteUpdating(), moving = useAutoMoving();
   if (!userId) return null;
-  const submitted = submittedIds(jobs);
-  const summary = autoQueueSummary(items, imports, submitted);
   //bad data is not offered again
   const failed = items.some(item => item.state === "failed" && !item.bad) || imports.some(item => item.state === "failed");
   //heading switch already shows auto mode
   if (!items.some(item => item.state !== "done") && !imports.length) return null;
-  const label = (job: JobRecord | undefined, fallback: string) => job?.target ?? job?.sourceName.replace(/\.(zip|tar|gz|fits?)$/i, "") ?? fallback;
-  const working = new Set(items.filter(item => item.state === "working").map(item => item.id));
-  //bar covers same runs as line
-  const activity = autoActivity({ items: items.filter(item => item.state !== "done" || !submitted.has(item.id)), imports, updating, moving, elsewhere: Boolean(stage?.elsewhere),
-    lanes: (stage?.lanes ?? []).map(lane => ({ name: label(jobs.find(job => job.id === lane.id), items.find(item => item.id === lane.id)?.name ?? "Observation"), message: lane.message, percent: lane.percent })),
-    serverImports: jobs.filter(job => (job.state === "queued" || job.state === "running") && job.execution?.kind !== "local" && !working.has(job.id))
-      .map(job => ({ name: label(job, "Dataset"), message: job.message })),
-    importing: stage?.imports.importing ?? null, importNote: stage?.imports.note ?? null });
+  const { summary, activity } = autoQueueProgress({ items, imports, jobs, stage, updating, moving });
   const open = items.some(item => item.state === "waiting" || item.state === "working") || imports.some(item => item.state === "waiting");
   //switch off pauses queue it keeps
   const active = enabled && activity.active;
