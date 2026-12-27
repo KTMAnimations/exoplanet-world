@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { AUTO_STALL_MS, AUTO_WATCH_GAP_MS, WHOLE_QUEUE, autoFitting, autoMoveStep, autoStatusLine, autoWatchTick, parseAutoWatch, watchedJob } from "../src/lib/auto-watchdog.ts";
+import { AUTO_STALL_MS, AUTO_WATCH_GAP_MS, WHOLE_QUEUE, autoFitting, autoMoveStep, autoStatusDue, autoStatusLine, autoStopNotes, autoStopped, autoWatchTick, parseAutoWatch, watchedJob } from "../src/lib/auto-watchdog.ts";
 
 const MINUTE = 60_000;
 //checks once a minute returns first action
@@ -126,7 +126,28 @@ test("only a fit this tab runs holds the page back", () => {
 
 test("the queue's summary line counts every state", () => {
   const items = [{ state: "working" }, { state: "waiting" }, { state: "waiting" }, { state: "done" }, { state: "review" }, { state: "failed" }, { state: "failed", bad: "Too short for a transit" }];
-  assert.equal(autoStatusLine(items, [{ state: "waiting" }, { state: "failed" }]), "1 running, 2 waiting, 1 to import, 1 done, 1 need review, 1 failed, 1 bad data");
+  assert.equal(autoStatusLine(items, [{ state: "waiting" }, { state: "failed" }]), "1 running, 2 waiting, 1 to import, 1 done, 1 need review, 1 failed, 1 bad data, 1 not imported");
+});
+
+test("a queue stopped on failures still reports, with why, so it can be seen remotely", () => {
+  const items = [{ state: "done" }, { state: "failed", note: "Local computation failed. Try again." }, { state: "failed", note: "Local computation failed. Try again." },
+    { state: "failed", bad: "Too short for a transit" }, { state: "review", note: "Plate solving failed." }];
+  const imports = [{ state: "failed", note: "This LCO sequence changed. Search again before importing it." }, { state: "waiting" }];
+  //bad data never needs another try
+  assert.equal(autoStopped(items, imports), 4);
+  assert.equal(autoStopped([{ state: "failed", bad: "Too short for a transit" }, { state: "done" }], [{ state: "waiting" }]), 0);
+  assert.equal(autoStopNotes(items, imports), "2x Local computation failed. Try again. ; 1x Plate solving failed. ; 1x This LCO sequence changed. Search again before importing it.");
+  assert.equal(autoStopNotes([{ state: "failed" }], []), "1x no reason recorded");
+  //moving queue every ten minutes
+  assert.equal(autoStatusDue(true, 0, 9 * 60_000), false);
+  assert.equal(autoStatusDue(true, 3, 10 * 60_000), true);
+  //stopped queue every half hour
+  assert.equal(autoStatusDue(false, 3, 29 * 60_000), false);
+  assert.equal(autoStatusDue(false, 3, 30 * 60_000), true);
+  //first look after load reports at once
+  assert.equal(autoStatusDue(false, 1, Date.now()), true);
+  //empty queue stays quiet
+  assert.equal(autoStatusDue(false, 0, Date.now()), false);
 });
 
 test("auto mode decides nothing past the frame checks before the transit's length is known", () => {

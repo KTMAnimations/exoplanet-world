@@ -11,6 +11,8 @@ export const WHOLE_QUEUE = "";
 
 //how often queue status is logged
 export const AUTO_STATUS_MS = 10 * 60_000;
+//stopped queue still reports, less often
+export const AUTO_STOPPED_STATUS_MS = 30 * 60_000;
 //idle pages may reload onto new release
 export const AUTO_MOVE_IDLE_MS = 10 * 60_000;
 
@@ -28,8 +30,27 @@ export function autoMoveStep({ outdated, idle, fitting }: { outdated: boolean; i
 export function autoStatusLine(items: { state: string; bad?: string }[], imports: { state: string }[]): string {
   const count = (state: string, bad = false) => items.filter(item => item.state === state && Boolean(item.bad) === bad).length;
   return [[count("working"), "running"], [count("waiting"), "waiting"], [imports.filter(pick => pick.state === "waiting").length, "to import"],
-    [count("done"), "done"], [count("review"), "need review"], [count("failed"), "failed"], [count("failed", true), "bad data"]]
+    [count("done"), "done"], [count("review"), "need review"], [count("failed"), "failed"], [count("failed", true), "bad data"],
+    [imports.filter(pick => pick.state === "failed").length, "not imported"]]
     .map(([n, label]) => `${n} ${label}`).join(", ");
+}
+
+type Stoppable = { state: string; note?: string; bad?: string };
+//entries waiting on try failed again
+export const autoStopped = (items: Stoppable[], imports: Stoppable[]) =>
+  items.filter(item => item.state === "failed" && !item.bad || item.state === "review").length + imports.filter(pick => pick.state === "failed").length;
+//report often while moving, stopped less
+export function autoStatusDue(moving: boolean, stopped: number, sinceReport: number): boolean {
+  return sinceReport >= (moving ? AUTO_STATUS_MS : stopped ? AUTO_STOPPED_STATUS_MS : Infinity);
+}
+//commonest reasons entries stopped
+export function autoStopNotes(items: Stoppable[], imports: Stoppable[]): string {
+  const notes = new Map<string, number>();
+  for (const entry of [...items.filter(item => item.state === "failed" && !item.bad || item.state === "review"), ...imports.filter(pick => pick.state === "failed")]) {
+    const note = (entry.note || "no reason recorded").slice(0, 120);
+    notes.set(note, (notes.get(note) ?? 0) + 1);
+  }
+  return [...notes].sort((left, right) => right[1] - left[1]).slice(0, 4).map(([note, count]) => `${count}x ${note}`).join(" ; ");
 }
 
 //what an observation last reported

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { PAGE_BUILD, currentSiteBuild, reportAutoReview, setAutoMoving, setSiteBuild, siteOutdated, useAutoImports, useAutoMode, useAutoQueue, useAutoStage, useSiteUpdating } from "@/lib/auto-mode";
-import { AUTO_MOVE_IDLE_MS, AUTO_STATUS_MS, AUTO_UPDATE_ALLOWANCE_MS, WHOLE_QUEUE, autoFitting, autoMoveStep, autoStatusLine, autoWatchTick, parseAutoWatch,
+import { AUTO_MOVE_IDLE_MS, AUTO_UPDATE_ALLOWANCE_MS, WHOLE_QUEUE, autoFitting, autoMoveStep, autoStatusDue, autoStatusLine, autoStopNotes, autoStopped, autoWatchTick, parseAutoWatch,
   watchedJob, type WatchedJob } from "@/lib/auto-watchdog";
 import { AUTO_STALL_NOTE } from "@/lib/auto-queue";
 import { backgroundTimeout } from "@/lib/background-timer";
@@ -52,12 +52,14 @@ export function AutoWatchdog({ user, jobs, browserJobs }: { user: { id: string }
       const facts = (id: string) => `${watchedJob(account.get(id))}/${watchedJob(local.has(id) ? { ...local.get(id), log: local.get(id)!.logTail } : undefined)}`;
       const waitingImports = current.imports.filter(pick => pick.state === "waiting");
       const inHand = new Set(current.lanes.split(","));
-      if ((open.length || waitingImports.length) && now - reported >= AUTO_STATUS_MS) {
+      //stopped queues report so they show remotely
+      const stopped = autoStopped(current.items, current.imports);
+      if (autoStatusDue(Boolean(open.length || waitingImports.length), stopped, now - reported)) {
         reported = now;
         const name = (id: string) => current.items.find(item => item.id === id)?.name ?? id.slice(0, 8);
         reportClientProblem({ kind: "auto-status", message: autoStatusLine(current.items, current.imports),
-          detail: `${current.elsewhere ? "run by another tab" : current.laneMessages || "nothing in hand"} | ${open.filter(item => item.state === "working").map(item => `${name(item.id)}: ${facts(item.id)}`).join(" ; ")}`.slice(0, 1500),
-          context: { updating: current.updating, outdated: siteOutdated(), site: currentSiteBuild(), hidden: document.visibilityState === "hidden" } });
+          detail: `${stopped ? `stopped: ${autoStopNotes(current.items, current.imports)} | ` : ""}${current.elsewhere ? "run by another tab" : current.laneMessages || "nothing in hand"} | ${open.filter(item => item.state === "working").map(item => `${name(item.id)}: ${facts(item.id)}`).join(" ; ")}`.slice(0, 1500),
+          context: { updating: current.updating, outdated: siteOutdated(), site: currentSiteBuild(), hidden: document.visibilityState === "hidden", stopped } });
       }
       //reload onto newer release when idle
       const move = current.elsewhere || !canReloadForUpdate() || reloadClosesSomething() ? "stay" : autoMoveStep({ outdated: siteOutdated(), fitting: autoFitting(current.browserJobs) || current.lanes !== "",
