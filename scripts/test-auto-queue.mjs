@@ -600,3 +600,33 @@ test("the next archive night is copied ahead only once every observation in hand
   //nothing in hand so take next night
   assert.equal(autoDownloadAhead(items, [], jobs, none, none), null);
 });
+
+test("Clear queue beside the switch empties every unimported pick after a second press", async () => {
+  const { readFileSync } = await import("node:fs");
+  const ts = (await import("typescript")).default, vm = await import("node:vm");
+  const source = readFileSync(new URL("../src/components/auto-queue.tsx", import.meta.url), "utf8");
+  const start = source.indexOf("export function AutoQueueClear("), end = source.indexOf("\n//switch retries stopped observations", start);
+  const jsx = (type, props) => ({ type, props }), exports = {};
+  let picks = [], confirming = false;
+  vm.runInNewContext(ts.transpileModule(source.slice(start, end), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText, {
+    exports, require: () => ({ jsx, jsxs: jsx }), X: "X",
+    useState: () => [confirming, value => { confirming = value; }],
+    useAutoImports: userId => { assert.equal(userId, "owner"); return { items: picks, change: update => { picks = update(picks); } }; },
+  });
+  const flat = tree => Array.isArray(tree) ? tree.flatMap(flat) : tree && typeof tree === "object" ? [tree, ...flat(tree.props?.children)] : [];
+  const words = node => [].concat(node.props.children).flat(Infinity).filter(part => typeof part === "string" || typeof part === "number").join("");
+  const buttons = () => flat(exports.AutoQueueClear({ userId: "owner" })).filter(node => node.type === "button");
+  //nothing queued means no button
+  assert.equal(exports.AutoQueueClear({ userId: "owner" }), null);
+  picks = Array.from({ length: 1234 }, (_, index) => ({ key: `lco:${index}`, provider: "lco", runId: String(index), name: "WASP-35 b", addedAt: 1, state: index % 2 ? "failed" : "waiting" }));
+  assert.deepEqual(buttons().map(words), ["Clear queue (1,234)"]);
+  //first press only asks
+  buttons()[0].props.onClick();
+  assert.equal(picks.length, 1234);
+  assert.deepEqual(buttons().map(words), ["Clear 1,234", "Keep"]);
+  buttons()[1].props.onClick();
+  assert.deepEqual([picks.length, buttons().map(words)], [1234, ["Clear queue (1,234)"]]);
+  buttons()[0].props.onClick();
+  buttons()[0].props.onClick();
+  assert.deepEqual([picks.length, confirming, exports.AutoQueueClear({ userId: "owner" })], [0, false, null]);
+});

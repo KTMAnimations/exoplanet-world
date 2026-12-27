@@ -495,6 +495,19 @@ export function AutoQueueRow({ userId, id, bad }: { userId: string; id: string; 
   return <small className="auto-queue-line auto-queue-line--stopped">{item.state === "review" ? "Needs review" : "Auto mode failed"}{item.note ? `: ${item.note}` : ""}</small>;
 }
 
+//empty unimported picks after second press
+export function AutoQueueClear({ userId }: { userId: string }) {
+  const { items, change } = useAutoImports(userId);
+  const [confirming, setConfirming] = useState(false);
+  if (!items.length) return null;
+  const count = items.length.toLocaleString();
+  if (!confirming) return <button type="button" className="secondary-button" onClick={() => setConfirming(true)}><X aria-hidden="true" />Clear queue ({count})</button>;
+  return <span className="page-head-confirm" role="group" aria-label={`Remove ${count} queued ${items.length === 1 ? "dataset" : "datasets"}?`}>
+    <button type="button" className="secondary-button page-head-confirm__delete" onClick={() => { setConfirming(false); change(list => list.length ? [] : list); }}>Clear {count}</button>
+    <button type="button" className="text-button" onClick={() => setConfirming(false)}>Keep</button>
+  </span>;
+}
+
 //switch retries stopped observations when enabled
 export function AutoModeSwitch({ userId }: { userId: string }) {
   const { enabled, setEnabled } = useAutoMode();
