@@ -1357,7 +1357,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       <AutoWatchdog user={user} jobs={listedJobs} browserJobs={listedBrowserJobs} />
       {user?.observerCode && <SubmitAll jobs={submitAllJobs(visibleJobs, jobs)} observerCode={user.observerCode} onUpdated={submitted} pipeline={submissionPipeline} onDelete={deleteOne} slot={submitSlot} />}
       <AutoQueueRunner user={user} jobs={listedJobs} browserJobs={listedBrowserJobs} visible={visibleJobs} loaded={!loading && browser.savedLoaded} executionFor={queueExecution} onImported={adoptQueuedImport} onChanged={job => setJobs(current => current.map(item => item.id === job.id ? job : item))}
-        acquire={browser.acquire} release={browser.release} startServer={startReadyJob} prepare={browser.prepare} openingProgress={browser.openingProgress} />
+        acquire={browser.acquire} release={browser.release} offload={browser.offload} viewing={routeJobId} startServer={startReadyJob} prepare={browser.prepare} openingProgress={browser.openingProgress} />
       <header className="site-header">
         <div className="workspace-brand">
           <Link className="brand-button" href="/" aria-label="Exoplanet World home"><Wordmark /><NavigationProgress /></Link>

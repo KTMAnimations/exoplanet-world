@@ -2,6 +2,7 @@ import { planetCatalogKey } from "@/lib/finder-chart";
 import { catalogHost } from "@/lib/reference-aids";
 import catalogSnapshot from "@/data/nasa-planet-names.json";
 
+export class UnresolvedPlanet extends Error {}
 export type PlanetIdentity = { name: string; aliases: string[]; hosts: string[] };
 const cache = new Map<string, { expires: number; value: PlanetIdentity[] }>();
 const pending = new Map<string, Promise<PlanetIdentity[]>>();
@@ -68,7 +69,7 @@ export async function planetIdentities(name: string): Promise<PlanetIdentity[]> 
         return identities;
       }
       const entries = data?.system?.objects?.planet_set?.planets;
-      if (data?.manifest?.lookup_status !== "OK" || !entries || typeof entries !== "object" || Array.isArray(entries)) throw new Error("NASA did not verify the target identity");
+      if (data?.manifest?.lookup_status !== "OK" || !entries || typeof entries !== "object" || Array.isArray(entries)) throw new UnresolvedPlanet("NASA did not verify the target identity");
       const candidates: PlanetIdentity[] = Object.values(entries).flatMap(entry => {
         const set = (entry as { alias_set?: { default_name?: unknown; aliases?: unknown } })?.alias_set;
         if (typeof set?.default_name !== "string" || !Array.isArray(set.aliases) || !set.aliases.every(alias => typeof alias === "string")) return [];
@@ -82,12 +83,12 @@ export async function planetIdentities(name: string): Promise<PlanetIdentity[]> 
         ? candidates.filter(identity => identity.aliases.some(alias => planetCatalogKey(alias) === queryKey)) : [];
       const fullPlanet = Boolean(catalogHost(name)) || planetMatches.length > 0;
       const identities = fullPlanet ? planetMatches : candidates.filter(identity => identity.hosts.some(host => planetCatalogKey(host) === queryKey));
-      if (!identities.length || fullPlanet && identities.length !== 1) throw new Error("Target identity is missing or ambiguous");
+      if (!identities.length || fullPlanet && identities.length !== 1) throw new UnresolvedPlanet("Target identity is missing or ambiguous");
       //collisions across planets are not aliases
       const owners = new Map<string, string>();
       for (const identity of identities) for (const alias of identity.aliases) {
         const aliasKey = planetCatalogKey(alias);
-        if (owners.has(aliasKey) && owners.get(aliasKey) !== identity.name) throw new Error("Ambiguous planet alias");
+        if (owners.has(aliasKey) && owners.get(aliasKey) !== identity.name) throw new UnresolvedPlanet("Ambiguous planet alias");
         owners.set(aliasKey, identity.name);
       }
       if (cache.size >= 512) cache.delete(cache.keys().next().value!);

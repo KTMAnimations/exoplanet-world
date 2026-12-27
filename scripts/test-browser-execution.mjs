@@ -3495,3 +3495,29 @@ test("frame transfer progress is one count of finished frames", () => {
   assert.equal(frameTransferReport(210, 246), "Downloading frames 210 of 246");
   assert.deepEqual(JSON.parse(JSON.stringify(reductionProgress(frameTransferReport(210, 246)))), { label: "Original frame transfer", percent: 85.4 });
 });
+
+test('browser archive release transfers the workspace and waits for recovery confirmation', async () => {
+  for (const restore of ['archive', 'upload']) {
+    const h = browserAdapter({ networkOverride: async (url, init) => {
+      if (!url.endsWith('/inputs')) return;
+      const body = JSON.parse(init.body);
+      assert.equal(body.action, 'offload');
+      assert.equal(body.attempt, h.job.attempt);
+      assert.deepEqual(body.workspace.solutions, [{ wcs_header: 'solved WCS' }]);
+      return Response.json({ job: { id: 'job', state: 'ready', inputs: { expired: true, restore } } });
+    } });
+    h.job.sourceName = 'LCO-night.zip';
+    let discarded = false;
+    h.workspace.fetch = async (url, init) => {
+      assert.equal(init.method, 'DELETE');
+      assert.equal(h.job.serverMode, true);
+      discarded = true;
+      return Response.json({ deleted: true });
+    };
+    if (restore === 'archive') await h.workspace.returnToServer(h.job, true);
+    else await assert.rejects(h.workspace.returnToServer(h.job, true), /recovery/);
+    assert.equal(discarded, restore === 'archive');
+    assert.ok(!h.networkCalls.some(call => call.url.endsWith('/execution/source')));
+    h.workspace.dispose();
+  }
+});

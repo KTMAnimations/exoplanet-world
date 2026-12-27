@@ -28,6 +28,8 @@ export type AutoQueueItem = {
   rechecked?: boolean;
   //checked candidate parameters during auto review
   catalogChecked?: boolean;
+  candidate?: string;
+  checkAt?: number;
   //resynced entry sent round again
   resynced?: boolean;
   //plate solve stop sent round again
@@ -187,7 +189,9 @@ const stopPause = (stops: number) => PASSING_PAUSES[Math.min(stops, PASSING_PAUS
 //true while waiting out the retry pause
 export const autoStopPaused = (item: Pick<AutoQueueItem, "stops" | "retriedAt">, now = Date.now()) => Boolean(item.stops && item.retriedAt && now - item.retriedAt < stopPause(item.stops));
 //where a stopped review leaves its entry
-export function autoReviewStop(status: { message: string; bad?: string }, item?: Pick<AutoQueueItem, "stops">, now = Date.now()): Pick<AutoQueueItem, "state" | "note" | "bad" | "rechecked" | "stops" | "retriedAt" | "catalogChecked"> {
+export function autoReviewStop(status: { message: string; bad?: string; candidate?: string; temporary?: boolean }, item?: Pick<AutoQueueItem, "stops">, now = Date.now()): Pick<AutoQueueItem, "state" | "note" | "bad" | "rechecked" | "stops" | "retriedAt" | "catalogChecked" | "candidate" | "checkAt"> {
+  if (status.candidate) return { state: "review", note: status.message, rechecked: true, catalogChecked: true,
+    candidate: status.candidate, checkAt: catalogRetryAt(status.temporary, now) };
   if (status.bad) return { state: "failed", bad: status.bad, ...(status.message ? { note: status.message } : {}) };
   const bad = dataStop(status.message);
   if (bad) return { state: "failed", bad, note: status.message };
@@ -207,7 +211,8 @@ export function autoQueueCounts(items: AutoQueueItem[]) {
 export function autoQueueSummary(items: AutoQueueItem[], imports: AutoImport[], submitted: ReadonlySet<string> = new Set()) {
   const counts = autoQueueCounts(items.filter(item => item.state !== "done" || !submitted.has(item.id)));
   //unimported dataset waits its turn
-  const toImport = imports.filter(item => item.state === "waiting").length, notImported = imports.length - toImport;
+  const toImport = imports.filter(item => item.state === "waiting").length, notImported = imports.filter(item => item.state === "failed").length;
+  counts.review += imports.length - toImport - notImported;
   const parts = ([[counts.waiting + toImport, "waiting"], [counts.review, counts.review === 1 ? "needs review" : "need review"],
     [counts.failed, "failed"], [counts.bad, "bad data"], [notImported, "not imported"]] as const).filter(([count]) => count);
   return parts.map(([count, label]) => `${count} ${label}`).join(" · ");
@@ -275,6 +280,7 @@ export function parseAutoQueue(text: string | null): AutoQueueItem[] {
     if (!Array.isArray(value)) return [];
     return value.filter((item): item is AutoQueueItem => Boolean(item) && typeof item.id === "string" && typeof item.name === "string"
       && typeof item.addedAt === "number" && ["waiting", "working", "done", "review", "failed"].includes(item.state)
+      && (item.candidate === undefined || typeof item.candidate === "string") && (item.checkAt === undefined || Number.isFinite(item.checkAt))
       && (item.execution === "browser" || item.execution === "server")).slice(0, 600)
       //older stops run once more
       .map(item => item.state === "review" && !item.rechecked && OLDER_STOP.test(item.note ?? "")
@@ -293,7 +299,7 @@ export function parseAutoQueue(text: string | null): AutoQueueItem[] {
           ? { id: item.id, name: item.name, addedAt: item.addedAt, execution: item.execution, state: "waiting" as const, rechecked: item.rechecked, resynced: item.resynced,
             presolved: item.presolved, refetched: true }
         //only person stops wait for a person
-        : item.state === "review" && !PERSON_STOPS.test(item.note ?? "")
+        : item.state === "review" && !item.candidate && !PERSON_STOPS.test(item.note ?? "")
           ? { ...item, state: "failed" as const, ...(dataStop(item.note ?? "") ? { bad: dataStop(item.note ?? "") } : {}) }
         //passing stops resume trying
         : item.state === "failed" && !item.bad && PASSING_STOP.test(item.note ?? "") && (item.stops ?? 1) < PASSING_PAUSES.length
@@ -464,7 +470,8 @@ export type AutoImport = {
   query?: unknown;
   //shown in row until imported
   night?: string; frames?: number;
-  state: "waiting" | "failed";
+  state: "waiting" | "failed" | "review";
+  checkAt?: number;
   //why import failed
   note?: string;
   //times server had no room
@@ -492,16 +499,26 @@ export function parseAutoImports(text: string | null): AutoImport[] {
     const value: unknown = JSON.parse(text);
     if (!Array.isArray(value)) return [];
     return value.filter((item): item is AutoImport => Boolean(item) && typeof item.runId === "string" && typeof item.name === "string" && typeof item.addedAt === "number"
-      && item.provider in AUTO_IMPORT_ENDPOINT && item.key === autoImportKey(item.provider, item.runId) && (item.state === "waiting" || item.state === "failed")
+      && item.provider in AUTO_IMPORT_ENDPOINT && item.key === autoImportKey(item.provider, item.runId) && (item.state === "waiting" || item.state === "failed" || item.state === "review" && Number.isFinite(item.checkAt))
       //older version kept workspace picks as failures
       && !(item.state === "failed" && item.note === "Already in your workspace.")).slice(0, AUTO_IMPORT_LIMIT);
   } catch { return []; }
 }
 
+export const catalogRetryAt = (temporary = false, now = Date.now()) => now + (temporary ? 5 * 60_000 : 6 * 3600_000);
+
+//retry deferred picks behind fresh imports
+export function recheckImports(items: AutoImport[], now = Date.now()): AutoImport[] {
+  const due = (item: AutoImport) => item.state === "review" && (item.checkAt ?? Infinity) <= now;
+  if (!items.some(due)) return items;
+  return [...items.filter(item => !due(item)), ...items.filter(due).map(item => ({ ...item, state: "waiting" as const, note: undefined, checkAt: undefined }))];
+}
+
+type CatalogReview = { kind: "review"; message: string; temporary: boolean };
 //server answer meaning for queue
-export type AutoImportOutcome<Job> = { kind: "imported"; job: Job } | { kind: "present" } | { kind: "confirm" } | { kind: "later"; message: string; hold?: boolean } | { kind: "failed"; message: string };
+export type AutoImportOutcome<Job> = CatalogReview | { kind: "imported"; job: Job } | { kind: "present" } | { kind: "confirm" } | { kind: "later"; message: string; hold?: boolean } | { kind: "failed"; message: string };
 export function autoImportOutcome<Job extends { id: string }>(status: number, body: unknown): AutoImportOutcome<Job> {
-  const fields = body && typeof body === "object" ? body as { job?: Job; error?: unknown; confirmationRequired?: unknown; storageLimit?: unknown; updating?: unknown; busy?: unknown;
+  const fields = body && typeof body === "object" ? body as { job?: Job; error?: unknown; review?: unknown; temporary?: unknown; confirmationRequired?: unknown; storageLimit?: unknown; updating?: unknown; busy?: unknown;
     history?: unknown; matches?: unknown; submissionCheckError?: unknown } : null;
   const message = typeof fields?.error === "string" && fields.error ? fields.error : typeof body === "string" && body.trim() && body.length < 300 ? body.trim() : "";
   if (status >= 200 && status < 300) return fields?.job && typeof fields.job.id === "string" ? { kind: "imported", job: fields.job } : { kind: "failed", message: "The import did not start." };
@@ -513,6 +530,7 @@ export function autoImportOutcome<Job extends { id: string }>(status: number, bo
     //already present so drop the pick
     return { kind: "present" };
   }
+  if (status === 409 && fields?.review === true) return { kind: "review", message: message || "Review fit parameters.", temporary: fields.temporary === true };
   //wait for storage allowance to free up
   if (status === 409 && fields?.storageLimit) return { kind: "later", hold: true, message: message || "Waiting for room in your account." };
   //wait for deployment without using tries
@@ -526,11 +544,12 @@ export function autoImportOutcome<Job extends { id: string }>(status: number, bo
 }
 
 //record import outcome on waiting list
-export function settleAutoImport(items: AutoImport[], key: string, outcome: { kind: "imported" } | { kind: "present" } | { kind: "later" | "failed"; message: string; hold?: boolean }): AutoImport[] {
+export function settleAutoImport(items: AutoImport[], key: string, outcome: CatalogReview | { kind: "imported" } | { kind: "present" } | { kind: "later" | "failed"; message: string; hold?: boolean }): AutoImport[] {
   if (outcome.kind === "imported" || outcome.kind === "present") return removeAutoImport(items, key);
   if (outcome.kind === "later" && outcome.hold) return items;
   return items.map(item => {
     if (item.key !== key) return item;
+    if (outcome.kind === "review") return { ...item, state: "review", note: outcome.message, checkAt: catalogRetryAt(outcome.temporary), refusals: undefined };
     const refusals = (item.refusals ?? 0) + 1;
     return outcome.kind === "later" && refusals < IMPORT_REFUSALS ? { ...item, refusals } : { ...item, state: "failed" as const, note: outcome.message, refusals: undefined };
   });

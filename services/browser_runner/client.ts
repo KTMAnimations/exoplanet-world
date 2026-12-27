@@ -1762,7 +1762,9 @@ export class BrowserWorkspace {
     return job;
   }
 
-  async returnToServer(job: BrowserJob): Promise<JobRecord> {
+  async returnToServer(job: BrowserJob, offload = false): Promise<JobRecord> {
+    if (offload && (job.state !== "ready" || job.preparedOnly || job.serverMode || job.artifacts?.length || job.submission
+      || this.jobs.get(job.id) !== job || !this.hasControl())) throw new Error("Observation is in use.");
     if (job.preparedOnly) {
       await this.cancel(job.id, {preserveReview:true});
       return (await readApiResponse<{job:JobRecord}>(await this.network(`/api/jobs/${job.id}`), "Could not open this observation on the server")).job;
@@ -1791,12 +1793,14 @@ export class BrowserWorkspace {
         }
       }
       if (job.state === "ready") await this.checkpoint(job);
-      const transfer = () => this.network(`/api/jobs/${job.id}/execution`, {
+      const transfer = () => offload ? this.network(`/api/jobs/${job.id}/inputs`, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "offload", attempt: job.attempt, workspace }),
+      }) : this.network(`/api/jobs/${job.id}/execution`, {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ execution: "server", attempt: job.attempt, workspace }),
       });
       let response = await transfer();
       const payload = await response.clone().json().catch(() => null);
-      if (response.status === 409 && payload?.sourceRequired === true) {
+      if (!offload && response.status === 409 && payload?.sourceRequired === true) {
         const file = this.sources.has(job.id) ? await readLocalSource(this.sources.get(job.id)!) : this.files.get(job.id);
         if (!file) throw new Error("Reconnect the original input before switching to Server.");
         this.message = "Transferring original input to the server…"; this.onChange();
@@ -1806,6 +1810,9 @@ export class BrowserWorkspace {
         response = await transfer();
       }
       const { job: serverJob } = await readApiResponse<{ job: JobRecord }>(response, "Could not switch to server execution");
+      if (offload && (serverJob.id !== job.id || !serverJob.inputs?.expired || serverJob.inputs.restore !== "archive")) {
+        throw new Error("Archive recovery was not confirmed.");
+      }
       //failed transfer keeps worker and review
       this.stopWorker(); this.cache.clear();
       this.changed(job, { serverMode: true, registered: false });
@@ -1813,6 +1820,10 @@ export class BrowserWorkspace {
       await this.save(job).catch(error => this.changed(job, {
         syncError: `The server accepted this observation, but its browser session could not be saved: ${detail(error)}`,
       }));
+      if (offload && this.hasControl() && !this.disposed && this.jobs.get(job.id) === job) {
+        //only discard acknowledged browser copies
+        await this.fetch(`/api/jobs/${job.id}`, { method: "DELETE" });
+      }
       return serverJob;
     } catch (error) { this.changed(job, { serverMode: false }); throw error; }
     finally { this.transferring = null; this.onChange(); }

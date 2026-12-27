@@ -80,8 +80,9 @@ export async function releaseSubmittedInputs(jobId: string, receiptUrl: string) 
   if (!response.ok) throw new Error(`Submitted-input cleanup returned ${response.status}.`);
 }
 
-export async function observationInputs(jobId: string, action?: "touch"): Promise<ObservationInputs> {
-  const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/inputs${action ? "/touch" : ""}`, {
+export async function observationInputs(jobId: string, action?: "touch" | "offload", workspace?: unknown): Promise<ObservationInputs> {
+  const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/inputs${action ? "/" + action : ""}`, {
+    ...(action === "offload" ? { body: JSON.stringify({ workspace }) } : {}),
     method: action ? "POST" : "GET", headers: headers(), cache: "no-store",
   });
   const result = await workerPayload<ObservationInputs & { detail?: string }>(response, "Could not check observation inputs");

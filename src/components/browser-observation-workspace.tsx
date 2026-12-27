@@ -232,6 +232,14 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
     controllers.current.delete(id);
     current.client.dispose();
   }, []);
+  const offload = useCallback(async (id: string) => {
+    const client = await ensureClient(id, false);
+    try {
+      const job = client.jobs.get(id);
+      if (!job || client.waitingForLock || opening.current.has(id)) throw new Error("Observation is in use.");
+      return await client.returnToServer(job, true);
+    } finally { release(id); }
+  }, [ensureClient, release]);
   //open observation hidden for auto queue
   const acquire = useCallback(async (id: string) => {
     await begin(id, false, false);
@@ -318,7 +326,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
   useKeepRunningTasks((owner === userId ? jobs : []).filter(job => job.controlledHere && !job.serverMode && ["queued", "running"].includes(job.state)).map(job => ({
     id: `observation:${job.id}`, title: job.target || job.sourceName, message: job.message, percent: reductionProgress(job.message)?.percent ?? null,
   })));
-  return { workspace: workspace?.user.id === userId ? workspace : null, jobs: owner === userId ? jobs : [], savedLoaded: Boolean(userId) && owner === userId && inventory === userId, error, requiresServer, openingMessage, openingProgress, waitingForLock, preparation, takeControl, open, acquire, release, prepare, prefetch, cancelPrefetch, cancelOpening, stop, discard };
+  return { workspace: workspace?.user.id === userId ? workspace : null, jobs: owner === userId ? jobs : [], savedLoaded: Boolean(userId) && owner === userId && inventory === userId, error, requiresServer, openingMessage, openingProgress, waitingForLock, preparation, takeControl, open, acquire, release, offload, prepare, prefetch, cancelPrefetch, cancelOpening, stop, discard };
 }
 
 //account refuses download while browser assigned

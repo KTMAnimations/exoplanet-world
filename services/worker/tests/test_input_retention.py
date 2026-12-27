@@ -48,6 +48,42 @@ class InputRetentionTests(unittest.TestCase):
         retention.write(root / retention.MARKER, {'last_used_at': 100})
         return root, review
 
+    def test_offload_requires_idle_verified_archive_and_saves_browser_review(self):
+        from fastapi.testclient import TestClient
+        from app import main
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+                "EXORELAY_WORK_ROOT": folder, "EXOPLANET_WORLD_WORKER_TOKEN": "offload-test"}):
+            root, review = self.observation(folder)
+            store = JobStore()
+            store.create(ReductionStatus(job_id=root.name, state=JobState.READY, progress=18, message="Review"))
+            url = f"/jobs/{root.name}/inputs/offload"
+            with patch.object(main, "store", store):
+                client = TestClient(main.app, base_url="http://localhost")
+                self.assertEqual(client.post(url, json={}).status_code, 401)
+                client.headers["Authorization"] = "Bearer offload-test"
+                self.assertEqual(client.post(url, json={}).status_code, 409)
+                source = root / "lco-source.json"
+                retention.write(source, {"id": "broken", "files": []})
+                self.assertEqual(client.post(url, json={}).status_code, 409)
+                ids = list(range(len(review["frames"])))
+                retention.write(source, {"id": hashlib.sha256(json.dumps(ids).encode()).hexdigest(),
+                                "query": {"target": "star", "start": "2026-01-01"}, "files": [{"id": i} for i in ids]})
+                with main.job_lock:
+                    self.assertEqual(client.post(url, json={}).status_code, 409)
+                self.assertEqual(client.post(url, json={"workspace": {"version": 9}}).status_code, 409)
+                self.assertTrue((root / "dataset").exists())
+                transfer = export_workspace(root)
+                transfer["excluded_frames"] = [review["frames"][0]["path"]]
+                response = client.post(url, json={"workspace": transfer})
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertTrue(response.json()["expired"])
+                self.assertEqual(response.json()["restore"], "archive")
+                self.assertFalse((root / "dataset").exists())
+                self.assertTrue(source.exists())
+                self.assertEqual(json.loads((root / "input-restore-workspace.json").read_text())["excluded_frames"],
+                                 transfer["excluded_frames"])
+                self.assertEqual(client.post(url, json={}).status_code, 200)
+
     def test_six_hours_without_use_expires_only_sources_and_keeps_the_observation(self):
         with tempfile.TemporaryDirectory() as folder:
             root, review = self.observation(folder)

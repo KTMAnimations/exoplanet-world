@@ -1132,7 +1132,12 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     else if (name === "confirm") setConfirmed(true);
     else { setAutoStarts(count => count + 1); void start(); }
   };
-  const autoDriver = autoDecision && <AutoReview decision={autoDecision} onStep={takeAutoStep} onStatus={onAuto} />;
+  const autoDriver = autoDecision && <AutoReview decision={autoDecision} onStep={takeAutoStep} onStatus={status => {
+    const missing = status.message === candidateParametersRequired || status.message.startsWith("Candidate catalog request timed out");
+    onAuto?.(status.state === "blocked" && missing && isCandidate(planetName)
+      ? { ...status, candidate: planetName, temporary: !settings.candidate_parameter_draft?.loaded
+        || settings.candidate_parameter_draft.warnings.some(text => text.includes("could not be checked")) } : status);
+  }} />;
   const candidateParameters = isCandidate(planetName) && <CandidateParameters key={planetName} planet={planetName}
     value={settings.planetary_parameters} draft={settings.candidate_parameter_draft} disabled={disabled}
     onChange={(parameters, draft) => {

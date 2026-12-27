@@ -1,3 +1,4 @@
+import { isArchiveSource } from "@/lib/archive-providers";
 import { sourceAllowanceRefusal } from "@/lib/source-allowance";
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
@@ -53,7 +54,19 @@ export async function POST(request: Request, context: Context) {
     assertSameOrigin(request);
     const user = await requireUser(), { id } = await context.params;
     const job = await owned(id, user.id);
-    const body = await request.json();
+    const raw = await request.text();
+    if (raw.length > 4 * 1024 ** 2 + 4096) throw new Response("The workspace transfer is too large.", { status: 413 });
+    const body = JSON.parse(raw);
+    if (body?.action === "offload") return await transaction(async client => {
+      const current = (await client.query<JobRow>("SELECT * FROM jobs WHERE id=$1 AND user_id=$2 FOR UPDATE", [id, user.id])).rows[0];
+      if (!current || current.state !== "ready" || current.submission || !isArchiveSource(current.source_name)
+        || (current.execution ? current.execution.runtime !== "browser" || !body.attempt || current.execution.attempt !== body.attempt || !body.workspace
+          : body.attempt || body.workspace)) throw new Response("Only an idle archive observation can release its inputs.", { status: 409 });
+      const inputs = await observationInputs(id, "offload", body.workspace);
+      if (!inputs.expired || inputs.restore !== "archive") throw new Response("Archive inputs are still in use.", { status: 409 });
+      const saved = current.execution ? (await client.query<JobRow>("UPDATE jobs SET execution=NULL,updated_at=now() WHERE id=$1 RETURNING *", [id])).rows[0] : current;
+      return Response.json({ job: { ...serializeJob(saved), inputs } }, { headers });
+    });
     if (body?.action === "touch") return Response.json(await observationInputs(id, "touch"), { headers });
     if (body?.action !== "restore") throw new Response("Choose a valid input action.", { status: 400 });
     if (busy(job)) throw new Response("Wait for the active operation to finish.", { status: 409 });

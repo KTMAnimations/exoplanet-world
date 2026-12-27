@@ -135,3 +135,39 @@ test('public candidate catalog API validates names before catalog access and rep
   const partial=await exports.GET(new Request('https://test/api/candidate-parameters?name=TOI-900011.01'));
   assert.equal(partial.status,200);assert.equal(partial.headers.get('Cache-Control'),'no-store');
 });
+
+test('server preflight accepts a published candidate or confirmed transit and defers gaps and outages', async () => {
+  const exports = {};
+  class UnresolvedPlanet extends Error {}
+  const mocks = {
+    '@/lib/planet-parameters': await import('../src/lib/planet-parameters.ts'),
+    '@/lib/transit-window': await import('../src/lib/transit-window.ts'),
+    '@/lib/candidate-catalog': { candidateCatalogParameters },
+    '@/lib/planet-identity': { UnresolvedPlanet, planetIdentities: async target => {
+      if (isCandidate(target)) throw new UnresolvedPlanet();
+      return [{ name: target }];
+    } },
+    '@/lib/transit-ephemerides': { transitEphemerides: async ([name], fit) => {
+      assert.equal(fit, true);
+      if (name === 'Offline b') throw Error('offline');
+      return [{ pl_name: name, tran_flag: 1, pl_orbper: 2, pl_tranmid: 2459000, st_teff: 4100,
+        st_rad: 1, st_mass: 0.9, st_logg: 4, pl_trandep: name === 'Missing b' ? null : 0.5 }];
+    } },
+  };
+  const code = ts.transpileModule(readFileSync(new URL('../src/lib/auto-import-check.ts', import.meta.url), 'utf8'),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  vm.runInNewContext(code, { exports, require: name => mocks[name], Response });
+  const check = target => exports.autoImportCheck({ target, start: '2026-01-01T00:00:00Z', end: '2026-01-01T04:00:00Z' });
+  await withCatalog([], null, async calls => {
+    assert.equal(await check('TOI-406.01'), undefined);
+    assert.equal(await check('Confirmed b'), undefined);
+    assert.equal(calls.length, 0);
+    for (const name of ['Missing b', 'TOI-900208.01', 'Offline b']) {
+      const response = await check(name);
+      assert.equal(response.status, 409);
+      const body = await response.json();
+      assert.equal(body.review, true);
+      assert.equal(body.temporary, name === 'Offline b');
+    }
+  });
+});

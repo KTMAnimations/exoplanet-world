@@ -1,3 +1,4 @@
+import { autoImportCheck } from "@/lib/auto-import-check";
 import { NextResponse } from "next/server";
 import { candidateCatalogParameters } from "@/lib/candidate-catalog";
 import { isCandidate } from "@/lib/planet-parameters";
@@ -9,6 +10,9 @@ export async function GET(request: Request) {
   try {
     const name = new URL(request.url).searchParams.get("name")?.trim() ?? "";
     if (name.length > 80 || !isCandidate(name)) return NextResponse.json({ error: "Enter a complete TOI, KOI or EPIC candidate designation." }, { status: 422 });
+    if (new URL(request.url).searchParams.get("auto") === "true") {
+      return await autoImportCheck({ target: name }) ?? NextResponse.json({ ready: true }, { headers: { "Cache-Control": "no-store" } });
+    }
     const catalog = await candidateCatalogParameters(name);
     //public catalog metadata for review forms
     const retryable = catalog.warnings.some(warning => warning.includes("could not be checked"));

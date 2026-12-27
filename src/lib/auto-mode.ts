@@ -104,7 +104,7 @@ export function useBrowserDevice(userId: string | undefined) {
 //hand observation back so auto skips it
 export function releaseAutoItem(userId: string, id: string) {
   const current = parseAutoQueue(read(queueKey(userId)));
-  const next = updateAutoItem(current, id, { state: "review", note: "Left for you to review." });
+  const next = updateAutoItem(current, id, { state: "review", note: "Left for you to review.", candidate: undefined, checkAt: undefined });
   if (next !== current) write(queueKey(userId), JSON.stringify(next));
 }
 
@@ -225,7 +225,7 @@ export function useAutoReviewMessage(id: string | undefined) {
 //record what a driven review reports
 const loggedChoices = new Set<string>();
 
-export function reportAutoReview(userId: string, id: string, status: { state: "working" | "blocked"; message: string; note?: string; bad?: string }) {
+export function reportAutoReview(userId: string, id: string, status: { state: "working" | "blocked"; message: string; candidate?: string; temporary?: boolean; note?: string; bad?: string }) {
   const current = parseAutoQueue(read(queueKey(userId)));
   const item = current.find(entry => entry.id === id);
   //report may arrive before queue marks it

@@ -172,6 +172,12 @@ def cleanup_storage() -> dict:
 EXPIRABLE = {"ready", "failed", "cancelled", "succeeded"}
 
 
+def input_tasks_active(root):
+    paths = [path for manager in (frame_preparation, plate_solver, comparison_suggester, diagnostics)
+             for path in [*manager.tasks, *getattr(manager, "catalog_tasks", {})]]
+    return any(path.parent in (root, root.parent / f"browser-solve-{root.name}") for path in paths)
+
+
 def cleanup_inactive_inputs(job_id: str | None = None) -> dict:
     removed, count, busy = 0, 0, 0
     for job, listed in job_states(None if job_id is None else [job_id]).items():
@@ -194,9 +200,7 @@ def cleanup_inactive_inputs(job_id: str | None = None) -> dict:
             state = job_states([job]).get(job)
             if state not in EXPIRABLE or executions.active(job):
                 continue
-            paths = [path for manager in (frame_preparation, plate_solver, comparison_suggester, diagnostics)
-                     for path in [*manager.tasks, *getattr(manager, "catalog_tasks", {})]]
-            if any(path.parent in (root, root.parent / f"browser-solve-{job}") for path in paths):
+            if input_tasks_active(root):
                 continue
             if root.is_dir() and not root.is_symlink():
                 try:
@@ -284,6 +288,29 @@ def observation_input_usage(job_ids: Annotated[list[UUID], Body(max_length=500)]
         except OSError:
             pass  #files may change while counting
     return {"bytes": total}
+
+
+@app.post("/jobs/{job_id}/inputs/offload")
+def offload_archive_inputs(job_id: UUID, payload: dict, _: Auth):
+    from .execution_workspace import export_workspace, import_workspace
+    job = str(job_id)
+    root = store.path.parent / job
+    with storage_turn() as free:
+        if (not free or executions.active(job) or input_tasks_active(root)
+                or job_states([job]).get(job) != "ready"):
+            raise HTTPException(status_code=409, detail="Observation is busy.")
+        try:
+            input_retention.verify_archive(root)
+            status = input_retention.status(root)
+            if status["expired"] and payload.get("workspace") is None:
+                return status
+            if payload.get("workspace") is not None:
+                import_workspace(root, payload["workspace"])
+            input_retention.write(root / "input-restore-workspace.json", export_workspace(root))
+            input_retention.expire(root, idle=0)
+            return input_retention.status(root)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            raise HTTPException(status_code=409, detail="Could not verify the archive and saved review.") from error
 
 
 @app.post("/jobs/{job_id}/inputs/touch")

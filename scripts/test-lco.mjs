@@ -24,6 +24,10 @@ function routes({ signedIn = true, origin = true, active = false, bad = false, r
     "node:path": {},
     "node:crypto": { randomUUID: () => "new-job" },
     "@/lib/archive-candidates": { archiveTiming },
+    "@/lib/auto-import-check": { autoImportCheck: async selected => {
+      calls.push({ checked: selected.target });
+      return Response.json({ review: true }, { status: 409 });
+    } },
     "next/server": { NextResponse: { json: (body, options = {}) => ({ body, status: 200, ...options }) } },
     "@/lib/site-update": { SITE_UPDATING: "The site is updating. Try again in a few minutes.", siteUpdating: async () => false },
     "@/lib/source-allowance": { sourceAllowanceRefusal: async () => null },
@@ -739,4 +743,13 @@ test("slow archive imports log only phase durations and provider, including fail
   await assert.rejects(error);
   timer.finish();
   assert.deepEqual(logs, [{provider:"lco", elapsedMs:5010, phasesMs:{listing:11}}]);
+});
+
+test("auto checks the listed target before creating any job even on confirmation", async () => {
+  const r = routes();
+  const response = await r.post({ runId: run.id, query: search, auto: true, confirmImport: true, target: "ignored" });
+  assert.equal(response.status, 409);
+  assert.equal((await response.json()).review, true);
+  assert.equal(r.calls.find(call => call.checked).checked, run.target);
+  assert.ok(!r.calls.some(call => call.worker || call.receiptOwner || call.sql?.startsWith("INSERT")));
 });

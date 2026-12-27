@@ -9,13 +9,14 @@ import { ExecutionContext, ObservationFetchContext, ObservationLoadingContext } 
 import { ApiResponseError, apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import { followJob, stopFollowing, track } from "@/lib/activity-client";
 import type { JobRecord } from "@/lib/jobs";
-import { ARCHIVE_NAME as ARCHIVE_NAMES } from "@/lib/archive-providers";
+import { candidateInformationPrefix, isCandidate } from "@/lib/planet-parameters";
+import { ARCHIVE_NAME as ARCHIVE_NAMES, isArchiveSource } from "@/lib/archive-providers";
 import type { ReductionSelection } from "@/lib/reduction-selection";
 import { reductionProgress } from "@/lib/reduction-progress";
 import { saveExecutionChoice } from "@/lib/reduction-execution";
 import { navigateInPlace } from "@/lib/in-place-navigation";
 import { AUTO_IMPORT_AHEAD, AUTO_IMPORT_ENDPOINT, autoOpenFailure, autoDiskBudget, autoDiskNeed, fitAutoDisk, autoDownloadAhead, appendAutoNote, autoOpeningMessage, withoutStallNote, autoActivity, autoCandidate, autoReclaims, autoImportOutcome, autoQueueSummary, autoReady, autoStep, autoWeight, currentAutoItems, enqueueAuto, retryFailedAuto, retryFailedImports, reconcileAuto, removeAutoImport, retryStoppedAuto,
-  settleAutoImport, updateAutoItem, type AutoFacts, type AutoImportProvider, type AutoQueueItem } from "@/lib/auto-queue";
+  catalogRetryAt, recheckImports, settleAutoImport, updateAutoItem, type AutoFacts, type AutoImportProvider, type AutoQueueItem } from "@/lib/auto-queue";
 import { backgroundTimeout } from "@/lib/background-timer";
 import { noteAutoImported, reportAutoReview, useBrowserDevice, setAutoHost, setAutoImportStage, setAutoLaneStage, setAutoQueueStage, useAutoCapacity, useAutoHost, useAutoImports, useAutoLane, useAutoMode, useAutoQueue, useAutoMoving, useAutoReviewMessage, useAutoStage, useSiteUpdating } from "@/lib/auto-mode";
 import { setConcurrentObservations } from "@/lib/local-compute-budget";
@@ -52,7 +53,7 @@ function useBrowserStorageUse(): { used: number; quota: number } | null {
   return use;
 }
 
-export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, executionFor, onImported, onChanged, acquire, release, startServer, prepare, openingProgress = {} }: {
+export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, executionFor, onImported, onChanged, acquire, release, offload, viewing, startServer, prepare, openingProgress = {} }: {
   user: { id: string; observerCode: string | null } | null;
   //the account records
   jobs: JobRecord[];
@@ -70,6 +71,8 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   onChanged: (job: JobRecord) => void;
   acquire: (id: string) => Promise<BrowserWorkspace>;
   release: (id: string) => void;
+  offload: (id: string) => Promise<JobRecord>;
+  viewing?: string;
   startServer: (job: JobRecord, selection: ReductionSelection) => Promise<unknown>;
   //copy frames into browser before turn
   prepare?: (id: string, sourceReady: boolean, downloadOnly: true) => Promise<void>;
@@ -142,6 +145,11 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   const importAfter = useRef(0);
   const importKey = nextImport?.key;
   const changeImports = imports.change;
+  const checkAt = Math.min(...imports.items.map(item => item.state === "review" ? item.checkAt ?? Infinity : Infinity));
+  useEffect(() => {
+    if (!enabled || !loaded || !Number.isFinite(checkAt)) return;
+    return backgroundTimeout(() => changeImports(list => recheckImports(list)), Math.max(0, checkAt - Date.now() + 50));
+  }, [enabled, loaded, checkAt, changeImports]);
   useEffect(() => {
     if (!owner || !enabled || !loaded || !nextImport || importing.current || ahead >= AUTO_IMPORT_AHEAD) return;
     const wait = importAfter.current - Date.now();
@@ -153,7 +161,7 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
       try {
         const ask = async (confirmImport: boolean) => {
           const response = await fetch(AUTO_IMPORT_ENDPOINT[item.provider], { method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(120_000),
-            body: JSON.stringify({ runId: item.runId, confirmImport, ...(item.query === undefined ? {} : { query: item.query }) }) });
+            body: JSON.stringify({ runId: item.runId, confirmImport, auto: true, ...(item.query === undefined ? {} : { query: item.query }) }) });
           const text = await response.text();
           let body: unknown = text;
           try { body = JSON.parse(text); } catch { /*plain text refusal*/ }
@@ -205,18 +213,71 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
     void prepare(aheadId, aheadReady, true);
   }, [aheadId, aheadReady, prepare]);
 
+  //check metadata before restoring expired frames
+  const reviews = useMemo(() => items.filter(item => item.state === "review" && item.id !== viewing && item.catalogChecked
+    && (item.candidate || item.note?.startsWith(candidateInformationPrefix))), [items, viewing]);
+  const nextCheck = reviews.map(item => ({ id: item.id, name: item.candidate ?? jobs.find(job => job.id === item.id)?.target ?? item.name,
+    at: item.checkAt ?? 0 })).filter(check => isCandidate(check.name)).sort((a, b) => a.at - b.at)[0];
+  const checkId = nextCheck?.id, checkName = nextCheck?.name, due = nextCheck?.at;
+  useEffect(() => {
+    if (!enabled || !loaded || !checkId || !checkName || due === undefined) return;
+    const controller = new AbortController();
+    const cancel = backgroundTimeout(async () => {
+      let ready = false, temporary = true;
+      try {
+        const response = await fetch(`/api/candidate-parameters?${new URLSearchParams({ name: checkName, auto: "true" })}`,
+          { cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(50_000)]) });
+        const body = await response.json();
+        ready = response.ok && body.ready === true;
+        temporary = response.status !== 409 || body.temporary !== false;
+      } catch { /*retry temporary catalog failures*/ }
+      if (!controller.signal.aborted) change(list => {
+        const item = list.find(entry => entry.id === checkId);
+        if (item?.state !== "review" || !item.catalogChecked || (item.checkAt ?? 0) !== due) return list;
+        if (ready) {
+          const queued = enqueueAuto(list, { id: item.id, name: item.name, execution: item.execution });
+          if (queued !== list) return queued;
+        }
+        return updateAutoItem(list, item.id, { candidate: checkName, checkAt: catalogRetryAt(ready || temporary) });
+      });
+    }, Math.max(0, due - Date.now()));
+    return () => { controller.abort(); cancel(); };
+  }, [enabled, loaded, checkId, checkName, due, change]);
+
   //settled observations give back worker and memory
   const released = useRef(new Set<string>());
+  const offloading = useRef(new Map<string, number>());
+  const [retryOffload, setRetryOffload] = useState(0);
+  useEffect(() => {
+    if (!enabled || !reviews.length) return;
+    return backgroundTimeout(() => setRetryOffload(tick => tick + 1), 60_000);
+  }, [enabled, reviews, retryOffload]);
   useEffect(() => {
     for (const item of items) {
-      if (item.state === "waiting" || item.state === "working") { released.current.delete(item.id); continue; }
-      if (released.current.has(item.id)) continue;
-      const saved = browserJobs.find(job => job.id === item.id && job.controlledHere);
+      if (item.state === "waiting" || item.state === "working") { released.current.delete(item.id); offloading.current.delete(item.id); continue; }
+      if (released.current.has(item.id) && !reviews.includes(item)) continue;
+      const saved = browserJobs.find(job => job.id === item.id && !job.serverMode);
       if (saved?.state === "succeeded" && !saved.synced) continue;
+      const job = jobs.find(job => job.id === item.id);
+      if (enabled && loaded && reviews.includes(item) && (item.checkAt ?? 0) > Date.now() && job?.state === "ready" && !job.submission && isArchiveSource(job.sourceName)
+        && (saved ? saved.state === "ready" && job.execution?.attempt === saved.attempt : !job.execution && !job.inputs?.expired)) {
+        if ((offloading.current.get(item.id) ?? 0) > Date.now()) continue;
+        offloading.current.set(item.id, Infinity);
+        const operation = saved ? offload(item.id) : fetch(`/api/jobs/${item.id}/inputs`, {
+          method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(60_000), body: JSON.stringify({ action: "offload" }),
+        }).then(response => readApiResponse<{ job: JobRecord }>(response, "Could not release archive inputs")).then(result => result.job);
+        void operation.then(updated => {
+          onChanged(updated);
+          importAfter.current = 0;
+          setImportTick(tick => tick + 1);
+        }).catch(() => { offloading.current.set(item.id, Date.now() + 30_000); });
+        continue;
+      }
+      if (released.current.has(item.id) || offloading.current.get(item.id) === Infinity) continue;
       released.current.add(item.id);
       release(item.id);
     }
-  }, [items, browserJobs, release]);
+  }, [items, reviews, jobs, browserJobs, enabled, loaded, release, offload, onChanged, retryOffload]);
 
   const elsewhere = hold === "elsewhere";
   useEffect(() => {
@@ -491,9 +552,9 @@ export function AutoPickRows({ userId }: { userId: string }) {
   const { items, change } = useAutoImports(userId);
   //newest first like observations
   return <>{[...items].reverse().map(item => <div key={item.key} className="observation-row observation-row--pick">
-    <span className={`job-state job-state--${item.state === "failed" ? "failed" : "queued"}`}>{item.state === "failed" ? "not imported" : "queued"}</span>
+    <span className={`job-state job-state--${item.state === "failed" ? "failed" : "queued"}`}>{item.state === "review" ? "Needs review" : item.state === "failed" ? "not imported" : "queued"}</span>
     <div><strong>{item.name}</strong><small>{ARCHIVE_NAME[item.provider]}{item.night ? ` · ${item.night}` : ""}</small>
-      {item.state === "failed" ? <small className="auto-queue-line auto-queue-line--stopped">{item.note}</small> : <small className="auto-queue-line">In the auto queue</small>}</div>
+      {item.state !== "waiting" ? <small className="auto-queue-line auto-queue-line--stopped">{item.note}</small> : <small className="auto-queue-line">In the auto queue</small>}</div>
     <span>{item.frames ? `${item.frames} frames` : ""}</span><time>{new Date(item.addedAt).toLocaleDateString()}</time>
     <button type="button" className="observation-row__remove" aria-label={`Remove ${item.name}${item.night ? `, ${item.night},` : ""} from the queue`} title="Remove from the queue"
       onClick={() => change(list => removeAutoImport(list, item.key))}><X /></button>

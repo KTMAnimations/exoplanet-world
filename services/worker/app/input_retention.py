@@ -100,6 +100,38 @@ def touch(root, *, now=None, idle=IDLE_SECONDS):
     return status(root, idle)
 
 
+def verify_archive(root):
+    manifests = [root / name for name in MANIFESTS if (root / name).is_file()]
+    if (root.is_symlink() or len(manifests) != 1 or manifests[0].is_symlink()
+            or (root / "refit-input.txt").exists() or (root / "observation-review.json").is_symlink()):
+        raise ValueError("Missing archive source.")
+    path = manifests[0]
+    manifest = json.loads(path.read_text())
+    files = manifest["files"]
+    if not isinstance(files, list) or not files or not all(isinstance(item, dict) and item for item in files):
+        raise ValueError("Missing archive files.")
+    if path.name == "microobservatory-source.json":
+        from .microobservatory import FILE_ROOT
+        if (any(not item["url"].startswith(FILE_ROOT) or not item["observed_at"] for item in files)
+                or hashlib.sha256(json.dumps(files, sort_keys=True).encode()).hexdigest() != manifest["id"]):
+            raise ValueError("Invalid MicroObservatory files.")
+    elif path.name == "lco-source.json":
+        if (not manifest["query"]["target"] or not isinstance(manifest["query"]["start"], str)
+                or hashlib.sha256(json.dumps([item["id"] for item in files]).encode()).hexdigest() != manifest["id"]):
+            raise ValueError("Invalid LCO files.")
+    elif path.name == "liverpool-source.json":
+        from .liverpool import download_links
+        download_links(files, manifest["id"])
+    elif path.name == "eso-source.json":
+        from .eso import download_plan
+        download_plan(manifest)
+    elif path.name == "noirlab-source.json":
+        from .noirlab import check_manifest
+        check_manifest(manifest)
+    else:
+        raise ValueError("Unknown archive.")
+
+
 def expire(root, *, now=None, idle=IDLE_SECONDS):
     """caller holds worker locks, no active work"""
     if root.is_symlink() or not root.is_dir() or not JOB_ID.fullmatch(root.name):

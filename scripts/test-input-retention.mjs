@@ -267,6 +267,7 @@ async function inputsRoute({ owned = true, signedIn = true, state = 'ready', kin
     return { rows: [{ ...job }] };
   };
   const mocks = {
+    '@/lib/archive-providers': { isArchiveSource: name => name.startsWith('LCO-') },
     '@/lib/db': { query, transaction: async operation => { calls.push({ transaction: true }); return operation({ query }); } },
     "@/lib/site-update": { SITE_UPDATING: "The site is updating. Try again in a few minutes.", siteUpdating: async () => false },
     "@/lib/source-allowance": { sourceAllowanceRefusal: async owner => { calls.push({ allowance: owner }); return over; } },
@@ -485,4 +486,23 @@ test('only opening and actual interaction renew source retention, with no pollin
   h.advance(); h.callbacks.get('keydown')(); await flush();
   assert.equal(h.requests.filter(call => call.method === 'POST').length, 2);
   assert.equal(h.timers.length, 1);
+});
+
+test('early source release requires an idle owned archive and the current browser attempt', async () => {
+  const h = await inputsRoute({ kind: 'archive', over: 'No room' });
+  try {
+    assert.equal((await h.post('offload')).status, 409);
+    h.job.source_name = 'LCO-night.zip';
+    h.job.execution = {runtime: 'browser', attempt: 'another-tab'};
+    assert.equal((await h.post('offload')).status, 409);
+    h.job.execution = null;
+    h.job.state = 'running';
+    assert.equal((await h.post('offload')).status, 409);
+    h.job.state = 'ready';
+    const result = await h.post('offload');
+    assert.equal(result.status, 200);
+    assert.equal((await result.json()).job.inputs.restore, 'archive');
+    assert.equal(h.calls.filter(call => call.status === 'offload').length, 1);
+    assert.ok(!h.calls.some(call => call.restore || call.allowance));
+  } finally { await h.close(); }
 });

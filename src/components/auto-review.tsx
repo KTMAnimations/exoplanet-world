@@ -5,7 +5,7 @@ import { backgroundTimeout } from "@/lib/background-timer";
 import { useSiteUpdating } from "@/lib/auto-mode";
 
 //choice auto mode made for observation
-export type AutoReviewStatus = { state: "working" | "blocked"; message: string; note?: string; bad?: string };
+export type AutoReviewStatus = { state: "working" | "blocked"; message: string; candidate?: string; temporary?: boolean; note?: string; bad?: string };
 
 //what auto mode does with review
 export type AutoDecision<Step extends string = string> =

@@ -1,3 +1,4 @@
+import { autoImportCheck } from "@/lib/auto-import-check";
 import { sourceAllowanceRefusal } from "@/lib/source-allowance";
 import { SITE_UPDATING, siteUpdating } from "@/lib/site-update";
 import { ArchiveTiming } from "@/lib/archive-timing";
@@ -104,6 +105,10 @@ export async function POST(request: Request) {
         confirmationRequired: true, matches, history,
         error: matches.length ? "You already submitted an observation of this planet on this date. Import it again?" : "This data is already in your workspace. Import it again?",
       },{status:409,headers:{"Cache-Control":"private, no-store"}});
+    }
+    if (body.auto === true) {
+      const deferred = await autoImportCheck(run);
+      if (deferred) return deferred;
     }
     jobId = randomUUID();
     await query(`INSERT INTO jobs (id, user_id, source_name, state, progress, message, target, telescope, frame_count)

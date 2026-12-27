@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { AUTO_STALL_NOTE, withoutStallNote, autoOpeningMessage, autoQueueSummary, autoReviewStop, autoStopPaused, retryFailedAuto, retryFailedImports, AUTO_ELSEWHERE_NOTE, AUTO_RUNNING_SILENT_MS, AUTO_HELD_NOTE, AUTO_INTERRUPTIONS, AUTO_RECLAIMS, AUTO_RETRIES, autoFailure, badDataReason, AUTO_IMPORT_LIMIT, addAutoImport, autoImportKey, autoImportOutcome, parseAutoImports, removeAutoImport, settleAutoImport, AUTO_QUEUE_LIMIT, autoCandidate, autoQueueCounts, autoReady, autoStep, currentAutoItem, enqueueAuto, parseAutoQueue, reconcileAuto, retryStoppedAuto, updateAutoItem } from "../src/lib/auto-queue.ts";
+import { recheckImports, catalogRetryAt, AUTO_STALL_NOTE, withoutStallNote, autoOpeningMessage, autoQueueSummary, autoReviewStop, autoStopPaused, retryFailedAuto, retryFailedImports, AUTO_ELSEWHERE_NOTE, AUTO_RUNNING_SILENT_MS, AUTO_HELD_NOTE, AUTO_INTERRUPTIONS, AUTO_RECLAIMS, AUTO_RETRIES, autoFailure, badDataReason, AUTO_IMPORT_LIMIT, addAutoImport, autoImportKey, autoImportOutcome, parseAutoImports, removeAutoImport, settleAutoImport, AUTO_QUEUE_LIMIT, autoCandidate, autoQueueCounts, autoReady, autoStep, currentAutoItem, enqueueAuto, parseAutoQueue, reconcileAuto, retryStoppedAuto, updateAutoItem } from "../src/lib/auto-queue.ts";
 
 const item = (id, changes = {}) => ({ id, name: `${id}.zip`, addedAt: 1, state: "waiting", execution: "browser", ...changes });
 
@@ -747,4 +747,26 @@ test("a night refused while the server prepared it rejoins the queue once the se
   //tries used up or other failures stay
   assert.equal(reconcileAuto([{ ...stopped, attempts: AUTO_RETRIES }], facts({ state: "ready", execution: null }), 9_000)[0].state, "failed");
   assert.equal(reconcileAuto([{ ...stopped, note: "Plate solving did not finish." }], facts({ state: "ready", execution: null }), 9_000)[0].state, "failed");
+});
+
+test("catalog checks survive reload and go behind new picks without blocking the queue", () => {
+  const pick = { provider: "lco", runId: "night", name: "TOI-900001.01", query: { start: "2026-06-01" } };
+  const picks = addAutoImport(addAutoImport([], pick), { ...pick, runId: "next" });
+  const decision = autoImportOutcome(409, { review: true, error: "Missing stellar parameters.", temporary: false });
+  const saved = parseAutoImports(JSON.stringify(settleAutoImport(picks, picks[0].key, decision)));
+  assert.equal(saved[0].state, "review");
+  assert.deepEqual(saved[0].query, pick.query);
+  assert.equal(saved.find(item => item.state === "waiting").runId, "next");
+  assert.equal(autoQueueSummary([], saved), "1 waiting · 1 needs review");
+  assert.equal(recheckImports(saved, saved[0].checkAt - 1), saved);
+  const due = recheckImports(saved, saved[0].checkAt);
+  assert.deepEqual(due.map(item => item.runId), ["next", "night"]);
+  assert.equal(due[1].state, "waiting");
+  assert.equal(catalogRetryAt(true, 0), 300000);
+  assert.equal(catalogRetryAt(false, 0), 21600000);
+  const stop = autoReviewStop({ candidate: pick.name, temporary: true, message: "Candidate catalog request timed out." }, {}, 123);
+  const [restored] = parseAutoQueue(JSON.stringify([item("night", stop)]));
+  assert.equal(restored.state, "review");
+  assert.equal(restored.candidate, pick.name);
+  assert.equal(restored.checkAt, 300123);
 });

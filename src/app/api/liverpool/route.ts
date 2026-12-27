@@ -1,3 +1,4 @@
+import { autoImportCheck } from "@/lib/auto-import-check";
 import { sourceAllowanceRefusal } from "@/lib/source-allowance";
 import { SITE_UPDATING, siteUpdating } from "@/lib/site-update";
 import { ArchiveTiming } from "@/lib/archive-timing";
@@ -108,6 +109,10 @@ export async function POST(request: Request) {
     if (isBadArchiveDataset(run, bad)) throw new Response("You marked this dataset as bad. Undo its flag before importing.", { status: 409 });
     if (imports?.get(archiveDatasetKey(run))?.length)
       return NextResponse.json({ confirmationRequired: true }, { status: 409, headers });
+    if (body.auto === true) {
+      const deferred = await autoImportCheck(run);
+      if (deferred) return deferred;
+    }
     const id = randomUUID();
     await query(`INSERT INTO jobs (id, user_id, source_name, state, progress, message, target, telescope, frame_count)
       VALUES ($1, $2, $3, 'queued', 1, 'Queued for Liverpool import', $4, $5, $6)`,

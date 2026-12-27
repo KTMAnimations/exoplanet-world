@@ -1,3 +1,4 @@
+import { autoImportCheck } from "@/lib/auto-import-check";
 import { sourceAllowanceRefusal } from "@/lib/source-allowance";
 import { SITE_UPDATING, siteUpdating } from "@/lib/site-update";
 import { ArchiveTiming } from "@/lib/archive-timing";
@@ -93,6 +94,10 @@ export async function POST(request: Request) {
       const matches = knownSubmissionMatches(run, user.observerCode, imports, known);
       if (matches.length || history.length) return NextResponse.json({ confirmationRequired: true, matches, history,
         error: matches.length ? "You already submitted a reduction of this dataset. Import again?" : "This data is already in your workspace. Import it again?" }, { status: 409, headers });
+    }
+    if (body.auto === true) {
+      const deferred = await autoImportCheck(run);
+      if (deferred) return deferred;
     }
     const id = randomUUID();
     await query(`INSERT INTO jobs (id, user_id, source_name, state, progress, message, target, telescope, frame_count)
