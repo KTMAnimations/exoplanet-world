@@ -373,6 +373,11 @@ def safe_download(url: str, filename: str) -> bool:
 
 
 def validate_image(data: bytes, expected: dict) -> tuple[int, int]:
+    header = validated_header(data, expected)
+    return header["NAXIS1"], header["NAXIS2"]
+
+
+def validated_header(data: bytes, expected: dict) -> fits.Header:
     with fits.open(io.BytesIO(data), memmap=False) as hdus:
         hdus.verify("exception")
         from .lco_pixels import banzai_structure
@@ -396,7 +401,7 @@ def validate_image(data: bytes, expected: dict) -> tuple[int, int]:
                 and stamp(str(header["DATE-OBS"])).date() < date(2024, 7, 19)
                 and header.get("REQTIME") is not None and float(header["REQTIME"]) < .099):
             raise ValueError("QHY600 exposures below 0.1 s have known timing/exposure metadata errors. Choose another sequence.")
-        return width, height
+        return header
 
 
 def download_image(session, url, root, cancelled, progress, index, total):
@@ -420,7 +425,7 @@ def download_image(session, url, root, cancelled, progress, index, total):
                 check_cancelled(cancelled)
 
 
-def import_archive(root: Path, progress, cancelled: Event) -> None:
+def import_archive(root: Path, progress, cancelled: Event) -> dict[str, fits.Header] | None:
     #block overlapping big downloads on same space
     waiting = False
     while not IMPORT_LOCK.acquire(timeout=.25):
@@ -430,7 +435,7 @@ def import_archive(root: Path, progress, cancelled: Event) -> None:
             waiting = True
     try:
         check_cancelled(cancelled)
-        _import_archive(root, progress, cancelled)
+        return _import_archive(root, progress, cancelled)
     finally:
         IMPORT_LOCK.release()
 
@@ -474,7 +479,7 @@ def _refresh_sequence(manifest, started, cancelled):
     return raw_by_id
 
 
-def _import_archive(root: Path, progress, cancelled: Event) -> None:
+def _import_archive(root: Path, progress, cancelled: Event) -> dict[str, fits.Header] | None:
     source, destination = root / MANIFEST, root / "dataset"
     if not source.is_file() or (root / "lco.zip").is_file() or (destination / "lco-provenance.json").is_file():
         return
@@ -490,6 +495,8 @@ def _import_archive(root: Path, progress, cancelled: Event) -> None:
     #keep finished originals across restarts
     cache = DownloadCache(root, manifest)
     total, provenance, shape = 0, [], None
+    headers = {}
+    remaining_cards = 100_000
     from .lco_resources import check_import_space, memory_required
     from .lco_prefetch import prefetch_images
     resources = {}
@@ -503,7 +510,8 @@ def _import_archive(root: Path, progress, cancelled: Event) -> None:
         for index, (data, saved_digest) in enumerate(downloads):
             check_cancelled(cancelled)
             frame = files[index]
-            dimensions = validate_image(data, frame)
+            header = validated_header(data, frame)
+            dimensions = (header["NAXIS1"], header["NAXIS2"])
             if shape and dimensions != shape:
                 raise ValueError("This LCO sequence mixes image dimensions. Import a consistent observation instead.")
             shape = dimensions
@@ -516,8 +524,13 @@ def _import_archive(root: Path, progress, cancelled: Event) -> None:
             digest = saved_digest if saved_digest is not None else hashlib.sha256(data).hexdigest()
             if saved_digest is None:
                 cache.write(frame, data, digest)
+            #reuse only unchanged verified headers
+            if len(header) <= remaining_cards:
+                headers[cache.verified[name][0]] = header
+                remaining_cards -= len(header)
             provenance.append({**frame, "path": name, "bytes": len(data), "sha256": digest})
             del data
     check_cancelled(cancelled)
     cache.publish({**manifest, "files": provenance, "resources": resources,
                    "imported_at": datetime.now(timezone.utc).isoformat()})
+    return headers

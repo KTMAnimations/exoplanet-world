@@ -7,6 +7,7 @@ import stat
 import shutil
 import zipfile
 import hashlib
+from time import monotonic
 from pathlib import Path, PurePosixPath
 from threading import Event
 from uuid import uuid4
@@ -278,17 +279,32 @@ def prepare_observation(
     build_initialization: bool = True, selection: ReductionSelection | None = None,
     cancelled: Event | None = None,
     inspection_progress: Callable[[float, str], None] | None = None,
+    lco_headers: dict[str, fits.Header] | None = None,
 ) -> ObservationMetadata:
     check_cancelled(cancelled)
     from .lco_archive import directory_members as lco_members, is_lco_archive
+    from .file_integrity_receipts import identity
     from .archive_inputs import directory_members
     from .archive_providers import PROVIDERS, archive_dataset
     provider = archive_dataset(dataset)
     #archive imports keep science frames in dataset
     native = is_lco_archive(archive, dataset) or provider is not None
     calibrated = native and (provider is None or PROVIDERS[provider]["calibrated"])
+    next_update = 0.
+
+    def report_count(completed, total):
+        nonlocal next_update
+        if not lco_headers:
+            return True
+        #always report stage boundaries
+        now = monotonic()
+        if 0 < completed < total and now < next_update:
+            return False
+        next_update = now + 2.
+        return True
+
     def verified(completed, total):
-        if inspection_progress:
+        if inspection_progress and report_count(completed, total):
             inspection_progress(.4 * (completed / total), f"Verifying imported FITS {completed} of {total}")
     if not lco_members(archive, dataset, cancelled, progress=verified) and not directory_members(archive, dataset, cancelled, progress=verified):
         _safe_extract(archive, dataset, cancelled, progress=lambda completed, total:
@@ -307,11 +323,13 @@ def prepare_observation(
         inspection_progress(.4, f"Reading FITS headers 0 of {len(science)}")
     for index, image in enumerate(science):
         check_cancelled(cancelled)
-        if inspection_progress and index and index % 20 == 0:
+        if inspection_progress and index and index % 20 == 0 and report_count(index, len(science)):
             inspection_progress(.4 + .6 * index / len(science), f"Reading FITS headers {index} of {len(science)}")
         relative = image.relative_to(dataset).as_posix()
         try:
-            header = _image_header(image)
+            header = lco_headers.get(identity(image.lstat())) if lco_headers else None
+            if header is None:
+                header = _image_header(image)
         except (OSError, ValueError, KeyError):
             frames.append({"path": relative, "name": image.name, "width": 0, "height": 0,
                            "observed_at": None, "jd": None, "error": "FITS image could not be read.", "warning": None})

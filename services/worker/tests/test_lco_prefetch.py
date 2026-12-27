@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from app.executions import ReductionCancelled
-from app.lco import MANIFEST, frame_record, group_runs, import_archive, query, validate_image
+from app.lco import MANIFEST, frame_record, group_runs, import_archive, query, validated_header
 from app.lco_downloads import DownloadCache
 from app.lco_prefetch import prefetch_images
 from test_lco import raw_frame, image_data
@@ -86,13 +86,13 @@ class PrefetchTests(unittest.TestCase):
         def validate(data, frame):
             if frame['id'] == self.frames[1]['id']:
                 raise ValueError('Bad frame fixture')
-            return validate_image(data, frame)
+            return validated_header(data, frame)
         parent = Event()
         with patch('app.lco_resources.download_workers', return_value=4), \
              patch('app.lco_resources.overlap_downloads', return_value=True), \
              patch('app.lco.api_json', return_value={'results': self.raw}), \
              patch('app.lco.download_image', side_effect=download), \
-             patch('app.lco.validate_image', side_effect=validate):
+             patch('app.lco.validated_header', side_effect=validate):
             with self.assertRaisesRegex(ValueError, 'Bad frame fixture'):
                 import_archive(self.root, lambda *_: None, parent)
         self.assertEqual(self.active, 0)
@@ -101,6 +101,30 @@ class PrefetchTests(unittest.TestCase):
         expected = self.data[self.raw[0]['url']]
         self.assertEqual(self.cache.read_verified(self.frames[0], 256 * 1024**2),
                          (expected, hashlib.sha256(expected).hexdigest()))
+
+    def test_progress_coalesces_fast_downloads_and_preserves_retries(self):
+        now = 0.
+        updates = []
+
+        def download(session, url, root, cancelled, progress, index, total):
+            nonlocal now
+            if index == 3:
+                now += 2
+            if index == 5:
+                progress(0, "Retrying")
+            return self.data[url]
+
+        with patch('app.lco_resources.download_workers', return_value=1), \
+             patch('app.lco_prefetch.monotonic', side_effect=lambda: now), \
+             patch('app.lco.download_image', side_effect=download), \
+             prefetch_images(self.frames, {row['id']: row for row in self.raw}, self.cache,
+                             self.root, Event(), lambda _, message: updates.append(message)) as images:
+            self.assertEqual(len(list(images)), 9)
+        self.assertEqual(updates, [
+            "Downloading LCO FITS 0 of 9", "Downloading LCO FITS 1 of 9",
+            "Downloading LCO FITS 4 of 9", "Retrying LCO FITS 5 of 9",
+            "Downloading LCO FITS 6 of 9", "Downloading LCO FITS 9 of 9",
+        ])
 
     def test_saved_reads_hash_once_and_keep_each_verified_digest_with_its_bytes(self):
         for frame, row in zip(self.frames, self.raw):

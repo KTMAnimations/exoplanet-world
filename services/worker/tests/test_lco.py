@@ -16,7 +16,7 @@ from app.calibration import CalibrationSession, calibrate_reference, read_image
 from app.executions import ReductionCancelled
 from app.inspector import prepare_observation
 from app.lco_inputs import native_lco_inputs
-from app.lco import target_key, Archive, MANIFEST, frame_record, group_runs, import_archive, query, safe_download, validate_image
+from app.lco import target_key, Archive, MANIFEST, frame_record, group_runs, import_archive, query, safe_download, validate_image, validated_header
 from app.lco_resources import check_import_space
 from app.models import ReductionRequest, ReductionSelection
 from app.observation_settings import settings_from_header
@@ -377,17 +377,52 @@ class LcoTests(unittest.TestCase):
         self.assertFalse((self.root / "lco.zip").exists())
         self.assertFalse((self.root / ".lco-downloading").exists())
 
+    def test_inspection_reuses_verified_headers_only_for_unchanged_files(self):
+        from app.inspector import _image_header
+        self.raw = [raw_frame(index) for index in range(1, 22)]
+        self.run = {**group_runs([frame_record(row, self.search) for row in self.raw])[0], "query": self.search}
+        session = self.import_run()
+        with patch("app.lco.api_json", return_value={"results": self.raw}), \
+             patch("app.lco.requests.Session", return_value=session):
+            headers = import_archive(self.root, lambda *_: None, Event())
+        dataset = self.root / "dataset"
+        args = dict(archive=dataset / "lco-provenance.json", dataset=dataset, output=self.root / "output",
+                    observer_code="TEST", build_initialization=False)
+        expected = prepare_observation(**args)
+        review = self.root / "observation-review.json"
+        original = review.read_bytes()
+        updates = []
+        with patch("app.inspector._image_header", wraps=_image_header) as read, \
+             patch("app.inspector.monotonic", return_value=1.):
+            self.assertEqual(prepare_observation(**args, lco_headers=headers,
+                                                 inspection_progress=lambda _, msg: updates.append(msg)), expected)
+            self.assertEqual(updates, ["Verifying imported FITS 0 of 21", "Verifying imported FITS 21 of 21",
+                                       "Checking calibration frames", "Reading FITS headers 0 of 21",
+                                       "Reading FITS headers 21 of 21"])
+            read.assert_not_called()
+            self.assertEqual(review.read_bytes(), original)
+            image = dataset / "science" / self.raw[0]["filename"]
+            replacement = self.root / "replacement"
+            data = image.read_bytes()
+            replacement.write_bytes(data)
+            replacement.replace(image)
+            self.assertEqual(prepare_observation(**args, lco_headers=headers), expected)
+            read.assert_called_once_with(image)
+            image.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+            with self.assertRaisesRegex(ValueError, "integrity check"):
+                prepare_observation(**args, lco_headers=headers)
+
     def test_progressing_import_is_not_cut_off_after_twenty_minutes(self):
         session = self.import_run()
         clock = [0.]
         def validate(data, frame):
-            dimensions = validate_image(data, frame)
+            header = validated_header(data, frame)
             clock[0] += 300  #import time passes twenty minutes
-            return dimensions
+            return header
         with patch('app.lco.api_json', return_value={'results': self.raw}), \
              patch('app.lco.requests.Session', return_value=session), \
              patch('app.lco.time.monotonic', side_effect=lambda: clock[0]), \
-             patch('app.lco.validate_image', side_effect=validate), \
+             patch('app.lco.validated_header', side_effect=validate), \
              patch('app.lco_resources.shutil.disk_usage', return_value=shutil._ntuple_diskusage(20*1024**3, 0, 20*1024**3)):
             import_archive(self.root, lambda *_: None, Event())
         self.assertTrue((self.root / 'dataset/lco-provenance.json').is_file())

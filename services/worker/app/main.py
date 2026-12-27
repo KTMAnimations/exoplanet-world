@@ -1017,7 +1017,7 @@ def _inspect_job(request: ReductionRequest, cancelled: Event) -> None:
         if not restoring:
             input_retention.touch(root)
         import_archive(root, lambda progress, message: store.update(request.job_id, progress=progress, message=message), cancelled)
-        import_lco(root, lambda progress, message: store.update(request.job_id, progress=progress, message=message), cancelled)
+        lco_headers = import_lco(root, lambda progress, message: store.update(request.job_id, progress=progress, message=message), cancelled)
         import_liverpool(root, lambda progress, message: store.update(request.job_id, progress=progress, message=message), cancelled)
         raw_archives.import_archive(root, lambda progress, message: store.update(request.job_id, progress=progress, message=message), cancelled)
         if (root / MANIFEST).is_file() or any((root / name).is_file() for name in input_retention.MANIFESTS):
@@ -1025,7 +1025,8 @@ def _inspect_job(request: ReductionRequest, cancelled: Event) -> None:
         def inspection_progress(fraction, message):
             check_cancelled(cancelled)
             store.update(request.job_id, progress=16 + int(2 * fraction), message=message)
-        metadata = inspect_observation(request, cancelled=cancelled, inspection_progress=inspection_progress)
+        metadata = inspect_observation(request, cancelled=cancelled, inspection_progress=inspection_progress,
+                                       lco_headers=lco_headers)
         check_cancelled(cancelled)
         if restoring:
             input_retention.finish_restore(root, old_review)

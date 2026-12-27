@@ -3,6 +3,7 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from threading import Event, Lock
+from time import monotonic
 
 from .executions import check_cancelled
 
@@ -34,12 +35,25 @@ def prefetch_images(files, raw_by_id, cache, root, cancelled, progress):
     stopped = _Cancellation(cancelled)
     progress_lock = Lock()
     completed = 0
+    reported = None
+    next_report = 0.
 
     def update(_percentage, message):
+        nonlocal reported, next_report
         with progress_lock:
             check_cancelled(stopped)
             label = "Retrying" if message.startswith("Retrying") else "Checking saved" if message.startswith("Checking saved") else "Downloading"
-            progress(3 + int(12 * completed / len(files)), f"{label} LCO FITS {completed} of {len(files)}")
+            count = completed
+            current = (label, count)
+            if current == reported:
+                return
+            #coalesce writes between download milestones
+            milestone = reported is None or count == len(files) or (count == 1 and reported[1] == 0)
+            if not milestone and label != "Retrying" and reported[0] != "Retrying" and monotonic() < next_report:
+                return
+            progress(3 + int(12 * count / len(files)), f"{label} LCO FITS {count} of {len(files)}")
+            reported = current
+            next_report = monotonic() + 2.
 
     def fetch(index, session):
         check_cancelled(stopped)

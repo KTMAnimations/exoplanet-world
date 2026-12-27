@@ -348,6 +348,7 @@ def _remove_corrupt_reference_files(cache_root: Path | None = None) -> int:
 def inspect_observation(
     request: ReductionRequest, *, build_initialization: bool = False, cancelled: Event | None = None,
     inspection_progress: Callable[[float, str], None] | None = None,
+    lco_headers: dict[str, fits.Header] | None = None,
 ) -> ObservationMetadata:
     data_root = Path(os.environ.get("EXOPLANET_WORLD_DATA_ROOT", os.environ.get("EXORELAY_DATA_ROOT", "/data"))).resolve()
     work_root = Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve()
@@ -381,6 +382,7 @@ def inspect_observation(
         selection=request.selection,
         cancelled=cancelled,
         inspection_progress=inspection_progress,
+        lco_headers=lco_headers,
     )
 
 
