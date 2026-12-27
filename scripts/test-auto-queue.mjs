@@ -406,7 +406,8 @@ test("add all takes only shown datasets the queue can add and the list does not 
   assert.deepEqual([button.type, button.props.children.join(""), button.props.disabled], ["button", "Add 1,234 to queue", false], "Shown with auto mode off");
   button.props.onClick();
   assert.equal(added, 1);
-  assert.equal(mode.enabled, true, "Only auto mode runs the queue, so a press with it off switches it on");
+  assert.equal(mode.enabled, false, "Adding leaves the switch alone; the queue waits until auto mode is on");
+  mode.enabled = true;
   exports.AutoPickAll({ count: 3, onAdd: () => { added += 1; } }).props.onClick();
   assert.deepEqual([added, mode.enabled], [2, true], "With auto mode on, a press only adds");
   assert.equal(exports.AutoPickAll({ count: 0, onAdd() {} }), null);
@@ -601,32 +602,58 @@ test("the next archive night is copied ahead only once every observation in hand
   assert.equal(autoDownloadAhead(items, [], jobs, none, none), null);
 });
 
-test("Clear queue beside the switch empties every unimported pick after a second press", async () => {
+test("Clear queue beside the switch is a link that turns red on the first press and empties every unimported pick on the second", async () => {
   const { readFileSync } = await import("node:fs");
   const ts = (await import("typescript")).default, vm = await import("node:vm");
   const source = readFileSync(new URL("../src/components/auto-queue.tsx", import.meta.url), "utf8");
-  const start = source.indexOf("export function AutoQueueClear("), end = source.indexOf("\n//switch retries stopped observations", start);
+  const start = source.indexOf("//same pause as submit all trash"), end = source.indexOf("\n//switch retries stopped observations", start);
   const jsx = (type, props) => ({ type, props }), exports = {};
-  let picks = [], confirming = false;
+  let picks = [], armed = false, lapse = null;
   vm.runInNewContext(ts.transpileModule(source.slice(start, end), { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText, {
-    exports, require: () => ({ jsx, jsxs: jsx }), X: "X",
-    useState: () => [confirming, value => { confirming = value; }],
+    exports, require: () => ({ jsx, jsxs: jsx }),
+    useState: () => [armed, value => { armed = value; }], useEffect: effect => { lapse = effect(); },
+    setTimeout: (callback, delay) => { assert.equal(delay, 3000); return { callback }; }, clearTimeout() {},
     useAutoImports: userId => { assert.equal(userId, "owner"); return { items: picks, change: update => { picks = update(picks); } }; },
   });
-  const flat = tree => Array.isArray(tree) ? tree.flatMap(flat) : tree && typeof tree === "object" ? [tree, ...flat(tree.props?.children)] : [];
-  const words = node => [].concat(node.props.children).flat(Infinity).filter(part => typeof part === "string" || typeof part === "number").join("");
-  const buttons = () => flat(exports.AutoQueueClear({ userId: "owner" })).filter(node => node.type === "button");
-  //nothing queued means no button
-  assert.equal(exports.AutoQueueClear({ userId: "owner" }), null);
+  const button = () => exports.AutoQueueClear({ userId: "owner" });
+  const text = node => [].concat(node.props.children).flat(Infinity).join("");
+  //nothing queued means no link
+  assert.equal(button(), null);
   picks = Array.from({ length: 1234 }, (_, index) => ({ key: `lco:${index}`, provider: "lco", runId: String(index), name: "WASP-35 b", addedAt: 1, state: index % 2 ? "failed" : "waiting" }));
-  assert.deepEqual(buttons().map(words), ["Clear queue (1,234)"]);
-  //first press only asks
-  buttons()[0].props.onClick();
+  assert.deepEqual([button().type, button().props.className, text(button())], ["button", "text-button auto-queue-clear", "Clear queue (1,234)"]);
+  //first press only turns it red
+  button().props.onClick();
   assert.equal(picks.length, 1234);
-  assert.deepEqual(buttons().map(words), ["Clear 1,234", "Keep"]);
-  buttons()[1].props.onClick();
-  assert.deepEqual([picks.length, buttons().map(words)], [1234, ["Clear queue (1,234)"]]);
-  buttons()[0].props.onClick();
-  buttons()[0].props.onClick();
-  assert.deepEqual([picks.length, confirming, exports.AutoQueueClear({ userId: "owner" })], [0, false, null]);
+  assert.deepEqual([button().props.className, button().props.title], ["text-button auto-queue-clear auto-queue-clear--armed", "Press again to clear"]);
+  //red lapses back without second press
+  button();
+  assert.equal(typeof lapse, "function");
+  armed = false;
+  assert.equal(button().props.className, "text-button auto-queue-clear");
+  button().props.onClick();
+  button().props.onClick();
+  assert.deepEqual([picks.length, armed, button()], [0, false, null]);
+});
+
+test("turning auto mode off keeps every queued dataset and observation listed, only paused", async () => {
+  const { readFileSync } = await import("node:fs");
+  const ts = (await import("typescript")).default, vm = await import("node:vm");
+  const source = readFileSync(new URL("../src/components/auto-queue.tsx", import.meta.url), "utf8");
+  const start = source.indexOf("const NONE: ReadonlySet<string>"), end = source.indexOf("\n//same pause as submit all trash", start);
+  const jsx = (type, props) => ({ type, props }), exports = {};
+  let enabled = true;
+  const picks = Array.from({ length: 100 }, (_, index) => ({ key: `lco:${index}`, provider: "lco", runId: String(index), name: `TOI-${index} b`, addedAt: 1, state: "waiting" }));
+  const queue = [item("waits"), item("runs", { state: "working" })];
+  vm.runInNewContext(ts.transpileModule(source.slice(start, end) + "\nexports.rows = AutoPickRows; exports.count = useAutoPickCount; exports.row = AutoQueueRow; exports.retrying = useAutoRetrying;",
+    { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText, {
+    exports, require: () => ({ jsx, jsxs: jsx }), X: "X", ARCHIVE_NAME: { lco: "LCO" }, removeAutoImport: list => list, Date,
+    useMemo: fn => fn(), useAutoMode: () => ({ enabled }), useAutoStage: () => null,
+    useAutoImports: () => ({ items: picks, change() {} }), useAutoQueue: () => ({ items: queue, change() {} }),
+  });
+  const words = node => !node ? null : typeof node === "string" ? node : typeof node === "object" ? [].concat(node.props?.children ?? []).flat(Infinity).map(words).filter(Boolean).join("") : "";
+  const view = () => ({ rows: exports.rows({ userId: "owner" }).props.children.length, count: exports.count("owner"), retrying: [...exports.retrying("owner")],
+    waits: words(exports.row({ userId: "owner", id: "waits" })), runs: words(exports.row({ userId: "owner", id: "runs" })) });
+  assert.deepEqual(view(), { rows: 100, count: 100, retrying: ["waits", "runs"], waits: "In the auto queue", runs: "Auto mode: running" });
+  enabled = false;
+  assert.deepEqual(view(), { rows: 100, count: 100, retrying: ["waits", "runs"], waits: "In the auto queue", runs: "Auto mode paused" });
 });

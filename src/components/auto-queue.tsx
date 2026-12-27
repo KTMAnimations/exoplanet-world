@@ -2,7 +2,7 @@
 
 import dynamic from "next/dynamic";
 import Link from "next/link";
-import { CheckCircle2, LoaderCircle, RotateCcw, X } from "lucide-react";
+import { CheckCircle2, CirclePause, LoaderCircle, RotateCcw, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { BrowserJob, BrowserWorkspace } from "../../services/browser_runner/client";
 import { ExecutionContext, ObservationFetchContext, ObservationLoadingContext } from "@/lib/execution-context";
@@ -399,7 +399,7 @@ export function AutoQueueStatus({ userId, jobs, away = false }: { userId?: strin
   const { items: imports, change: changeImports } = useAutoImports(userId);
   const stage = useAutoStage();
   const updating = useSiteUpdating(), moving = useAutoMoving();
-  if (!enabled || !userId) return null;
+  if (!userId) return null;
   const submitted = submittedIds(jobs);
   const summary = autoQueueSummary(items, imports, submitted);
   //bad data is not offered again
@@ -415,18 +415,20 @@ export function AutoQueueStatus({ userId, jobs, away = false }: { userId?: strin
       .map(job => ({ name: label(job, "Dataset"), message: job.message })),
     importing: stage?.imports.importing ?? null, importNote: stage?.imports.note ?? null });
   const open = items.some(item => item.state === "waiting" || item.state === "working") || imports.some(item => item.state === "waiting");
-  return <section className={`auto-banner${activity.active ? " auto-banner--active" : ""}`} role="status" aria-live="polite">
+  //switch off pauses queue it keeps
+  const active = enabled && activity.active;
+  return <section className={`auto-banner${active ? " auto-banner--active" : ""}`} role="status" aria-live="polite">
     <div className="auto-banner__head">
-      {activity.active ? <LoaderCircle className="spin" aria-hidden="true" /> : <CheckCircle2 aria-hidden="true" />}
+      {!enabled ? <CirclePause aria-hidden="true" /> : active ? <LoaderCircle className="spin" aria-hidden="true" /> : <CheckCircle2 aria-hidden="true" />}
       <strong>Auto mode</strong><span>{summary}</span>
       <span className="auto-banner__actions">
         {away && <Link href="/observations" onClick={event => navigateInPlace(event, "/observations")}>Observations<NavigationProgress /></Link>}
-        {open && !stage?.elsewhere && <ProgressWindowButton />}
+        {enabled && open && !stage?.elsewhere && <ProgressWindowButton />}
         {failed && !away && <button type="button" className="secondary-button" onClick={() => { change(retryFailedAuto); changeImports(retryFailedImports); }}><RotateCcw aria-hidden="true" />Try failed again</button>}
       </span>
     </div>
-    {activity.percent !== null && <span className="run-meter" role="progressbar" aria-label="Auto queue progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(activity.percent)}><i style={{ width: `${activity.percent}%` }} /></span>}
-    <small>{activity.line}</small>
+    {enabled && activity.percent !== null && <span className="run-meter" role="progressbar" aria-label="Auto queue progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(activity.percent)}><i style={{ width: `${activity.percent}%` }} /></span>}
+    <small>{enabled ? activity.line : "Paused"}</small>
   </section>;
 }
 
@@ -435,9 +437,8 @@ const ARCHIVE_NAME: Record<AutoImportProvider, string> = ARCHIVE_NAMES;
 const NONE: ReadonlySet<string> = new Set();
 //queued or running observations being retried
 export function useAutoRetrying(userId: string | undefined): ReadonlySet<string> {
-  const { enabled } = useAutoMode();
   const { items } = useAutoQueue(userId);
-  return useMemo(() => enabled ? new Set(items.filter(item => item.state === "waiting" || item.state === "working").map(item => item.id)) : NONE, [enabled, items]);
+  return useMemo(() => new Set(items.filter(item => item.state === "waiting" || item.state === "working").map(item => item.id)), [items]);
 }
 
 //observations this tab's queue is working on
@@ -454,16 +455,12 @@ export function useAutoBad(userId: string | undefined): ReadonlyMap<string, stri
 
 //queued datasets with no observation yet
 export function useAutoPickCount(userId: string | undefined) {
-  const { enabled } = useAutoMode();
-  const count = useAutoImports(userId).items.length;
-  return enabled ? count : 0;
+  return useAutoImports(userId).items.length;
 }
 
 //queued archive datasets shown as rows
 export function AutoPickRows({ userId }: { userId: string }) {
-  const { enabled } = useAutoMode();
   const { items, change } = useAutoImports(userId);
-  if (!enabled) return null;
   //newest first like observations
   return <>{[...items].reverse().map(item => <div key={item.key} className="observation-row observation-row--pick">
     <span className={`job-state job-state--${item.state === "failed" ? "failed" : "queued"}`}>{item.state === "failed" ? "not imported" : "queued"}</span>
@@ -481,9 +478,10 @@ export function AutoQueueRow({ userId, id, bad }: { userId: string; id: string; 
   const { items } = useAutoQueue(userId);
   const stage = useAutoStage();
   const item = items.find(entry => entry.id === id);
-  if (!item || item.state === "done" || !enabled && (item.state === "waiting" || item.state === "working")) return bad ? <small className="auto-queue-line auto-queue-line--stopped">{bad}</small> : null;
+  if (!item || item.state === "done") return bad ? <small className="auto-queue-line auto-queue-line--stopped">{bad}</small> : null;
   const live = item.state === "working" ? stage?.lanes.find(lane => lane.id === id) ?? null : null;
   if (item.state === "waiting") return <small className="auto-queue-line">In the auto queue</small>;
+  if (item.state === "working" && !enabled) return <small className="auto-queue-line">Auto mode paused</small>;
   //started run waits for runs beside it
   const held = !live && stage && !stage.elsewhere && stage.lanes.length > 0;
   if (item.state === "working") return <>
@@ -495,17 +493,23 @@ export function AutoQueueRow({ userId, id, bad }: { userId: string; id: string; 
   return <small className="auto-queue-line auto-queue-line--stopped">{item.state === "review" ? "Needs review" : "Auto mode failed"}{item.note ? `: ${item.note}` : ""}</small>;
 }
 
+//same pause as submit all trash
+const CLEAR_ARMED_MS = 3000;
 //empty unimported picks after second press
 export function AutoQueueClear({ userId }: { userId: string }) {
   const { items, change } = useAutoImports(userId);
-  const [confirming, setConfirming] = useState(false);
+  const [armed, setArmed] = useState(false);
+  //red label lapses without second press
+  useEffect(() => {
+    if (!armed) return;
+    const timer = setTimeout(() => setArmed(false), CLEAR_ARMED_MS);
+    return () => clearTimeout(timer);
+  }, [armed]);
   if (!items.length) return null;
   const count = items.length.toLocaleString();
-  if (!confirming) return <button type="button" className="secondary-button" onClick={() => setConfirming(true)}><X aria-hidden="true" />Clear queue ({count})</button>;
-  return <span className="page-head-confirm" role="group" aria-label={`Remove ${count} queued ${items.length === 1 ? "dataset" : "datasets"}?`}>
-    <button type="button" className="secondary-button page-head-confirm__delete" onClick={() => { setConfirming(false); change(list => list.length ? [] : list); }}>Clear {count}</button>
-    <button type="button" className="text-button" onClick={() => setConfirming(false)}>Keep</button>
-  </span>;
+  return <button type="button" className={`text-button auto-queue-clear${armed ? " auto-queue-clear--armed" : ""}`}
+    title={armed ? "Press again to clear" : undefined} aria-label={armed ? `Press again to remove ${count} queued ${items.length === 1 ? "dataset" : "datasets"}` : undefined}
+    onClick={() => { if (!armed) { setArmed(true); return; } setArmed(false); change(list => list.length ? [] : list); }}>Clear queue ({count})</button>;
 }
 
 //switch retries stopped observations when enabled

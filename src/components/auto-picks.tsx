@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useAutoMode, type AutoPicks } from "@/lib/auto-mode";
+import { type AutoPicks } from "@/lib/auto-mode";
 import type { AutoImportProvider } from "@/lib/auto-queue";
 
 //what queue holds for that dataset
@@ -35,8 +35,7 @@ export function autoPickShown(shown: number, next: number) {
 }
 //queue next page of addable datasets
 export function AutoPickAll({ count, disabled = false, onAdd }: { count: number; disabled?: boolean; onAdd: () => void }) {
-  const { enabled, setEnabled } = useAutoMode();
-  return count ? <button type="button" className="text-button archive-add-all" disabled={disabled} onClick={() => { onAdd(); if (!enabled) setEnabled(true); }}>Add {count.toLocaleString()} to queue</button> : null;
+  return count ? <button type="button" className="text-button archive-add-all" disabled={disabled} onClick={onAdd}>Add {count.toLocaleString()} to queue</button> : null;
 }
 //again means dataset already exists
 export function autoPickLabel(action: AutoPickAction, picking: boolean, again: boolean, queueing: boolean) {

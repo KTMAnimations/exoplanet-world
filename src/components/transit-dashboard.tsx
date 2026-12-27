@@ -1573,7 +1573,8 @@ function ObservationStage({ local, job, userId, observerCode, disabled, onConnec
   //auto mode drives review on page
   const driving = useAutoDriving(job.id);
   //failed run waits in auto queue
-  const queued = useAutoRetrying(userId).has(job.id);
+  const autoOn = useAutoMode().enabled;
+  const queued = useAutoRetrying(userId).has(job.id) && autoOn;
   const start = async (selection: ReductionSelection | RefitSelection) => {
     track(local ? "run_local" : "run_server");
     followJob(job.id, "run");

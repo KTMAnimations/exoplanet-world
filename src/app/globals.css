@@ -427,6 +427,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .auto-switch input:checked { background: var(--green); }
 .auto-switch input:checked::after { transform: translateX(14px); }
 .task-head .auto-switch { margin-left: auto; }
+.page-head-actions .auto-queue-clear { padding: 0; }
+.auto-queue-clear--armed, .auto-queue-clear--armed:hover { color: var(--red); }
 .submission-consent { margin-top: 17px; display: grid; grid-template-columns: 16px minmax(0, 1fr); gap: 8px; align-items: start; color: #59636f; font-size: 10px; line-height: 1.45; cursor: pointer; }
 .submission-consent input { width: 15px; height: 15px; margin: 0; accent-color: var(--green); }
 .submission-consent a { color: var(--green-dark); font-weight: 750; }

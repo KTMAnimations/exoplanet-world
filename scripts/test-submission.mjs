@@ -2084,9 +2084,16 @@ test('a failed observation back in the auto queue is opened as waiting to run ag
   assert.equal(step().props.queued, false);
   assert.ok(row().includes('Open for details'));
   queue.autoRetrying = new Set(['night']);
+  //switch off means retry by hand
+  assert.equal(step().props.queued, false);
+  queue.autoMode = true;
   assert.equal(step().props.queued, true);
-  assert.ok(row().includes('Waiting to run again'));
-  assert.equal(row().includes('Open for details'), false);
+  //row reads same either way
+  for (const on of [true, false]) {
+    queue.autoMode = on;
+    assert.ok(row().includes('Waiting to run again'));
+    assert.equal(row().includes('Open for details'), false);
+  }
 });
 
 test('a run that failed because of its data is labelled bad data with the reason; other failures keep the failed label', () => {
