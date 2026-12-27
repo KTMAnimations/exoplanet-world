@@ -657,3 +657,36 @@ test("turning auto mode off keeps every queued dataset and observation listed, o
   enabled = false;
   assert.deepEqual(view(), { rows: 100, count: 100, retrying: ["waits", "runs"], waits: "In the auto queue", runs: "Auto mode paused" });
 });
+
+test("extra browser nights wait while browser storage is over its cap", async () => {
+  const { autoDiskBudget, autoDiskNeed, fitAutoDisk } = await import("../src/lib/auto-queue.ts");
+  assert.equal(autoDiskBudget(null), 15e9);
+  assert.equal(autoDiskBudget(55e9), 15e9);
+  assert.equal(autoDiskBudget(200e9), 30e9);
+  assert.equal(autoDiskBudget(297e9), 40e9);
+  assert.equal(autoDiskNeed({ sourceSize: 2e9 }), 8e9);
+  assert.equal(autoDiskNeed({ sourceSize: 2e9 }, true), 6e9);
+  assert.equal(autoDiskNeed(undefined), 5e9);
+  const item = (id, state, execution = "browser") => ({ id, name: id, execution, state, addedAt: 0 });
+  const need = () => 8e9;
+  //first night always runs
+  assert.deepEqual(fitAutoDisk([item("a", "waiting"), item("b", "waiting")], 30e9, 15e9, need).map(x => x.id), ["a"]);
+  //running night blocks more when full
+  assert.deepEqual(fitAutoDisk([item("a", "working"), item("b", "waiting")], 34e9, 15e9, need).map(x => x.id), ["a"]);
+  //room for two more
+  assert.deepEqual(fitAutoDisk([item("a", "working"), item("b", "waiting"), item("c", "waiting"), item("d", "waiting")], 5e9, 24e9, need).map(x => x.id), ["a", "b", "c"]);
+  //server runs never wait on browser disk
+  assert.deepEqual(fitAutoDisk([item("a", "working"), item("s", "waiting", "server")], 34e9, 15e9, need).map(x => x.id), ["a", "s"]);
+});
+
+test("add all queues a page oldest night first so the queue runs oldest to newest", async () => {
+  const { readFileSync } = await import("node:fs");
+  const ts = (await import("typescript")).default, vm = await import("node:vm");
+  const exports = {};
+  vm.runInNewContext(ts.transpileModule(readFileSync(new URL("../src/components/auto-picks.tsx", import.meta.url), "utf8"),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText,
+    { exports, require: name => name === "react/jsx-runtime" ? { jsx: () => null, jsxs: () => null } : {} });
+  const page = [{ id: "c", night: "2026-12-20" }, { id: "b", night: "2026-12-17" }, { id: "b2", night: "2026-12-17" }, { id: "a", night: "2021-08-30" }];
+  assert.deepEqual(Array.from(exports.oldestFirst(page), run => run.id), ["a", "b", "b2", "c"]);
+  assert.deepEqual(page.map(run => run.id), ["c", "b", "b2", "a"]);
+});

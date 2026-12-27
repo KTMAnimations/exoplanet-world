@@ -45,7 +45,7 @@ export async function GET(request?: Request) {
     );
     //open workspace without waiting on external services
     if (request && new URL(request.url).searchParams.get("snapshot") === "1") {
-      return NextResponse.json({ jobs: result.rows.map(serializeJob) }, { headers: { "Cache-Control": "private, no-store" } });
+      return NextResponse.json({ jobs: result.rows.map(serializeJob), owner: user.id }, { headers: { "Cache-Control": "private, no-store" } });
     }
     const jobs = await Promise.all(result.rows.map(async job => {
       const status = ["queued", "running", "uploading"].includes(job.state)

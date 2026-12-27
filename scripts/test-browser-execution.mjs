@@ -17,6 +17,7 @@ import { BROWSER_EXPANDED_LIMIT, checkBrowserArchive } from "../src/lib/browser-
 import { ApiResponseError, scienceRuntimeNeedsReload } from "../src/lib/api-response.ts";
 import { browserStorageBudget, writeLocalSource } from "../src/lib/browser-disk-storage.ts";
 import { receiptUrl } from "../src/lib/aavso-receipt.ts";
+import * as storagePlan from "../src/lib/browser-storage-plan.ts";
 import { createHash } from "node:crypto";
 import { reductionProgress } from "../src/lib/reduction-progress.ts";
 import { backgroundTimeout, resetBackgroundTimerForTests, TICKER_SOURCE } from "../src/lib/background-timer.ts";
@@ -2073,6 +2074,85 @@ test('a finished result the account holds keeps no local files, submitted or not
   assert.deepEqual(h.removed.sort(), [h.key('open'), h.key('busy')].sort());
   h.removed.length = 0; await h.release('owner', jobs);
   assert.deepEqual(h.removed, []);
+});
+
+function sweepHarness({ account, owner = 'owner', now = Date.now() }) {
+  const exports = {}, removed = [], messages = [], blocked = new Set(), records = {}, states = {}, deletedCaches = [];
+  const key = id => createHash('sha256').update(`owner:${id}`).digest('hex');
+  const source = ts.transpileModule(readFileSync(new URL('../services/browser_runner/client.ts', import.meta.url), 'utf8'),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  const store = name => name === 'observations' ? records : states;
+  const objectStore = name => ({ get: id => store(name)[id], getAll: () => Object.values(store(name)),
+    put: value => { store(name)[value.id] = value; }, delete: id => { delete store(name)[id]; } });
+  vm.runInNewContext(source + '\nexports.useStorage = (read, open) => { stored = read; database = open; };', { exports, require: name => ({
+    '@/lib/jobs': { serializeQuality },
+    '@/lib/api-response': { apiErrorMessage: error => String(error.message), readApiResponse: async () => ({}), ApiResponseError },
+    '@/lib/browser-reference-image': {}, '@/lib/observation-review-draft': {}, '@/lib/browser-archive-limit': {},
+    '@/lib/client-log': { reportClientProblem() {}, watchUncaughtProblems() {}, reloadForUpdateOnce() { return false; } },
+    '@/lib/browser-disk-storage': { browserDiskAvailable: () => true, localFolderNewest: async () => 0,
+      localStorageKey: async (user, job) => createHash('sha256').update(`${user}:${job}`).digest('hex'),
+      removeLocalSources: async () => {}, removeLocalObservation: async storageKey => { removed.push(storageKey); },
+      removeUnreferencedObservations: async () => [] },
+    '@/lib/browser-storage-plan': storagePlan, '@/lib/frame-preview-storage': { purgeFramePreviews: async () => {} },
+    '@/lib/aavso-receipt': { receiptUrl },
+  })[name], BroadcastChannel: class { constructor(name) { this.name = name; } postMessage(data) { messages.push({ channel: this.name, ...data }); } close() {} },
+    navigator: { locks: { request: async (name, options, callback) => callback(blocked.has(name) ? null : { name, mode: options.mode }) },
+      storage: { estimate: async () => ({ usage: 1e9, quota: 1e11 }) } },
+    caches: { keys: async () => ['exoplanet-science-v1', 'exoplanet-science-v2', 'exoplanet-asteroid-fields-v1', 'other-site'], delete: async name => { deletedCaches.push(name); return true; } },
+    fetch: async url => { assert.equal(url, '/api/jobs?snapshot=1'); return Response.json({ owner: account.owner ?? owner, jobs: account.jobs }); },
+    AbortSignal, Blob, indexedDB: {}, crypto: globalThis.crypto, structuredClone, queueMicrotask, setTimeout, clearTimeout, URL, Response, location: { origin: 'https://example.test' } });
+  exports.useStorage(async (_mode, operation, name = 'observations') => operation(objectStore(name)), async () => ({ close() {}, transaction() {
+    const transaction = { objectStore };
+    queueMicrotask(() => transaction.oncomplete()); return transaction;
+  } }));
+  const local = (id, changes = {}, user = owner) => {
+    const job = { id, state: 'ready', registered: true, sourceName: 'frames.zip', storageKey: key(id), updatedAt: new Date(now - 60_000).toISOString(), ...changes };
+    records[id] = { id, userId: user, job, directory: { key: key(id), files: [] }, snapshot: 'snapshot' };
+    states[id] = { id, userId: user, job, snapshot: 'snapshot' };
+  };
+  return { sweep: exports.sweepBrowserStorage, removed, messages, blocked, records, states, key, local, deletedCaches };
+}
+
+test('the storage sweep clears deleted, ended, moved and long idle copies but never unsaved results or open observations', async () => {
+  const now = Date.now(), ago = minutes => new Date(now - minutes * 60_000).toISOString();
+  const h = sweepHarness({ now, account: { jobs: [
+    { id: 'failed', state: 'failed' }, { id: 'elsewhere', state: 'succeeded' }, { id: 'waiting', state: 'ready' }, { id: 'unsaved', state: 'succeeded' },
+    { id: 'open', state: 'failed' }, { id: 'held', state: 'succeeded' }, { id: 'retry', state: 'failed' }] } });
+  h.local('gone', { updatedAt: ago(20) });
+  h.local('failed', { state: 'failed', updatedAt: ago(120) });
+  h.local('elsewhere', { state: 'queued', updatedAt: ago(20) });
+  h.local('waiting', { updatedAt: ago(1) });
+  h.local('unsaved', { state: 'succeeded', synced: false, updatedAt: ago(500) });
+  h.local('open', { state: 'failed', updatedAt: ago(120) });
+  h.local('held', { state: 'succeeded', synced: true, accountResults: true });
+  h.local('retry', { state: 'failed', updatedAt: ago(120) });
+  h.local('theirs', { state: 'failed', updatedAt: ago(120) }, 'someone');
+  h.local('theirs-old', { state: 'running', updatedAt: ago(400) }, 'someone');
+  h.states['download:owner:orphan'] = { id: 'download:owner:orphan', userId: 'owner', key: h.key('orphan'), updatedAt: now - 20 * 60_000, files: [] };
+  h.states['download:owner:waiting'] = { id: 'download:owner:waiting', userId: 'owner', key: h.key('waiting'), updatedAt: now - 20 * 60_000, files: [] };
+  h.states['download:owner:failed'] = { id: 'download:owner:failed', userId: 'owner', key: h.key('failed'), updatedAt: now - 20 * 60_000, files: [] };
+  h.blocked.add('exoplanet-browser:owner:open');
+  const report = await h.sweep('owner', new Set(['retry']));
+  assert.deepEqual(Object.keys(h.records).sort(), ['held', 'open', 'retry', 'theirs', 'unsaved', 'waiting']);
+  assert.deepEqual(Object.keys(h.states).sort(), ['download:owner:waiting', 'held', 'open', 'retry', 'theirs', 'unsaved', 'waiting']);
+  for (const id of ['gone', 'failed', 'elsewhere', 'orphan']) assert.ok(h.removed.includes(h.key(id)), id);
+  for (const id of ['waiting', 'unsaved', 'open', 'retry']) assert.ok(!h.removed.includes(h.key(id)), id);
+  assert.ok(h.removed.includes(h.key('held')), 'An account-held result keeps no files');
+  assert.equal(h.records.held.snapshot, undefined, 'An account-held result keeps no snapshot');
+  assert.equal(h.states.held.snapshot, undefined);
+  assert.equal(h.records.waiting.snapshot, 'snapshot');
+  assert.deepEqual([...report.forgotten].map(entry => entry.split(' ')[0]).sort(), ['elsewher', 'failed', 'gone', 'theirs-o']);
+  assert.equal(report.slimmed, 1); assert.equal(report.downloads, 1);
+  assert.deepEqual([...h.deletedCaches].sort(), ['exoplanet-asteroid-fields-v1', 'exoplanet-science-v1']);
+  assert.ok(h.messages.some(message => message.id === 'gone' && message.channel === 'exoplanet-browser-control:owner'));
+});
+
+test('the storage sweep forgets nothing as deleted when the account list belongs to someone else', async () => {
+  const now = Date.now();
+  const h = sweepHarness({ now, account: { owner: 'intruder', jobs: [] } });
+  h.local('mine', { updatedAt: new Date(now - 20 * 60_000).toISOString() });
+  await h.sweep('owner');
+  assert.ok(h.records.mine); assert.deepEqual(h.removed, []);
 });
 
 test('an observation moved to the server leaves no copy in this browser, while one still owned by a browser is untouched', async () => {

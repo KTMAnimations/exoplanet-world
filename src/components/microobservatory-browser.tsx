@@ -14,7 +14,7 @@ import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import { archivePriority, type ArchiveListing, type ArchiveRun } from "@/lib/microobservatory";
 import type { JobRecord } from "@/lib/jobs";
 import type { AutoPicks } from "@/lib/auto-mode";
-import { ARCHIVE_PAGE, autoPickShown, AutoPickAll, AutoPickNote, autoPickAction, autoPickAddable, autoPickLabel } from "./auto-picks";
+import { ARCHIVE_PAGE, oldestFirst, autoPickShown, AutoPickAll, AutoPickNote, autoPickAction, autoPickAddable, autoPickLabel } from "./auto-picks";
 import Link from "next/link";
 import { ArchiveImportConfirmation } from "@/components/archive-import-confirmation";
 import type { AavsoObservation } from "@/lib/aavso-observations";
@@ -265,7 +265,7 @@ export function MicroObservatoryBrowser({ onImported, queueing = false, picks, p
     {listing?.submissionCheckError && <p className="archive-browser__error" role="status">{listing.submissionCheckError}</p>}
     {listing?.truncated && <p className="archive-browser__error" role="status">More observations match this search.</p>}
     {loading && !listing ? <div className="archive-browser__empty" role="status"><LoaderCircle className="spin" /><p>Loading recent observations…</p></div> : listing && <>
-      <div className="archive-browser__caption"><span>{matches.length} observation{matches.length === 1 ? "" : "s"}{listing.query ? ` · ${listing.query.target}` : ""}</span>{listing.historyPending && <span role="status">Checking your previous observations…</span>}<AutoPickAll count={addable.length} disabled={loading || importing !== null || flagging !== null} onAdd={() => { addable.forEach(queue); setCount(shown); }} /></div>
+      <div className="archive-browser__caption"><span>{matches.length} observation{matches.length === 1 ? "" : "s"}{listing.query ? ` · ${listing.query.target}` : ""}</span>{listing.historyPending && <span role="status">Checking your previous observations…</span>}<AutoPickAll count={addable.length} disabled={loading || importing !== null || flagging !== null} onAdd={() => { oldestFirst(addable).forEach(queue); setCount(shown); }} /></div>
       {isLco ? <LcoSessionList sessions={sessions.slice(0, shown)} expanded={expanded} setExpanded={setExpanded} renderRun={renderRun} />
         : <ul className="archive-runs" aria-label="Available observations">{visibleRuns.map(run => renderRun(run, false))}</ul>}
       {!matches.length && <p className="archive-browser__empty">{listing.runs.length ? isLco && (listing.next_query || listing.previous_query) ? "No observations on this page match these filters." : "No observations match these filters." : isLco ? listing.cached ? "No cached observations match. Search the LCO archive for more data." : "No public sequences found. Try another planet name or date range." : "No recent observations are available. Try again later or request data from NASA."}</p>}

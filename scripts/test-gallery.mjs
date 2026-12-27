@@ -31,6 +31,7 @@ vm.runInNewContext(source + "\nexports.card = ContributionCard; exports.gallery 
     if (name === "@/lib/reduction-failure") return { reductionFailure };
     //no observation in auto queue here
     if (name === "@/components/auto-queue") return new Proxy({}, { get: (_, key) => key === "useAutoRetrying" || key === "useAutoOpening" ? () => new Set() : key === "useAutoBad" ? () => new Map() : noop });
+    if (name === "@/lib/auto-mode") return new Proxy({}, { get: (_, key) => key === "useAutoQueue" ? () => ({ items: globalThis.autoQueueItems ?? [], change() {} }) : noop });
     return new Proxy({}, { get: () => noop });
   },
 });
@@ -167,6 +168,9 @@ test("reductions stay oldest-upload-first, as the queue runs them, with runs in 
   assert.deepEqual(order([jobs[0], jobs[2], jobs[1]]), ["job-1", "job-2", "job-3"]);
   assert.deepEqual(order([jobs[0], { ...jobs[1], state: "running", progress: 40 }, jobs[2]]), ["job-3", "job-1", "job-2"]);
   assert.deepEqual(jobs.map(job => job.id), ["job-1", "job-3", "job-2"], "Rendering must not mutate stored jobs");
+  //auto mode runs above, then its queue order
+  globalThis.autoQueueItems = [{ id: "job-3", state: "waiting" }, { id: "job-1", state: "waiting" }, { id: "job-2", state: "working" }];
+  try { assert.deepEqual(order(jobs), ["job-2", "job-3", "job-1"]); } finally { delete globalThis.autoQueueItems; }
 });
 
 test('ready and failed server rows show expiry beneath the telescope while successful and local rows keep their status', () => {

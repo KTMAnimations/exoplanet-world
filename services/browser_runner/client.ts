@@ -6,7 +6,9 @@ import { setStoredItem } from "@/lib/draft-storage";
 import { reloadForUpdateOnce, reportClientProblem, watchUncaughtProblems } from "@/lib/client-log";
 import { checkBrowserArchive, browserArchiveSize } from "@/lib/browser-archive-limit";
 import { browserDiskAvailable, browserStorageBudget, localStorageKey, readLocalSource, writeLocalSource, removeLocalSource, removeLocalObservation,
-  removeLocalSources, removeUnreferencedObservations, type LocalSource, type LocalDirectory, type LocalDirectoryDescriptor } from "@/lib/browser-disk-storage";
+  removeLocalSources, removeUnreferencedObservations, localFolderNewest, type LocalSource, type LocalDirectory, type LocalDirectoryDescriptor } from "@/lib/browser-disk-storage";
+import { browserStoragePlan, downloadObservation, unsavedResults, type StoredDownload, type StoredJob } from "@/lib/browser-storage-plan";
+import { purgeFramePreviews } from "@/lib/frame-preview-storage";
 import { downloadDirectoryFrames, frameTransferReport } from "@/lib/browser-directory-transfer";
 import { archiveFrameName, directoryProvider } from "@/lib/archive-providers";
 import { prefetchArchive, type ArchivePrefetch, type ArchivePrefetchStatus } from "@/lib/browser-import-prefetch";
@@ -347,14 +349,17 @@ async function checkBrowserStorage(size: number, expanded = size) {
   }
 }
 
-let unreferencedSwept = false;
-//sweep leftover observation folders once per load
-export async function removeUnreferencedStorage(): Promise<string[]> {
-  if (unreferencedSwept || !browserDiskAvailable() || !globalThis.indexedDB) return [];
-  unreferencedSwept = true;
+//sweep folders no record names
+export async function removeUnreferencedStorage(idleMilliseconds?: number): Promise<string[]> {
+  if (!browserDiskAvailable() || !globalThis.indexedDB) return [];
   //every account record may hold files
   const records = [...await stored<unknown[]>("readonly", store => store.getAll()),
     ...await stored<unknown[]>("readonly", store => store.getAll(), "observation-state")];
+  return removeUnreferencedObservations(recordKeys(records), idleMilliseconds);
+}
+
+//storage keys named anywhere in records
+function recordKeys(records: unknown[]): Set<string> {
   const known = new Set<string>();
   const collect = (value: unknown, depth = 0) => {
     if (!value || typeof value !== "object" || depth > 6 || value instanceof Blob) return;
@@ -364,7 +369,166 @@ export async function removeUnreferencedStorage(): Promise<string[]> {
     }
   };
   records.forEach(record => collect(record));
-  return removeUnreferencedObservations(known);
+  return known;
+}
+
+export type StorageSweep = { beforeBytes: number | null; afterBytes: number | null; forgotten: string[]; slimmed: number;
+  downloads: number; folders: number; caches: string[] };
+//runtime caches still in use
+const LIVE_CACHES = new Set(["exoplanet-science-v2"]);
+let sweeping: Promise<StorageSweep | null> | null = null;
+
+//run work only when no tab holds it
+async function whileClosed<T>(userId: string, id: string, work: () => Promise<T>): Promise<T | undefined> {
+  return await navigator.locks.request(`exoplanet-browser:${userId}`, { mode: "shared", ifAvailable: true }, async account => !account ? undefined
+    : await navigator.locks.request(`exoplanet-browser:${userId}:${id}`, { mode: "exclusive", ifAvailable: true },
+      async observation => observation ? await work() : undefined) as T | undefined) as T | undefined;
+}
+
+const generationObservation = (generation: string) => generation.startsWith("recovered:") ? generation.split(":")[1] ?? null : generation;
+const announceChange = (userId: string, id: string) => {
+  if (!globalThis.BroadcastChannel) return;
+  const channel = new BroadcastChannel(`exoplanet-browser-control:${userId}`);
+  channel.postMessage({ type: "changed", id }); channel.close();
+};
+
+//signed in account list or nothing
+async function accountJobs(userId: string): Promise<Pick<JobRecord, "id" | "state" | "execution">[] | null> {
+  try {
+    const response = await fetch("/api/jobs?snapshot=1", { cache: "no-store", signal: AbortSignal.timeout(30_000) });
+    if (!response.ok) return null;
+    const body = await response.json() as { jobs?: unknown; owner?: unknown };
+    //another account signed in elsewhere
+    if (body.owner !== userId || !Array.isArray(body.jobs)) return null;
+    return (body.jobs as JobRecord[]).filter(job => typeof job?.id === "string" && typeof job.state === "string")
+      .map(job => ({ id: job.id, state: job.state, execution: job.execution ?? null }));
+  } catch { return null; }
+}
+
+//clear every copy nothing still needs
+export function sweepBrowserStorage(userId: string, queued: ReadonlySet<string> = new Set()): Promise<StorageSweep | null> {
+  if (sweeping) return sweeping;
+  const running = (async () => {
+    if (!globalThis.navigator?.locks) return null;
+    //one tab sweeps at a time
+    return navigator.locks.request("exoplanet-storage-sweep", { ifAvailable: true }, async lock => lock ? runSweep(userId, await accountJobs(userId), queued) : null);
+  })();
+  sweeping = running.finally(() => { sweeping = null; });
+  return sweeping;
+}
+
+async function runSweep(userId: string, account: readonly Pick<JobRecord, "id" | "state" | "execution">[] | null,
+  queued: ReadonlySet<string>): Promise<StorageSweep> {
+  const usage = async () => (await navigator.storage?.estimate?.().catch(() => undefined))?.usage ?? null;
+  const report: StorageSweep = { beforeBytes: await usage(), afterBytes: null, forgotten: [], slimmed: 0, downloads: 0, folders: 0, caches: [] };
+  if (browserDiskAvailable() && globalThis.indexedDB) {
+    if (account) await releaseSubmittedOriginals(userId, account).catch(() => {});
+    const records = await stored<Saved[]>("readonly", store => store.getAll());
+    const states = await stored<(SavedState | DirectoryTransfer | ArchivePrefetch)[]>("readonly", store => store.getAll(), "observation-state");
+    const saved = new Map<string, { record?: Saved; state?: SavedState }>();
+    for (const record of records) if (record?.job && typeof record.id === "string") saved.set(record.id, { record });
+    for (const state of states) {
+      const row = state as SavedState;
+      if (!row?.job || typeof row.id !== "string" || row.id.includes(":")) continue;
+      saved.set(row.id, { ...saved.get(row.id), state: row });
+    }
+    const jobs: (StoredJob & { generation: string })[] = [];
+    for (const [id, { record, state }] of saved) {
+      const owner = record?.userId ?? state!.userId;
+      const job = state?.userId === owner && state.job ? state.job : record?.job ?? state!.job;
+      jobs.push({ id, userId: owner, state: job.state, updatedAt: job.updatedAt, serverMode: job.serverMode, synced: job.synced,
+        accountResults: job.accountResults, registered: job.registered, hasSnapshot: Boolean(record?.snapshot || state?.snapshot),
+        generation: job.localGeneration ?? id });
+    }
+    const downloads: StoredDownload[] = [];
+    for (const state of states) {
+      const id = String(state?.id ?? ""), owner = (state as { userId?: string }).userId;
+      if (!owner) continue;
+      const generation = id.startsWith(`download:${owner}:`) ? id.slice(`download:${owner}:`.length) : id.startsWith("prefetch:") ? id.slice("prefetch:".length) : null;
+      const observation = id.startsWith("download:") ? downloadObservation(id, owner) : generation && generationObservation(generation);
+      if (!generation || !observation) continue;
+      const current = jobs.find(job => job.id === observation && job.userId === owner);
+      const key = (state as { key?: string }).key;
+      let updatedAt = (state as { updatedAt?: number }).updatedAt ?? null;
+      //old prefetch rows carry no time
+      if (!updatedAt && key) updatedAt = await localFolderNewest(key).catch(() => Date.now()) || null;
+      //older copy of a live observation
+      const stale = Boolean(current && current.generation !== generation);
+      downloads.push({ id, userId: owner, observation: stale ? `${observation}:${generation}` : observation, updatedAt });
+    }
+    const steps = browserStoragePlan({ jobs, downloads, userId, account, queued });
+    const forgetting = new Set(steps.filter(step => step.kind === "forget").map(step => `${step.userId}:${step.id}`));
+    //keys still named by kept observations
+    const liveKeys = recordKeys([...saved.entries()].filter(([id, { record, state }]) => !forgetting.has(`${record?.userId ?? state?.userId}:${id}`))
+      .flatMap(([, { record, state }]) => [record, state]));
+    //downloads never touch a saved observation's folder
+    const savedKeys = recordKeys([...saved.values()].flatMap(({ record, state }) => [record, state]));
+    const removeFolder = async (key: string | undefined, protectedKeys = liveKeys) => {
+      if (!key || !/^[a-f0-9]{64}$/.test(key) || protectedKeys.has(key)) return;
+      await removeLocalObservation(key);
+    };
+    for (const step of steps) {
+      try {
+        if (step.kind === "forget") {
+          const planned = jobs.find(job => job.id === step.id && job.userId === step.userId);
+          const done = await whileClosed(step.userId, step.id, async () => {
+            const record = await stored<Saved | undefined>("readonly", store => store.get(step.id));
+            const state = await stored<SavedState | undefined>("readonly", store => store.get(step.id), "observation-state");
+            const job = state?.job ?? record?.job;
+            //changed since planning so keep
+            if (job && (job.updatedAt !== planned?.updatedAt || unsavedResults(job))) return false;
+            const generations = new Set([step.id, job?.localGeneration ?? step.id]);
+            const rows = states.filter(row => {
+              const id = String(row?.id ?? "");
+              return [...generations].some(generation => id === `download:${step.userId}:${generation}` || id === `prefetch:${generation}`);
+            });
+            const keys = new Set<string | undefined>([job?.storageKey, record?.source?.key, record?.directory?.key, ...rows.map(row => (row as { key?: string }).key)]);
+            for (const generation of generations) keys.add(await localStorageKey(step.userId, generation));
+            for (const key of keys) await removeFolder(key);
+            await storedTogether(transaction => {
+              const stateStore = transaction.objectStore("observation-state");
+              //recovered copies keep their own key
+              for (const generation of generations) { transaction.objectStore("observations").delete(generation); stateStore.delete(generation); }
+              for (const row of rows) stateStore.delete(String(row.id));
+            }, "Could not delete browser data. Try again.");
+            return true;
+          });
+          if (done) { report.forgotten.push(`${step.id.slice(0, 8)} ${step.why}`); announceChange(step.userId, step.id); }
+        } else if (step.kind === "slim") {
+          const done = await whileClosed(step.userId, step.id, async () => {
+            const record = await stored<Saved | undefined>("readonly", store => store.get(step.id));
+            const state = await stored<SavedState | undefined>("readonly", store => store.get(step.id), "observation-state");
+            const job = state?.job ?? record?.job;
+            if (!job || job.state !== "succeeded" || !(job.serverMode || job.synced || job.accountResults)) return false;
+            await storedTogether(transaction => {
+              if (record) observationStore(transaction.objectStore("observations")).put({ id: record.id, userId: record.userId, job: record.job } satisfies Saved);
+              if (state) observationStore(transaction.objectStore("observation-state")).put({ id: state.id, userId: state.userId, job: state.job } satisfies SavedState);
+            }, "Could not update browser data. Try again.");
+            return true;
+          });
+          if (done) report.slimmed++;
+        } else {
+          const row = states.find(item => String(item?.id) === step.id) as { key?: string } | undefined;
+          const observation = downloads.find(item => item.id === step.id)?.observation.split(":")[0] ?? step.id;
+          const done = await whileClosed(step.userId, observation, async () => {
+            await removeFolder(row?.key, savedKeys);
+            await stored("readwrite", store => store.delete(step.id), "observation-state");
+            return true;
+          });
+          if (done) report.downloads++;
+        }
+      } catch { /*next sweep retries*/ }
+    }
+    report.folders = (await removeUnreferencedStorage().catch(() => [])).length;
+    await purgeFramePreviews().catch(() => {});
+  }
+  //drop caches of retired features
+  for (const name of await globalThis.caches?.keys().catch(() => []) ?? []) {
+    if (!name.startsWith("exoplanet-") || LIVE_CACHES.has(name)) continue;
+    if (await caches.delete(name).catch(() => false)) report.caches.push(name);
+  }
+  report.afterBytes = await usage();
+  return report;
 }
 
 export async function savedBrowserJobs(userId: string, id?: string): Promise<BrowserJob[]> {
@@ -391,7 +555,6 @@ export async function stageBrowserUpload(user: BrowserUser, file: File, imported
     ? "This ZIP expands beyond the browser's 768 MiB limit. Choose Server to inspect the original file."
     : "This ZIP needs server inspection. Choose Server to inspect the original file.");
   const expanded = await browserArchiveSize(file);
-  await navigator.storage?.persist?.().catch(() => false);
   await checkBrowserStorage(imported?.source ? 0 : file.size, typeof expanded === "number" ? expanded : file.size);
   const now = new Date().toISOString();
   const job: BrowserJob = { id: imported?.id ?? crypto.randomUUID(), attempt: crypto.randomUUID(), recoveryKey: randomKey(),
@@ -616,6 +779,9 @@ export class BrowserWorkspace {
       this.lockAbort.signal.throwIfAborted();
       if (localStorage.getItem(recoveryTicket) !== generation) throw new Error("Control moved to another tab.");
       setStoredItem(generationKey(id), generation, id);
+      //old copy goes once replaced
+      const previous = saved.job.storageKey;
+      if (previous && previous !== storageKey && saved.job.state !== "succeeded") void removeLocalObservation(previous).catch(() => {});
     } catch (error) {
       if (storageKey) await removeLocalObservation(storageKey).catch(() => {});
       throw error;
@@ -1320,6 +1486,7 @@ export class BrowserWorkspace {
         checkpoint: async () => {
           signal.throwIfAborted();
           if (!this.hasControl()) throw new Error("Control moved to another tab.");
+          saved.updatedAt = Date.now();
           await stored("readwrite",store=>store.put(saved),"observation-state");
         },
         pause: delayMs => new Promise<void>((resolve,reject) => {
@@ -1485,7 +1652,6 @@ export class BrowserWorkspace {
     }
     const directoryTransfer = !prefetchedZip && response.headers.get("content-type")?.includes("application/json");
     const size = Number(response.headers.get("x-observation-size") ?? response.headers.get("content-length")) || 0;
-    if (browserDiskAvailable()) await navigator.storage?.persist?.().catch(() => false);
     try { if (!directoryTransfer) await checkBrowserStorage(prefetchedZip ? 0 : size, size); }
     catch (error) { await response.body?.cancel(); throw error; }
     if (directoryTransfer) {

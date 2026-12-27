@@ -14,7 +14,9 @@ import { ObservationInputRecovery, useObservationInputs } from "@/components/obs
 import { inputExpiryLabel } from "@/lib/observation-inputs";
 import { archiveImportNeedsServer, canPrefetchArchive, defaultAccountExecution, DEFAULT_REDUCTION_EXECUTION, requestedExecution, runningExecution, saveExecutionChoice, storedExecutionChoice, type ReductionExecution } from "@/lib/reduction-execution";
 import { BrowserObservationWorkspace, useBrowserWorkspace } from "@/components/browser-observation-workspace";
-import { releaseSubmittedOriginals, removeUnreferencedStorage, stageBrowserUpload } from "../../services/browser_runner/client";
+import { stageBrowserUpload, sweepBrowserStorage } from "../../services/browser_runner/client";
+import { localStorageSummary } from "@/lib/browser-disk-storage";
+import { reportClientProblem } from "@/lib/client-log";
 import { checkBrowserArchive } from "@/lib/browser-archive-limit";
 import { isArchiveSource } from "@/lib/archive-providers";
 import { SupportLink } from "@/components/support-link";
@@ -83,7 +85,7 @@ import type { ReductionSelection, RefitSelection } from "@/lib/reduction-selecti
 import { AutoHost, AutoModeSwitch, AutoPickRows, AutoQueueClear, AutoQueueRow, AutoQueueRunner, AutoQueueStatus, useAutoBad, useAutoDriving, useAutoOpening, useAutoPickCount, useAutoRetrying } from "@/components/auto-queue";
 import { AutoWatchdog } from "@/components/auto-watchdog";
 import { badDataReason, enqueueAuto } from "@/lib/auto-queue";
-import { releaseAutoItem, reportAutoReview, setSiteUpdating, useAutoLane, useAutoMode, useAutoPicks, useAutoQueue } from "@/lib/auto-mode";
+import { autoQueuedIds, releaseAutoItem, reportAutoReview, setSiteUpdating, useAutoLane, useAutoMode, useAutoPicks, useAutoQueue } from "@/lib/auto-mode";
 
 const ReportRefit = dynamic(() => import("./report-refit").then(module => module.ReportRefit), { loading: () => <p role="status">Opening report…</p> });
 const LcoFilterRefit = dynamic(() => import("./lco-filter-refit").then(module => module.LcoFilterRefit), { loading: () => <p role="status">Loading filters…</p> });
@@ -144,6 +146,42 @@ function Wordmark() {
 }
 
 const NO_JOBS: ReadonlySet<string> = new Set();
+
+//how often open tabs clear storage
+const STORAGE_SWEEP_MS = 5 * 60_000;
+//storage report while copies remain
+const STORAGE_REPORT_MS = 30 * 60_000;
+let storageReported = 0, sweptAt = 0, sweepTimer: ReturnType<typeof setTimeout> | undefined;
+//at most one sweep a minute
+function requestSweep(userId: string) {
+  const wait = sweptAt + 60_000 - Date.now();
+  if (wait > 0) {
+    sweepTimer ??= setTimeout(() => { sweepTimer = undefined; requestSweep(userId); }, wait);
+    return;
+  }
+  sweptAt = Date.now();
+  void sweepStorage(userId);
+}
+const gigabytes = (bytes: number | null | undefined) => bytes == null ? null : +(bytes / 1e9).toFixed(2);
+
+//clear storage then log what stayed
+async function sweepStorage(userId: string) {
+  try {
+    const result = await sweepBrowserStorage(userId, autoQueuedIds(userId));
+    if (!result) return;
+    const cleared = result.forgotten.length + result.downloads + result.folders + result.slimmed + result.caches.length;
+    const due = Date.now() - storageReported >= STORAGE_REPORT_MS && (result.afterBytes ?? 0) >= 1e9;
+    if (!cleared && !due) return;
+    storageReported = Date.now();
+    const local = await localStorageSummary().catch(() => null);
+    reportClientProblem({ kind: cleared ? "storage-sweep" : "storage", message: cleared
+      ? `Cleared ${gigabytes(Math.max(0, (result.beforeBytes ?? 0) - (result.afterBytes ?? 0)))} GB of browser storage` : "Browser storage in use",
+      detail: [...result.forgotten, ...result.caches.map(name => `cache ${name}`)].join("; ").slice(0, 1500),
+      context: { beforeGB: gigabytes(result.beforeBytes), afterGB: gigabytes(result.afterBytes), forgotten: result.forgotten.length,
+        downloads: result.downloads, folders: result.folders, slimmed: result.slimmed, localFolders: local?.folders ?? null,
+        localGB: gigabytes(local?.bytes), largestGB: gigabytes(local?.largest) } });
+  } catch { /*next sweep retries*/ }
+}
 
 export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -419,8 +457,14 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const storageFacts = jobs.map(job => `${job.id}:${job.state}:${job.execution?.kind ?? ""}`).join("|");
   useEffect(() => {
     //drop copies of finished or deleted runs
-    if (userId) void releaseSubmittedOriginals(userId, latestJobs.current).catch(() => {}).then(() => removeUnreferencedStorage()).catch(() => {});
+    if (userId) requestSweep(userId);
   }, [userId, storageFacts]);
+  useEffect(() => {
+    if (!userId) return;
+    //recheck while tab stays open
+    const timer = window.setInterval(() => requestSweep(userId), STORAGE_SWEEP_MS);
+    return () => window.clearInterval(timer);
+  }, [userId]);
   const hasSubmittedJobs = jobs.some(job => job.submission?.state === "submitted");
   const lastListing = useRef<{ text: string; at: number; jobs: JobRecord[] | null }>({ text: "", at: 0, jobs: null });
   //keep checking while another tab owns it
@@ -1433,10 +1477,15 @@ function ObservationsIndex({ loading, user, jobs, browserJobIds = [], onDelete, 
     const timer = window.setInterval(() => setExpiryNow(Date.now()), 60_000);
     return () => window.clearInterval(timer);
   }, []);
-  //oldest first with active runs above
-  const active = (job: JobRecord) => ["queued", "running", "uploading"].includes(job.state) || opening.has(job.id);
+  //running first, then queue in run order
+  const { items: queueItems } = useAutoQueue(user?.id);
+  const queuePlace = new Map(queueItems.map((item, index) => [item.id, index]));
+  const queueState = new Map(queueItems.map(item => [item.id, item.state]));
+  const rank = (job: JobRecord) => ["running", "uploading"].includes(job.state) || opening.has(job.id) || queueState.get(job.id) === "working" ? 0
+    : job.state === "queued" || queueState.get(job.id) === "waiting" ? 1 : 2;
   const visible = jobs.filter((job) => job.submission?.state !== "submitted")
-    .sort((left, right) => Number(active(right)) - Number(active(left))
+    .sort((left, right) => rank(left) - rank(right)
+      || (rank(left) < 2 ? (queuePlace.get(left.id) ?? Infinity) - (queuePlace.get(right.id) ?? Infinity) : 0)
       || Date.parse(left.createdAt) - Date.parse(right.createdAt) || left.id.localeCompare(right.id));
   //reason a row data is unusable
   const badData = (job: JobRecord) => badDataReason(job) ?? (["ready", "failed", "cancelled"].includes(job.state) ? queueBad.get(job.id) : undefined) ?? null;

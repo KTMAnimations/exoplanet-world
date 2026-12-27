@@ -45,6 +45,11 @@ export function useAutoQueue(userId: string | undefined) {
   return { items, change };
 }
 
+//observations auto mode still plans to run
+export function autoQueuedIds(userId: string): Set<string> {
+  return new Set(parseAutoQueue(read(queueKey(userId))).filter(item => item.state === "waiting" || item.state === "working").map(item => item.id));
+}
+
 //archive datasets picked but not imported
 const importsKey = (userId: string) => `exoplanet-world:auto-imports:${userId}`;
 export function useAutoImports(userId: string | undefined) {

@@ -2,7 +2,7 @@ import type { LocalSource } from "./browser-disk-storage";
 import { ARCHIVE_DIRECTORIES, archiveFrameName, archiveFramePath, isDirectoryProvider, type ArchiveProvider } from "./archive-providers.ts";
 
 export type ArchivePrefetch = {id: string; userId: string; key: string; selection?: string;
-  files: Record<string, LocalSource>; zip?: LocalSource; zipToken?: string};
+  files: Record<string, LocalSource>; zip?: LocalSource; zipToken?: string; updatedAt?: number};
 export type ArchivePrefetchStatus = {version: number; provider: ArchiveProvider;
   selection: string; state: string; complete: boolean; total: number;
   files: {index: number; path: string; bytes: number; sha256: string; role?: string}[];

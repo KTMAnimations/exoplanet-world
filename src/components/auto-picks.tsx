@@ -27,6 +27,10 @@ export function autoPickAddable(picks: AutoPicks | undefined, provider: AutoImpo
   run: { id: string; badData?: boolean; import_error?: string | null; timing?: { rank: number } }, known?: { id: string }[], submitted = false) {
   return !run.badData && !run.import_error && (run.timing?.rank ?? 0) < 4 && autoPickAction(picks, provider, run.id, known, submitted) === "add";
 }
+//queue a page oldest night first
+export function oldestFirst<T extends { night?: string | null }>(runs: readonly T[]): T[] {
+  return [...runs].sort((left, right) => (left.night ?? "").localeCompare(right.night ?? ""));
+}
 //datasets shown first and queued per press
 export const ARCHIVE_PAGE = 12;
 //rows shown in auto mode

@@ -13,7 +13,7 @@ import { ApiResponseError, apiErrorMessage, readApiResponse } from "@/lib/api-re
 import { compareLiverpoolRuns, liverpoolSpanMinutes } from "@/lib/liverpool";
 import { archiveNoTransit } from "@/lib/microobservatory";
 import type { LiverpoolQuery, LiverpoolRun, LiverpoolListing } from "@/lib/liverpool";
-import { ARCHIVE_PAGE, autoPickShown, AutoPickAll, AutoPickNote, autoPickAction, autoPickAddable, autoPickLabel } from "./auto-picks";
+import { ARCHIVE_PAGE, oldestFirst, autoPickShown, AutoPickAll, AutoPickNote, autoPickAction, autoPickAddable, autoPickLabel } from "./auto-picks";
 import type { AutoPicks } from "@/lib/auto-mode";
 import type { JobRecord } from "@/lib/jobs";
 import { useArchiveTransitTiming } from "@/components/archive-transit-timing";
@@ -203,7 +203,7 @@ export function LiverpoolBrowser({ onImported, queueing = false, picks, preloads
     {error && <p className="archive-browser__error" role="alert">{error}</p>}
     {confirmation && <div className="archive-browser__error" role="alert"><p>This dataset is already in your workspace. Import again?</p><button className="secondary-button" disabled={Boolean(busy)} onClick={() => setConfirmation(null)}>Cancel</button> <button className="primary-button" disabled={Boolean(busy)} onClick={() => void importRun(confirmation, true)}>Import again</button></div>}
     {mode === "recent" && !listing && !error && <div className="archive-browser__empty" role="status"><LoaderCircle className="spin" size={16} /><p>Loading observations…</p></div>}
-    {mode === "recent" && listing && <div className="archive-browser__caption"><span role="status">{runs.length.toLocaleString()} cached {runs.length === 1 ? "observation" : "observations"}{listing.updating ? " · Updating index…" : ""}</span>{checkingSubmissions && <span role="status">Checking submissions…</span>}<AutoPickAll count={addable.length} disabled={Boolean(busy)} onAdd={() => { addable.forEach(queue); setLimit(shown); }} /></div>}
+    {mode === "recent" && listing && <div className="archive-browser__caption"><span role="status">{runs.length.toLocaleString()} cached {runs.length === 1 ? "observation" : "observations"}{listing.updating ? " · Updating index…" : ""}</span>{checkingSubmissions && <span role="status">Checking submissions…</span>}<AutoPickAll count={addable.length} disabled={Boolean(busy)} onAdd={() => { oldestFirst(addable).forEach(queue); setLimit(shown); }} /></div>}
     {submissionError && <p className="archive-browser__error" role="status">{submissionError}</p>}
     {listing?.unavailable_reason && <p className="archive-browser__error" role="status">{listing.unavailable_reason}</p>}
     {listing?.truncated && <p className="archive-browser__error" role="status">Too many frames to verify this night. Import is unavailable.</p>}

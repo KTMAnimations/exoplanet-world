@@ -3,6 +3,8 @@ import type { FramePreviewStorage } from "./frame-preview-cache";
 
 type StoredPreview = {id: string; session: string; expires: number; compressed: boolean; data: Blob};
 let connection: Promise<IDBDatabase> | undefined;
+//previews of closed tabs go soon
+const PREVIEW_LIFETIME_MS = 2 * 60 * 60_000;
 
 function database() {
   return connection ??= new Promise<IDBDatabase>((resolve, reject) => {
@@ -35,6 +37,19 @@ function removeMatching(transaction: IDBTransaction, index: string, range: IDBKe
   };
 }
 
+//drop expired previews from all tabs
+export async function purgeFramePreviews() {
+  if (typeof indexedDB === "undefined") return;
+  if (!connection && !(await indexedDB.databases?.().catch(() => []))?.some(item => item.name === "exoplanet-frame-previews")) return;
+  const db = await database();
+  await new Promise<void>((resolve, reject) => {
+    const transaction = db.transaction("frames", "readwrite");
+    removeMatching(transaction, "expires", IDBKeyRange.upperBound(Date.now()));
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = transaction.onabort = () => reject(transaction.error);
+  });
+}
+
 //session scoped lossless previews
 export class FramePreviewDiskStorage implements FramePreviewStorage {
   private session = crypto.randomUUID();
@@ -63,7 +78,7 @@ export class FramePreviewDiskStorage implements FramePreviewStorage {
     if (session !== this.session) return;
     await new Promise<void>((resolve, reject) => {
       const transaction = db.transaction("frames", "readwrite");
-      transaction.objectStore("frames").put({id:`${session}:${key}`, session, data, compressed, expires:Date.now() + 24 * 60 * 60 * 1000} satisfies StoredPreview);
+      transaction.objectStore("frames").put({id:`${session}:${key}`, session, data, compressed, expires:Date.now() + PREVIEW_LIFETIME_MS} satisfies StoredPreview);
       try { transaction.commit?.(); } catch { /*transaction already finished*/ }
       transaction.oncomplete = () => {
         if (session === this.session) this.savedKeys.add(key);

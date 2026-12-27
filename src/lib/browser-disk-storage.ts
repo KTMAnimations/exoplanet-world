@@ -103,8 +103,42 @@ async function newestFile(directory: FileSystemDirectoryHandle): Promise<number>
   return newest;
 }
 
-//remove unreferenced folders idle for a day
-export async function removeUnreferencedObservations(known: ReadonlySet<string>, idleMilliseconds = 24 * 60 * 60_000): Promise<string[]> {
+//newest file time in one folder
+export async function localFolderNewest(key: string): Promise<number> {
+  if (!/^[a-f0-9]{64}$/.test(key)) return 0;
+  try {
+    const local = await (await navigator.storage.getDirectory()).getDirectoryHandle("exoplanet-local-v1");
+    return await newestFile(await local.getDirectoryHandle(key));
+  } catch (error) { if (error instanceof DOMException && error.name === "NotFoundError") return 0; throw error; }
+}
+
+//folder count and bytes on disk
+export async function localStorageSummary(): Promise<{ folders: number; bytes: number; largest: number }> {
+  const summary = { folders: 0, bytes: 0, largest: 0 };
+  let local: FileSystemDirectoryHandle;
+  try { local = await (await navigator.storage.getDirectory()).getDirectoryHandle("exoplanet-local-v1"); }
+  catch { return summary; }
+  const size = async (directory: FileSystemDirectoryHandle): Promise<number> => {
+    let bytes = 0;
+    for await (const entry of (directory as unknown as { values(): AsyncIterable<FileSystemHandle> }).values()) {
+      if (entry.kind === "directory") bytes += await size(entry as FileSystemDirectoryHandle);
+      else bytes += await (entry as FileSystemFileHandle).getFile().then(file => file.size, () => 0);
+    }
+    return bytes;
+  };
+  for await (const entry of (local as unknown as { values(): AsyncIterable<FileSystemHandle> }).values()) {
+    if (entry.kind !== "directory") continue;
+    const bytes = await size(entry as FileSystemDirectoryHandle);
+    summary.folders++; summary.bytes += bytes; summary.largest = Math.max(summary.largest, bytes);
+  }
+  return summary;
+}
+
+//orphan folders go after twenty minutes
+export const UNREFERENCED_IDLE_MS = 20 * 60_000;
+
+//remove unreferenced folders once idle
+export async function removeUnreferencedObservations(known: ReadonlySet<string>, idleMilliseconds = UNREFERENCED_IDLE_MS): Promise<string[]> {
   let local: FileSystemDirectoryHandle;
   try { local = await (await navigator.storage.getDirectory()).getDirectoryHandle("exoplanet-local-v1"); }
   catch (error) { if (error instanceof DOMException && error.name === "NotFoundError") return []; throw error; }

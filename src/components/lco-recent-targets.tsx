@@ -12,7 +12,7 @@ import { ArrowRight, Download, Flag, LoaderCircle, RefreshCw } from "lucide-reac
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import type { ArchiveRun } from "@/lib/microobservatory";
 import type { AutoPicks } from "@/lib/auto-mode";
-import { ARCHIVE_PAGE, AutoPickAll, AutoPickNote, autoPickAction, autoPickAddable, autoPickLabel } from "./auto-picks";
+import { ARCHIVE_PAGE, oldestFirst, AutoPickAll, AutoPickNote, autoPickAction, autoPickAddable, autoPickLabel } from "./auto-picks";
 import type { LcoQuery, LcoRecentListing } from "@/lib/lco";
 
 export function LcoRecentTargets({ query = "", controls, queueing = false, picks, imported, onChoose, onImport, onQueue, onFlag, importing, importError, flagging, disabled, range, onRangeChange, preloads, active = true }: {
@@ -173,7 +173,7 @@ export function LcoRecentTargets({ query = "", controls, queueing = false, picks
   const shown = (row: ReactNode) => controls ? createPortal(row, controls) : <div className="lco-host-controls">{row}</div>;
   const reload = () => { generation.current += 1; checking.current.clear(); setHistory({}); setHistoryFailure(null); setSubmissionError(""); setLoading(true); setError(""); setAttempt(value => value + 1); };
   return <div aria-label="LCO exoplanet hosts" aria-busy={loading}>
-    <div className="archive-browser__caption"><span>Importable LCO observations</span><AutoPickAll count={addable.length} disabled={disabled} onAdd={() => onQueue?.(addable)} /><button type="button" className="archive-refresh" aria-label="Refresh LCO host index" disabled={loading || disabled} onClick={reload}><RefreshCw size={16} className={loading ? "spin" : undefined} /></button></div>
+    <div className="archive-browser__caption"><span>Importable LCO observations</span><AutoPickAll count={addable.length} disabled={disabled} onAdd={() => onQueue?.(oldestFirst(addable))} /><button type="button" className="archive-refresh" aria-label="Refresh LCO host index" disabled={loading || disabled} onClick={reload}><RefreshCw size={16} className={loading ? "spin" : undefined} /></button></div>
     {loading && !listing && <div className="archive-browser__empty" role="status"><LoaderCircle className="spin" /><p>Loading the LCO host index…</p></div>}
     {error && <p className="archive-browser__error" role="alert">{error} Search is still available above.</p>}
     {view === "sessions" && checkingHistory && <p className="lco-host-index-status" role="status">Checking your previous observations…</p>}

@@ -14,7 +14,7 @@ import type { ReductionSelection } from "@/lib/reduction-selection";
 import { reductionProgress } from "@/lib/reduction-progress";
 import { saveExecutionChoice } from "@/lib/reduction-execution";
 import { navigateInPlace } from "@/lib/in-place-navigation";
-import { AUTO_IMPORT_AHEAD, AUTO_IMPORT_ENDPOINT, autoDownloadAhead, appendAutoNote, autoOpeningMessage, withoutStallNote, autoActivity, autoCandidate, autoReclaims, autoImportOutcome, autoQueueSummary, autoReady, autoStep, autoWeight, currentAutoItems, enqueueAuto, retryFailedAuto, retryFailedImports, reconcileAuto, removeAutoImport, retryStoppedAuto,
+import { AUTO_IMPORT_AHEAD, AUTO_IMPORT_ENDPOINT, autoDiskBudget, autoDiskNeed, fitAutoDisk, autoDownloadAhead, appendAutoNote, autoOpeningMessage, withoutStallNote, autoActivity, autoCandidate, autoReclaims, autoImportOutcome, autoQueueSummary, autoReady, autoStep, autoWeight, currentAutoItems, enqueueAuto, retryFailedAuto, retryFailedImports, reconcileAuto, removeAutoImport, retryStoppedAuto,
   settleAutoImport, updateAutoItem, type AutoFacts, type AutoImportProvider, type AutoQueueItem } from "@/lib/auto-queue";
 import { backgroundTimeout } from "@/lib/background-timer";
 import { noteAutoImported, reportAutoReview, useBrowserDevice, setAutoHost, setAutoImportStage, setAutoLaneStage, setAutoQueueStage, useAutoCapacity, useAutoHost, useAutoImports, useAutoLane, useAutoMode, useAutoQueue, useAutoMoving, useAutoReviewMessage, useAutoStage, useSiteUpdating } from "@/lib/auto-mode";
@@ -32,6 +32,26 @@ const submittedIds = (jobs: JobRecord[]) => new Set(jobs.filter(job => job.submi
 type Change = (update: (items: AutoQueueItem[]) => AutoQueueItem[]) => void;
 
 //runs the auto queue in background
+
+//browser storage use, checked each minute
+function useBrowserStorageUse(): { used: number; quota: number } | null {
+  const [use, setUse] = useState<{ used: number; quota: number } | null>(null);
+  useEffect(() => {
+    let stopped = false;
+    const look = async () => {
+      const estimate = await globalThis.navigator?.storage?.estimate?.().catch(() => undefined);
+      if (stopped || typeof estimate?.usage !== "number" || !estimate.quota) return;
+      const next = { used: estimate.usage, quota: estimate.quota };
+      //skip renders for small changes
+      setUse(current => current && Math.abs(current.used - next.used) < 1e8 && current.quota === next.quota ? current : next);
+    };
+    void look();
+    const timer = window.setInterval(() => void look(), 60_000);
+    return () => { stopped = true; window.clearInterval(timer); };
+  }, []);
+  return use;
+}
+
 export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, executionFor, onImported, onChanged, acquire, release, startServer, prepare, openingProgress = {} }: {
   user: { id: string; observerCode: string | null } | null;
   //the account records
@@ -162,15 +182,21 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   const updating = useSiteUpdating(), moving = useAutoMoving();
   const capacity = useAutoCapacity();
   const weight = (item: AutoQueueItem) => autoWeight(jobs.find(job => job.id === item.id) ?? browserJobs.find(job => job.id === item.id));
-  const chosen = owner ? currentAutoItems(items, item => autoReady(item, facts(item.id), device, now), capacity, weight) : [];
+  const disk = useBrowserStorageUse();
+  const diskBudget = autoDiskBudget(disk?.quota);
+  const diskNeed = (item: AutoQueueItem) => autoDiskNeed(jobs.find(job => job.id === item.id) ?? browserJobs.find(job => job.id === item.id), stored.has(item.id));
+  const picked = owner ? currentAutoItems(items, item => autoReady(item, facts(item.id), device, now), capacity, weight) : [];
+  const chosen = disk ? fitAutoDisk(picked, disk.used, diskBudget, diskNeed) : picked;
   const lanes = updating || moving ? chosen.filter(item => item.state === "working") : chosen;
   //extra interpreters judged against cores left
   const local = lanes.filter(item => item.execution === "browser").length;
   useEffect(() => { setConcurrentObservations(local); return () => setConcurrentObservations(1); }, [local]);
 
   //copy next night's frames while others run
-  const nextNight = updating || moving ? null : autoDownloadAhead(items, lanes, jobs,
+  const nightAhead = updating || moving ? null : autoDownloadAhead(items, lanes, jobs,
     new Set(browserJobs.filter(job => job.controlledHere).map(job => job.id)), stored);
+  //copy ahead only with disk to spare
+  const nextNight = nightAhead && disk && disk.used + autoDiskNeed(jobs.find(job => job.id === nightAhead.id)) > diskBudget ? null : nightAhead;
   const aheadId = nextNight?.id, aheadReady = nextNight?.ready ?? false;
   const copied = useRef(new Set<string>());
   useEffect(() => {

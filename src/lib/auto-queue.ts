@@ -87,6 +87,32 @@ export function currentAutoItems(items: AutoQueueItem[], ready: (item: AutoQueue
   }
   return chosen;
 }
+//browser disk auto mode may fill
+export function autoDiskBudget(quota: number | null | undefined): number {
+  const floor = 15e9, ceiling = 40e9;
+  if (typeof quota !== "number" || !Number.isFinite(quota) || quota <= 0) return floor;
+  return Math.min(ceiling, Math.max(floor, quota * 0.15));
+}
+//frames plus working files per night
+export function autoDiskNeed(job: { sourceSize?: number | null } | undefined, saved = false): number {
+  const bytes = job?.sourceSize ?? 0;
+  if (!(bytes > 0)) return 5e9;
+  return bytes * (saved ? 3 : 4);
+}
+//extra nights wait while disk is full
+export function fitAutoDisk(chosen: AutoQueueItem[], used: number, budget: number, need: (item: AutoQueueItem) => number): AutoQueueItem[] {
+  let local = chosen.filter(item => item.state === "working" && item.execution === "browser").length;
+  let room = budget - used;
+  return chosen.filter(item => {
+    if (item.state === "working" || item.execution !== "browser") return true;
+    const cost = need(item);
+    //one night always runs
+    if (local && cost > room) return false;
+    local += 1; room -= cost;
+    return true;
+  });
+}
+
 //next night to copy while others reduce
 export function autoDownloadAhead(items: AutoQueueItem[], lanes: AutoQueueItem[], jobs: readonly JobRecord[],
   openHere: ReadonlySet<string>, savedHere: ReadonlySet<string>): { id: string; ready: boolean } | null {

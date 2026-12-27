@@ -12,7 +12,7 @@ import { ArrowUpRight, Download, Flag, LoaderCircle } from "lucide-react";
 import { ApiResponseError, apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import { RAW_ARCHIVES, compareRawArchiveRuns, rawArchiveSpanMinutes, type RawArchiveListing, type RawArchiveProvider, type RawArchiveRun } from "@/lib/raw-archives";
 import { archiveNoTransit } from "@/lib/microobservatory";
-import { ARCHIVE_PAGE, autoPickShown, AutoPickAll, AutoPickNote, autoPickAction, autoPickAddable, autoPickLabel } from "./auto-picks";
+import { ARCHIVE_PAGE, oldestFirst, autoPickShown, AutoPickAll, AutoPickNote, autoPickAction, autoPickAddable, autoPickLabel } from "./auto-picks";
 import type { AutoPicks } from "@/lib/auto-mode";
 import type { JobRecord } from "@/lib/jobs";
 import { useArchiveTransitTiming } from "@/components/archive-transit-timing";
@@ -177,7 +177,7 @@ export function RawArchiveBrowser({ provider, onImported, queueing = false, pick
     {error && <p className="archive-browser__error" role="alert">{error}</p>}
     {confirmation && <div className="archive-browser__error" role="alert"><p>This dataset is already in your workspace. Import again?</p><button className="secondary-button" disabled={Boolean(busy)} onClick={() => setConfirmation(null)}>Cancel</button> <button className="primary-button" disabled={Boolean(busy)} onClick={() => void importRun(confirmation, true)}>Import again</button></div>}
     {!listing && !error && <div className="archive-browser__empty" role="status"><LoaderCircle className="spin" size={16} /><p>Loading observations…</p></div>}
-    {listing && <div className="archive-browser__caption"><span role="status">{runs.length.toLocaleString()} cached {runs.length === 1 ? "observation" : "observations"}{listing.updating ? " · Updating index…" : ""}</span>{checkingSubmissions && <span role="status">Checking submissions…</span>}<AutoPickAll count={addable.length} disabled={Boolean(busy)} onAdd={() => { addable.forEach(queue); setLimit(shown); }} /></div>}
+    {listing && <div className="archive-browser__caption"><span role="status">{runs.length.toLocaleString()} cached {runs.length === 1 ? "observation" : "observations"}{listing.updating ? " · Updating index…" : ""}</span>{checkingSubmissions && <span role="status">Checking submissions…</span>}<AutoPickAll count={addable.length} disabled={Boolean(busy)} onAdd={() => { oldestFirst(addable).forEach(queue); setLimit(shown); }} /></div>}
     {submissionError && <p className="archive-browser__error" role="status">{submissionError}</p>}
     {listing?.unavailable_reason && <p className="archive-browser__error" role="status">{listing.unavailable_reason}</p>}
     <ul className="archive-runs" aria-label={`${profile.name} observations`}>{runs.slice(0, shown).map(run => <li className={run.badData ? "archive-run--bad" : undefined} key={run.id}>
