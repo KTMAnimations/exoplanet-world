@@ -26,6 +26,8 @@ export type AutoQueueItem = {
   reclaimed?: boolean;
   //stop saved under current rules
   rechecked?: boolean;
+  //checked candidate parameters during auto review
+  catalogChecked?: boolean;
   //resynced entry sent round again
   resynced?: boolean;
   //plate solve stop sent round again
@@ -166,7 +168,8 @@ export const retryFailedImports = (items: AutoImport[]): AutoImport[] => items.s
   ? items.map(({ note, refusals, ...item }) => item.state === "failed" ? { ...item, state: "waiting" } : { ...item, ...(note === undefined ? {} : { note }), ...(refusals === undefined ? {} : { refusals }) }) : items;
 
 //stops only a person can clear
-const PERSON_STOPS = /^(Connect your AAVSO observer code\.|Choose the observation filter\.|Planet not identified\.|Insufficient candidate information: |Open this report to refit it\.|Left for you to review\.|Stopped\.|Open on another browser or device\.|The copy in this browser was lost )/;
+const PERSON_STOPS = /^(Connect your AAVSO observer code\.|Choose the observation filter\.|Planet not identified\.|Insufficient candidate information: |NASA classifies this object as a false positive|Open this report to refit it\.|Left for you to review\.|Stopped\.|Open on another browser or device\.|The copy in this browser was lost )/;
+const CANDIDATE_STOP = /^Insufficient candidate information: /;
 //stops meaning frames give no light curve
 const DATA_STOPS: [RegExp, string][] = [
   [/could not match this star field|returned no usable plate solution/, "Star field not recognised"],
@@ -184,11 +187,12 @@ const stopPause = (stops: number) => PASSING_PAUSES[Math.min(stops, PASSING_PAUS
 //true while waiting out the retry pause
 export const autoStopPaused = (item: Pick<AutoQueueItem, "stops" | "retriedAt">, now = Date.now()) => Boolean(item.stops && item.retriedAt && now - item.retriedAt < stopPause(item.stops));
 //where a stopped review leaves its entry
-export function autoReviewStop(status: { message: string; bad?: string }, item?: Pick<AutoQueueItem, "stops">, now = Date.now()): Pick<AutoQueueItem, "state" | "note" | "bad" | "rechecked" | "stops" | "retriedAt"> {
+export function autoReviewStop(status: { message: string; bad?: string }, item?: Pick<AutoQueueItem, "stops">, now = Date.now()): Pick<AutoQueueItem, "state" | "note" | "bad" | "rechecked" | "stops" | "retriedAt" | "catalogChecked"> {
   if (status.bad) return { state: "failed", bad: status.bad, ...(status.message ? { note: status.message } : {}) };
   const bad = dataStop(status.message);
   if (bad) return { state: "failed", bad, note: status.message };
-  if (PERSON_STOPS.test(status.message)) return { state: "review", note: status.message, rechecked: true };
+  if (PERSON_STOPS.test(status.message)) return { state: "review", note: status.message, rechecked: true,
+    ...(CANDIDATE_STOP.test(status.message) ? { catalogChecked: true } : {}) };
   const stops = item?.stops ?? 0, runs = PASSING_STOP.test(status.message) ? PASSING_PAUSES.length : 1;
   return stops >= runs ? { state: "failed", note: status.message } : { state: "waiting", note: status.message, stops: stops + 1, retriedAt: now };
 }
@@ -273,6 +277,9 @@ export function parseAutoQueue(text: string | null): AutoQueueItem[] {
       //older stops run once more
       .map(item => item.state === "review" && !item.rechecked && OLDER_STOP.test(item.note ?? "")
         ? { id: item.id, name: item.name, addedAt: item.addedAt, execution: item.execution, state: "waiting" as const, rechecked: true }
+        //older reviews skipped the candidate lookup
+        : item.state === "review" && !item.catalogChecked && CANDIDATE_STOP.test(item.note ?? "")
+          ? { ...item, state: "waiting" as const, note: undefined, catalogChecked: true }
         //browser takes back unassigned copy
         : item.state === "review" && !item.resynced && UNASSIGNED_STOP.test(item.note ?? "")
           ? { id: item.id, name: item.name, addedAt: item.addedAt, execution: item.execution, state: "waiting" as const, rechecked: item.rechecked, resynced: true }

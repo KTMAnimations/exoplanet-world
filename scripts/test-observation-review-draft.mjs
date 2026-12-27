@@ -135,7 +135,7 @@ class ReviewControl {
 }
 
 //real review effects with image tools stubbed
-function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(selectionDraft)]]), { review = selectionReview, frameResponse, planetResponse, timingResponse, jobTarget, jobSourceName, execution = "server", autoTargetCheck = true } = {}) {
+function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(selectionDraft)]]), { review = selectionReview, frameResponse, planetResponse, timingResponse, jobTarget, jobSourceName, execution = "server", autoTargetCheck = true, auto = false, headless = false } = {}) {
   const slots = [], effects = [], requests = [], starts = [], confirmations = [], timers = new Map();
   let now = 0, nextTimer = 0;
   let cursor = 0, dirty = true, tree, acceptReferenceChange = false;
@@ -175,6 +175,7 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
     } }, 'lucide-react': {},
     '@/components/comparison-diagnostics': child('ComparisonDiagnostics'), '@/components/transit-visualizer': child('TransitVisualizer'),
     '@/components/candidate-parameters': child('CandidateParameters'),
+    '@/components/auto-review': child('AutoReview'),
     '@/components/result-caution': child('EclipsingBinaryNote'),
     '@/components/reference-target-check': child('ReferenceTargetCheck'),
     '@/components/fits-frame-viewer': child('FitsFrameViewer'), '@/components/frame-playback': child('FramePlayback'), '@/components/reference-aids': child('ReferenceAids'),
@@ -230,7 +231,7 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
     mocks[`./${name}.ts`] = mocks[`@/lib/${name}`];
   }
   const Component = load('../src/components/observation-selection.tsx').ObservationSelection;
-  const props = { job: { id: 'job', target: jobTarget, sourceName: jobSourceName }, connected: true, disabled: false, onConnect() {}, onStart: async selection => starts.push(plain(selection)) };
+  const props = { auto, headless, job: { id: 'job', target: jobTarget, sourceName: jobSourceName }, connected: true, disabled: false, onConnect() {}, onStart: async selection => starts.push(plain(selection)) };
   return {
     values, requests, starts, confirmations,
     pagehide() { globals.window.dispatchEvent(new Event("pagehide")); },
@@ -1324,6 +1325,32 @@ test('adding optional image scale preserves an older review through server/local
   saveReviewSession('job',local,restored.draft,restored.excluded,'browser');
   const back = restoreReviewSession('job',local,'server');
   assert.equal(back.draft.index,1);assert.equal(back.draft.frameFilter,'excluded');assert.equal(back.draft.settings.pixel_scale,1.37);
+});
+
+test('auto review waits for candidate values on a fresh import and after reopening a partial draft', async () => {
+  const { candidateCatalogParameters } = await import('../src/lib/candidate-catalog.ts');
+  const fit = await candidateCatalogParameters('TOI-406.01');
+  const settings = { ...selectionReview.settings, planet_name: fit.planet };
+  const review = { ...selectionReview, settings };
+  for (const headless of [true, false]) {
+    const saved = new Map();
+    if (headless) {
+      const partial = { ...fit, loaded: true, values: { 'Orbital Period (days)': 13.1757294 } };
+      saved.set(reviewDraftKey('job', 'rev'), JSON.stringify({ ...selectionDraft, settings: { ...settings, candidate_parameter_draft: partial } }));
+    }
+    const ui = selectionHarness(saved, { review, auto: true, headless, execution: 'browser',
+      planetResponse: () => Response.json({ planets: [{ name: fit.planet }] }) });
+    await ui.settle();
+    await ui.tick(500);
+    const editor = ui.node('CandidateParameters').props;
+    assert.ok(!editor.draft?.loaded);
+    assert.equal(ui.node('AutoReview').props.decision.message, 'Checking candidate fit parameters');
+    editor.onChange(fit.values, { ...fit, loaded: true });
+    await ui.settle();
+    assert.equal(ui.node('CandidateParameters').props.value['Orbital Period (days)'], 13.175682);
+    assert.doesNotMatch(ui.node('AutoReview').props.decision.message, /candidate/i);
+    ui.cleanup();
+  }
 });
 
 test('candidate catalog gaps and provenance survive reload while only complete priors reach the runner', async () => {

@@ -1,5 +1,5 @@
 import { planetCatalogKey } from "./finder-chart.ts";
-import { isCandidate, parameterFields, validParameterValue, type PlanetaryParameters, type ParameterSources } from "./planet-parameters.ts";
+import { isCandidate, parameterFields, validatePlanetParameters, validParameterValue, type PlanetaryParameters, type ParameterSources } from "./planet-parameters.ts";
 
 export type CandidateCatalog = { planet: string; values: PlanetaryParameters; sources: ParameterSources; warnings: string[] };
 type Row = Record<string, unknown>;
@@ -8,6 +8,60 @@ const cache = new Map<string, { expires: number; value: CandidateCatalog }>();
 const pending = new Map<string, Promise<CandidateCatalog>>();
 const number = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 const sameId = (a: unknown, b: unknown) => /^\d+$/.test(String(a)) && String(a).replace(/^0+/, "") === String(b).replace(/^0+/, "");
+
+//confirmed planet with numeric catalog name
+function toi406Fit(): CandidateCatalog {
+  const planet = "TOI-406.01";
+  const values: PlanetaryParameters = { "Planet Name": planet, "Host Star Name": "TOI-406" };
+  const sources: ParameterSources = {};
+  const add = (table: number, fields: Record<string, number>) => {
+    for (const [column, value] of Object.entries(fields)) {
+      values[column] = value;
+      sources[column] = {
+        label: `Lacedelli et al. (2024), Table ${table}`,
+        url: "https://arxiv.org/abs/2409.11083",
+        retrieved_at: "2026-12-27T00:00:00Z",
+        column,
+      };
+    }
+  };
+  add(2, {
+    "Target Star RA": (3 + 17 / 60 + 2.98 / 3600) * 15,
+    "Target Star Dec": -(42 + 14 / 60 + 32.54 / 3600),
+    "Star Effective Temperature (K)": 3392,
+    "Star Effective Temperature (+) Uncertainty": 44,
+    "Star Effective Temperature (-) Uncertainty": 44,
+    "Star Surface Gravity (log(g))": 4.69,
+    "Star Surface Gravity (+) Uncertainty": 0.04,
+    "Star Surface Gravity (-) Uncertainty": 0.04,
+    "Star Distance (pc)": 30.91,
+    "Star Proper Motion RA (mas/yr)": 41.649,
+    "Star Proper Motion DEC (mas/yr)": -412.87,
+  });
+  //iron abundance from nirps spectra
+  add(3, {
+    "Star Metallicity ([FE/H])": 0.07,
+    "Star Metallicity (+) Uncertainty": 0.07,
+    "Star Metallicity (-) Uncertainty": 0.07,
+  });
+  //use larger asymmetric errors for exotic
+  add(5, {
+    "Orbital Period (days)": 13.175682,
+    "Orbital Period Uncertainty": 0.000017,
+    "Published Mid-Transit Time (BJD-UTC)": 2457000 + 1388.570,
+    "Mid-Transit Time Uncertainty": 0.001,
+    "Ratio of Planet to Stellar Radius (Rp/Rs)": 0.0466,
+    "Ratio of Planet to Stellar Radius (Rp/Rs) Uncertainty": 0.0011,
+    "Ratio of Distance to Stellar Radius (a/Rs)": 44.6,
+    "Ratio of Distance to Stellar Radius (a/Rs) Uncertainty": 3.1,
+    "Orbital Inclination (deg)": 89.4,
+    "Orbital Inclination (deg) Uncertainty": 0.3,
+    "Orbital Eccentricity (0 if null)": 0.056,
+    "Argument of Periastron (deg)": 169,
+  });
+  sources["Published Mid-Transit Time (BJD-UTC)"].note = "BJD_TDB = TBJD + 2457000.";
+  return { planet, values: validatePlanetParameters(values, planet), sources, warnings: [] };
+}
 
 async function json(url: string, init?: RequestInit) {
   const response = await fetch(url, { ...init, cache: "no-store", signal: AbortSignal.timeout(10_000) });
@@ -21,6 +75,7 @@ async function lookup(planet: string): Promise<CandidateCatalog> {
   const id = String(Number(digits));
   if (!Number.isSafeInteger(Number(digits))) throw new Error("Invalid candidate designation.");
   const canonical = `${mission.toUpperCase()}${mission === "epic" ? " " : "-"}${id}.${suffix}`;
+  if (canonical === "TOI-406.01") return toi406Fit();
   const table = mission === "toi" ? "toi" : mission === "koi" ? "cumulative" : "k2pandc";
   const column = mission === "toi" ? "toi" : mission === "koi" ? "kepoi_name" : "epic_candname";
   const expected = mission === "toi" ? `${id}.${suffix}` : mission === "koi" ? `K${id.padStart(5, "0")}.${suffix}` : canonical;

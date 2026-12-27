@@ -4,6 +4,16 @@ import { AUTO_STALL_NOTE, withoutStallNote, autoOpeningMessage, autoQueueSummary
 
 const item = (id, changes = {}) => ({ id, name: `${id}.zip`, addedAt: 1, state: "waiting", execution: "browser", ...changes });
 
+test("a review that skipped the candidate lookup gets exactly one new attempt", () => {
+  const message = "Insufficient candidate information: Stellar or orbital parameters are missing. Review fit parameters.";
+  const previous = item("night", { state: "review", rechecked: true, note: message });
+  const [retry] = parseAutoQueue(JSON.stringify([previous]));
+  assert.equal(retry.state, "waiting");
+  const stopped = { ...retry, ...autoReviewStop({ message }) };
+  assert.equal(parseAutoQueue(JSON.stringify([stopped]))[0].state, "review");
+  assert.equal(parseAutoQueue(JSON.stringify([{ ...previous, ...autoReviewStop({ message }) }]))[0].state, "review");
+});
+
 test("the queue works on one observation at a time, oldest first", () => {
   let items = [];
   for (const id of ["a", "b", "c"]) items = enqueueAuto(items, { id, name: `${id}.zip`, execution: "browser" }, 5);

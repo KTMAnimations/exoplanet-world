@@ -657,7 +657,12 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           if (draft !== null && JSON.stringify(draft) !== JSON.stringify(payload.excluded_frames ?? [])) exclusionSaver.current.save(draft);
           setReview(payload);
           setFramePreparation(payload.frame_preparation ?? null);
-          const restoredSettings = savedReview?.settings ?? payload.settings;
+          const restoredSettings = { ...(savedReview?.settings ?? payload.settings) };
+          //refresh incomplete catalog drafts on reopen
+          const candidate = restoredSettings.candidate_parameter_draft;
+          if (!restoredSettings.planetary_parameters && candidate?.loaded && (Object.keys(candidate.sources).length || candidate.warnings.length)) {
+            restoredSettings.candidate_parameter_draft = { ...candidate, loaded: false };
+          }
           const sourceName = restoredSettings.planet_name.trim();
           const savedPlanet = observationPlanet.current?.trim() ?? "";
           const savedHost = catalogHost(savedPlanet);
@@ -1043,7 +1048,15 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       const none = currentPlanetLookup?.recommendation;
       return none?.noTransit ? unusable("No transit in these frames", none.reason.split(" falls in these frames. ")[1] ?? "") : stop("Planet not identified. Enter the full planet designation.");
     }
-    if (isCandidate(planetName) && !settings.planetary_parameters) return stop(candidateParametersRequired);
+    if (isCandidate(planetName)) {
+      const draft = settings.candidate_parameter_draft;
+      if (!settings.planetary_parameters && !draft?.loaded) {
+        return wait("Checking candidate fit parameters", 35_000, "Candidate catalog request timed out. Try again shortly.");
+      }
+      const warning = draft?.warnings.find(text => text.includes("false positive"));
+      if (warning) return stop(warning);
+      if (!settings.planetary_parameters) return stop(candidateParametersRequired);
+    }
     //wait for transit lookup before continuing
     const siblingKey = `${review.revision}\n${planetName}`;
     if (!isCandidate(planetName) && planetTimingTimes.length && siblingsChecked !== siblingKey) {
@@ -1120,12 +1133,20 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     else { setAutoStarts(count => count + 1); void start(); }
   };
   const autoDriver = autoDecision && <AutoReview decision={autoDecision} onStep={takeAutoStep} onStatus={onAuto} />;
-  if (autoDecision && headless) return <div hidden>{referenceAids}{step === "stars" && targetCheckProbe}{autoDriver}</div>;
+  const candidateParameters = isCandidate(planetName) && <CandidateParameters key={planetName} planet={planetName}
+    value={settings.planetary_parameters} draft={settings.candidate_parameter_draft} disabled={disabled}
+    onChange={(parameters, draft) => {
+      setSettings(current => current?.planet_name.trim() === planetName ? { ...current, planetary_parameters: parameters,
+        candidate_parameter_draft: draft, planetary_parameter_sources: parameters ? draft?.sources : undefined } : current);
+      setError(""); setConfirmed(false);
+    }} />;
+  if (autoDecision && headless) return <div hidden>{candidateParameters}{referenceAids}{step === "stars" && targetCheckProbe}{autoDriver}</div>;
 
   //solve and star check start during review
   const aheadActivity = !activity && step === "frames" && (execution === "browser" || localHelper) ? referenceActivity ?? diagnosticActivity : null;
   return <section className="observation-review">
     {autoDriver}
+    {auto && step === "frames" && candidateParameters && <div hidden>{candidateParameters}</div>}
     <BackgroundStep activity={aheadActivity ? { title: job.target || job.sourceName, message: aheadActivity.message, percent: null, runtime: localHelper ? "helper" : "browser" } : null} />
     {activity && createPortal(<div className="star-preparation" role="status" aria-live="polite">
       <LoaderCircle className="spin" aria-hidden="true" /><span>{activity.message}{progressSummary && <> {progressSummary}</>}</span>
@@ -1252,10 +1273,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         {currentPlanetLookup?.state === "unavailable" && <small className={settingStyles.source}>{isCandidate(planetName) ? "Could not verify a confirmed-planet alias. Load and review candidate fit parameters below." : "Could not verify this host. Enter the full planet designation to continue."}</small>}
       </label>
 
-      {isCandidate(planetName) && <CandidateParameters key={planetName} planet={planetName} value={settings.planetary_parameters} draft={settings.candidate_parameter_draft} disabled={disabled} onChange={(parameters, draft) => {
-        setSettings(current => current?.planet_name.trim() === planetName ? { ...current, planetary_parameters: parameters, candidate_parameter_draft: draft, planetary_parameter_sources: parameters ? draft?.sources : undefined } : current);
-        setError(""); setConfirmed(false);
-      }} />}
+      {candidateParameters}
       <label>Image binning<input {...settingAppearance("pixel_binning")} value={settings.pixel_binning} onChange={(event) => changeSetting("pixel_binning", event.target.value)} placeholder="Enter binning, e.g. 2x2" />{sourceNote("pixel_binning")}</label>
       <label>Image scale (arcseconds per pixel)<input type="number" min="0.000001" max="999.999" step="any" value={settings.pixel_scale ?? ""} onChange={event => changeSetting("pixel_scale", event.target.value === "" ? null : Number(event.target.value))} placeholder="From FITS header or plate solution" /></label>
       <label>Filter<select {...settingAppearance("filter_name")} value={review.filters.includes(settings.filter_name) ? settings.filter_name : "custom"} onChange={(event) => changeSetting("filter_name", event.target.value === "custom" ? "" : event.target.value)}><option value="custom">Custom / confirm filter</option>{review.filters.map((filter) => <option key={filter}>{filter}</option>)}</select>{sourceNote("filter_name")}</label>

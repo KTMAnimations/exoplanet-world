@@ -15,6 +15,23 @@ async function withCatalog(rows, star, run) {
   try{return await run(calls);}finally{globalThis.fetch=old;}
 }
 
+test('TOI-406.01 has a complete published fit independent of the live candidate tables', async () => {
+  await withCatalog([], null, async calls => {
+    const fit = await candidateCatalogParameters('TOI 406.01');
+    const values = validatePlanetParameters(fit.values, 'TOI-406.01');
+    assert.equal(calls.length, 0);
+    assert.equal(values['Orbital Period (days)'], 13.175682);
+    assert.equal(values['Published Mid-Transit Time (BJD-UTC)'], 2458388.57);
+    assert.equal(values['Star Metallicity ([FE/H])'], 0.07);
+    assert.equal(values['Ratio of Distance to Stellar Radius (a/Rs) Uncertainty'], 3.1);
+    assert.equal(values['Orbital Inclination (deg) Uncertainty'], 0.3);
+    assert.equal(Object.keys(fit.sources).length, 26);
+    assert.match(fit.sources['Star Metallicity ([FE/H])'].label, /Table 3/);
+    assert.equal((await candidateCatalogParameters('TOI-406.02')).values['Orbital Period (days)'], undefined);
+    assert.equal(calls.length, 1);
+  });
+});
+
 test('TOI fills measured orbital values without inventing stellar properties or transit geometry',async()=>{
   await withCatalog([{toi:'900001.01',ra:10,dec:-20,pl_orbper:2.3,pl_orbpererr1:0.01,pl_orbpererr2:-0.02,pl_orbperlim:0,
     pl_tranmid:2460001.2,pl_tranmiderr1:0.001,pl_tranmiderr2:-0.002,pl_tranmidlim:0,st_teff:null}],null,async calls=>{
