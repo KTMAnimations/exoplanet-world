@@ -213,6 +213,12 @@ export function autoQueueSummary(items: AutoQueueItem[], imports: AutoImport[], 
 export const AUTO_RETRIES = 2;
 //max restores after reload
 export const AUTO_INTERRUPTIONS = 8;
+const STORAGE_HICCUP = /^(Could not (save|read) browser data|Browser storage (is busy|did not respond))/;
+//storage hiccup opening a night retries
+export function autoOpenFailure(item: Pick<AutoQueueItem, "attempts">, message: string, now = Date.now()): Pick<AutoQueueItem, "state" | "note" | "attempts" | "retriedAt"> {
+  const attempts = item.attempts ?? 0;
+  return STORAGE_HICCUP.test(message) && attempts < AUTO_RETRIES ? { state: "waiting", attempts: attempts + 1, retriedAt: now } : { state: "failed", note: message };
+}
 //max releases of stale assignment
 export const AUTO_RECLAIMS = 8;
 //silent holder has closed or slept

@@ -705,3 +705,13 @@ test("add all queues a page oldest night first so the queue runs oldest to newes
   assert.deepEqual(Array.from(exports.oldestFirst(page), run => run.id), ["a", "b", "b2", "c"]);
   assert.deepEqual(page.map(run => run.id), ["c", "b", "b2", "a"]);
 });
+
+test("a browser storage hiccup opening a night leaves it waiting twice before it fails", async () => {
+  const { autoOpenFailure } = await import("../src/lib/auto-queue.ts");
+  const hiccup = "Could not save browser data. Try again.";
+  assert.deepEqual(autoOpenFailure({}, hiccup, 5), { state: "waiting", attempts: 1, retriedAt: 5 });
+  assert.deepEqual(autoOpenFailure({ attempts: 1 }, "Browser storage is busy. Close other Exoplanet World tabs and retry.", 6), { state: "waiting", attempts: 2, retriedAt: 6 });
+  assert.deepEqual(autoOpenFailure({ attempts: 2 }, hiccup), { state: "failed", note: hiccup });
+  assert.deepEqual(autoOpenFailure({}, "Browser storage is full. Free some space."), { state: "failed", note: "Browser storage is full. Free some space." });
+  assert.deepEqual(autoOpenFailure({}, "Could not open this observation"), { state: "failed", note: "Could not open this observation" });
+});

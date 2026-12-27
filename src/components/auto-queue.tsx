@@ -14,7 +14,7 @@ import type { ReductionSelection } from "@/lib/reduction-selection";
 import { reductionProgress } from "@/lib/reduction-progress";
 import { saveExecutionChoice } from "@/lib/reduction-execution";
 import { navigateInPlace } from "@/lib/in-place-navigation";
-import { AUTO_IMPORT_AHEAD, AUTO_IMPORT_ENDPOINT, autoDiskBudget, autoDiskNeed, fitAutoDisk, autoDownloadAhead, appendAutoNote, autoOpeningMessage, withoutStallNote, autoActivity, autoCandidate, autoReclaims, autoImportOutcome, autoQueueSummary, autoReady, autoStep, autoWeight, currentAutoItems, enqueueAuto, retryFailedAuto, retryFailedImports, reconcileAuto, removeAutoImport, retryStoppedAuto,
+import { AUTO_IMPORT_AHEAD, AUTO_IMPORT_ENDPOINT, autoOpenFailure, autoDiskBudget, autoDiskNeed, fitAutoDisk, autoDownloadAhead, appendAutoNote, autoOpeningMessage, withoutStallNote, autoActivity, autoCandidate, autoReclaims, autoImportOutcome, autoQueueSummary, autoReady, autoStep, autoWeight, currentAutoItems, enqueueAuto, retryFailedAuto, retryFailedImports, reconcileAuto, removeAutoImport, retryStoppedAuto,
   settleAutoImport, updateAutoItem, type AutoFacts, type AutoImportProvider, type AutoQueueItem } from "@/lib/auto-queue";
 import { backgroundTimeout } from "@/lib/background-timer";
 import { noteAutoImported, reportAutoReview, useBrowserDevice, setAutoHost, setAutoImportStage, setAutoLaneStage, setAutoQueueStage, useAutoCapacity, useAutoHost, useAutoImports, useAutoLane, useAutoMode, useAutoQueue, useAutoMoving, useAutoReviewMessage, useAutoStage, useSiteUpdating } from "@/lib/auto-mode";
@@ -345,7 +345,7 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
         if (reason instanceof ApiResponseError && reason.status === 413) {
           saveExecutionChoice(userId, id, "server");
           change(list => updateAutoItem(list, id, { execution: "server", note: "Too large for this browser. Run on the server." }));
-        } else change(list => updateAutoItem(list, id, { state: "failed", note: apiErrorMessage(reason, "Could not open this observation") }));
+        } else change(list => updateAutoItem(list, id, autoOpenFailure(list.find(item => item.id === id) ?? {}, apiErrorMessage(reason, "Could not open this observation"))));
       }).finally(() => { acquiring.current = false; });
     }
     if (step.kind === "restore" && held && !restoring.current) {

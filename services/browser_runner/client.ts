@@ -149,6 +149,9 @@ function commitNow(transaction: IDBTransaction) {
 const STORAGE_READ_ATTEMPTS = 4;
 const STORAGE_BUSY = "Browser storage is busy. Close other Exoplanet World tabs and retry.";
 const STORAGE_SILENT = "Browser storage did not respond. Reload and retry.";
+//aborted or internal write gets retried
+const storageRetries = (error: unknown) => error instanceof Error
+  && (error.message === STORAGE_BUSY || ["AbortError", "UnknownError"].includes((error.cause as { name?: string } | null | undefined)?.name ?? ""));
 
 //one shared database connection per tab
 let sharedDatabase: Promise<IDBDatabase> | null = null;
@@ -218,9 +221,13 @@ function transactionResult<T>(transaction: IDBTransaction, result: () => T, mess
       //unreadable result must fail the call
       try { resolve(result()); } catch (error) { reject(new Error(message, { cause: error })); }
     };
-    transaction.onerror = transaction.onabort = () => {
+    transaction.onerror = transaction.onabort = (event: Event) => {
       cancel();
-      reject(new Error(transaction.error?.name === "QuotaExceededError" ? "Browser storage is full. Free some space." : message, { cause: transaction.error }));
+      //request error bubbles before abort
+      let failure: Error | DOMException | null = transaction.error;
+      try { failure ??= (event?.target as IDBRequest | null)?.error ?? null; } catch { /*request still pending*/ }
+      failure ??= Object.assign(new Error("The write was aborted"), { name: "AbortError" });
+      reject(new Error(failure.name === "QuotaExceededError" ? "Browser storage is full. Free some space." : message, { cause: failure }));
     };
   });
 }
@@ -243,7 +250,7 @@ async function stored<T>(mode: IDBTransactionMode, operation: (store: IDBObjectS
       //already present on retry means stored
       if (attempt > 1 && error instanceof Error && (error.cause as { name?: string } | undefined)?.name === "ConstraintError") return undefined as T;
       discardDatabase(db);
-      if (attempt >= attempts || !(error instanceof Error) || error.message !== STORAGE_BUSY) {
+      if (attempt >= attempts || !storageRetries(error)) {
         reportClientProblem({ kind: "storage", message: error instanceof Error ? error.message : String(error),
           detail: String((error as { cause?: unknown })?.cause ?? ""), context: { mode, store: name, attempt } });
         throw error;
@@ -263,7 +270,7 @@ async function storedTogether(write: (transaction: IDBTransaction) => void, mess
       return await transactionResult(transaction, () => undefined, message);
     } catch (error) {
       discardDatabase(db);
-      if (attempt >= STORAGE_WRITE_ATTEMPTS || !(error instanceof Error) || error.message !== STORAGE_BUSY) throw error;
+      if (attempt >= STORAGE_WRITE_ATTEMPTS || !storageRetries(error)) throw error;
     }
   }
 }

@@ -2294,6 +2294,21 @@ test('a read or save held up by another tab is asked again, and reported only af
   await outcome;assert.equal(opened,7);
 });
 
+test('an aborted or internally failed save is asked again on a fresh connection, and a full browser store says so',async()=>{
+  const h=storageWaits();let opened=0,closed=0,current;
+  h.open.result={close:()=>closed++,transaction:()=>{opened++;return current={objectStore:()=>({put:()=>({result:undefined})}),commit(){},abort(){}};}};
+  const tick=()=>new Promise(resolve=>setImmediate(resolve));
+  const save=h.stored('readwrite',store=>store.put({id:'a'}));h.open.onsuccess();await tick();
+  current.onabort();await tick();h.open.onsuccess();await tick();
+  current.onerror({target:{error:{name:'UnknownError',message:'Internal error'}}});await tick();h.open.onsuccess();await tick();
+  assert.equal(opened,3);assert.equal(closed,2,'Each failed try drops its connection');current.oncomplete();await save;
+  const full=h.stored('readwrite',store=>store.put({id:'b'}));const outcome=assert.rejects(full,/Browser storage is full/);
+  h.open.onsuccess();await tick();current.onerror({target:{error:{name:'QuotaExceededError'}}});await outcome;
+  assert.equal(opened,4,'A full store is not asked again');
+  const broken=h.stored('readwrite',store=>store.put({id:'c'}));const failed=assert.rejects(broken,/Could not save browser data/);
+  h.open.onsuccess();await tick();current.onerror({target:{error:{name:'DataCloneError'}}});await failed;assert.equal(opened,5);
+});
+
 test('a read is never finished early, and a result that cannot be read fails the call instead of hanging',async()=>{
   const h=storageWaits();let committed=0;
   const request={get result(){throw new Error('The request has not finished.');}};
