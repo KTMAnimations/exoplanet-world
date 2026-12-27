@@ -3,21 +3,13 @@
 import { useEffect, useRef } from "react";
 import { PAGE_BUILD, currentSiteBuild, reportAutoReview, setAutoMoving, setSiteBuild, siteOutdated, useAutoImports, useAutoMode, useAutoQueue, useAutoStage, useSiteUpdating } from "@/lib/auto-mode";
 import { AUTO_MOVE_IDLE_MS, AUTO_UPDATE_ALLOWANCE_MS, WHOLE_QUEUE, autoFitting, autoMoveStep, autoStatusDue, autoStatusLine, autoStopNotes, autoStopped, autoWatchTick, parseAutoWatch,
-  watchedJob, type WatchedJob } from "@/lib/auto-watchdog";
+  probeSite, watchedJob, type WatchedJob } from "@/lib/auto-watchdog";
 import { AUTO_STALL_NOTE } from "@/lib/auto-queue";
 import { backgroundTimeout } from "@/lib/background-timer";
 import { canReloadForUpdate, reloadForUpdateOnce, reportClientProblem } from "@/lib/client-log";
 import { reloadClosesSomething, reloadCutsWork } from "@/lib/reload-holds";
 
 type Listed = WatchedJob & { id: string; logTail?: string | null; controlledHere?: boolean; serverMode?: boolean };
-//whether site answers and which release
-async function probe(): Promise<{ up: boolean; build: string | null }> {
-  if (navigator.onLine === false) return { up: false, build: null };
-  try {
-    const body = await (await fetch("/api/health", { cache: "no-store" })).json() as { service?: unknown; build?: unknown } | null;
-    return body?.service === "exoplanet-world-web" ? { up: true, build: typeof body.build === "string" ? body.build : null } : { up: false, build: null };
-  } catch { return { up: false, build: null }; }
-}
 const watchKey = (userId: string) => `exoplanet-world:auto-watch:${userId}`;
 const minutes = (time: number) => Math.round(time / 60_000);
 
@@ -42,7 +34,7 @@ export function AutoWatchdog({ user, jobs, browserJobs }: { user: { id: string }
     for (const name of inputs) window.addEventListener(name, touched, { passive: true, capture: true });
     const look = async () => {
       if (ended || acting) return;
-      const site = await probe();
+      const site = await probeSite();
       if (ended) return;
       if (site.up) setSiteBuild(site.build);
       const now = Date.now(), current = latest.current;

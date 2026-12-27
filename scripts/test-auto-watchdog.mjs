@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { AUTO_STALL_MS, AUTO_WATCH_GAP_MS, WHOLE_QUEUE, autoFitting, autoMoveStep, autoStatusDue, autoStatusLine, autoStopNotes, autoStopped, autoWatchTick, parseAutoWatch, watchedJob } from "../src/lib/auto-watchdog.ts";
+import { AUTO_STALL_MS, AUTO_WATCH_GAP_MS, WHOLE_QUEUE, autoFitting, autoMoveStep, autoStatusDue, autoStatusLine, autoStopNotes, autoStopped, autoWatchTick, parseAutoWatch, probeSite, watchedJob } from "../src/lib/auto-watchdog.ts";
 
 const MINUTE = 60_000;
 //checks once a minute returns first action
@@ -158,4 +158,19 @@ test("auto mode decides nothing past the frame checks before the transit's lengt
   assert.ok(gate > 0 && short > gate, "the lookup is waited for before the too-short check");
   for (const later of ['if (step === "frames")', 'step: "stars"', 'step: "confirm"', 'step: "start"']) assert.ok(decision.indexOf(later) > gate, later);
   assert.equal(decision.split("siblingsChecked !== siblingKey").length, 2, "one wait, outside any one step");
+});
+
+test("a site check that never answers gives up, so the watchdog keeps checking", async () => {
+  //request that hangs until aborted
+  const hung = (url, init) => new Promise((resolve, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal.reason)));
+  const started = Date.now();
+  //abort timers do not hold node open
+  const awake = setTimeout(() => {}, 5000);
+  assert.deepEqual(await probeSite(hung, 50), { up: false, build: null });
+  clearTimeout(awake);
+  assert.ok(Date.now() - started < 2000, "gave up near its limit");
+  const healthy = async () => ({ json: async () => ({ service: "exoplanet-world-web", build: "abc123" }) });
+  assert.deepEqual(await probeSite(healthy), { up: true, build: "abc123" });
+  const other = async () => ({ json: async () => ({ service: "something-else" }) });
+  assert.deepEqual(await probeSite(other), { up: false, build: null });
 });

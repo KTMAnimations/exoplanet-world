@@ -8,6 +8,18 @@ export const AUTO_UPDATE_ALLOWANCE_MS = 45 * 60_000;
 export const AUTO_WATCH_GAP_MS = 3 * 60_000;
 //key for the whole queue
 export const WHOLE_QUEUE = "";
+//site check gives up after this
+export const SITE_PROBE_MS = 15_000;
+
+//whether site answers and which release
+export async function probeSite(fetcher: typeof fetch = fetch, timeout = SITE_PROBE_MS): Promise<{ up: boolean; build: string | null }> {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) return { up: false, build: null };
+  try {
+    const response = await fetcher("/api/health", { cache: "no-store", signal: AbortSignal.timeout(timeout) });
+    const body = await response.json() as { service?: unknown; build?: unknown } | null;
+    return body?.service === "exoplanet-world-web" ? { up: true, build: typeof body.build === "string" ? body.build : null } : { up: false, build: null };
+  } catch { return { up: false, build: null }; }
+}
 
 //how often queue status is logged
 export const AUTO_STATUS_MS = 10 * 60_000;
