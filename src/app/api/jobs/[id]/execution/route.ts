@@ -5,7 +5,12 @@ import { workerWorkspace } from "@/lib/worker";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-const idle = (job: JobRow) => ["ready", "failed", "cancelled"].includes(job.state)
+//same silence as the auto queue
+const RUNNING_SILENT_MS = 30 * 60_000;
+//browser closed partway through run
+const abandoned = (job: JobRow) => ["queued", "running"].includes(job.state) && job.execution?.runtime === "browser"
+  && Date.now() - Date.parse(job.execution.lastSeenAt ?? "") >= RUNNING_SILENT_MS;
+const idle = (job: JobRow) => (["ready", "failed", "cancelled"].includes(job.state) || abandoned(job))
   && (!job.submission || ["failed", "removed"].includes(job.submission.state));
 
 export async function GET(_request: Request, context: { params: Promise<{ id: string }> }) {

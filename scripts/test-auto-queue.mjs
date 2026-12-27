@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { AUTO_STALL_NOTE, withoutStallNote, autoOpeningMessage, autoQueueSummary, autoReviewStop, autoStopPaused, retryFailedAuto, retryFailedImports, AUTO_ELSEWHERE_NOTE, AUTO_HELD_NOTE, AUTO_INTERRUPTIONS, AUTO_RECLAIMS, AUTO_RETRIES, autoFailure, badDataReason, AUTO_IMPORT_LIMIT, addAutoImport, autoImportKey, autoImportOutcome, parseAutoImports, removeAutoImport, settleAutoImport, AUTO_QUEUE_LIMIT, autoCandidate, autoQueueCounts, autoReady, autoStep, currentAutoItem, enqueueAuto, parseAutoQueue, reconcileAuto, retryStoppedAuto, updateAutoItem } from "../src/lib/auto-queue.ts";
+import { AUTO_STALL_NOTE, withoutStallNote, autoOpeningMessage, autoQueueSummary, autoReviewStop, autoStopPaused, retryFailedAuto, retryFailedImports, AUTO_ELSEWHERE_NOTE, AUTO_RUNNING_SILENT_MS, AUTO_HELD_NOTE, AUTO_INTERRUPTIONS, AUTO_RECLAIMS, AUTO_RETRIES, autoFailure, badDataReason, AUTO_IMPORT_LIMIT, addAutoImport, autoImportKey, autoImportOutcome, parseAutoImports, removeAutoImport, settleAutoImport, AUTO_QUEUE_LIMIT, autoCandidate, autoQueueCounts, autoReady, autoStep, currentAutoItem, enqueueAuto, parseAutoQueue, reconcileAuto, retryStoppedAuto, updateAutoItem } from "../src/lib/auto-queue.ts";
 
 const item = (id, changes = {}) => ({ id, name: `${id}.zip`, addedAt: 1, state: "waiting", execution: "browser", ...changes });
 
@@ -353,6 +353,21 @@ test("auto mode never stops on an observation another browser holds: it takes ba
   }
   //copy in another tab is not taken
   assert.deepEqual(autoStep(working, undefined, held("here", { state: "running", progress: 40 }), false, "here", now), { kind: "settle", state: "waiting", note: AUTO_ELSEWHERE_NOTE });
+  //browser closed mid run is taken back
+  for (const state of ["running", "queued"]) {
+    const left = held("safari", { state, progress: 44 }, ago(31));
+    assert.deepEqual(autoStep(working, undefined, left, false, "chrome", now), { kind: "reclaim", attempt: "attempt-1" }, state);
+    assert.equal(autoCandidate(left, false, "chrome", now), true, state);
+    assert.equal(autoReady(item("a"), { account: left, stored: false }, "chrome", now), true, state);
+  }
+  //a quiet half hour is still running
+  for (const [account, device] of [[held("safari", { state: "running", progress: 44 }, ago(29)), "chrome"], [held("here", { state: "running", progress: 44 }, ago(20)), "here"]]) {
+    assert.deepEqual(autoStep(working, undefined, account, false, device, now), { kind: "settle", state: "waiting", note: AUTO_ELSEWHERE_NOTE });
+    assert.equal(autoCandidate(account, false, device, now), false);
+  }
+  assert.equal(AUTO_RUNNING_SILENT_MS, 30 * 60_000);
+  //server imports are never taken
+  assert.equal(autoCandidate({ state: "running", progress: 10, execution: null }, false, "chrome", now), false);
   //reclaim each reload up to a limit
   assert.deepEqual(autoStep({ ...working, reclaimed: true }, undefined, held("here"), false, "here", now), { kind: "reclaim", attempt: "attempt-1" });
   assert.deepEqual(autoStep({ ...working, reclaims: AUTO_RECLAIMS - 1 }, undefined, held("here"), false, "here", now), { kind: "reclaim", attempt: "attempt-1" });

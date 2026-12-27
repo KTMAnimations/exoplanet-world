@@ -217,6 +217,8 @@ export const AUTO_INTERRUPTIONS = 8;
 export const AUTO_RECLAIMS = 8;
 //silent holder has closed or slept
 export const AUTO_HOLDER_SILENT_MS = 10 * 60_000;
+//run left behind by closed browser
+export const AUTO_RUNNING_SILENT_MS = 30 * 60_000;
 export const autoReclaims = (item: Pick<AutoQueueItem, "reclaims" | "reclaimed">) => item.reclaims ?? (item.reclaimed ? 1 : 0);
 const RETRY_PAUSE = 60_000;
 
@@ -296,10 +298,13 @@ export const AUTO_ELSEWHERE_NOTE = "Running on another device.";
 //release stale assignment and open here
 const takeBack = (account: JobFacts | undefined, device: string | null | undefined, now: number) => {
   const held = account?.execution;
-  if (!account || !held || !["ready", "failed", "cancelled"].includes(account.state) || held.runtime !== "browser" || !held.attempt) return false;
-  if (device && held.deviceId === device) return true;
+  if (!account || !held || held.runtime !== "browser" || !held.attempt) return false;
+  const idle = ["ready", "failed", "cancelled"].includes(account.state);
+  //running needs a long silence first
+  if (!idle && !["queued", "running"].includes(account.state)) return false;
+  if (idle && device && held.deviceId === device) return true;
   const seen = Date.parse(held.lastSeenAt ?? "");
-  return Number.isFinite(seen) && now - seen >= AUTO_HOLDER_SILENT_MS;
+  return Number.isFinite(seen) && now - seen >= (idle ? AUTO_HOLDER_SILENT_MS : AUTO_RUNNING_SILENT_MS);
 };
 //known facts about a queued observation
 export type AutoFacts = { local?: JobFacts; account?: JobFacts; stored: boolean };
@@ -318,6 +323,10 @@ export function autoReady(item: AutoQueueItem, facts: AutoFacts | undefined, dev
   if (expired(facts.account)) return !item.retriedAt || now - item.retriedAt >= RETRY_PAUSE;
   //failed import retries after a pause
   if (facts.account?.state === "failed" && !facts.account.execution) return !item.retriedAt || now - item.retriedAt >= RETRY_PAUSE;
+  //run left by a closed browser
+  if (item.execution === "browser" && ["queued", "running"].includes(facts.account?.state ?? "")) {
+    return takeBack(facts.account, device, now) && (!item.retriedAt || now - item.retriedAt >= RETRY_PAUSE);
+  }
   return facts.account?.state === "ready" && (item.execution === "server" || !facts.account.execution
     || takeBack(facts.account, device, now) && (!item.retriedAt || now - item.retriedAt >= RETRY_PAUSE));
 }
@@ -328,7 +337,7 @@ export function autoCandidate(job: JobFacts, stored: boolean, device?: string | 
   //non data failures deserve another try
   if (job.state === "failed" && (stored || !job.execution)) return ["retry", "interrupted"].includes(autoFailure(job).kind);
   if (stored) return job.state === "ready" || opening(job);
-  return job.state === "ready" && (!job.execution || takeBack(job, device, now));
+  return job.state === "ready" && !job.execution || takeBack(job, device, now);
 }
 
 //sync queue with the observations

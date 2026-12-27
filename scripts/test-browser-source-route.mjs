@@ -146,6 +146,20 @@ test('server handoff sends saved WCS and exclusions under the same ID and only r
   assert.equal(updates.length,2);assert.doesNotMatch(updates[1].sql,/execution = NULL/);assert.equal(updates[1].values[2],'ready');
 });
 
+test('a browser run left running by a browser silent for half an hour can move back to the account',async()=>{
+  const seen=minutes=>new Date(Date.now()-minutes*60_000).toISOString();
+  for(const state of ['running','queued']){
+    const left=executionRoute({state,execution:{kind:'local',runtime:'browser',attempt:id,lastSeenAt:seen(31)}});
+    assert.equal((await left.post()).status,200,state);
+    assert.match(left.calls.filter(call=>call.sql?.startsWith('UPDATE'))[1].sql,/execution = NULL/);
+  }
+  for(const options of [{state:'running',execution:{kind:'local',runtime:'browser',attempt:id,lastSeenAt:seen(29)}},
+    {state:'running',execution:{kind:'local',attempt:id,lastSeenAt:seen(90)}},{state:'running',execution:null},
+    {state:'running',execution:{kind:'local',runtime:'browser',attempt:id,lastSeenAt:seen(90)},submission:{state:'submitted'}}]){
+    const r=executionRoute(options);assert.equal((await r.post()).status,409,JSON.stringify(options));
+    assert.equal(r.calls.some(call=>call.worker && call.body),false);
+  }
+});
 test('server handoff restores expired public archive inputs while retaining the browser review and original observation ID',async()=>{
   const workspace={version:1,excluded_frames:['frame2.fits'],solutions:[]};
   const source=executionRoute({source:false,sourceRestore:'archive'});
