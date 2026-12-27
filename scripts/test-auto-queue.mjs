@@ -731,4 +731,20 @@ test("a browser storage hiccup opening a night leaves it waiting twice before it
   assert.deepEqual(autoOpenFailure({ attempts: 2 }, hiccup), { state: "failed", note: hiccup });
   assert.deepEqual(autoOpenFailure({}, "Browser storage is full. Free some space."), { state: "failed", note: "Browser storage is full. Free some space." });
   assert.deepEqual(autoOpenFailure({}, "Could not open this observation"), { state: "failed", note: "Could not open this observation" });
+  //server still preparing the night
+  const refused = "Only an observation waiting for review can move to this browser.";
+  assert.deepEqual(autoOpenFailure({}, refused, 7), { state: "waiting", attempts: 1, retriedAt: 7 });
+  assert.deepEqual(autoOpenFailure({ attempts: 2 }, refused), { state: "failed", note: refused });
+});
+
+test("a night refused while the server prepared it rejoins the queue once the server has it ready", () => {
+  const stopped = item("a", { state: "failed", note: "Only an observation waiting for review can move to this browser." });
+  const facts = account => () => ({ account, stored: false });
+  assert.deepEqual(reconcileAuto([stopped], facts({ state: "ready", execution: null }), 9_000).map(entry => [entry.state, entry.note, entry.attempts, entry.retriedAt]),
+    [["waiting", undefined, 1, 9_000]]);
+  //still downloading on the server
+  assert.equal(reconcileAuto([stopped], facts({ state: "running", progress: 8, execution: null }), 9_000)[0].state, "failed");
+  //tries used up or other failures stay
+  assert.equal(reconcileAuto([{ ...stopped, attempts: AUTO_RETRIES }], facts({ state: "ready", execution: null }), 9_000)[0].state, "failed");
+  assert.equal(reconcileAuto([{ ...stopped, note: "Plate solving did not finish." }], facts({ state: "ready", execution: null }), 9_000)[0].state, "failed");
 });

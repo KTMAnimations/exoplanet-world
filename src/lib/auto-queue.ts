@@ -218,10 +218,12 @@ export const AUTO_RETRIES = 2;
 //max restores after reload
 export const AUTO_INTERRUPTIONS = 8;
 const STORAGE_HICCUP = /^(Could not (save|read) browser data|Browser storage (is busy|did not respond))/;
+//server still preparing the night
+const MOVE_REFUSED = /^Only an observation waiting for review can move to this browser\./;
 //storage hiccup opening a night retries
 export function autoOpenFailure(item: Pick<AutoQueueItem, "attempts">, message: string, now = Date.now()): Pick<AutoQueueItem, "state" | "note" | "attempts" | "retriedAt"> {
   const attempts = item.attempts ?? 0;
-  return STORAGE_HICCUP.test(message) && attempts < AUTO_RETRIES ? { state: "waiting", attempts: attempts + 1, retriedAt: now } : { state: "failed", note: message };
+  return (STORAGE_HICCUP.test(message) || MOVE_REFUSED.test(message)) && attempts < AUTO_RETRIES ? { state: "waiting", attempts: attempts + 1, retriedAt: now } : { state: "failed", note: message };
 }
 //max releases of stale assignment
 export const AUTO_RECLAIMS = 8;
@@ -373,6 +375,11 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
     if (reducing(job) && (item.state === "waiting" || known.local || !known.stored)) { changed = true; return []; }
     //older held stops wait now
     if (item.state === "review" && item.note === AUTO_HELD_NOTE) return settle("waiting", known.local || known.stored || takeBack(known.account, device, now) ? undefined : AUTO_ELSEWHERE_NOTE);
+    //refused while server prepared it
+    if (item.state === "failed" && MOVE_REFUSED.test(item.note ?? "") && !known.local && known.account?.state === "ready" && !known.account.execution && (item.attempts ?? 0) < AUTO_RETRIES) {
+      changed = true;
+      return [{ ...item, state: "waiting", note: undefined, attempts: (item.attempts ?? 0) + 1, retriedAt: now }];
+    }
     //holder finished or went silent
     if (item.state === "waiting" && item.note === AUTO_ELSEWHERE_NOTE && (!known.account?.execution || takeBack(known.account, device, now))) return settle("waiting");
     if (item.state === "waiting" && !known.local && !known.stored && job.state === "cancelled") return settle("review", "Stopped.");

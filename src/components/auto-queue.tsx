@@ -339,7 +339,9 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
       })();
       return;
     }
-    if (!held && !acquiring.current) {
+    //server still preparing so wait
+    const serverPreparing = step.kind === "wait" && !controlled && !savedHere;
+    if (!held && !acquiring.current && !serverPreparing) {
       acquiring.current = true;
       void acquire(id).then(setHeld, reason => {
         if (reason instanceof ApiResponseError && reason.status === 413) {
