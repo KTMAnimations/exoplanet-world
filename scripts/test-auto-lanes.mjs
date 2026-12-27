@@ -16,6 +16,19 @@ test("a browser works on one observation for each core it can spare, and fewer w
   assert.equal(autoCapacity(8, 4).memory, 2);
   assert.equal(autoCapacity(8, 2).memory, 0.75);
   assert.equal(autoCapacity(8, undefined).memory, 2, "Safari and Firefox report no memory");
+  assert.deepEqual(autoCapacity(8, 16), { lanes: 6, memory: 6 }, "Sixteen gigabytes hold two big nights");
+  assert.deepEqual(autoCapacity(10, 16), { lanes: 8, memory: 6 }, "Ten cores run eight small nights");
+  assert.deepEqual(autoCapacity(12, 32), { lanes: 8, memory: 12 });
+  assert.equal(AUTO_LANES_LIMIT, 8);
+  //two lco nights side by side
+  const lco = id => ({ id, name: `${id}.zip`, addedAt: 1, state: "waiting", execution: "browser" });
+  const nights = [lco("a"), lco("b"), lco("c"), lco("d"), lco("e")];
+  const big = () => 2.5;
+  assert.deepEqual(currentAutoItems(nights, undefined, autoCapacity(8, 8), big).map(item => item.id), ["a"], "Eight gigabytes run one big night");
+  assert.deepEqual(currentAutoItems(nights, undefined, autoCapacity(8, 16), big).map(item => item.id), ["a", "b"]);
+  assert.deepEqual(currentAutoItems(nights, undefined, autoCapacity(12, 32), big).map(item => item.id), ["a", "b", "c", "d"]);
+  assert.equal(currentAutoItems(nights.map(night => ({ ...night, id: `small-${night.id}` })).concat([lco("f"), lco("g"), lco("h"), lco("i")]),
+    undefined, autoCapacity(10, 16), () => 0.6).length, 8, "Small nights fill every lane");
 });
 
 test("an observation's share of memory follows the size of its frames", () => {

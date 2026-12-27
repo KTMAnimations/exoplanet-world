@@ -40,12 +40,13 @@ export const AUTO_QUEUE_LIMIT = 200;
 const finished = (state: AutoQueueState) => state === "done" || state === "review" || state === "failed";
 
 //max observations at once
-export const AUTO_LANES_LIMIT = 6;
+export const AUTO_LANES_LIMIT = 8;
 //what this browser can work on
 export type AutoCapacity = { lanes: number; memory: number };
 export function autoCapacity(cores: number | undefined, memoryGB: number | undefined): AutoCapacity {
   const usable = typeof cores === "number" && Number.isFinite(cores) && cores > 0 ? Math.floor(cores) : 2;
-  const memory = typeof memoryGB !== "number" || !Number.isFinite(memoryGB) ? 2 : memoryGB >= 8 ? 4 : memoryGB >= 4 ? 2 : 0.75;
+  //bigger machines hold more nights
+  const memory = typeof memoryGB !== "number" || !Number.isFinite(memoryGB) ? 2 : memoryGB >= 32 ? 12 : memoryGB >= 16 ? 6 : memoryGB >= 8 ? 4 : memoryGB >= 4 ? 2 : 0.75;
   return { lanes: Math.max(1, Math.min(AUTO_LANES_LIMIT, usable - 2)), memory };
 }
 const SERIAL: AutoCapacity = { lanes: 1, memory: Infinity };
