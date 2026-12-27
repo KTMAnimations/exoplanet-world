@@ -223,6 +223,9 @@ export const AUTO_RETRIES = 2;
 //max restores after reload
 export const AUTO_INTERRUPTIONS = 8;
 const STORAGE_HICCUP = /^(Could not (save|read) browser data|Browser storage (is busy|did not respond))/;
+//server busy so retry later
+const SERVER_LATER = /^(Waiting for your other download to finish|The worker queue is full)/;
+export const autoRetryLater = (status: number, message: string) => status === 409 && SERVER_LATER.test(message);
 //server still preparing the night
 const MOVE_REFUSED = /^Only an observation waiting for review can move to this browser\./;
 //storage hiccup opening a night retries

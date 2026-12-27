@@ -70,6 +70,38 @@ class BrowserSourceTests(unittest.TestCase):
                     for job in (busy, waiting):
                         main.executions.cancel(job)
 
+    def test_a_retried_import_waits_for_the_accounts_other_download(self):
+        from fastapi.testclient import TestClient
+        from app.models import ReductionStatus, JobState
+        from app.store import JobStore
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {'EXORELAY_WORKER_TOKEN': 'source-test-token',
+                'EXORELAY_WORK_ROOT': temporary + '/work', 'EXORELAY_DATA_ROOT': temporary + '/data'}):
+            from app import main
+            store = JobStore(); failed = str(uuid4())
+            account, other = str(uuid4()), str(uuid4())
+            store.create(ReductionStatus(job_id=failed, state=JobState.FAILED, progress=3, message='Download stopped'))
+            (store.path.parent / failed).mkdir()
+            (store.path.parent / failed / 'lco-source.json').write_text('{}')
+            release = __import__('threading').Event()
+            #account already has a download running
+            busy = lambda executor=None, owner=None: 1 if owner == account else 0
+            with patch.object(main, 'store', store), patch.object(main, 'require_capacity'), \
+                 patch.object(main.input_retention, 'status', return_value={'expired': False}), \
+                 patch.object(main.executions, 'count', side_effect=busy), \
+                 patch.object(main, '_inspect_job', side_effect=lambda request, cancelled: release.wait(5)):
+                client = TestClient(main.app); headers = {'Authorization': 'Bearer source-test-token'}
+                body = {'job_id': failed, 'archive_path': f'{failed}/input.zip', 'observer_code': 'TEST', 'inspect_only': True}
+                try:
+                    refused = client.post('/jobs', headers=headers, json={**body, 'account': account})
+                    self.assertEqual((refused.status_code, refused.json()['detail']), (409, 'Waiting for your other download to finish.'))
+                    self.assertEqual(store.get(failed).state, JobState.FAILED)
+                    allowed = client.post('/jobs', headers=headers, json={**body, 'account': other})
+                    self.assertEqual(allowed.status_code, 202)
+                    self.assertEqual(store.get(failed).state, JobState.QUEUED)
+                finally:
+                    release.set()
+                    main.executions.cancel(failed)
+
     def test_native_directory_route_streams_exact_originals_without_building_an_archive(self):
         from fastapi.testclient import TestClient
         from app.models import ReductionStatus, JobState

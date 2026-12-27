@@ -15,7 +15,7 @@ import type { ReductionSelection } from "@/lib/reduction-selection";
 import { reductionProgress } from "@/lib/reduction-progress";
 import { saveExecutionChoice } from "@/lib/reduction-execution";
 import { navigateInPlace } from "@/lib/in-place-navigation";
-import { AUTO_IMPORT_AHEAD, AUTO_IMPORT_ENDPOINT, autoOpenFailure, autoDiskBudget, autoDiskNeed, fitAutoDisk, autoDownloadAhead, appendAutoNote, autoOpeningMessage, withoutStallNote, autoActivity, autoCandidate, autoReclaims, autoImportOutcome, autoQueueSummary, autoReady, autoStep, autoWeight, currentAutoItems, enqueueAuto, retryFailedAuto, retryFailedImports, reconcileAuto, removeAutoImport, retryStoppedAuto,
+import { AUTO_IMPORT_AHEAD, AUTO_IMPORT_ENDPOINT, autoOpenFailure, autoRetryLater, autoDiskBudget, autoDiskNeed, fitAutoDisk, autoDownloadAhead, appendAutoNote, autoOpeningMessage, withoutStallNote, autoActivity, autoCandidate, autoReclaims, autoImportOutcome, autoQueueSummary, autoReady, autoStep, autoWeight, currentAutoItems, enqueueAuto, retryFailedAuto, retryFailedImports, reconcileAuto, removeAutoImport, retryStoppedAuto,
   catalogRetryAt, recheckImports, settleAutoImport, updateAutoItem, type AutoFacts, type AutoImportProvider, type AutoQueueItem } from "@/lib/auto-queue";
 import { backgroundTimeout } from "@/lib/background-timer";
 import { noteAutoImported, reportAutoReview, useBrowserDevice, setAutoHost, setAutoImportStage, setAutoLaneStage, setAutoQueueStage, useAutoCapacity, useAutoHost, useAutoImports, useAutoLane, useAutoMode, useAutoQueue, useAutoMoving, useAutoReviewMessage, useAutoStage, useSiteUpdating } from "@/lib/auto-mode";
@@ -347,7 +347,7 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
           change(list => updateAutoItem(list, id, { state: "waiting", attempts: (list.find(item => item.id === id)?.attempts ?? 0) + 1, retriedAt: Date.now() }));
         } catch (reason) {
           //no answer keeps place and retries later
-          change(list => updateAutoItem(list, id, reason instanceof ApiResponseError ? { state: "failed", note: apiErrorMessage(reason, "Could not retry this observation") } : { state: "waiting", retriedAt: Date.now() }));
+          change(list => updateAutoItem(list, id, reason instanceof ApiResponseError && !autoRetryLater(reason.status, reason.message) ? { state: "failed", note: apiErrorMessage(reason, "Could not retry this observation") } : { state: "waiting", retriedAt: Date.now() }));
         } finally { retrying.current = false; }
       })();
       return;

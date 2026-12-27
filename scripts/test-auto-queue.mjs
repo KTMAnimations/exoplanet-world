@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { recheckImports, catalogRetryAt, AUTO_STALL_NOTE, withoutStallNote, autoOpeningMessage, autoQueueSummary, autoReviewStop, autoStopPaused, retryFailedAuto, retryFailedImports, AUTO_ELSEWHERE_NOTE, AUTO_RUNNING_SILENT_MS, AUTO_HELD_NOTE, AUTO_INTERRUPTIONS, AUTO_RECLAIMS, AUTO_RETRIES, autoFailure, badDataReason, AUTO_IMPORT_LIMIT, addAutoImport, autoImportKey, autoImportOutcome, parseAutoImports, removeAutoImport, settleAutoImport, AUTO_QUEUE_LIMIT, autoCandidate, autoQueueCounts, autoReady, autoStep, currentAutoItem, enqueueAuto, parseAutoQueue, reconcileAuto, retryStoppedAuto, updateAutoItem } from "../src/lib/auto-queue.ts";
+import { autoRetryLater, recheckImports, catalogRetryAt, AUTO_STALL_NOTE, withoutStallNote, autoOpeningMessage, autoQueueSummary, autoReviewStop, autoStopPaused, retryFailedAuto, retryFailedImports, AUTO_ELSEWHERE_NOTE, AUTO_RUNNING_SILENT_MS, AUTO_HELD_NOTE, AUTO_INTERRUPTIONS, AUTO_RECLAIMS, AUTO_RETRIES, autoFailure, badDataReason, AUTO_IMPORT_LIMIT, addAutoImport, autoImportKey, autoImportOutcome, parseAutoImports, removeAutoImport, settleAutoImport, AUTO_QUEUE_LIMIT, autoCandidate, autoQueueCounts, autoReady, autoStep, currentAutoItem, enqueueAuto, parseAutoQueue, reconcileAuto, retryStoppedAuto, updateAutoItem } from "../src/lib/auto-queue.ts";
 
 const item = (id, changes = {}) => ({ id, name: `${id}.zip`, addedAt: 1, state: "waiting", execution: "browser", ...changes });
 
@@ -299,6 +299,11 @@ test("a refused import keeps its place, and only a real refusal fails it", () =>
   assert.deepEqual(autoImportOutcome(202, { job }), { kind: "imported", job });
   assert.equal(autoImportOutcome(200, {}).kind, "failed");
   //server limits and faults get waited out
+  //busy server keeps a retry waiting
+  assert.equal(autoRetryLater(409, "Waiting for your other download to finish."), true);
+  assert.equal(autoRetryLater(409, "The worker queue is full. Try importing in a moment."), true);
+  assert.equal(autoRetryLater(409, "Only a stopped observation can be retried."), false);
+  assert.equal(autoRetryLater(404, "Waiting for your other download to finish."), false);
   assert.deepEqual(autoImportOutcome(409, "The worker queue is full. Try importing in a moment."), { kind: "later", message: "The worker queue is full. Try importing in a moment." });
   assert.equal(autoImportOutcome(409, { error: "Ten of your observations are still opening. Wait for one to finish, or remove one from Observations." }).kind, "later");
   for (const status of [429, 500, 502, 503, 504]) assert.equal(autoImportOutcome(status, "").kind, "later");

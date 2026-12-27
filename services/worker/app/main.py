@@ -1401,6 +1401,9 @@ def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
                 if request.inspect_only and existing.state == JobState.FAILED:
                     if executions.active(request.job_id):
                         raise HTTPException(status_code=409, detail="This job is still stopping. Try again shortly.")
+                    #retried downloads wait their turn too
+                    if importing:
+                        require_download_turn(request.account)
                     #retire old reduction output before rerun
                     archive_reduction_log(root)
                     queued = store.update(
