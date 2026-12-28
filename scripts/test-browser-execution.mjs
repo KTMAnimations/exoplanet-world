@@ -2076,6 +2076,16 @@ test('a finished result the account holds keeps no local files, submitted or not
   assert.deepEqual(h.removed, []);
 });
 
+test('a night checked while queued is still released once it finishes in the same tab', async () => {
+  const h = releaseHarness();
+  h.local('queued', { state: 'ready', synced: false });
+  await h.release('owner', [{ id: 'queued', state: 'ready' }]);
+  assert.deepEqual(h.removed, [], 'Frames of a night still to run stay');
+  Object.assign(h.records.queued.job, { state: 'succeeded', synced: true });
+  await h.release('owner', [{ id: 'queued', state: 'succeeded', execution: { kind: 'local' } }]);
+  assert.deepEqual(h.removed, [h.key('queued')]);
+});
+
 function sweepHarness({ account, owner = 'owner', now = Date.now() }) {
   const exports = {}, removed = [], messages = [], blocked = new Set(), records = {}, states = {}, deletedCaches = [];
   const key = id => createHash('sha256').update(`owner:${id}`).digest('hex');

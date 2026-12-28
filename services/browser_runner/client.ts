@@ -337,7 +337,8 @@ export function releaseSubmittedOriginals(userId: string, jobs: readonly Pick<Jo
   //also check observations no longer browser-assigned
   return Promise.allSettled(jobs.filter(job => job.state === "succeeded" || !job.execution && ["ready", "failed", "cancelled"].includes(job.state))
     .map(job => {
-      const key = `${userId}:${job.id}`;
+      //queued check never blocks finished release
+      const key = `${userId}:${job.id}:${job.state}`;
       if (released.has(key)) return;
       let pending = releasing.get(key);
       if (!pending) {
