@@ -52,7 +52,6 @@
 .watch { display: flex; align-items: center; min-height: 44px; width: fit-content; margin: 19px 0 0; padding: 0; gap: 10px; border: 0; background: none; font-size: 14px; font-weight: 750; cursor: pointer; }
 .watch svg { box-sizing: content-box; padding: 9px 8px 9px 10px; border: 1px solid #ffffffaa; border-radius: 50%; }
 .watch:hover svg { color: var(--home-ink); background: white; }
-.watch span { color: #c9cbcf; font-size: 13px; font-weight: 500; }
 .film { width: min(1160px, 94vw, calc((100dvh - 82px) * 16 / 9)); max-width: none; max-height: none; padding: 0; border: 0; margin: auto; background: #08090a; color: white; }
 .film::backdrop { background: #000d; }
 .film video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; background: black; }
