@@ -36,9 +36,8 @@ export function HomeFilm() {
 
   return (
     <>
-      <button className={styles.watch} type="button" aria-haspopup="dialog" onClick={openFilm}>
-        <Play size={14} fill="currentColor" aria-hidden="true" />
-        Watch the film
+      <button className={styles.watch} type="button" aria-haspopup="dialog" aria-label="Watch the film" title="Watch the film" onClick={openFilm}>
+        <Play size={16} fill="currentColor" aria-hidden="true" />
       </button>
       <dialog className={styles.film} ref={dialog} aria-label="Exoplanet World film"
         onClose={closeFilm}

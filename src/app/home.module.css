@@ -41,7 +41,8 @@
 .primaryLink:hover { background: var(--green-dark); }
 .hero .primaryLink { border-color: white; background: var(--white); color: var(--home-ink); }
 .hero .primaryLink:hover { background: var(--soft); }
-.heroMore { display: inline-flex; justify-content: center; align-items: center; min-height: 49px; padding: 11px 22px; border: 1px solid #ffffffb3; margin-left: 14px; font-size: 13px; font-weight: 750; text-decoration: none; }
+.heroActions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
+.heroMore { display: inline-flex; justify-content: center; align-items: center; min-height: 49px; padding: 11px 22px; border: 1px solid #ffffffb3; font-size: 13px; font-weight: 750; text-decoration: none; }
 .heroMore:hover { background: #ffffff1a; }
 .heroFigure { position: absolute; inset: 0; margin: 0; }
 .heroImage { position: absolute; inset: 0; overflow: hidden; }
@@ -49,9 +50,8 @@
 .heroImage::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, #000000ed 0%, #000000b3 45%, #00000026 100%); }
 .heroFigure figcaption { position: absolute; right: 24px; bottom: 14px; max-width: calc(100% - 48px); color: white; font-size: 10px; line-height: 1.6; text-align: right; text-shadow: 0 1px 3px #000; }
 .heroFigure figcaption svg { vertical-align: middle; }
-.watch { display: flex; align-items: center; min-height: 44px; width: fit-content; margin: 19px 0 0; padding: 0; gap: 10px; border: 0; background: none; font-size: 14px; font-weight: 750; cursor: pointer; }
-.watch svg { box-sizing: content-box; padding: 9px 8px 9px 10px; border: 1px solid #ffffffaa; border-radius: 50%; }
-.watch:hover svg { color: var(--home-ink); background: white; }
+.watch { display: inline-flex; flex: none; justify-content: center; align-items: center; width: 49px; height: 49px; margin: 0; padding: 0 0 0 2px; border: 1px solid #ffffffb3; border-radius: 50%; background: none; color: white; cursor: pointer; }
+.watch:hover { color: var(--home-ink); background: white; }
 .film { width: min(1160px, 94vw, calc((100dvh - 82px) * 16 / 9)); max-width: none; max-height: none; padding: 0; border: 0; margin: auto; background: #08090a; color: white; }
 .film::backdrop { background: #000d; }
 .film video { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; background: black; }
@@ -160,7 +160,8 @@
   .heroIntro { max-width: 540px; font-size: 16px; margin: 24px 0 28px; }
   .heroImage > img { object-position: 62% center; }
   .heroImage::after { background: #000000b8; }
-  .heroMore { margin-left: 9px; padding-inline: 16px; }
+  .heroActions { gap: 10px 9px; }
+  .heroMore { padding-inline: 16px; }
   .heroFigure figcaption { right: 20px; bottom: 12px; max-width: calc(100% - 40px); font-size: 9px; }
   .affiliationLogos { gap: 28px 24px; max-width: 520px; }
   .affiliationLogos a { flex: 0 1 calc((100% - 24px) / 2); }
@@ -183,8 +184,8 @@
 
 @media (max-width: 480px) {
   .founder img { width: 64px; height: 64px; }
-  .hero .primaryLink, .heroMore { display: flex; width: fit-content; }
-  .heroMore { margin: 10px 0 0; }
+  /*play sits beside first button*/
+  .heroMore { order: 1; }
   .menuToggle { padding: 8px; }
   .menuToggle span { display: none; }
 }

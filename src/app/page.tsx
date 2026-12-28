@@ -34,13 +34,16 @@ export default function Home() {
           <div className={styles.heroCopy}>
             <HeroHeading id="hero-heading" />
             <p className={styles.heroIntro}>{PROJECT_DESCRIPTION}</p>
-            <Link className={styles.primaryLink} href="/observations/new">Start your first project <ArrowRight size={18} aria-hidden="true" /><NavigationProgress /></Link>
-            <Link className={styles.heroMore} href="/contact#educators">Start a school or club project<NavigationProgress /></Link>
-            <HomeFilm />
+            <div className={styles.heroActions}>
+              <Link className={styles.primaryLink} href="/observations/new">Start your first project <ArrowRight size={18} aria-hidden="true" /><NavigationProgress /></Link>
+              <Link className={styles.heroMore} href="/contact#educators">Start a school or club project<NavigationProgress /></Link>
+              <HomeFilm />
+            </div>
           </div>
           <figure className={styles.heroFigure}>
             <div className={styles.heroImage}>
-              <Image src="/home/star-party.webp" alt="Observers gather around a telescope under a star-filled sky at Saint-Gaudens National Historical Park." width={1600} height={1067} sizes="100vw" preload />
+              {/*static file stays cached at edge*/}
+              <Image src="/home/star-party.webp" alt="Observers gather around a telescope under a star-filled sky at Saint-Gaudens National Historical Park." width={1600} height={1067} loading="eager" fetchPriority="high" unoptimized />
             </div>
             <figcaption><a href="https://www.nps.gov/saga/planyourvisit/star-party.htm" target="_blank" rel="noreferrer">Photo: NPS / Eli Burakian <ArrowUpRight size={11} aria-hidden="true" /></a></figcaption>
           </figure>
