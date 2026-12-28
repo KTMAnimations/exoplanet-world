@@ -81,6 +81,7 @@ async def lifespan(_app):
     finally:
         catalog_stopping.set()
         liverpool_recent.close()
+        recent_targets.close()  #write pending lco index
         raw_archives.close()
         aavso_record_count.close()
         task.cancel()

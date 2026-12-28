@@ -273,6 +273,25 @@ class LcoRecentTests(unittest.TestCase):
         self.assertEqual(result[1]["record"]["observed_at"], "2018-09-03T05:00:00+00:00")
         self.assertEqual(self.archive().listing()["request_budget_remaining"], DAILY_REQUESTS - 1)
 
+    def test_index_changes_write_at_most_once_a_minute_and_on_close(self):
+        archive = self.archive()
+        archive._load()
+        with patch("app.lco_recent.SAVE_SECONDS", .5), patch.object(archive, "_save", wraps=archive._save) as save:
+            for _ in range(3):
+                with archive.lock:
+                    archive._changed()
+            self.assertEqual(save.call_count, 1)
+            time.sleep(.8)
+            self.assertEqual(save.call_count, 2)
+            archive.requests = [time.time()] * 3
+            with archive.lock:
+                archive._changed()
+            self.assertEqual(save.call_count, 2)
+            archive.close()
+            self.assertEqual(save.call_count, 3)
+        self.assertEqual(len(json.loads(self.path.read_text())["request_times"]), 3)
+        self.assertIsNone(archive.flush_timer)
+
     def test_daily_budget_cannot_be_reset_by_refresh_or_restart(self):
         archive = self.archive()
         archive.listing()
@@ -395,6 +414,7 @@ class LcoRecentTests(unittest.TestCase):
         self.assertNotIn("filename", json.dumps(listing))
         self.assertNotIn("X-Amz", json.dumps(listing))
         self.assertEqual(archive.used, 3)
+        archive.close()  #restart writes pending index
         reloaded = RecentTargets(self.path); reloaded.next_refresh = float("inf")
         self.assertEqual(reloaded.listing()["runs"], listing["runs"])
 
@@ -525,6 +545,7 @@ class LcoRecentTests(unittest.TestCase):
             archive.observe([frame_record(raw_frame(target_name=name), query(name))])
         self.assertEqual({item["target"] for item in archive.histories.values()}, {"HAT-P-32", "HATP32"})
         self.assertEqual({item["host"] for item in archive.histories.values()}, {host_key("HAT-P-32")})
+        archive.close()  #restart writes pending index
         reloaded = RecentTargets(self.path); reloaded._load()
         self.assertEqual(reloaded.histories, archive.histories)
 
@@ -548,6 +569,7 @@ class LcoRecentTests(unittest.TestCase):
             self.assertEqual([call.kwargs["params"]["start"][:4] for call in api.call_args_list],
                              [str(datetime.now(timezone.utc).year), str(datetime.now(timezone.utc).year - 1)])
             self.assertEqual(archive.used, 2)
+            archive.close()  #restart writes pending index
             reloaded = RecentTargets(self.path); reloaded.next_refresh = float("inf"); reloaded._load()
             self.assertEqual(reloaded.discovery, archive.discovery)
             reloaded._browse_archive(limit=1)

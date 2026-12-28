@@ -9,7 +9,7 @@ import re
 import math
 import os
 from pathlib import Path
-from threading import Event, Lock, Thread
+from threading import Event, Lock, Thread, Timer
 import time
 
 from .lco import Archive, api_json, frame_record, group_runs, query, stamp, SOURCE
@@ -20,6 +20,7 @@ from .lco_credentials import configured as credentials_configured, page_size, da
 REFRESH_SECONDS = 6 * 3600
 RECHECK_SECONDS = 7 * 86400
 FAILURE_COOLDOWN = 300
+SAVE_SECONDS = 60  #big index rewrites once a minute
 RECENT_PREFIXES = ("WASP", "HAT", "HATS", "TOI", "NGTS", "KELT", "Qatar", "TrES",
                    "CoRoT", "K2-", "Kepler", "GJ", "LHS", "HD", "TIC")
 
@@ -110,6 +111,9 @@ class RecentTargets:
         self.error = None
         self.updated_at = None
         self.visible_sequences = {}
+        self.saved_at = None
+        self.dirty = False
+        self.flush_timer = None
 
     def _path(self):
         return self.path or Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "runtime/work"))) / "lco-host-index.json"
@@ -212,6 +216,28 @@ class RecentTargets:
                                          "histories": self.histories, "discovery": self.discovery,
                                          "samples": self.samples, "retry_after": self.retry_after}, separators=(",", ":")))
         temporary.replace(path)
+        self.saved_at = time.monotonic()
+        self.dirty = False
+
+    def _changed(self):
+        #caller holds lock, writes within minute
+        if self.load_error:
+            return
+        wait = 0 if self.saved_at is None else self.saved_at + SAVE_SECONDS - time.monotonic()
+        if wait <= 0:
+            self._save()
+            return
+        self.dirty = True
+        if self.flush_timer is None:
+            self.flush_timer = Timer(wait, self._flush)
+            self.flush_timer.daemon = True
+            self.flush_timer.start()
+
+    def _flush(self):
+        with self.lock:
+            self.flush_timer = None
+            if self.dirty:
+                self._save()
 
     def _budget(self):
         cutoff = time.time() - 86400
@@ -227,7 +253,7 @@ class RecentTargets:
                 return False
             self.requests.append(time.time())
             self.used = len(self.requests)
-            self._save()  #save before sending to keep allowance
+            self._changed()  #allowance saved within a minute
             return True
 
     def _enqueue(self, record, site, telescope):
@@ -323,13 +349,13 @@ class RecentTargets:
                     excluded=sum(not run.get("incomplete") and run["frames"] < 5 for run in listing["runs"]),
                     latest=max(latest, max((run.get("end", "") for run in listing["runs"]), default="")))
                 self.updated_at = datetime.now(timezone.utc).isoformat()
-                self._save()
+                self._changed()
             return True
         except (OSError, ValueError):
             with self.lock:
                 #keep verified dataset through outages
                 self.sequences[key]["retry_after"] = time.time() + FAILURE_COOLDOWN
-                self._save()
+                self._changed()
             return False
 
     def _browse_history(self):
@@ -360,11 +386,11 @@ class RecentTargets:
                 self.histories[key] = {**item, "offset": item["offset"] + len(payload["results"]),
                     "checked": now, "done": not more, "retry_after": 0}
                 self.updated_at = datetime.now(timezone.utc).isoformat()
-                self._save()
+                self._changed()
         except (OSError, ValueError):
             with self.lock:
                 self.histories[key]["retry_after"] = time.time() + FAILURE_COOLDOWN
-                self._save()
+                self._changed()
         return True
 
     def _count_sequences(self, limit=2):
@@ -443,7 +469,7 @@ class RecentTargets:
                             self.entries[key] = {"record": record, "checked": time.time(),
                                                  "offset": 0, "complete": True}
                     self.updated_at = datetime.now(timezone.utc).isoformat()
-                    self._save()
+                    self._changed()
 
     def _browse_archive(self, limit=2):
         #time spread windows reach old hosts
@@ -479,11 +505,11 @@ class RecentTargets:
                     for child in children:
                         self.discovery.setdefault(lco_discovery.window_key(child), child)
                     self.updated_at = datetime.now(timezone.utc).isoformat()
-                    self._save()
+                    self._changed()
             except (OSError, ValueError):
                 with self.lock:
                     self.discovery[key]["retry_after"] = time.time() + FAILURE_COOLDOWN
-                    self._save()
+                    self._changed()
         return bool(keys)
 
     def _update(self):
@@ -545,7 +571,7 @@ class RecentTargets:
                             else:
                                 #one slow host cannot stall catalog
                                 self.retry_after[key] = time.time() + FAILURE_COOLDOWN
-                            self._save()
+                            self._changed()
                     failures = 0 if success else failures + 1
                     if failures >= 2:
                         with self.lock:
@@ -663,6 +689,12 @@ class RecentTargets:
         thread = self.thread
         if thread is not None:
             thread.join(timeout=8)
+        with self.lock:
+            if self.flush_timer is not None:
+                self.flush_timer.cancel()
+                self.flush_timer = None
+            if self.dirty:
+                self._save()
 
     def observe(self, frames):
         #host searches add metadata for free
@@ -685,7 +717,7 @@ class RecentTargets:
                 if current is None or record["observed_at"] > current["observed_at"]:
                     self.entries[key] = {"record": record, "checked": time.time(), "offset": 0, "complete": True}
                     self.updated_at = datetime.now(timezone.utc).isoformat()
-            self._save()
+            self._changed()
 
 
 recent_targets = RecentTargets()
