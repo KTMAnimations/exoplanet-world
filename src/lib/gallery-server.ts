@@ -3,6 +3,7 @@ import { query } from "@/lib/db";
 import { aavsoObservations, type AavsoObservation } from "@/lib/aavso-observations";
 import { aavsoSubmissionPresent } from "@/lib/aavso-submission-presence";
 import { archivedOutputs, archiveUrl, recordExists } from "@/lib/aavso-archive";
+import { archivedFrameCount } from "@/lib/archived-frame-counts";
 import { aavsoRecordId, isPublicOutput, observationSource, primaryReport, publicGraphs, publicOutputs, publicReport, reportMetadata, residualScatterFromParams, sortGalleryContributions } from "@/lib/gallery";
 import type { PublicContribution, PublicOutput } from "@/lib/gallery";
 import type { AavsoSubmission, Artifact } from "@/lib/jobs";
@@ -116,7 +117,9 @@ async function readContribution(row: GalleryRow, record: string): Promise<Public
   }
   return {
     id: row.id, target: metadata.target, telescope: visibleTelescope(row.telescope),
-    observedAt: row.observed_at, frameCount: /\.txt$/i.test(row.source_name ?? "") ? null : row.frame_count, pointCount: metadata.pointCount, fitSnr: snr, residualScatterPercent: scatter,
+    observedAt: row.observed_at,
+    frameCount: /\.txt$/i.test(row.source_name ?? "") ? null : row.frame_count ?? archivedFrameCount(record, data),
+    pointCount: metadata.pointCount, fitSnr: snr, residualScatterPercent: scatter,
     observerCode: metadata.observerCode, secondaryObserverCode: metadata.secondaryObserverCode,
     dataSource: observationSource(row.source_name, row.telescope, metadata.secondaryObserverCode),
     submittedAt: row.submission?.submittedAt ?? null,
@@ -202,7 +205,7 @@ async function importedContribution(listing?: AavsoObservation): Promise<PublicC
   return {
     id: `aavso-${record}`, target: metadata.target, telescope: listing ? null : "Cecilia",
     observedAt: listing?.observedAt ?? (date ? `${date[1]}-${date[2]}-${date[3]}` : null),
-    frameCount: null, pointCount: metadata.pointCount, fitSnr: original ? fitSnrFromParams(original) : null,
+    frameCount: archivedFrameCount(record, report[1]), pointCount: metadata.pointCount, fitSnr: original ? fitSnrFromParams(original) : null,
     residualScatterPercent: original ? residualScatterFromParams(original) : null,
     observerCode: metadata.observerCode, secondaryObserverCode: metadata.secondaryObserverCode,
     dataSource,

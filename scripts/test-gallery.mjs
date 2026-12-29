@@ -14,6 +14,7 @@ import { jobStatusLabel } from "../src/lib/jobs.ts";
 import * as gallery from "../src/lib/gallery.ts";
 import { leaderboard, rankObservers } from "../src/lib/leaderboard.ts";
 import { readArchive } from "../src/lib/aavso-archive.ts";
+import { archivedFrameCount } from "../src/lib/archived-frame-counts.ts";
 import { zipStream, ZIP_LIMITS } from "../src/lib/zip.ts";
 import { reductionFailure } from "../src/lib/reduction-failure.ts";
 
@@ -485,6 +486,7 @@ test("gallery fit metrics use saved values and backfill only missing metrics fro
     } },
     "@/lib/db": {query:async()=>({rows})}, "@/lib/gallery":gallery, "@/lib/fit-snr":{fitSnr,fitSnrFromParams},
     "@/lib/aavso-submission-presence":{aavsoSubmissionPresent:async()=>true},
+    "@/lib/archived-frame-counts":{archivedFrameCount},
     "@/lib/aavso-archive":{recordExists:async()=>true,archivedOutputs:async()=>archived,archiveUrl:id=>`https://apps.aavso.org/exosite/d/${id}/`},
   };
   mocks['@/lib/result-files'] = resultSourceMock(mocks);
@@ -606,6 +608,7 @@ test('public geometry reads only verified target scientific files, including his
     'node:path':{join:(...parts)=>parts.join('/'),resolve:(...parts)=>parts.join('/'),sep:'/'},
     'node:fs/promises':{realpath:async path=>path,stat:async()=>({isFile:()=>true,size:100}),readFile:async path=>{read.push(path);return path.endsWith('.txt')?report:Buffer.from(path.endsWith('.json')?'{}':'curve');}},
     '@/lib/db':{query:async statement=>{sql.push(statement);return{rows};}},'@/lib/gallery':gallery,'@/lib/fit-snr':{fitSnr,fitSnrFromParams},
+    '@/lib/archived-frame-counts':{archivedFrameCount},
     '@/lib/aavso-archive':{recordExists:async()=>published,archivedOutputs:async()=>published?entries:null,archiveUrl:id=>id},
   };
   const exports={};
@@ -730,6 +733,7 @@ function downloadServer(overrides = {}) {
       readFile: async path => { reads.push(path); if (!files.has(path)) throw Error('Missing original'); return files.get(path); },
     },
     '@/lib/db': { query: async sql => { queries.push(sql); return { rows: state.rows }; } },
+    '@/lib/archived-frame-counts': { archivedFrameCount },
     '@/lib/aavso-archive': { recordExists: async record => { checks.push(record); return state.exists; }, archivedOutputs: async () => state.entries },
     '@/lib/gallery': gallery, '@/lib/fit-snr': { fitSnr, fitSnrFromParams }, '@/lib/zip': { ZIP_LIMITS },
     ...overrides,
@@ -741,10 +745,22 @@ function downloadServer(overrides = {}) {
   return { ...exports, id, state, published, files, reads, queries, checks, report };
 }
 
+test('archive counts never transfer to a replacement report or unknown receipt', () => {
+  const replacement = Buffer.from('#OBSCODE=RVBA\n#EXOPLANET_NAME=TrES-1 b\n');
+  for (const id of ['18973', '18974', '18987', '20933', '21689', '999']) {
+    assert.equal(archivedFrameCount(id, replacement), null);
+  }
+});
+
 test('gallery reconciles distinct receipts across observers and verifies recovered reports', async () => {
   const history = { RVBA: ['123', '124'], TEST: ['125', '126', '127'], EMPTY: [] };
   const archiveReads = [];
   const h = downloadServer({
+    '@/lib/archived-frame-counts': { archivedFrameCount: (id, report) => {
+      if (id === '123' && report.equals(h.report)) return 10;
+      if (id === '125' && report.includes('#OBSCODE=TEST')) return 20;
+      return null;
+    } },
     '@/lib/db': { query: async sql => ({ rows: sql.includes('aavso_accounts')
       ? Object.keys(history).map(observer_code => ({ observer_code })) : h.state.rows }) },
     '@/lib/aavso-submission-presence': { aavsoSubmissionPresent: async () => true },
@@ -769,7 +785,14 @@ test('gallery reconciles distinct receipts across observers and verifies recover
   const cards = await h.verifiedGallery();
   assert.deepEqual(Array.from(cards, item => item.id).sort(), [h.id, 'aavso-124', 'aavso-125'].sort());
   assert.ok(!archiveReads.includes('123'));
+  assert.equal(cards.find(item => item.id === h.id).frameCount, 10);
+  assert.equal(cards.find(item => item.id === 'aavso-124').frameCount, null);
   const card = cards.find(item => item.id === 'aavso-125');
+  assert.equal(card.frameCount, 20);
+  h.state.rows[0].frame_count = 12;
+  assert.equal((await h.galleryPreview())[0].frameCount, 12);
+  h.state.rows[0].source_name = 'refit.txt';
+  assert.equal((await h.galleryPreview())[0].frameCount, null);
   assert.equal(card.observerCode, 'TEST');
   assert.equal(card.observedAt, '2024-12-02');
   assert.match(card.outputs[0].url, /gallery\/aavso-125\/artifacts/);
