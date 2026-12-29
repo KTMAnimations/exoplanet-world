@@ -116,7 +116,7 @@ async function readContribution(row: GalleryRow, record: string): Promise<Public
   }
   return {
     id: row.id, target: metadata.target, telescope: visibleTelescope(row.telescope),
-    observedAt: row.observed_at, frameCount: row.frame_count, pointCount: metadata.pointCount, fitSnr: snr, residualScatterPercent: scatter,
+    observedAt: row.observed_at, frameCount: /\.txt$/i.test(row.source_name ?? "") ? null : row.frame_count, pointCount: metadata.pointCount, fitSnr: snr, residualScatterPercent: scatter,
     observerCode: metadata.observerCode, secondaryObserverCode: metadata.secondaryObserverCode,
     dataSource: observationSource(row.source_name, row.telescope, metadata.secondaryObserverCode),
     submittedAt: row.submission?.submittedAt ?? null,

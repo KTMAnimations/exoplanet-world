@@ -78,6 +78,7 @@ import { PublicArchiveBrowser } from "@/components/public-archive-browser";
 import { SubmittedObservationHistory } from "@/components/submitted-observation-history";
 import { SubmitAll, type SubmissionPipeline } from "@/components/submit-all";
 import { DeleteObservationOptions } from "@/components/delete-observation-options";
+import { ObserverLeaderboard } from "@/components/observer-leaderboard";
 import { GalleryPlots } from "@/components/gallery-plots";
 import { TransitVisualizer } from "@/components/transit-visualizer";
 import { ResultCaution } from "@/components/result-caution";
@@ -101,15 +102,15 @@ const DashboardPages = createContext<{ pages: Record<View, React.ReactNode>; vie
 export type GalleryPlanetRef = { slug: string; key?: string; name?: string };
 //catalog data keyed by planet key
 export type GalleryCatalog = Record<string, PlanetCatalogEntry>;
-type GalleryServerProps = { initial?: GalleryCard[]; complete?: boolean; planets?: boolean; planet?: GalleryPlanetRef; catalog?: GalleryCatalog };
+type GalleryServerProps = { observer?: string; initial?: GalleryCard[]; complete?: boolean; planets?: boolean; planet?: GalleryPlanetRef; catalog?: GalleryCatalog };
 
-export function DashboardPage({ view, gallery, complete, planets, planet, catalog }: { view: View; gallery?: GalleryCard[]; complete?: boolean; planets?: boolean; planet?: GalleryPlanetRef; catalog?: GalleryCatalog }) {
+export function DashboardPage({ view, gallery, observer, complete, planets, planet, catalog }: { view: View; gallery?: GalleryCard[]; observer?: string; complete?: boolean; planets?: boolean; planet?: GalleryPlanetRef; catalog?: GalleryCatalog }) {
   const dashboard = useContext(DashboardPages);
   if (!dashboard) throw new Error("DashboardPage requires the dashboard layout.");
   //view follows address
   const current = dashboard.view;
   //server rendered cards land in first html
-  if (current === "gallery" && view === "gallery" && (gallery || planets || planet)) return cloneElement(dashboard.pages.gallery as React.ReactElement<GalleryServerProps>, { initial: gallery, complete, planets, planet, catalog });
+  if (current === "gallery" && view === "gallery" && (gallery || planets || planet)) return cloneElement(dashboard.pages.gallery as React.ReactElement<GalleryServerProps>, { key: observer ?? "gallery", observer, initial: gallery, complete, planets, planet, catalog });
   return dashboard.pages[current];
 }
 
@@ -1345,7 +1346,12 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
             : <strong><LoaderCircle className="spin" /> Loading observation</strong>}
         </section></div>
       : <Workbench awaitingExecutionChoice={awaitingLocalChoice} inputRecovery={accountJob && recoverInputs ? <ObservationInputRecovery key={accountJob.id} job={accountJob} checking={inputs.checking} inputs={inputs.inputs} error={inputs.error} onRetry={() => void inputs.refresh()} onRestored={job => { setJobs(current => current.map(item => item.id === job.id ? job : item)); setExecutionChoices(current => ({ ...current, [job.id]: "server" })); }} /> : undefined} displayedExecution={browserView && browser.workspace && routeJobId ? browser.workspace.executionLocation(routeJobId) : currentExecution} browserView={browserView} operationBusy={reviewActivity || Boolean(browserJob && browser.workspace?.isBusy(browserJob.id))} onActivity={setReviewActivity} browserContent={<BrowserObservationWorkspace key={routeJobId} jobId={routeJobId} workspace={browser.workspace} job={browserJob} error={browser.error} requiresServer={browser.requiresServer} openingMessage={browser.openingMessage} waitingForLock={browser.waitingForLock} onTakeControl={() => routeJobId ? browser.takeControl(routeJobId) : Promise.resolve()} awaitingChoice={awaitingLocalChoice} preparation={routeJobId ? browser.preparation[routeJobId] : undefined} onOpenLocal={() => void chooseExecution("browser")} onServer={() => void chooseExecution("server")} onRetry={() => { if (routeJobId) void browser.open(routeJobId).catch(() => {}); }} onSynced={() => void loadAccount()} renderStage={(local, controls) => <ObservationStage local job={local} observerCode={user?.observerCode ?? null} disabled={jobActionBusy || controls.busy} onConnect={() => connectForObservation(local)} onStart={controls.start} onRetry={controls.retry} onEdit={controls.retry} onReset={useAnotherZip} onSubmit={() => void openSubmission(local)} onRetrySubmission={() => void retrySubmission(local)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />} />} execution={currentExecution} onExecution={value => void chooseExecution(value)} archiveView={pathname === PUBLIC_ARCHIVE_PATH} onImported={openImportedObservation} queueing={queueing} picks={picks} queue={<AutoQueueStatus userId={user?.id} jobs={visibleJobs} away />} user={user} job={workbenchJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onDelete={requestDeletion} onReopen={job => void reopenObservation(job)} canReopen={job => jobs.some(item => item.id === job.id)} onStop={(job, remove) => { if (remove) requestDeletion(job); else void stopObservation(job, false); }} onCheckout={() => { track("nasa"); prepareDataUpload(); }} onBrowse={() => { track("browse"); setCheckoutOpened(false); }} onHaveData={() => { track("zip_choice"); prepareDataUpload(); }} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => connectForObservation()} onStart={beginReduction} onSubmit={openSubmission} onRetrySubmission={retrySubmission} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />,
-    gallery: <Gallery open={loadGallery} contributions={contributions} ownCode={user?.observerCode} loading={galleryLoading} error={galleryError} onRetry={() => void loadGallery()}
+    gallery: pathname === "/gallery/leaderboard" ? <div className="product-page page-enter">
+      <header className="page-head"><h1>Leaderboard</h1></header>
+      <GalleryTabs section="leaderboard" />
+      {user && <AutoQueueStatus userId={user.id} jobs={visibleJobs} away />}
+      <ObserverLeaderboard ownCode={user?.observerCode} />
+    </div> : <Gallery open={loadGallery} contributions={contributions} ownCode={user?.observerCode} loading={galleryLoading} error={galleryError} onRetry={() => void loadGallery()}
       autoStatus={user ? <AutoQueueStatus userId={user.id} jobs={visibleJobs} away /> : null} />,
     settings: <Settings user={user} onConnect={() => setConnectOpen(true)} onSignIn={openSignIn} onSignOut={signOut} onNameSaved={savedName}
       autoStatus={user ? <AutoQueueStatus userId={user.id} jobs={visibleJobs} away /> : null} />,
@@ -1730,8 +1736,16 @@ function ArtifactList({ job }: { job: JobRecord }) {
 //light curves shown per page, newest first
 const GALLERY_PAGE = 12;
 
-function Gallery({ open, complete, contributions: loaded, initial, planets: planetIndex, planet, catalog, loading, error, onRetry, ownCode, autoStatus }: { open: (navigation: boolean, serverCards?: GalleryCard[]) => void; ownCode?: string | null;
-  /*auto queue banner stays in view*/ autoStatus?: React.ReactNode; contributions: GalleryCard[]; initial?: GalleryCard[]; complete?: boolean; planets?: boolean; planet?: GalleryPlanetRef; catalog?: GalleryCatalog; loading: boolean; error: string; onRetry: () => void }) {
+function GalleryTabs({ section }: { section: "curves" | "planets" | "leaderboard" }) {
+  return <nav className="record-tabs gallery-tabs" aria-label="Gallery sections">
+    <Link href="/gallery" className={section === "curves" ? "active" : undefined} aria-current={section === "curves" ? "page" : undefined}>Light curves<NavigationProgress /></Link>
+    <Link href="/gallery/planets" className={section === "planets" ? "active" : undefined} aria-current={section === "planets" ? "page" : undefined}>Planets<NavigationProgress /></Link>
+    <Link href="/gallery/leaderboard" className={section === "leaderboard" ? "active" : undefined} aria-current={section === "leaderboard" ? "page" : undefined}>Leaderboard<NavigationProgress /></Link>
+  </nav>;
+}
+
+function Gallery({ open, complete, observer, contributions: loaded, initial, planets: planetIndex, planet, catalog, loading, error, onRetry, ownCode, autoStatus }: { open: (navigation: boolean, serverCards?: GalleryCard[]) => void; ownCode?: string | null;
+  /*auto queue banner stays in view*/ autoStatus?: React.ReactNode; observer?: string; contributions: GalleryCard[]; initial?: GalleryCard[]; complete?: boolean; planets?: boolean; planet?: GalleryPlanetRef; catalog?: GalleryCatalog; loading: boolean; error: string; onRetry: () => void }) {
   useEffect(() => {
     //only index routes supply complete set
     const timer = window.setTimeout(() => open(true, complete && !planet ? initial : undefined), 0);
@@ -1739,7 +1753,7 @@ function Gallery({ open, complete, contributions: loaded, initial, planets: plan
   }, [open, initial, complete, planet]);
   //keep server cards until full list loads
   const contributions = initial?.length && (!loaded.length || (planet ? loading || Boolean(error) : loading && loaded.length < initial.length)) ? initial : loaded;
-  const [search,setSearch]=useState("");
+  const [search,setSearch]=useState(observer ?? "");
   const [resolvedSearch, setResolvedSearch] = useState<{ search: string; aliases: string[] } | null>(null);
   useEffect(() => {
     const name = search.trim();
@@ -1755,7 +1769,8 @@ function Gallery({ open, complete, contributions: loaded, initial, planets: plan
     return () => { controller.abort(); window.clearTimeout(timer); };
   }, [search]);
   const matches = useCallback((item: GalleryCard) =>
-    matchesGallerySearch(item, search, resolvedSearch?.search === search ? resolvedSearch.aliases : []), [search, resolvedSearch]);
+    observer && search === observer ? item.observerCode === observer
+      : matchesGallerySearch(item, search, resolvedSearch?.search === search ? resolvedSearch.aliases : []), [observer, search, resolvedSearch]);
   const groups = useMemo(() => galleryPlanets(contributions), [contributions]);
   const slugs = useMemo(() => new Map(groups.map(group => [group.key, group.slug])), [groups]);
   const shown = planet && (planet.key ? groups.find(group => group.key === planet.key) : planetBySlug(groups, planet.slug));
@@ -1774,10 +1789,7 @@ function Gallery({ open, complete, contributions: loaded, initial, planets: plan
   const planetSection = Boolean(planetIndex || planet);
   //planet card carries the page heading
   return <div className="product-page page-enter">{!(planet && shown) && <header className="page-head"><h1>{planet ? `${planet.name ?? "Planet"} light curves` : planetIndex ? "Planets" : "Light curve gallery"}</h1></header>}
-    <nav className="record-tabs gallery-tabs" aria-label="Gallery sections">
-      <Link href="/gallery" className={planetSection ? undefined : "active"} aria-current={planetSection ? undefined : "page"}>Light curves<NavigationProgress /></Link>
-      <Link href="/gallery/planets" className={planetSection ? "active" : undefined} aria-current={planetIndex ? "page" : undefined}>Planets<NavigationProgress /></Link>
-    </nav>
+    <GalleryTabs section={planetSection ? "planets" : "curves"} />
     {autoStatus}
     {planet ? shown && <><PlanetCard name={planet.name ?? shown.name} entry={catalog?.[shown.key]} lightCurves={shown.cards.length} observers={shown.observers}
         firstObserved={shown.firstObserved} lastObserved={shown.lastObserved} /><PlanetOrbit name={planet.name ?? shown.name} facts={catalog?.[shown.key]?.facts} /><PlanetSectionHeading>Light curves</PlanetSectionHeading></>

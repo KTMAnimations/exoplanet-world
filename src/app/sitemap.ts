@@ -27,6 +27,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${SITE_URL}/contact`, lastModified: "2026-11-17" },
     { url: "https://exoplanet.world/gallery" },
     { url: `${SITE_URL}/gallery/planets`, ...(planets.some(planet => planet.lastModified) ? { lastModified: planets.map(planet => String(planet.lastModified ?? "")).sort().at(-1) } : {}) },
+    { url: `${SITE_URL}/gallery/leaderboard` },
     ...planets,
     { url: `${SITE_URL}/guides`, lastModified: "2026-11-17" },
     ...researchGuides.map(guide => ({ url: `${SITE_URL}/guides/${guide.slug}`, lastModified: guide.updated })),

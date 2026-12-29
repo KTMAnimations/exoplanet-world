@@ -12,6 +12,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { createRequire } from "node:module";
 import { jobStatusLabel } from "../src/lib/jobs.ts";
 import * as gallery from "../src/lib/gallery.ts";
+import { leaderboard, rankObservers } from "../src/lib/leaderboard.ts";
 import { readArchive } from "../src/lib/aavso-archive.ts";
 import { zipStream, ZIP_LIMITS } from "../src/lib/zip.ts";
 import { reductionFailure } from "../src/lib/reduction-failure.ts";
@@ -203,6 +204,69 @@ test("the gallery shows the newest 12 light curves and keeps the rest behind Sho
   const few = render(newestFirst.slice(0, 12));
   assert.equal([...few.matchAll(/<article class="gallery-card"/g)].length, 12);
   assert.doesNotMatch(few, /Show more/);
+});
+
+test("observer rankings use distinct receipts, normalized planets and known frames", () => {
+  const entry = (id, observerCode, target, frameCount) => ({
+    receiptUrl: `https://apps.aavso.org/exosite/g/${id}/`, observerCode, target, frameCount, submittedAt: null,
+  });
+  const result = leaderboard([
+    entry(1, "RVBA", "WASP-12 b", 31),
+    entry(1, "RVBA", "WASP-12 b", 31),
+    entry(2, "rvba", "WASP12b", null),
+    entry(3, "BBB", "HAT-P-32 b", 10),
+    entry(4, "BBB", "HAT-P-32 c", 42),
+    entry(5, "CCC", "WASP-12 b", null),
+    entry("invalid", "XXX", "WASP-12 b", 55),
+  ], new Date("2026-12-29T00:00:00Z"));
+  const rows = result.periods.all;
+  assert.equal(result.undated, 5);
+  assert.deepEqual(result.periods.year, []);
+  assert.deepEqual(rows[0], {observer:"RVBA", submissions:2, planets:1, frames:31, missingFrames:1});
+  assert.deepEqual(rankObservers(rows, "submissions").map(row => [row.observer, row.rank]), [["BBB",1],["RVBA",1],["CCC",3]]);
+  assert.deepEqual(rankObservers(rows, "planets").map(row => row.rank), [1,2,2]);
+  assert.deepEqual(rankObservers(rows, "frames").map(row => [row.frames, row.rank]), [[52,1],[31,2],[null,null]]);
+});
+
+test("periods use submission timestamps and Monday UTC weeks across calendar years", () => {
+  const times = ["2025-12-28T23:59:59Z", "2025-12-29T00:00:00Z", "2026-01-01T00:00:00Z", "2026-01-03T12:00:00+03:00", null];
+  const items = times.map((submittedAt, i) => ({ submittedAt, observedAt:"2019-01-01", target:"WASP-35 b",
+    observerCode:"TEST", frameCount:10, receiptUrl:`https://apps.aavso.org/exosite/g/${i+1}/` }));
+  const {periods} = leaderboard(items, new Date("2026-01-04T12:00:00Z"));
+  assert.equal(periods.all[0].submissions, 5);
+  assert.equal(periods.week[0].submissions, 3);
+  assert.equal(periods.month[0].submissions, 2);
+  assert.equal(periods.year[0].submissions, 2);
+  assert.equal(leaderboard(items, new Date("2026-02-02T00:00:00Z")).periods.month.length, 0);
+});
+
+test("leaderboard requests share verification and keep complete standings during outages", async () => {
+  let calls = 0, now = Date.parse("2026-01-04T23:59:45Z");
+  class Clock extends Date {
+    constructor() { super(now); }
+    static now() { return now; }
+  }
+  const mocks = {
+    "@/lib/leaderboard": { leaderboard },
+    "@/lib/gallery-server": { verifiedGallery: async unavailable => {
+      calls++;
+      if (calls > 1) { unavailable(); return []; }
+      return [{ observerCode: "ABC", target: "TrES-1 b", submittedAt: null, frameCount: 100, receiptUrl: "https://apps.aavso.org/exosite/g/1/" }];
+    } },
+  };
+  const exports = {};
+  vm.runInNewContext(ts.transpileModule(readFileSync(new URL("../src/lib/leaderboard-server.ts", import.meta.url), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText, { exports, require: name => mocks[name], setTimeout, clearTimeout, Date: Clock });
+  const results = await Promise.all([exports.observerLeaderboard(), exports.observerLeaderboard()]);
+  assert.equal(results[0], results[1]);
+  assert.equal(await exports.observerLeaderboard(), results[0]);
+  assert.equal(calls, 1);
+  now += 20_000;
+  const fallback = await exports.observerLeaderboard();
+  assert.equal(calls, 2);
+  assert.equal(fallback.stale, true);
+  assert.equal(fallback.periods.all[0].observer, "ABC");
 });
 
 test("gallery cards offer one ZIP download without an expanding file list", () => {
