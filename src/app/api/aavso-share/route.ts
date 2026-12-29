@@ -7,6 +7,11 @@ export const dynamic = "force-dynamic";
 //exoplanet world share of aavso records
 export async function GET() {
   const share = await aavsoShare();
-  if (share) return NextResponse.json(share, { headers: { "Cache-Control": "public, max-age=300" } });
-  return NextResponse.json({ error: "Share unavailable." }, { status: 503, headers: { "Cache-Control": "no-store" } });
+  return NextResponse.json(share ?? { error: "Share unavailable." }, {
+    status: share ? 200 : 503,
+    headers: {
+      "Access-Control-Allow-Origin": "https://royvaid.com",
+      "Cache-Control": share ? "public, max-age=300" : "no-store",
+    },
+  });
 }
