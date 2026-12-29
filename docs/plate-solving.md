@@ -34,6 +34,8 @@ Server-only, in the worker environment file under `/etc/exoplanet-world`. Never 
     EXOPLANET_WORLD_SOLVE_FIELD_EXE=/usr/bin/solve-field
     EXOPLANET_WORLD_ASTROMETRY_INDEX=/opt/astrometry/data
 
+Separate index folders with `:` to add a set without touching the first install, for example `/opt/astrometry/data:/opt/astrometry/data-5202`. Production uses that pair.
+
 A local solver is available when its executable and a nonempty catalog or index directory exist. That does not mean every field is covered. Keep the online fallback.
 
 ## Installing ASTAP
@@ -56,7 +58,7 @@ Indexes need a size plan. Field size in arcminutes is `pixels * arcsec/pixel / 6
 - 4107 to 4119 ([4100 series](https://data.astrometry.net/4100/)): one all-sky file each.
 - 4200 to 4204 (48 tiles), 4205 to 4207 (12), 4208 to 4219 (one): older [4200 series](https://data.astrometry.net/4200/), still accepted.
 
-For roughly 0.93 x 0.72 degree frames, use 5203 to 5206 plus 4107 to 4112: 198 files, 4.6 GiB. All of 5200 to 5206 plus 4107 to 4112 is about 34 GiB. Check sizes against the directory listing before downloading.
+For roughly 0.93 x 0.72 degree frames, use 5203 to 5206 plus 4107 to 4112: 198 files, 4.6 GiB. CTIO 0.9 m frames in 1024-pixel mode cover 6.8 arcminutes and also need 5202 (48 files, 4.5 GiB). ASTAP's D50 catalog does not solve fields that small. All of 5200 to 5206 plus 4107 to 4112 is about 34 GiB. Check sizes against the directory listing before downloading.
 
 Download into a staging directory outside releases and runtime data. Check every expected file and its length. The 4100 directory publishes `md5sums.txt`; the 5200 directory has no checksums, so record your own:
 

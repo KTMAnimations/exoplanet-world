@@ -101,6 +101,21 @@ records.write_text(json.dumps(calls))
         self.executable.chmod(0o644)
         self.assertIsNone(local_astrometry.configuration())
 
+    def test_added_index_folder_is_searched_too(self):
+        extra = self.root / "indexes-5202"
+        extra.mkdir()
+        fits.PrimaryHDU().writeto(extra / "index-5202-00.fits")
+        empty = self.root / "not-installed"
+        with patch.dict(os.environ, {"EXORELAY_ASTROMETRY_INDEX": os.pathsep.join([str(self.indexes), str(extra), str(empty)])}):
+            self.assertEqual(local_astrometry.configuration(), (self.executable.resolve(), self.indexes.resolve()))
+            logs = []
+            self._solve(progress=logs.append)
+        config = json.loads(self.records.read_text())[0]["config"]
+        self.assertIn(f"add_path {self.indexes.resolve()}\n", config)
+        self.assertIn(f"add_path {extra.resolve()}\n", config)
+        self.assertNotIn(str(empty), config)
+        self.assertNotIn(str(extra), logs[-1])
+
     def test_default_executable_can_be_discovered_on_path(self):
         with patch.dict(os.environ, {"EXORELAY_SOLVE_FIELD_EXE": ""}), patch.object(local_astrometry.shutil, "which", return_value=str(self.executable)):
             with patch.object(local_astrometry.Path, "is_file", autospec=True, side_effect=lambda path: path != Path("/usr/bin/solve-field") and path.exists()):

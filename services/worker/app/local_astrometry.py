@@ -25,23 +25,43 @@ class LocalAstrometryError(ValueError):
     """only operator written messages leave adapter"""
 
 
+def _has_index(folder: Path) -> bool:
+    if not folder.is_dir():
+        return False
+    for index in folder.glob("index-*.fits"):
+        if index.is_file() and index.stat().st_size >= 2880:
+            with index.open("rb") as handle:
+                if handle.read(9) == b"SIMPLE  =":
+                    return True
+    return False
+
+
+def index_folders() -> list[Path]:
+    """configured folders holding real indexes"""
+    #path separator joins added index sets
+    value = os.environ.get("EXOPLANET_WORLD_ASTROMETRY_INDEX", os.environ.get("EXORELAY_ASTROMETRY_INDEX", "/opt/astrometry/data"))
+    found = []
+    for part in value.split(os.pathsep):
+        try:
+            if part and _has_index(Path(part)) and Path(part).resolve() not in found:
+                found.append(Path(part).resolve())
+        except OSError:
+            continue
+    return found
+
+
 def configuration() -> tuple[Path, Path] | None:
     configured = os.environ.get("EXOPLANET_WORLD_SOLVE_FIELD_EXE", os.environ.get("EXORELAY_SOLVE_FIELD_EXE"))
     executable = Path(configured or "/usr/bin/solve-field")
     if not configured and not executable.is_file():
         executable = Path(shutil.which("solve-field") or executable)
-    indexes = Path(os.environ.get("EXOPLANET_WORLD_ASTROMETRY_INDEX", os.environ.get("EXORELAY_ASTROMETRY_INDEX", "/opt/astrometry/data")))
     try:
-        if not executable.is_file() or not os.access(executable, os.X_OK) or not indexes.is_dir():
+        if not executable.is_file() or not os.access(executable, os.X_OK):
             return None
-        for index in indexes.glob("index-*.fits"):
-            if index.is_file() and index.stat().st_size >= 2880:
-                with index.open("rb") as handle:
-                    if handle.read(9) == b"SIMPLE  =":
-                        return executable.resolve(), indexes.resolve()
+        folders = index_folders()
+        return (executable.resolve(), folders[0]) if folders else None
     except OSError:
         return None
-    return None
 
 
 def _finite(value):
@@ -161,6 +181,7 @@ def solve(content: bytes, work_root: Path, width: int, height: int,
         raise LocalAstrometryError("Local Astrometry.net did not finish within its time limit.")
     deadline = time.monotonic() + budget
     executable, indexes = config
+    folders = [indexes, *(folder for folder in index_folders() if folder != indexes)]
     if event.is_set():
         raise InterruptedError
     with tempfile.TemporaryDirectory(prefix=".local-astrometry-", dir=work_root) as temporary:
@@ -176,17 +197,19 @@ def solve(content: bytes, work_root: Path, width: int, height: int,
         except (OSError, ValueError, TypeError):
             raise LocalAstrometryError("Local Astrometry.net could not read this reference image.") from None
         config_file = directory / "astrometry.cfg"
-        if any(character in str(indexes) for character in "\r\n"):
+        if any(character in str(folder) for folder in folders for character in "\r\n"):
             raise LocalAstrometryError("Local Astrometry.net has an invalid index directory configuration.")
         #explicit config pins which indexes get searched
-        config_file.write_text(f"add_path {indexes}\nautoindex\ncpulimit {math.ceil(budget)}\n")
+        config_file.write_text("".join(f"add_path {folder}\n" for folder in folders) + f"autoindex\ncpulimit {math.ceil(budget)}\n")
         environment = {key: os.environ[key] for key in ("PATH", "LANG", "LC_ALL") if key in os.environ}
         environment.update(HOME=temporary, XDG_CONFIG_HOME=temporary, TMPDIR=temporary)
         lines: deque[str] = deque(maxlen=100)
         lock = Lock()
 
         def append(line):
-            line = line.replace(temporary, "[temporary image]").replace(str(indexes), "[star indexes]")
+            line = line.replace(temporary, "[temporary image]")
+            for folder in folders:
+                line = line.replace(str(folder), "[star indexes]")
             line = line.replace(str(executable), "solve-field").replace(str(work_root), "[work directory]")
             line = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", line)
             if re.search(r"(?i)apikey|api_key|authorization|cookie|password|\bsession\b", line):
