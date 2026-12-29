@@ -1,0 +1,40 @@
+.container {
+  display: grid;
+  place-items: start center;
+  padding: clamp(44px, 12vh, 136px) 20px 56px;
+}
+.card {
+  width: min(100%, 370px);
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: clamp(20px, 5vw, 32px);
+  border-radius: 14px;
+  border: 1px solid #dfe5e4;
+  background: white;
+  font-size: 14px;
+}
+.card svg { color: var(--green); }
+.card h1 { font-size: 22px; margin: 4px 0 16px; letter-spacing: -.03em; }
+.card label { font-weight: 600; }
+.card input {
+  width: 100%;
+  min-width: 0;
+  font-size: 16px;
+  border: 1px solid #a9b8b3;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: white;
+}
+.card input:focus-visible { outline: 2px solid var(--green); outline-offset: 2px; }
+.card button { margin-top: 8px; justify-content: center; }
+.card p, .lock span { color: #982237; font-size: 14px; margin: 0; }
+.lock {
+  width: min(1196px, calc(100% - 40px));
+  margin: 16px auto 0;
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  flex-wrap: wrap;
+}

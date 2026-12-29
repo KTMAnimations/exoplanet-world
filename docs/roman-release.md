@@ -13,7 +13,9 @@
 | Individual-epoch photometry becomes available | Check [the dedicated photometry products](https://roman-docs.ipac.caltech.edu/data-handbook/roman-wfi-data-pipelines/galactic-bulge-survey-pipelines/msos-photometry-pipelines). Use the unaveraged light-curve catalog for short events. Validate the actual schema, flags and timestamps, then compare with the earlier image reduction. Periodic catalog averages can wash out a transit or anomaly. |
 | End of season | Review the full sample against the event and variability catalogs as they appear. Revisit earlier times with current calibrations. IPAC gives a delivery window of up to six months after receipt of all necessary inputs for end-of-season products. |
 
-A 29 December inventory for WFI06, F146, program 1420 found no public image or detector catalog. This check covered one detector and filter. The production web form begins with commissioning data. Selecting **WFI archive** starts with images for program 1420. Scripts should pass `--product image` explicitly. The catalog option searches for per-detector `_cat.parquet` products. Their presence in commissioning data does not guarantee the same product in a bulge field. The first dedicated MSOS files still require a check against delivered data.
+On 29 December 2026 at 10:53 UTC, a [MAST Roman WFI](https://mast.stsci.edu/search/ui/#/roman_wfi) query with only the program number returned zero records for 1420. A more specific detector imaging query also returned zero. The same detector imaging query returned 17,604 records for commissioning program 1054. These are file-set counts. A single observation can yield multiple products. This snapshot says nothing about unreleased observations.
+
+The production web form begins with commissioning data. Selecting **WFI archive** starts with images for program 1420. Scripts should pass `--product image` explicitly. The catalog option searches for per-detector `_cat.parquet` products. Their presence in commissioning data does not guarantee the same product in a bulge field. The first dedicated MSOS files still require a check against delivered data.
 
 ## Select a field before measuring
 

@@ -659,6 +659,199 @@ def _mjd_day(value):
     return (date(1858, 11, 17) + timedelta(days=int(value))).isoformat()
 
 
+_OGLE_CREDIT = (
+    "Optical photometry from the OGLE Collection of Variable Stars. "
+    "[Soszyński et al. (2016), Acta Astron. 66, 405](https://acta.astrouw.edu.pl/Vol66/n4/a_66_4_1.html)."
+)
+_OGLE_CLOCKS = {
+    "catalog": "Saved VizieR ephemeris",
+    "linear": "Linear drift",
+    "quadratic": "Quadratic drift",
+    "recent_linear": "Recent linear drift",
+}
+
+
+def _ogle_percent(value):
+    return f"{100 * value:.3g}%" if isinstance(value, (int, float)) else None
+
+
+def _ogle(record, *, brief=False):
+    if not record:
+        return []
+    name = _text(record.get("name") or "the cataloged source")
+    parts = [
+        "## OGLE-IV blend check",
+        f"Comparison with {name} in the OGLE I band. "
+        "A nearby star could contribute light to the Roman aperture. The source of the variation remains uncertain.",
+        "Timing offsets use the period and primary eclipse epoch from the saved VizieR match "
+        "(`J/AcA/66/405/ecl`). Other releases may have a different ephemeris.",
+    ]
+    if record.get("status") != "compared":
+        parts.append(
+            "**Insufficient data.** "
+            + _text(record.get("reason") or "The comparison could not be evaluated.")
+        )
+    else:
+        method = record.get("selected_model")
+        models = _records(record.get("models"))
+        selected = next((r for r in models if r.get("method") == method), {})
+        template = selected.get("omitted_visit_rms_fraction")
+        controls = [
+            (label, record.get(key + "_omitted_rms_fraction"))
+            for key, label in (
+                ("constant", "Constant flux"),
+                ("linear", "Linear trend"),
+                ("quadratic", "Quadratic trend"),
+            )
+        ]
+        scores = [
+            (value, label)
+            for label, value in controls
+            if isinstance(value, (int, float))
+        ]
+        parts.append(
+            f"The optical timing model was **{_text(_OGLE_CLOCKS.get(method, method))}**. "
+            "Only OGLE seasons informed the timing choice. A flux offset and nonnegative scale were "
+            f"then fitted to the Roman {_text(record.get('band') or 'target')} data. "
+            "Correlation measures shape agreement and cannot establish an identification or detection significance."
+        )
+        if scores and isinstance(template, (int, float)):
+            best, label = min(scores)
+            parts.append(
+                f"With one Roman visit omitted at a time, the template RMS error was {_ogle_percent(template)} "
+                f"of the median flux. The lowest error among the simple time trends was {_ogle_percent(best)} "
+                f"for the {label.lower()} model. Lower errors indicate closer predictions for these visits."
+            )
+        elif template is None:
+            parts.append(
+                "No held-out Roman visit score is available for the selected template. Its fitted residuals describe "
+                "the same Roman measurements used to adjust the flux scale and offset."
+            )
+        if not brief:
+            parts.extend(
+                [
+                    _table(
+                        (
+                            "VizieR period (d)",
+                            "Primary epoch (HJD)",
+                            "Separation (arcsec)",
+                            "Optical rows",
+                            "Optical rows used",
+                        ),
+                        [
+                            (
+                                _time(record.get("period_days")),
+                                _time(record.get("epoch_hjd")),
+                                record.get("separation_arcsec"),
+                                record.get("rows"),
+                                record.get("used"),
+                            )
+                        ],
+                    ),
+                    _table(
+                        (
+                            "Roman filter",
+                            "Available samples",
+                            "Samples used",
+                            "Visits",
+                            "Timing anchor (HJD)",
+                        ),
+                        [
+                            (
+                                record.get("band"),
+                                record.get("available_observations"),
+                                record.get("observations"),
+                                record.get("visits"),
+                                _time(record.get("anchor_hjd")),
+                            )
+                        ],
+                    ),
+                    "Roman sample dates use BJD_TDB. The optical comparison uses an approximate conversion to "
+                    "heliocentric dates. Lines join predictions evaluated at the Roman exposures. Residuals "
+                    "show observed flux minus the selected template as a percentage of the Roman median.",
+                    "### Optical timing forecasts",
+                    _table(
+                        (
+                            "Timing model",
+                            "Shift (cycles)",
+                            "Offset (min)",
+                            "Median forecast error (min)",
+                            "Pearson r",
+                            "Fit RMS",
+                            "Omitted-visit RMS",
+                        ),
+                        [
+                            (
+                                _OGLE_CLOCKS.get(r.get("method"), r.get("method")),
+                                r.get("phase_shift"),
+                                r.get("offset_minutes"),
+                                r.get("median_backtest_error_minutes"),
+                                r.get("pearson"),
+                                _ogle_percent(r.get("template_rms_fraction")),
+                                _ogle_percent(r.get("omitted_visit_rms_fraction")),
+                            )
+                            for r in models
+                        ],
+                    ),
+                    "Timing errors compare predictions against later OGLE seasons. Flux errors are percentages of "
+                    "the Roman median. Omitted-visit predictions use only the other visits to fit the flux scale and offset.",
+                    _table(
+                        ("Roman time trend", "Omitted-visit RMS"),
+                        [(label, _ogle_percent(value)) for label, value in controls],
+                    )
+                    if scores
+                    else "",
+                    "### OGLE seasonal offsets" if record.get("seasons") else "",
+                    _table(
+                        (
+                            "Season",
+                            "Median HJD",
+                            "Points",
+                            "Primary phase",
+                            "Offset (min)",
+                        ),
+                        [
+                            (
+                                r.get("year"),
+                                _time(r.get("median_hjd")),
+                                r.get("n"),
+                                r.get("primary_phase"),
+                                r.get("offset_minutes"),
+                            )
+                            for r in _records(record.get("seasons"))
+                        ],
+                    ),
+                    "### Absolute timing errors in held-out OGLE seasons (minutes)"
+                    if record.get("backtests")
+                    else "",
+                    _table(
+                        ("Test year", "Trained through", *_OGLE_CLOCKS.values()),
+                        [
+                            (
+                                r.get("year"),
+                                r.get("last_training_year"),
+                                *(
+                                    (r.get("absolute_error_minutes") or {}).get(k)
+                                    for k in _OGLE_CLOCKS
+                                ),
+                            )
+                            for r in _records(record.get("backtests"))
+                        ],
+                    ),
+                ]
+            )
+    if not brief:
+        parts.extend(
+            [
+                _bullets(record.get("limitations")),
+                f"Comparison recorded {_text(record['checked_at'])}. See the OGLE entry in metadata.json for data provenance."
+                if record.get("checked_at")
+                else "",
+            ]
+        )
+    return [*parts, _OGLE_CREDIT]
+
+
 def _historical(history):
     if not history:
         return []
@@ -1126,6 +1319,7 @@ def report(meta, curve):
     parts.extend(_historical(ctx.get("historical")))
     if meta.get("history_note"):
         parts.append(meta["history_note"])
+    parts.extend(_ogle(ctx.get("ogle")))
     parts.extend(_field_vetting(ctx.get("field_vetting")))
     if s:
         parts.extend(
@@ -1180,7 +1374,9 @@ def draft(meta):
     """A human handoff, deliberately never a ready-to-submit discovery claim."""
     src, s = meta["source"], meta["signal"]
     ctx = meta["context"]
-    assessment = "\n\n".join(p for p in _assessment(ctx) if p)
+    assessment = "\n\n".join(
+        p for p in (*_assessment(ctx), *_ogle(ctx.get("ogle"), brief=True)) if p
+    )
     title = _signal_title(s)
     if (ctx.get("assessment") or {}).get("disposition") == "counterpart" or (
         ctx.get("historical") or {}

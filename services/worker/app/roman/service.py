@@ -49,6 +49,7 @@ def enqueue(ws, run_id, rid, payload):
         "catalogs",
         "calibrate",
         "historical",
+        "ogle",
         "refine",
     ):
         raise ValueError("Unsupported Roman operation.")
@@ -66,6 +67,13 @@ def enqueue(ws, run_id, rid, payload):
         raise ValueError(
             "Check for catalog counterparts before retrieving historical measurements."
         )
+    if action == "ogle":
+        from .ogle import candidate
+
+        if not candidate(extra.get("catalogs"), row["signal"]):
+            raise ValueError(
+                "Check catalogs for one nearby OGLE eclipsing binary with a published ephemeris first."
+            )
     if "anomaly_epoch" in payload:
         value = payload["anomaly_epoch"]
         if (
@@ -81,7 +89,7 @@ def enqueue(ws, run_id, rid, payload):
         raise ValueError("Select a periodic transit for the shuffle test.")
     if action == "fit" and row["summary"]["kind"] not in {"microlensing", "short_lens"}:
         raise ValueError("Select a lensing event for a targeted fit.")
-    if action in {"catalogs", "historical"} and (
+    if action in {"catalogs", "historical", "ogle"} and (
         source["source"]["ra_deg"] is None or ws.get(run_id)["data_kind"] == "synthetic"
     ):
         raise ValueError(

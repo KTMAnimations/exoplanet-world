@@ -54,3 +54,42 @@ This is a sampling-only calculation conditional on periodic two-hour events. It 
 The worker reads each curve once and folds the supported time intervals onto the phase grid. Per-curve workspace scales with the number of measurements plus the phase grid, independent of the length of seasonal gaps.
 
 Totals and eligibility counts are exact. Up to 4,096 sources contribute to native-count percentiles. Separately, up to 4,096 eligible sources contribute to filter counts, remaining percentiles and window trials. Larger inputs retain the lowest source-ID hash priorities in each population. The `sampling` object lists the method, limit, contributing counts and omitted counts. The same unique IDs give the same sample regardless of input order. This sampling describes the supplied roster and makes no correction for how that roster was chosen.
+
+## Shared exposure checks
+
+`exposure_checks` highlights detector exposures where many stars change together. This is a review aid. It leaves the original source measurements, quality flags, noise estimates, coverage statistics and search rankings intact. A change in pointing, field coverage, blending, detector response or calibration can produce a flag. A common astrophysical cause is also possible. Inspect the pixels and observation metadata before deciding how to interpret the exposure.
+
+The check uses native, direct WFI photometry and the corresponding per-exposure detector catalogs. Ordinary time-series uploads and synthetic curves without the native extraction metadata do not produce a field check. Native data require unique Roman detector exposure IDs with matching filters. The same timestamp alone cannot establish an association. Separate detectors and filters have separate comparison populations. The diagnostic refuses mixed reduction origins or clocks. Where supplied, detector numbers must match the exposure IDs. UTC midpoints must agree within 0.5 s, with a 5 s allowance for source-dependent arrival times when using the curve clock. Valid integration times must agree within 0.05 s.
+
+### How to read the summary
+
+- `assessed` counts sampled exposures with enough reference stars for the retention check. `ratios_assessed` counts the subset with enough valid positive fluxes to measure the field ratio. `unassessed` counts other sampled exposures. `flagged` counts each suspect exposure once.
+- `status` is `measured` for full assessment, `partial` for sampling, exclusions or incomplete ratio coverage and `unavailable` when nothing can be assessed. Zero flags under limited coverage provide no assurance about unassessed exposures.
+- `examples` contains at most 20 flagged exposures. They are sorted by the largest normalized threshold exceedance and then by exposure ID. The score orders examples only. It has no probability interpretation.
+- In each example, `sources` counts sampled stars with a supplied row for that ID. `valid` and `valid_fraction` count all unrejected measurements, including zero and negative direct flux. `positive` and `positive_fraction` require positive valid direct flux. Both fractions use `sources` as their denominator. Missing rows do not count as rejections.
+- `reference_stars` counts stars that qualify for the retention check. `comparisons` counts positive measurements with four or more other positive reference epochs. When fewer than 64 comparisons survive, field ratios and measured scatter are null. The retention test can still identify an epoch with no surviving positive measurements.
+
+### Reference stars and thresholds
+
+Require at least five supported epochs in one detector and filter and at least 64 reference stars per assessed epoch. A reference star has positive valid flux on at least four epochs. For every source and exposure, withhold the tested point before estimating the reference median, median reported uncertainty and scaled MAD. The uncertainty and scatter must each be at most 10% of the reference median. At least 60% of the other positive measurements must lie within 20% of that median. The last condition keeps a variable with two plateaus from passing solely because its MAD is small.
+
+Each eligible positive flux is divided by its own stellar reference median. The median of these ratios gives `median_ratio`. Their scaled MAD divided by `median_ratio` gives `scatter_fraction`. Typical retention and scatter are medians across at least four other supported exposures of the same detector and filter. `excess_scatter_fraction` is the square root of the positive part of measured scatter squared minus typical scatter squared. All scatter and retention quantities are fractions, so 0.10 means 10%.
+
+| Issue | Review threshold |
+| --- | --- |
+| Low positive-flux retention | At least 20 percentage points below typical, and under 65% of the typical positive fraction |
+| Many valid fluxes are nonpositive | At least 16 such measurements and more than 15% of the valid sample |
+| Shift in median flux ratio | A departure from unity above both 0.10 and five times the approximate median error, using 1.2533 times the scaled ratio MAD divided by the square root of the comparison count |
+| Excess field scatter | Above both 8% and 2.5 times the typical scatter |
+
+These are conservative screening thresholds. Shared noise, correlated samples and changes in the source population limit the nominal median error. Conditions affecting most epochs may shift the reference itself. No test here calibrates a false-alarm probability or identifies the physical cause.
+
+### Scope and replay
+
+Use the [exposure exclusion test](roman-combine.md#test-sensitivity-to-specific-exposures) to measure how a specific selection affects a completed WFI search. The command requires exact dataset IDs and preserves the original results. Inspect the full selection before deciding what to omit. A single flag by itself is insufficient evidence of a bad measurement.
+
+The diagnostic runs during the existing coverage pass. It retains at most 1,024 sources and 1,024 exposure IDs, independently selected by lowest deterministic hash. Reported counts refer to that sample. Check `sampled_sources`, `sampled_exposures`, `eligible_sources`, `exposures_truncated` and `limitations` before interpreting them. The two fixed-size numeric arrays together use at most 16 MiB. Temporary reference calculations use blocks of 32 stars. A single validated exposure layout may be cached for reuse. No additional pass through the source files is required.
+
+In the seven-exposure F087 rehearsal, the first two WFI06 images yielded 384 and 517 positive valid measurements among 1,000 stars. They had 375 and 503 reference comparisons. Their median ratios were 0.350 and 0.848. The per-exposure relative scatter was 92.3% and 39.9%, against a typical 2.7%. These ratios and scatters describe individual exposures. The separate comparison of visit medians has a different normalization and a different stellar sample. Only these two images were flagged. Their detector catalogs retained zero and 49 positive measurements and were flagged on retention alone. The original 35-exposure F146 image and catalog replays had no flagged epochs in either reduction. These examples check behavior on one field and cannot establish survey-wide specificity.
+
+The optional offline tests accept the extended rehearsal directory via `ROMAN_TEST_EXTENDED_FIELD` and the original 35-exposure revision directories via `ROMAN_TEST_FIELD_F146_IMAGE` and `ROMAN_TEST_FIELD_F146_CATALOG`. From `services/worker`, run `../../.venv/bin/python -m pytest -q tests/test_roman_coverage.py tests/test_roman_exposure_checks.py`.

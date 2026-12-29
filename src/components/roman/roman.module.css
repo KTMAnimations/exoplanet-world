@@ -189,6 +189,9 @@
 .review { scroll-margin-top: calc(var(--site-header-height) + 16px); border: 1px solid var(--line); border-radius: 10px; padding: 20px; position: sticky; top: calc(var(--site-header-height) + 16px); }
 .section { margin-top: 24px; padding-top: 24px; border-top: 1px solid var(--line); gap: 14px; }
 .section .notices, .section .problem, .review .problem { margin: 0; }
+.exposures { padding: 0; list-style: none; font-size: 13px; }
+.exposures li { display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 8px 0; border-block-start: 1px solid var(--line); }
+.exposures li > * { min-width: 0; }
 .stack > button { justify-self: start; }
 .figure figcaption { gap: 9px; }
 .plotButtons { display: flex; flex-wrap: wrap; gap: 2px; background: var(--soft); border-radius: 8px; padding: 3px; }

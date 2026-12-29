@@ -93,6 +93,15 @@ def summarize_products(items, audit):
             )
             offset = max(offset, 2 * math.degrees(math.asin(math.sqrt(min(h, 1)))))
     notes = []
+    sensitivity = audit.get("sensitivity")
+    if (
+        isinstance(sensitivity, dict)
+        and sensitivity.get("method") == "explicit_dataset_exclusion"
+    ):
+        notes.append(
+            "This sensitivity test omits selected exposures. Compare it with the original search. "
+            "Both reductions share data and cannot independently confirm a signal."
+        )
     if audit.get("truncated"):
         notes.append("The exposure or scan limit was reached. Coverage is incomplete.")
     missing = len(audit.get("missing_products") or [])

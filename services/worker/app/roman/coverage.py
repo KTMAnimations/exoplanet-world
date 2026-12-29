@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterable
 
 import numpy as np
 
+from .exposure_checks import ExposureChecks
 from .models import LightCurve, json_safe
 
 _PERIODS = np.array([0.5, 1, 2, 3, 5, 7, 10, 20, 30])
@@ -216,6 +217,7 @@ def summarize(
     sources = measurements = valid_measurements = usable = 0
     excluded = Counter()
     native, selected = [], []
+    field = ExposureChecks()
     for curve in curves:
         sources += 1
         measurements += len(curve.time)
@@ -226,6 +228,7 @@ def summarize(
         if _admit(native, rank):
             _insert(native, rank, sources, n)
         with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+            field.add(curve, valid, rank)
             primary = _primary(curve, valid)
             if isinstance(primary, str):
                 excluded[primary] += 1
@@ -235,6 +238,8 @@ def summarize(
                     _insert(selected, rank, sources, _measure(curve, primary, shift))
         if cancel:
             cancel()
+    with np.errstate(over="ignore", invalid="ignore", divide="ignore"):
+        checks = field.finish(cancel)
     rows = [r for _, _, r in selected]
     bands = Counter(r["band"] for r in rows)
     shown = dict(sorted(bands.items(), key=lambda x: (-x[1], x[0]))[:32])
@@ -252,6 +257,7 @@ def summarize(
     return json_safe(
         {
             "version": 1,
+            **({"exposure_checks": checks} if checks is not None else {}),
             "sources": sources,
             "measurements": measurements,
             "valid_measurements": valid_measurements,

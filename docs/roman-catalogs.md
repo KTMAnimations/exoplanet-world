@@ -108,3 +108,7 @@ To check a new report immediately, call `check_catalogs(source, signal, cache_di
 Inspect the source papers and independent archives. Search [SciX](https://scixplorer.org/) by sky position, aliases and event IDs, and check [ExoFOP](https://exofop.ipac.caltech.edu/). For lensing, check the current [OGLE Early Warning System](https://ogle.astrouw.edu.pl/ogle4/ews/ews.html) and [KMTNet](https://kmtnet.kasi.re.kr/ulens/) reports. Those services have their own use and publication conditions. The worker does not fetch their light curves. Record the check time, exact report and any priority or permission constraints. Review the event and its anomaly separately.
 
 Credit the underlying papers, the [NASA Exoplanet Archive](https://exoplanetarchive.ipac.caltech.edu/docs/acknowledge.html), [ESA Gaia and DPAC](https://gaia.aip.de/cms/credit/), [VizieR](https://cds.unistra.fr/vizier-org/licences_vizier.html) when used and the [ESO Science Archive Facility](https://doi.org/10.18727/archive/68) when applicable. Follow each provider's current acknowledgments and release requirements. A researcher must decide whether further evidence, collaboration or submission is appropriate.
+
+## Optical eclipse timing
+
+For a single nearby bulge eclipsing binary with a VizieR period and primary eclipse epoch, an optional [OGLE-IV comparison](roman-ogle.md) checks whether the published clock or a forecast from optical seasons predicts the Roman variation. Catalog refresh invalidates the previous association.

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { ArrowRight, Plus, X } from "lucide-react";
 import { queryFrom } from "@/lib/roman-client";
+import { useDashboardAccount } from "@/components/transit-dashboard";
 import type { RomanRun } from "@/lib/roman-types";
 import { RequestForm } from "./request";
 import { ResultView } from "./result";
@@ -66,7 +67,8 @@ function RomanRoute({ loading, owner, onSignIn }: Props) {
     : <RunView key={`${owner}/${runId}`} runId={runId} query={query} />;
 }
 
-export function RomanWorkspace(props: Props) {
+export function RomanWorkspace() {
+  const props = useDashboardAccount();
   return <div className={`product-page page-enter ${styles.page}`}>
     <SignIn.Provider value={props.onSignIn}>
       <Suspense fallback={<Loading>Opening Roman searches…</Loading>}>

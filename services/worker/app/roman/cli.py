@@ -348,6 +348,12 @@ def _parser():
         run=True,
         result=True,
     )
+    add(
+        "ogle",
+        "Test the optical timing of a nearby published OGLE-IV bulge eclipsing binary.",
+        run=True,
+        result=True,
+    )
     sub = add(
         "check-images",
         "Re-extract a catalog signal using calibrated images of the same exposures.",
@@ -429,6 +435,7 @@ def _parser():
                     "residuals",
                     "pixels",
                     "history",
+                    "ogle",
                     "field",
                 ),
                 default="overview",

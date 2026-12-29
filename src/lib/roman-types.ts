@@ -2,7 +2,7 @@
 export type RomanMode = "commissioning" | "archive" | "upload" | "demo" | "benchmark";
 export type RomanSearch = "both" | "transit" | "lensing";
 export type RomanDecision = "unreviewed" | "follow_up" | "rejected" | "uncertain";
-export type RomanPlot = "overview" | "events" | "residuals" | "pixels" | "history" | "field";
+export type RomanPlot = "overview" | "events" | "residuals" | "pixels" | "history" | "field" | "ogle";
 export type RomanOrigin = { run_id: string; result_id: string };
 export type RomanSkyGroup = {
   program: number; detector: string; band: string; first_utc: string; last_utc: string;
@@ -93,7 +93,22 @@ export type RomanInventory = {
   missing: number; truncated: boolean; warnings: string[];
 };
 type Distribution = { count: number; p16: number | null; median: number | null; p84: number | null };
+export type RomanExposureChecks = {
+  status: "measured" | "unavailable" | "partial";
+  assessed: number;
+  flagged: number;
+  unassessed?: number;
+  sampled_sources?: number;
+  examples?: {
+    exposure_id: string; band?: string; detector?: string; issues: string[];
+    sources?: number; valid?: number; positive?: number; positive_fraction?: number | null;
+    comparisons?: number; median_ratio?: number | null; scatter_fraction?: number | null;
+    typical_scatter_fraction?: number | null; excess_scatter_fraction?: number | null;
+  }[];
+  limitations?: string[];
+};
 export type RomanCoverage = {
+  exposure_checks?: RomanExposureChecks | null;
   sources: number; measurements: number; valid_measurements: number; usable_sources: number;
   valid_points: Distribution; adjacent_scatter_ppm: Distribution; two_hour_scatter_ppm: Distribution;
   median_error_ppm: Distribution; primary_span_days: Distribution;
@@ -115,11 +130,46 @@ export type RomanRunDetail = RomanRun & {
   total_results: number;
   benchmark?: {summary: Record<string, RomanMetric>; limitations: string[]};
 };
+export type RomanOgleMethod = "catalog" | "linear" | "quadratic" | "recent_linear";
+export type RomanOgleComparison = {
+  status: "compared" | "insufficient";
+  name?: string | null;
+  period_days?: number | null;
+  epoch_hjd?: number | null;
+  separation_arcsec?: number | null;
+  band?: string | null;
+  url?: string | null;
+  sha256?: string | null;
+  rows?: number | null;
+  used?: number | null;
+  reason?: string | null;
+  selected_model?: RomanOgleMethod | null;
+  seasons?: {
+    year: number; median_hjd: number | null; n: number;
+    primary_phase: number | null; offset_minutes: number | null;
+  }[] | null;
+  backtests?: {
+    year: number; last_training_year: number;
+    absolute_error_minutes: Partial<Record<RomanOgleMethod, number>>;
+  }[] | null;
+  models?: {
+    method: RomanOgleMethod; phase_shift?: number | null; offset_minutes?: number | null;
+    median_backtest_error_minutes?: number | null; pearson?: number | null;
+    omitted_visit_rms_fraction?: number | null; template_rms_fraction?: number | null;
+  }[] | null;
+  observations?: number | null;
+  visits?: number | null;
+  constant_omitted_rms_fraction?: number | null;
+  linear_omitted_rms_fraction?: number | null;
+  quadratic_omitted_rms_fraction?: number | null;
+  limitations?: string[] | null;
+  citations?: string[] | null;
+};
 export type RomanResultDetail = RomanResult & {
   target_origin?: RomanOrigin | null;
   data_kind: RomanRun["data_kind"];
   run_name: string;
-  activity?: { action: "fit" | "catalogs" | "calibrate" | "historical" | "refine"; state: "queued" | "running" | "complete" | "failed"; error: string | null; updated_at: string };
+  activity?: { action: "fit" | "catalogs" | "calibrate" | "historical" | "ogle" | "refine"; state: "queued" | "running" | "complete" | "failed"; error: string | null; updated_at: string };
   signal: Record<string, unknown> | null;
   metadata: Record<string, unknown>;
   diagnostics: Record<string, unknown>;
@@ -132,6 +182,8 @@ export type RomanResultDetail = RomanResult & {
   eclipse_limits?: Record<string, unknown>;
   later_eclipse_limits?: Record<string, unknown>;
   historical?: Record<string, unknown> | null;
+  can_check_ogle?: boolean;
+  ogle?: RomanOgleComparison | null;
   catalogs: Record<string, unknown> | null;
   localization: Record<string, unknown> | null;
   follow_up: Record<string, unknown> | null;

@@ -40,6 +40,7 @@ _CONTEXT_KEYS = {
     "provenance",
     "catalogs",
     "historical",
+    "ogle",
     "refinement",
     "field_vetting",
     "assessment",
@@ -127,6 +128,14 @@ false positives. PNG bytes can vary across platforms and software versions.
   See history_plot in metadata.json for the period choices. A comparison with
   a published binary period tests a hypothesis about a nearby object. It cannot
   establish the counterpart or register event phases between surveys.
+- OGLE-IV I-band timing summaries, where available, are in ogle-seasons.csv,
+  ogle-backtests.csv and ogle-models.csv. ogle-samples.csv contains Roman
+  measurements and template predictions, all divided by the Roman median, at
+  BJD_TDB sample times. The catalog model uses the saved VizieR ephemeris
+  (J/AcA/66/405/ecl). The OGLE optical light curve is not redistributed.
+  Replay uses the comparison stored under context.ogle. This is a check for
+  possible blending. The counterpart remains unverified. Credit goes to OGLE,
+  [Soszyński et al. (2016), Acta Astron. 66, 405](https://acta.astrouw.edu.pl/Vol66/n4/a_66_4_1.html).
 - Event, alias, prediction, anomaly and catalog CSV tables are supplied when
   available. Transit depths there are fractions. Times retain the input time
   system. Missing, unresolved or ambiguous windows require independent timing.
@@ -185,6 +194,71 @@ def _origin(curve, ctx):
     return "science" if "science" in kinds else "unknown"
 
 
+def _ogle_record(record):
+    """Export only derived optical summaries and the Roman comparison samples."""
+    if not isinstance(record, dict):
+        return None
+
+    def select(row, names):
+        return {
+            k: row[k]
+            for k in names.split()
+            if k in row
+            and (row[k] is None or isinstance(row[k], (str, int, float, np.generic)))
+        }
+
+    result = select(
+        record,
+        "status name period_days epoch_hjd separation_arcsec band url sha256 rows used reason "
+        "checked_at catalog_sha256 ogle_band available_observations online anchor_hjd first_hjd last_hjd "
+        "selected_model observations visits template_bins minimum_bin_support roman_median_flux rms_fraction constant_omitted_rms_fraction "
+        "linear_omitted_rms_fraction quadratic_omitted_rms_fraction",
+    )
+    for key in ("limitations", "citations"):
+        if isinstance(record.get(key), list):
+            result[key] = [item for item in record[key] if isinstance(item, str)]
+    for key, columns in {
+        "seasons": "year median_hjd n primary_phase offset_minutes",
+        "backtests": "year last_training_year",
+        "models": "method phase_shift offset_minutes median_backtest_error_minutes pearson omitted_visit_rms_fraction template_rms_fraction scale intercept",
+        "samples": "time observed error predicted catalog_prediction visit exposure_id exposure_s",
+    }.items():
+        if not isinstance(record.get(key), list):
+            continue
+        rows = []
+        for entry in record[key]:
+            if not isinstance(entry, dict):
+                continue
+            row = select(entry, columns)
+            errors = entry.get("absolute_error_minutes")
+            if key == "backtests" and isinstance(errors, dict):
+                row["absolute_error_minutes"] = select(
+                    errors, "catalog linear quadratic recent_linear"
+                )
+            if row:
+                rows.append(row)
+        result[key] = rows
+    return result
+
+
+def _ogle_available(record):
+    if not isinstance(record, dict) or record.get("status") != "compared":
+        return False
+    samples = record.get("samples")
+    return (
+        isinstance(samples, list)
+        and bool(samples)
+        and all(
+            isinstance(row, dict)
+            and all(
+                _finite(row.get(k)) for k in ("time", "observed", "error", "predicted")
+            )
+            and row["error"] > 0
+            for row in samples
+        )
+    )
+
+
 def _meta(curve, signal, context, *, plotting=False):
     if signal is not None:
         if signal.get("kind") not in _TRANSITS + _LENSES:
@@ -206,6 +280,8 @@ def _meta(curve, signal, context, *, plotting=False):
         "extra_columns": {f"x{i}": key for i, key in enumerate(sorted(curve.extras))},
         "context": {k: ctx[k] for k in keys if k in ctx},
     }
+    if "ogle" in result["context"]:
+        result["context"]["ogle"] = _ogle_record(ctx["ogle"])
     result = json_safe(result)
     # Input identifiers are opaque and can look like paths. Keep them exact.
     for key in ("metadata", "context"):
@@ -367,7 +443,12 @@ def _history(meta, context):
 
 
 def plot_kinds(
-    signal: dict | None = None, *, stamps=None, historical=None, catalogs=None
+    signal: dict | None = None,
+    *,
+    stamps=None,
+    historical=None,
+    catalogs=None,
+    ogle=None,
 ) -> list[str]:
     """The complete set of plot identifiers accepted for this result."""
     kinds = ["overview"]
@@ -386,6 +467,8 @@ def plot_kinds(
         kinds.append("history")
     if finding_chart.available(catalogs):
         kinds.append("field")
+    if _ogle_available(ogle):
+        kinds.append("ogle")
     return kinds
 
 
@@ -418,6 +501,13 @@ def render_plot(
     """Render only the requested diagnostic PNG without network or analysis jobs."""
     from .report_plot import render
 
+    if kind == "ogle":
+        record = (context or {}).get("ogle")
+        if not _ogle_available(record):
+            raise ValueError("No usable OGLE-IV comparison is available.")
+        meta = _meta(curve, signal, context, plotting=True)
+        meta["context"]["ogle"] = _clean(json_safe(_ogle_record(record)))
+        return render(meta, {}, {}, kind)
     if kind == "field":
         meta = _meta(curve, signal, context, plotting=True)
         chart = finding_chart.prepare(context)
@@ -527,6 +617,18 @@ def _tables(meta):
     signal = meta["signal"] or {}
     catalogs = meta["context"].get("catalogs") or {}
     historical = meta["context"].get("historical") or {}
+    ogle = meta["context"].get("ogle") or {}
+    forecasts = [
+        {
+            "year": row.get("year"),
+            "last_training_year": row.get("last_training_year"),
+            **{
+                method + "_error_minutes": value
+                for method, value in (row.get("absolute_error_minutes") or {}).items()
+            },
+        }
+        for row in ogle.get("backtests") or []
+    ]
     field = meta["context"].get("field_vetting") or {}
     shared = field.get("shared_exposures") or {}
     exposures = []
@@ -569,6 +671,8 @@ def _tables(meta):
             (meta["context"].get("refinement") or {}).get("signal") or {}
         ).get("predictions"),
         "field-exposures": exposures,
+        "ogle-backtests": forecasts,
+        **{f"ogle-{key}": ogle.get(key) for key in ("samples", "seasons", "models")},
         "field-ephemerides": (field.get("ephemerides") or {}).get("matches"),
         "follow_up_events": (meta["context"].get("follow_up") or {}).get("events"),
         "frozen_predictions": (meta["context"].get("diagnostics") or {}).get(
@@ -643,7 +747,7 @@ def _contents(curve, signal, context, stamps, follow_curve):
         }
     arrays = _arrays(curve, meta)
     series = _analysis(curve, meta)
-    plots = plot_kinds(signal, stamps=stamps)
+    plots = plot_kinds(signal, stamps=stamps, ogle=meta["context"].get("ogle"))
     pixels = _pixels(stamps) if "pixels" in plots else {}
     history = _history(meta, meta["context"])
     if history:

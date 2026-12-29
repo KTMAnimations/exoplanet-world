@@ -186,6 +186,7 @@ def router(root, authorize, require_open):
                 "fit",
                 "calibrate",
                 "historical",
+                "ogle",
                 "refine",
             ):
                 require_space(ws.root, 32 * 1024**2)

@@ -152,8 +152,15 @@ export async function romanRequest(mode: RomanMode, fields: FormData): Promise<R
   return request;
 }
 
+function checkAccess(response: Response) {
+  if (response.status === 403 && response.headers.get("X-Roman-Locked") && typeof window !== "undefined") {
+    window.dispatchEvent(new Event("roman-locked"));
+  }
+}
+
 export async function romanRead<T>(path: string, signal: AbortSignal) {
   const response = await fetch(`/api/roman${path}`, { cache: "no-store", signal });
+  checkAccess(response);
   return readApiResponse<T>(response, "Could not load Roman data");
 }
 
@@ -163,6 +170,7 @@ export async function romanPost<T>(path: string, payload: unknown) {
   const response = await fetch(`/api/roman${path}`, {
     method: "POST", headers: { "Content-Type": "application/json" }, body,
   });
+  checkAccess(response);
   return readApiResponse<T>(response, "Could not update the search");
 }
 

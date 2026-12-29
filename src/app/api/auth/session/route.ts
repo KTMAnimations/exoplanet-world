@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { clearAavsoSession } from "@/lib/aavso-session";
+import { clearRomanAccess } from "@/lib/roman-access";
 import {
   assertSameOrigin,
   clearSession,
@@ -30,6 +31,7 @@ export async function DELETE(request: Request) {
     const response = NextResponse.json({ ok: true });
     clearSession(response);
     clearAavsoSession(response);
+    clearRomanAccess(response);
     return response;
   } catch (error) {
     if (error instanceof Response) return error;

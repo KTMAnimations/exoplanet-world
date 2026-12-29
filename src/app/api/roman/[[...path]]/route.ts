@@ -1,4 +1,5 @@
 import { jsonBody } from "@/lib/request-body";
+import { romanAccessExpires } from "@/lib/roman-access";
 import { assertSameOrigin, requireUser } from "@/lib/session";
 import { romanWorker } from "@/lib/worker";
 
@@ -7,7 +8,7 @@ export const runtime = "nodejs";
 type Context = { params: Promise<{ path?: string[] }> };
 const runId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 const resultId = /^[a-f0-9]{24}$/;
-const plots = new Set(["overview", "events", "residuals", "pixels", "history", "field"]);
+const plots = new Set(["overview", "events", "residuals", "pixels", "history", "field", "ogle"]);
 const privateHeaders = {
   "Cache-Control": "private, no-store",
   "X-Content-Type-Options": "nosniff",
@@ -37,6 +38,11 @@ async function route(request: Request, context: Context, method: "GET" | "POST")
   try {
     if (method === "POST") assertSameOrigin(request);
     const user = await requireUser();
+    if (!(await romanAccessExpires())) {
+      const denied = failure(403, "Enter the workspace password.");
+      denied.headers.set("X-Roman-Locked", "1");
+      return denied;
+    }
     const { path = [] } = await context.params;
     const kind = resource(path, method);
     if (!kind) return failure(404, "Roman resource unavailable.");

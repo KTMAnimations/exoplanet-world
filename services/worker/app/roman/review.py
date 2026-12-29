@@ -41,6 +41,12 @@ def save_extra(path: Path, rid: str, changes: dict):
     rev, _, row = record(path, rid)
     with lock(rev / ".reviews"):
         old = extra(rev, rid)
+        if "ogle" in changes and changes["ogle"]["catalog_sha256"] != digest(
+            old.get("catalogs")
+        ):
+            raise Conflict(
+                "The catalog association changed. Repeat the OGLE comparison."
+            )
         if "refinement" in changes and changes["refinement"][
             "follow_up_sha256"
         ] != digest(old.get("follow_up")):
@@ -54,6 +60,7 @@ def save_extra(path: Path, rid: str, changes: dict):
         # measurements remain with their matching snapshot in the history.
         if "catalogs" in changes and changes["catalogs"] != old.get("catalogs"):
             old.pop("historical", None)
+            old.pop("ogle", None)
         if "image_check" in changes and changes["image_check"] != old.get(
             "image_check"
         ):
@@ -109,6 +116,7 @@ def _review(path, rev, rid, payload):
 
 
 def _data(path, rid):
+    from .ogle import candidate
     from .reports import plot_kinds
 
     rev, source, row = record(path, rid)
@@ -173,8 +181,18 @@ def _data(path, rid):
         "refinement": values.get("refinement"),
         "calibration": values.get("calibration"),
         "historical": values.get("historical"),
+        "can_check_ogle": bool(
+            run["data_kind"] != "synthetic"
+            and source["source"].get("ra_deg") is not None
+            and candidate(catalog, original)
+        ),
+        "ogle": values.get("ogle"),
         "plots": plot_kinds(
-            signal, stamps=stamps, historical=values.get("historical"), catalogs=catalog
+            signal,
+            stamps=stamps,
+            historical=values.get("historical"),
+            catalogs=catalog,
+            ogle=values.get("ogle"),
         ),
         "revision": int(rid[:6], 16),
         "run_name": run["name"],
@@ -205,6 +223,8 @@ def detail(path, rid):
         details["catalogs"].pop("snapshots", None)
     if details["historical"]:
         details["historical"].pop("snapshot", None)
+    if details["ogle"]:
+        details["ogle"].pop("samples", None)
     check = details.get("image_check")
     if check and RUN_ID.fullmatch(check["run_id"]):
         child = optional(path.parent / check["run_id"] / "state.json", {})
@@ -238,6 +258,7 @@ def artifact(path, rid, kind):
             "refinement",
             "calibration",
             "historical",
+            "ogle",
             "assessment",
             "field_vetting",
             "paired_photometry",
@@ -450,6 +471,7 @@ def update(ws, path, rid, payload, *, progress=None):
         "review": {"decision", "note"},
         "catalogs": set(),
         "historical": set(),
+        "ogle": set(),
         "refine": set(),
         "follow_up": {"light_curve_csv"},
         "calibrate": set() if ws.hosted else {"trials", "seed", "block_days"},
@@ -489,6 +511,28 @@ def update(ws, path, rid, payload, *, progress=None):
                         local,
                         online=True,
                         refresh=True,
+                    )
+                }
+            elif action == "ogle":
+                from .ogle import check_ogle
+
+                catalogs = extra(rev, rid).get("catalogs")
+                if (
+                    not catalogs
+                    or source.ra_deg is None
+                    or read(path / "state.json")["data_kind"] == "synthetic"
+                ):
+                    raise ValueError(
+                        "Check an observed source against public catalogs first."
+                    )
+                curve = load_curve(source_path(rev, rid[6:22]).with_suffix(".npz"))
+                changes = {
+                    "ogle": check_ogle(
+                        curve,
+                        signal,
+                        catalogs,
+                        cache_dir=path / "catalogs",
+                        online=not local.get("offline", False),
                     )
                 }
             elif action == "historical":

@@ -1,14 +1,16 @@
 # Roman discovery searches
 
-[Open Roman searches](https://exoplanet.world/roman) to analyze public Wide Field Instrument (WFI) observations, bring your own light curves, or rehearse on labeled simulations. Sign in to keep a private history and return to an individual result. The [local CLI](roman-cli.md) offers the same core algorithms, larger inputs, explicit column mapping, configurable fits, offline replay and [multi-field campaigns](roman-campaign.md).
+The private [Roman workspace](https://exoplanet.world/roman) requires a separate password. Open the address directly, enter the workspace password, then sign in to use your account’s searches. Public menus omit this workspace. Access expires after 30 minutes. Use **Lock workspace** when leaving a shared computer. Signing out also clears access. Each account retains its own search history.
+
+The [local CLI](roman-cli.md) offers the same core algorithms, larger inputs, explicit column mapping, configurable fits, offline replay and [multi-field campaigns](roman-campaign.md).
 
 For the first high-cadence observations, see the [release guide](roman-release.md) for timelines, download budgets and a first-day search procedure. The local tools can [select objects from Parquet tables](roman-subset.md), [combine observing windows](roman-combine.md), [test sensitivity on measured backgrounds](roman-sensitivity.md) and [plan ground-based observations](roman-windows.md).
 
 ## Start with commissioning data
 
 1. In **New search**, select **Commissioning** and **Source catalogs**. The default roster covers 1,000 stars on WFI06 in F146. **Check availability** queries [MAST](https://mast.stsci.edu/search/ui/#/roman_wfi) for product count, observation span and transfer size without downloading exposures. It does not reserve those data. Starting the search queries again and freezes its own selection.
-2. Choose **Start search**. A direct link opens the results as measurements arrive. The worker retains partial results during interruption. Only a finished revision describes a completed search. Review missing products, failed fits and the sampling summary. Use **All results** to inspect targets with no detected signal.
-3. Open a signal and inspect the flux, uncertainties, residuals, aliases, flags and coverage. **Check catalogs** uses public services and sends the sky position. If an unambiguous VIRAC2 association exists, **Check VIRAC2 epochs** can retrieve historical infrared photometry. The **Source positions** chart shows neighbors, reported objects and available offsets of changing light. Multiple records can describe the same star.
+2. Choose **Start search**. A direct link opens the results as measurements arrive. The worker retains partial results during interruption. Only a finished revision describes a completed search. Review missing products, failed fits and the [sampling summary](roman-coverage.md). Check flagged exposures before interpreting a source change. Use **All results** to inspect targets with no detected signal.
+3. Open a signal and inspect the flux, uncertainties, residuals, aliases, flags and coverage. **Check catalogs** uses public services and sends the sky position. If an unambiguous VIRAC2 association exists, **Check VIRAC2 epochs** can retrieve historical infrared photometry. For one eligible known bulge eclipsing binary, [**Check OGLE-IV**](roman-ogle.md) compares the Roman measurements with the optical eclipse phase. The **Source positions** chart shows neighbors, reported objects and available offsets of changing light. Multiple records can describe the same star.
 4. **Image check** can remeasure the original signal at the same times on Level 2 (L2) calibrated images. This tests source assignment and extraction. The two reductions reuse the same exposures. A fit lacking a baseline can sometimes locate a partial change but cannot measure its full amplitude.
 5. Compare suspect signals against alternate aperture sizes and the uniform ramp reduction where available. The latter adds DUMO to the primary count rate on the same detector reads. It retains the original errors as proxies. This tests sensitivity to processing choices.
 6. Record a decision and notes. **Download evidence** saves the specific result, usable and rejected data, plots, models, diagnostics, current review, relevant catalog snapshots and reproduction instructions. **Download search** saves the roster, all results, configuration, sampling statistics and archive provenance for the selected revision. Keep the files private pending review.
@@ -39,6 +41,8 @@ Open an observed result with sky coordinates and choose **Find WFI visits**. Thi
 4. Compare the data at the same filter and calibration. Use the search and evidence ZIPs to check overlap by exposure ID. Different exposures can still share systematic errors. Test later observations against unmodified predictions before jointly fitting the data.
 
 ## Interpret the output
+
+For a WFI search with flagged exposures, the [local refit command](roman-combine.md#test-sensitivity-to-specific-exposures) accepts a full search ZIP and an explicit list of dataset IDs. It records what changed, checks the original product hashes and compares the search results. Keep the full run alongside each refit.
 
 A search result is a hypothesis. S/N ranks observations within a model. It cannot supply a planet probability, an event mass or an assessment of discovery priority. Catalog matches and automated dispositions guide review, and never remove a detection. The current thresholds and fits have not been calibrated against the complete survey population.
 
@@ -76,3 +80,15 @@ node --experimental-strip-types --test scripts/test-roman-route.mjs src/componen
 Use [injection and recovery](roman-benchmarks.md) for controlled trials and [published controls](roman-controls.md) for an external regression against selected Kepler and OGLE systems. Neither estimates survey-wide sensitivity. Live tests are opt-in. Set `ROMAN_MAST_LIVE=1` for metadata checks. Additional [WFI](roman-wfi.md) and [photometry](roman-photometry.md) tests use explicit local fixture paths.
 
 The worker stores private per-account runs under `.roman` in the existing work volume. No database migration or extra daemon is required. Run IDs, revision numbers and result IDs scope the saved evidence. The hosted worker runs one survey subprocess and one review subprocess at a time. A user may queue three active searches and two active watches. Temporary raw hosted products are removed after measurement and checkpointing. Input uploads, derived measurements, revisions and notes are retained. Product caches for local work are operator-controlled. Space checks protect the worker reserve and halt large runs near 4 GiB of per-run storage. Stop unnecessary watches and use local tools for larger studies. A watch does not send notifications or publish results.
+
+### Private web access
+
+Configure the server at runtime. The site fails closed if its data directory, existing session secret or password verifier is missing. Neither a user account nor a shared password alone grants read or write access to the Roman API. Self-hosted private files stay under the existing web data root. The local analysis CLI operates independently.
+
+To provision or rotate the password, run this command as the web service user with `EXOPLANET_WORLD_DATA_ROOT` set to the absolute persistent web data path.
+
+~~~sh
+python3 scripts/roman-access.py
+~~~
+
+Both prompts hide the password. The script stores a salted scrypt verifier at `account-settings/roman-access.json` with mode 0600. Keep that file and the existing `EXOPLANET_WORLD_SESSION_SECRET` outside Git, build output and public file roots. Rotation invalidates existing grants on the next server check. The server checks a signed, HTTP-only cookie on the workspace page and each data request. It also checks the existing account session before forwarding any worker request. Use HTTPS. A shared password can be passed along and does not identify a person.

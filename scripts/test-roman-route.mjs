@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
+import { createRequire } from "node:module";
+import { randomBytes, scryptSync } from "node:crypto";
 import { jsonBody } from "../src/lib/request-body.ts";
 
 const owner = "0cbdfcf1-fff8-4cde-9301-275cfe1a4bda";
@@ -12,10 +14,11 @@ const compiled = ts.transpileModule(readFileSync(new URL("../src/app/api/roman/[
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
 }).outputText;
 
-function site({ signedIn = true, origin = true, reply = () => Response.json({ ok: true }) } = {}) {
+function site({ signedIn = true, origin = true, unlocked = true, reply = () => Response.json({ ok: true }) } = {}) {
   const calls = [];
   const modules = {
     "@/lib/request-body": { jsonBody },
+    "@/lib/roman-access": { romanAccessExpires: async () => unlocked ? Date.now() + 5000 : null },
     "@/lib/session": {
       requireUser: async () => {
         if (!signedIn) throw new Response("Sign in first.", { status: 401 });
@@ -118,6 +121,32 @@ test("Roman archive inventory is read through a signed-in, same-origin POST only
   assert.equal(web.calls.length, 1);
 });
 
+test("OGLE-IV comparisons use the signed-in result action and a private read-only figure", async () => {
+  const path = [run, "results", result];
+  const figure = [...path, "plot", "ogle"];
+  const body = { action: "ogle" };
+  const activity = { action: "ogle", state: "queued", error: null };
+  const web = site({ reply: () => Response.json({ activity }, { status: 202 }) });
+  const queued = await web.request(path, body);
+  assert.equal(queued.status, 202);
+  assert.deepEqual((await queued.json()).activity, activity);
+  assert.equal(web.calls[0].account, owner);
+  assert.equal(web.calls[0].path, "/" + path.join("/"));
+  assert.deepEqual(JSON.parse(web.calls[0].init.body), body);
+  assert.equal((await web.request(figure, body)).status, 404);
+  assert.equal((await site({ origin: false }).request(path, body)).status, 403);
+  const guest = site({ signedIn: false });
+  assert.equal((await guest.request(path, body)).status, 401);
+  assert.equal((await guest.request(figure)).status, 401);
+  assert.equal(guest.calls.length, 0);
+  const plot = site({ reply: () => new Response("PNG", { headers: { "content-type": "image/png" } }) });
+  const image = await plot.request(figure, null, "?v=1");
+  assert.equal(image.status, 200);
+  assert.equal(image.headers.get("content-type"), "image/png");
+  assert.equal(image.headers.get("cache-control"), "private, no-store");
+  assert.equal(plot.calls[0].path, "/" + figure.join("/"));
+});
+
 test("Roman gateway surfaces input errors, keeps worker configuration errors private", async () => {
   const fail = status => site({ reply: () => Response.json({ detail: "specific reason" }, { status }) });
   assert.equal((await (await fail(400).request()).json()).error, "specific reason");
@@ -127,4 +156,127 @@ test("Roman gateway surfaces input errors, keeps worker configuration errors pri
     assert.equal((await response.text()).includes("specific reason"), false);
   }
   assert.equal((await fail(507).request()).status, 507);
+});
+
+test("opening any Roman resource requires the password as well as the account", async () => {
+  const web = site({ unlocked: false });
+  for (const path of [[], [run], [run, "export"], [run, "results", result],
+    [run, "results", result, "plot", "ogle"], [run, "results", result, "export"]]) {
+    const response = await web.request(path);
+    assert.equal(response.status, 403);
+    assert.equal(response.headers.get("X-Roman-Locked"), "1");
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
+  }
+  for (const path of [[], ["inventory"], [run], [run, "results", result]]) {
+    assert.equal((await web.request(path, { action: "catalogs" })).status, 403);
+  }
+  assert.deepEqual(web.calls, []);
+});
+
+test("direct paths use a server check and public navigation has no Roman links", () => {
+  for (const file of ["public-site-shell", "transit-dashboard"]) {
+    const source = readFileSync(new URL("../src/components/" + file + ".tsx", import.meta.url), "utf8");
+    assert.doesNotMatch(source, /href=["']\/roman|RomanWorkspace|>Roman[ <]/);
+  }
+  const page = readFileSync(new URL("../src/app/(dashboard)/roman/[[...path]]/page.tsx", import.meta.url), "utf8");
+  assert.match(page, /await romanAccessExpires\(\)/);
+  assert.match(page, /if \(!expires\) return <RomanPassword/);
+  assert.match(page, /index: false, follow: false/);
+});
+
+function gate({ real = false } = {}) {
+  const req = createRequire(import.meta.url);
+  const env = { NODE_ENV: "production", EXOPLANET_WORLD_DATA_ROOT: "/example", EXOPLANET_WORLD_SESSION_SECRET: randomBytes(32).toString("hex") };
+  let now = Date.now();
+  let record;
+  const jar = new Map();
+  const read = async () => JSON.stringify(record);
+  const modules = {
+    "server-only": {},
+    "node:fs/promises": { readFile: read },
+    "next/headers": { cookies: async () => ({ get: name => jar.get(name) }) },
+    "next/server": { NextResponse: { json: (body, opts) => {
+      const response = Response.json(body, opts);
+      response.cookies = { set: (name, value, options) => jar.set(name, { value, options }) };
+      return response;
+    } } },
+    "@/lib/request-body": { jsonBody },
+    "@/lib/session": { assertSameOrigin: request => {
+      if (request.headers.get("origin") !== "https://example.test") throw new Response("Wrong origin", { status: 403 });
+    } },
+  };
+  if (!real) modules["node:crypto"] = { ...req("node:crypto"), scrypt: (_pass, _salt, len, _opts, done) => done(null, Buffer.alloc(len)) };
+  const compile = (file) => {
+    const code = ts.transpileModule(readFileSync(new URL("../src/" + file, import.meta.url), "utf8"), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    }).outputText;
+    const exports = {};
+    vm.runInNewContext(code, { exports, require: name => modules[name] ?? req(name), Buffer, Response, process: { env }, Date: { now: () => now } });
+    return exports;
+  };
+  const access = compile("lib/roman-access.ts");
+  modules["@/lib/roman-access"] = access;
+  const route = compile("app/api/roman/access/route.ts");
+  const post = (password, origin = "https://example.test", type = "application/json") =>
+    route.POST(new Request("https://example.test/api/roman/access", {
+      method: "POST", headers: { Origin: origin, "Content-Type": type }, body: JSON.stringify({ password }),
+    }));
+  return { access, route, post, jar, env, set: v => { record = v; }, tick: ms => { now += ms; } };
+}
+
+test("the password grants only a short-lived private cookie and rotation closes it", async () => {
+  const g = gate({ real: true });
+  const password = randomBytes(24).toString("base64url");
+  const salt = randomBytes(16);
+  const digest = scryptSync(password, salt, 32, { N: 131072, r: 8, p: 1, maxmem: 160 * 1024 ** 2 }).toString("hex");
+  const settings = { version: 1, salt: salt.toString("hex"), digest };
+  assert.equal((await g.route.GET()).status, 403);
+  assert.equal((await g.post(password)).status, 503);
+  g.set(settings);
+  assert.equal((await g.post(password + " ")).status, 403);
+  assert.equal(g.jar.size, 0);
+  const ok = await g.post(password);
+  assert.equal(ok.status, 200);
+  assert.equal(ok.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(await ok.json(), { ok: true });
+  assert.equal(g.jar.size, 1);
+  const cookie = [...g.jar.values()][0];
+  assert.equal(cookie.options.httpOnly, true);
+  assert.equal(cookie.options.secure, true);
+  assert.equal(cookie.options.sameSite, "strict");
+  assert.equal(cookie.options.maxAge, 1800);
+  for (const privateValue of [password, digest, settings.salt]) assert.ok(!cookie.value.includes(privateValue));
+  assert.equal((await g.route.GET()).status, 200);
+  g.set({ ...settings, salt: randomBytes(16).toString("hex") });
+  assert.equal((await g.route.GET()).status, 403);
+  g.set(settings);
+  const original = cookie.value;
+  cookie.value = original.slice(0, -1) + (original.endsWith("1") ? "0" : "1");
+  assert.equal(await g.access.romanAccessExpires(), null);
+  cookie.value = original;
+  assert.ok(await g.access.romanAccessExpires());
+  g.tick(1800000);
+  assert.equal(await g.access.romanAccessExpires(), null);
+  const del = new Request("https://example.test/api/roman/access", { method: "DELETE", headers: { Origin: "https://example.test" } });
+  assert.equal((await g.route.DELETE(del)).status, 200);
+  assert.equal([...g.jar.values()][0].options.maxAge, 0);
+});
+
+test("the access route limits attempts and rejects invalid settings, origins and bodies", async () => {
+  const g = gate();
+  assert.equal((await g.post("wrong", "https://other.test")).status, 403);
+  assert.equal((await g.post("x", undefined, "text/plain")).status, 415);
+  assert.equal((await g.post("x".repeat(4096))).status, 413);
+  assert.equal((await g.post("")).status, 400);
+  assert.equal((await g.post(["unexpected"])).status, 400);
+  g.set({ version: 1, salt: "bad", digest: "bad" });
+  assert.equal((await g.post("check")).status, 503);
+  g.set({ version: 1, salt: "1".repeat(32), digest: "f".repeat(64) });
+  for (let i = 0; i < 5; i++) assert.equal((await g.post("test")).status, 403);
+  const limited = await g.post("test");
+  assert.equal(limited.status, 429);
+  assert.equal(limited.headers.get("retry-after"), "300");
+  g.tick(300001);
+  assert.equal((await g.post("test")).status, 403);
+  assert.equal(g.jar.size, 0);
 });

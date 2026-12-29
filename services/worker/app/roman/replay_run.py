@@ -551,6 +551,15 @@ def with_comparison(ws, run_id, run, *, origin=None):
             )
             == origin["extraction_sha256"],
         )
+        # A fresh exclusion run compares a deliberate subset against the full
+        # parent. Replaying that subset later compares like-for-like instead.
+        sensitivity = origin.get("sensitivity")
+        if (
+            isinstance(sensitivity, dict)
+            and sensitivity.get("method") == "explicit_dataset_exclusion"
+        ):
+            report["summary"]["method"] = sensitivity["method"]
+            report["sensitivity"] = sensitivity
         save(rev / _REPORT, report, sync=True)
     if report:
         return {

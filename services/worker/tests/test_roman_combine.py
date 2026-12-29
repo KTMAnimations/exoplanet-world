@@ -81,7 +81,42 @@ def populate(cache):
         (cache / product(i).filename).write_bytes(bytes([i]) * 16)
 
 
-class CombineTests(unittest.TestCase):
+class RunZipCase(unittest.TestCase):
+    def command(self, *options, code=0, single=False):
+        out, err = io.StringIO(), io.StringIO()
+        argv = [
+            self.a,
+            *([] if single else [self.b]),
+            "--cache",
+            self.cache,
+            "--workspace",
+            self.work,
+            *options,
+        ]
+        with redirect_stdout(out), redirect_stderr(err):
+            result = combine.main(list(map(str, argv)))
+        self.assertEqual(result, code, err.getvalue() + out.getvalue())
+        self.stderr = err.getvalue()
+        return json.loads(out.getvalue()) if out.getvalue() else None
+
+    def edit(self, path, change):
+        records, _ = replay_run._read_bundle(path)
+        manifest = records["manifest"]
+        provenance = records["provenance"]
+        change(records)
+        recipe = manifest["replay"]
+        recipe.pop("sha256", None)
+        recipe["sha256"] = digest(recipe)
+        provenance["configuration_sha256"] = digest(records["config"])
+        provenance["selection"] = manifest["fingerprint"] = digest(
+            [p["revision"] for p in manifest["products"]]
+        )
+        with zipfile.ZipFile(path, "w") as z:
+            for key, value in records.items():
+                z.writestr(key + ".json", encoded(value))
+
+
+class CombineTests(RunZipCase):
     @classmethod
     def setUpClass(cls):
         with tempfile.TemporaryDirectory() as tmp:
@@ -145,39 +180,6 @@ class CombineTests(unittest.TestCase):
                 side_effect=AssertionError("Unexpected download"),
             )
         )
-
-    def command(self, *options, code=0):
-        out, err = io.StringIO(), io.StringIO()
-        argv = [
-            self.a,
-            self.b,
-            "--cache",
-            self.cache,
-            "--workspace",
-            self.work,
-            *options,
-        ]
-        with redirect_stdout(out), redirect_stderr(err):
-            result = combine.main(list(map(str, argv)))
-        self.assertEqual(result, code, err.getvalue() + out.getvalue())
-        self.stderr = err.getvalue()
-        return json.loads(out.getvalue()) if out.getvalue() else None
-
-    def edit(self, path, change):
-        records, _ = replay_run._read_bundle(path)
-        manifest = records["manifest"]
-        provenance = records["provenance"]
-        change(records)
-        recipe = manifest["replay"]
-        recipe.pop("sha256", None)
-        recipe["sha256"] = digest(recipe)
-        provenance["configuration_sha256"] = digest(records["config"])
-        provenance["selection"] = manifest["fingerprint"] = digest(
-            [p["revision"] for p in manifest["products"]]
-        )
-        with zipfile.ZipFile(path, "w") as z:
-            for key, value in records.items():
-                z.writestr(key + ".json", encoded(value))
 
     def test_preview_union_and_original_provenance(self):
         before = (file_sha(self.a), file_sha(self.b))
@@ -320,6 +322,11 @@ class CombineTests(unittest.TestCase):
             r["config"].update(product="image", ramp_policy="strict")
             manifest, prov = r["manifest"], r["provenance"]
             manifest["replay"]["psf_sha256"] = prov["psf_sha256"] = file_sha(psf)
+            manifest["replay"]["comparison_fields"] = None
+            prov["ingestion"].pop("comparison_fields")
+            manifest["replay"]["comparisons"] = prov["comparisons"] = [
+                {"source_id": "ref", "ra_deg": 269.1, "dec_deg": -29.0}
+            ]
             for i, row in enumerate(manifest["products"]):
                 p = Product.from_dict(row)
                 name = p.dataset + "_cal.asdf"
@@ -337,6 +344,13 @@ class CombineTests(unittest.TestCase):
         self.assertEqual(
             self.command("--psf", psf)["combination"]["ramp_policy"], "strict"
         )
+        mask = ("--exclude-dataset", product(1).dataset)
+        self.command(*mask, single=True, code=1)
+        self.assertIn("matching PSF", self.stderr)
+        info = self.command(*mask, "--psf", psf, single=True)["sensitivity"]
+        self.assertEqual(info["product"], "image")
+        self.assertEqual(info["ramp_policy"], "strict")
+        self.assertEqual(info["transfer_bytes"], 32)
         self.edit(self.b, lambda r: r["config"].update(ramp_policy="partial"))
         self.command("--psf", psf, code=1)
         self.assertIn("image mask", self.stderr)
@@ -371,3 +385,369 @@ class CombineTests(unittest.TestCase):
         self.assertEqual(self.transfer.call_count, 1)
         self.assertEqual(self.transfer.call_args.kwargs["attempts"], 1)
         self.assertFalse(self.work.exists())
+
+
+class SensitivityTests(RunZipCase):
+    """Tiny on-disk WFI Parquet fixtures exercise the actual ensemble and replay."""
+
+    @classmethod
+    def setUpClass(cls):
+        from test_roman_ingest_catalog import _rolling_products
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cls.products = _rolling_products(root)
+            cls.files = {
+                p.filename: (root / p.filename).read_bytes() for p in cls.products
+            }
+            selection = root / "full.json"
+            save(
+                selection,
+                {
+                    "audit": {"complete": True, "scan_complete": True},
+                    "products": [p.to_dict() for p in cls.products],
+                },
+            )
+            ws = Workspace(root / "original")
+            run = ws.create(
+                {
+                    "mode": "archive",
+                    "name": "Six catalog exposures",
+                    "max_sources": 3,
+                    "sources_csv": "source_id,ra_deg,dec_deg\n0005,10.0,0.0\n",
+                    "search": "transit",
+                },
+                local={
+                    "manifest": str(selection),
+                    "offline": True,
+                    "cache": str(root),
+                    "transit": {"min_snr": 9.5},
+                },
+            )
+            result = pipeline.execute(ws, run["id"])
+            if result["state"] != "complete":
+                raise AssertionError(result)
+            cls.zip_bytes = ws.export(run["id"])
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.cache = root / "cache"
+        self.cache.mkdir()
+        for name, data in self.files.items():
+            (self.cache / name).write_bytes(data)
+        self.work = root / "work"
+        self.a, self.b = root / "baseline.zip", root / "other.zip"
+        self.a.write_bytes(self.zip_bytes)
+        self.b.write_bytes(self.zip_bytes)
+        self.ids = [p.dataset for p in self.products]
+        self.mask = root / "mask.txt"
+        self.enterContext(
+            patch(
+                "app.roman.archive.discover",
+                side_effect=AssertionError("Archive query"),
+            )
+        )
+        self.transfer = self.enterContext(
+            patch(
+                "app.roman.archive.download",
+                side_effect=AssertionError("Network access"),
+            )
+        )
+
+    def test_refit_excluding_anchor_and_replay_only_retained_exposures(self):
+        first = self.products[0]
+        before, bundle = replay_run._read_bundle(self.a)
+        original = before["manifest"]
+        (self.cache / first.filename).unlink()
+        args = (
+            "--exclude-dataset",
+            first.dataset,
+            "--reason",
+            "Inspect the anchor exposure",
+        )
+        preview = self.command(*args, single=True)
+        self.assertTrue(preview["preview"])
+        self.assertFalse(self.work.exists())
+        self.assertNotIn("combination", preview)
+        run = self.command(*args, "--execute", single=True)
+        self.assertEqual(run["state"], "complete", run)
+        info = run["sensitivity"]
+        self.assertEqual(
+            info["manifest_sha256"], preview["sensitivity"]["manifest_sha256"]
+        )
+        self.assertEqual(
+            (
+                info["original_products"],
+                info["retained_products"],
+                info["excluded_products"],
+            ),
+            (6, 5, 1),
+        )
+        self.assertEqual(info["baseline"]["bundle_sha256"], bundle)
+        self.assertEqual(info["baseline"]["selection"], original["fingerprint"])
+        self.assertEqual(info["reason"], "Inspect the anchor exposure")
+        self.assertEqual(
+            info["excluded"][0]["sha256"], original["sha256"][first.filename]
+        )
+        self.assertEqual(info["excluded"][0]["revision"], first.revision)
+        self.assertEqual(info["cached_bytes"], sum(p.size for p in self.products[1:]))
+        self.assertEqual(info["transfer_bytes"], 0)
+        self.assertEqual(run["counts"]["exposures"], 5)
+        self.assertTrue(run["name"].startswith("Sensitivity 5/6"))
+        ws = Workspace(self.work)
+        subset = self.work / "subset.zip"
+        subset.write_bytes(ws.export(run["id"]))
+        data, _ = replay_run._read_bundle(subset)
+        replay_run._check_inputs(data, None)
+        audit = data["manifest"]["audit"]
+        self.assertFalse(audit["complete"] or audit["scan_complete"])
+        self.assertEqual(audit["sensitivity"]["method"], "explicit_dataset_exclusion")
+        self.assertEqual(
+            data["provenance"]["audit"]["sensitivity"], audit["sensitivity"]
+        )
+        self.assertEqual(data["manifest"]["fingerprint"], info["retained_selection"])
+        self.assertEqual(
+            set(data["manifest"]["sha256"]), set(self.files) - {first.filename}
+        )
+        self.assertEqual(
+            data["manifest"]["replay"]["roster"], original["replay"]["roster"]
+        )
+        self.assertEqual(data["config"]["max_sources"], 3)
+        self.assertEqual(data["provenance"]["ingestion"]["corrected_exposures"], 5)
+        self.assertEqual(
+            data["manifest"]["replay"]["comparison_fields"],
+            original["replay"]["comparison_fields"],
+        )
+        self.assertTrue(info["comparison"]["same_extraction_settings"])
+        self.assertTrue(info["comparison"]["same_search_settings"])
+        self.assertEqual(info["comparison"]["source_run_id"], before["run"]["id"])
+        comparison = read(Path(info["comparison"]["comparison_path"]))
+        self.assertEqual(comparison["sensitivity"], audit["sensitivity"])
+        self.assertEqual(info["comparison"]["method"], "explicit_dataset_exclusion")
+        self.assertEqual(
+            info["comparison"]["source_revision"], before["run"]["revision"]
+        )
+        self.assertEqual(data["results"][0]["total"], 5)
+        again = replay_run.create_replay(ws, subset, cache=self.cache)
+        replay = combine._execute(ws, again["id"], False)
+        self.assertEqual(replay["state"], "complete")
+        self.assertTrue(replay["replay"]["same_search_values"])
+        self.assertEqual(file_sha(self.a), bundle)
+        self.transfer.assert_not_called()
+
+        self.b = subset
+        self.command(code=1)
+        self.assertIn("unmasked", self.stderr)
+        self.a = subset
+        self.command("--exclude-dataset", self.ids[1], single=True, code=1)
+        self.assertIn("unmasked", self.stderr)
+
+    def test_mask_exact_ids_order_and_untrusted_coverage(self):
+        self.edit(
+            self.a,
+            lambda r: r["manifest"]["audit"].update(
+                complete=True,
+                returned_products=10000,
+                missing_products=[self.ids[2]],
+                bytes=1,
+            ),
+        )
+        with zipfile.ZipFile(self.a, "a") as z:
+            z.writestr("coverage.json", b"not a source of exposure exclusions")
+        self.mask.write_bytes((self.ids[0] + "\r\n" + self.ids[1] + "\r\n").encode())
+        preview = self.command(
+            "--exclude-file", self.mask, "--exclude-dataset", self.ids[4], single=True
+        )
+        info = preview["sensitivity"]
+        reverse = [arg for i in (4, 1, 0) for arg in ("--exclude-dataset", self.ids[i])]
+        repeated = self.command(*reverse, single=True)
+        self.assertEqual(preview, repeated)
+        self.assertEqual(
+            [item["dataset"] for item in info["excluded"]],
+            [self.ids[i] for i in (0, 1, 4)],
+        )
+        self.assertEqual(info["retained_products"], 3)
+        self.assertEqual(
+            info["product_bytes"], sum(self.products[i].size for i in (2, 3, 5))
+        )
+        self.assertNotIn("coverage_confirmed", info["baseline"])
+        self.assertFalse(self.work.exists())
+
+    def test_paused_refit_resumes_with_frozen_mask_and_baseline_after_zip_removal(self):
+        self.mask.write_text(self.ids[1])
+        with patch.object(
+            combine, "_execute", side_effect=lambda ws, rid, _: ws.action(rid, "pause")
+        ):
+            paused = self.command("--exclude-file", self.mask, "--execute", single=True)
+        self.assertEqual(paused["state"], "paused")
+        ws = Workspace(self.work)
+        run_id = paused["id"]
+        self.a.unlink()
+        self.mask.unlink()
+        ws.action(run_id, "resume")
+        path = Path(paused["sensitivity"]["manifest_path"])
+        saved = read(path)
+        save(path, {**saved, "audit": {}})
+        with self.assertRaisesRegex(ValueError, "manifest has changed"):
+            combine._execute(ws, run_id, False)
+        save(path, saved)
+        origin = replay_run.verify_replay(ws, run_id)
+        self.assertEqual(origin["sensitivity"], saved["audit"]["sensitivity"])
+        self.assertEqual(origin["sensitivity"]["mask_sha256"], digest([self.ids[1]]))
+        result = combine._execute(ws, run_id, False)
+        self.assertEqual(result["state"], "complete")
+        self.assertEqual(result["counts"]["exposures"], 5)
+        self.assertEqual(result["replay"]["source_run_id"], origin["source_run_id"])
+        ledger = read(Path(result["replay"]["comparison_path"]))
+        self.assertEqual(ledger["sensitivity"], origin["sensitivity"])
+        self.assertEqual(result["replay"]["method"], "explicit_dataset_exclusion")
+        self.transfer.assert_not_called()
+
+    def test_reject_ambiguous_or_empty_selections_before_cache_or_transfer(self):
+        self.mask.write_text(self.ids[0] + "\n")
+        exclude = "--exclude-dataset"
+        with patch.object(
+            combine, "_cache_check", side_effect=AssertionError("Cache reached")
+        ):
+            for args in (
+                (),
+                (exclude, self.ids[0], exclude, self.ids[0]),
+                (exclude, self.ids[0], "--exclude-file", self.mask),
+                (exclude, self.ids[0].upper()),
+                (exclude, self.ids[0] + " "),
+                (exclude, self.ids[0][:-1] + "*"),
+                (exclude, self.ids[0].replace("_0001_", "_0009_")),
+                (exclude, self.products[0].filename),
+                (exclude, self.ids[0], "--reason", " "),
+                (exclude, self.ids[0], "--reason", "x" * 501),
+                tuple(v for data_id in self.ids for v in (exclude, data_id)),
+            ):
+                with self.subTest(args=args):
+                    self.command(
+                        *args,
+                        "--execute",
+                        "--download",
+                        "--max-bytes",
+                        999999,
+                        single=True,
+                        code=1,
+                    )
+            for payload in (
+                b"",
+                b"\xff",
+                b"\n",
+                b"\x00",
+                (self.ids[0] + "\n\n").encode(),
+                b"X" * (4 * 1024**2 + 1),
+            ):
+                self.mask.write_bytes(payload)
+                self.command("--exclude-file", self.mask, single=True, code=1)
+            self.command(
+                "--exclude-file",
+                self.mask,
+                "--exclude-file",
+                self.mask,
+                single=True,
+                code=2,
+            )
+            self.command(exclude, self.ids[0], code=2)
+            self.command("--reason", "No IDs", code=2)
+        self.transfer.assert_not_called()
+        self.assertFalse(self.work.exists())
+
+    def test_excluded_bytes_ignored_but_original_receipts_and_references_required(self):
+        p = self.products[0]
+        (self.cache / p.filename).write_bytes(b"bad")
+        args = ("--exclude-dataset", p.dataset)
+        self.assertEqual(
+            self.command(*args, single=True)["sensitivity"]["transfer_bytes"], 0
+        )
+
+        def bad_anchor(r):
+            fields = r["manifest"]["replay"]["comparison_fields"]
+            fields[0]["anchor"]["sha256"] = "0" * 64
+            fields[0].pop("sha256")
+            fields[0]["sha256"] = digest(fields[0])
+            r["provenance"]["ingestion"]["comparison_fields"] = fields
+
+        for change in (
+            bad_anchor,
+            lambda r: r["manifest"]["sha256"].pop(p.filename),
+            lambda r: r["provenance"]["receipts"].pop(0),
+            lambda r: r["provenance"]["audit"].update(sensitivity={}),
+            lambda r: r["config"].update(product="image", ramp_policy="strict"),
+            lambda r: r["run"].update(state="cancelled"),
+        ):
+            self.a.write_bytes(self.zip_bytes)
+            self.edit(self.a, change)
+            self.command(*args, "--execute", single=True, code=1)
+        self.assertFalse(self.work.exists())
+        self.transfer.assert_not_called()
+
+    def test_missing_retained_product_cap_and_signal_comparison(self):
+        # Supply one synthetic baseline signal absent from the small refit.
+        def mark_signal(records):
+            records["results"][0].update(
+                kind="single_dip", epoch=2460000.0, duration_hours=1.0, snr=8.0
+            )
+            records["run"]["counts"]["signals"] = 1
+
+        self.edit(self.a, mark_signal)
+        omitted, missing = self.products[:2]
+        for p in (omitted, missing):
+            (self.cache / p.filename).unlink()
+        args = ("--exclude-dataset", omitted.dataset)
+        self.assertEqual(
+            self.command(*args, single=True)["sensitivity"]["transfer_bytes"],
+            missing.size,
+        )
+        self.command(*args, "--execute", single=True, code=1)
+        self.command(
+            *args,
+            "--execute",
+            "--download",
+            "--max-bytes",
+            missing.size - 1,
+            single=True,
+            code=1,
+        )
+        self.assertIn("No downloads started", self.stderr)
+        self.transfer.assert_not_called()
+        self.assertFalse(self.work.exists())
+
+        def fetch(p, cache, *, expected_sha256, max_bytes, attempts, progress):
+            self.assertEqual((p, max_bytes, attempts), (missing, missing.size, 1))
+            path = cache / missing.filename
+            path.write_bytes(self.files[missing.filename])
+            self.assertEqual(file_sha(path), expected_sha256)
+            return path
+
+        self.transfer.side_effect = fetch
+        with patch(
+            "app.roman.archive.download_receipt",
+            side_effect=lambda p: {"sha256": file_sha(p)},
+        ):
+            run = self.command(
+                *args,
+                "--execute",
+                "--download",
+                "--max-bytes",
+                missing.size,
+                single=True,
+            )
+        self.assertEqual(run["state"], "complete")
+        self.transfer.assert_called_once()
+        self.assertFalse((self.cache / omitted.filename).exists())
+        comparison = run["sensitivity"]["comparison"]
+        self.assertEqual(
+            (
+                comparison["original_signals"],
+                comparison["recovered"],
+                comparison["missing"],
+            ),
+            (1, 0, 1),
+        )
+        ledger = read(Path(comparison["comparison_path"]))
+        self.assertEqual(ledger["missing"][0]["source_id"], "0005")

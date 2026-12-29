@@ -156,7 +156,7 @@ test("exploratory ramp handling only applies to image measurements", async () =>
 
 test("only pending review jobs keep source polling active", () => {
   assert.equal(activeTask({}), undefined);
-  for (const action of ["fit", "catalogs", "calibrate"]) {
+  for (const action of ["fit", "catalogs", "calibrate", "historical", "ogle", "refine"]) {
     for (const state of ["queued", "running", "failed", "complete"]) {
       const activity = { action, state };
       assert.equal(activeTask({ activity }), ["queued", "running"].includes(state) ? activity : undefined);

@@ -5,7 +5,7 @@ import { ArrowUpRight, Check, LoaderCircle } from "lucide-react";
 import { activeTask, querySuffix, readCSV, romanPost, type RomanQuery } from "@/lib/roman-client";
 import type { RomanDecision, RomanPlot, RomanResultDetail } from "@/lib/roman-types";
 import {
-  Assessment, CalibrationDetails, CatalogDetails, FieldDetails, HistoricalDetails, ImageComparison, LensDiagnostics, PredictionDetails, PreviousTests, SearchDiagnostics, SignalSummary, TransitDiagnostics,
+  Assessment, CalibrationDetails, CatalogDetails, FieldDetails, HistoricalDetails, ImageComparison, LensDiagnostics, OgleDetails, PredictionDetails, PreviousTests, SearchDiagnostics, SignalSummary, TransitDiagnostics,
 } from "./diagnostics";
 import { CsvField } from "./request";
 import { OtherObservations } from "./other-observations";
@@ -16,12 +16,15 @@ import styles from "./roman.module.css";
 
 const plotLabels: Record<RomanPlot, string> = {
   overview: "Light curve", events: "Individual events", residuals: "Residuals", pixels: "Difference images", history: "Historical light curve",
-  field: "Source positions",
+  field: "Source positions", ogle: "OGLE-IV comparison",
 };
 type Job = NonNullable<RomanResultDetail["activity"]>["action"];
-const jobs: Record<Job, string> = { fit: "Detailed fit", catalogs: "Catalog check", calibrate: "False alarm test", historical: "Historical photometry", refine: "Joint fit" };
+const jobs: Record<Job, string> = {
+  fit: "Detailed fit", catalogs: "Catalog check", calibrate: "False alarm test",
+  historical: "Historical photometry", ogle: "OGLE-IV comparison", refine: "Joint fit",
+};
 type Action = "review" | "follow_up" | "check_images" | Job;
-type Submission = { action: "review"; decision: RomanDecision; note: string } | { action: "catalogs" | "calibrate" | "historical" | "refine" } | { action: "fit"; anomaly_epoch?: number }
+type Submission = { action: "review"; decision: RomanDecision; note: string } | { action: "catalogs" | "calibrate" | "historical" | "ogle" | "refine" } | { action: "fit"; anomaly_epoch?: number }
   | { action: "check_images"; max_exposures: number; ramp_policy: string }
   | { action: "follow_up"; file: FormDataEntryValue | null };
 type Status = { pending?: Action; last?: Action; error?: unknown; activity?: RomanResultDetail["activity"] };
@@ -246,6 +249,21 @@ function CheckSource({ result, status, submit }: ActionProps & { result: RomanRe
   </section>;
 }
 
+function OgleCheck({ result, status, submit }: ActionProps & { result: RomanResultDetail }) {
+  if (!result.can_check_ogle && !result.ogle) return null;
+  return <section className={styles.section}>
+    <div className={styles.row}>
+      <h2>OGLE-IV phase comparison</h2>
+      {result.can_check_ogle && <form onSubmit={event => { event.preventDefault(); void submit({ action: "ogle" }); }}>
+        <JobButton action="ogle" status={status} label={result.ogle ? "Repeat OGLE-IV check" : "Check OGLE-IV"} />
+      </form>}
+    </div>
+    {result.can_check_ogle && <p>This check requests public OGLE-IV I-band photometry using the known binary’s catalog ID.</p>}
+    <Feedback action="ogle" status={status} success="OGLE-IV check complete" />
+    {result.ogle && <OgleDetails comparison={result.ogle} />}
+  </section>;
+}
+
 function Details({ result, path, runId, onChange }: { result: RomanResultDetail; path: string; runId: string; onChange: (data: RomanResultDetail) => void }) {
   const [request, setStatus] = useState<Status>({});
   const status = { ...request, activity: result.activity };
@@ -310,6 +328,7 @@ function Details({ result, path, runId, onChange }: { result: RomanResultDetail;
           <OtherObservations key={path} origin={{ run_id: runId, result_id: result.id }} ra={result.ra_deg} dec={result.dec_deg} />}
         {candidate && <FieldDetails result={result} runId={runId} />}
         {candidate && <CheckSource status={status} result={result} submit={submit} />}
+        <OgleCheck status={status} result={result} submit={submit} />
       </div>
       {candidate && <Review result={result} status={status} submit={submit} />}
     </div>

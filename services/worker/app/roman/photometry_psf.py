@@ -262,15 +262,22 @@ class Peaks:
 
 
 def pixels(frame, xy, radius, *, dq=False):
-    """Read a batch of postage stamps. Caller guarantees centers are on-chip."""
+    """Read postage stamps without wrapping a detector edge onto the other side."""
     gy, gx = np.mgrid[-radius : radius + 1, -radius : radius + 1]
     centers = np.floor(xy + 0.5).astype(int)
     iy = centers[:, 1, None] + gy.ravel()
     ix = centers[:, 0, None] + gx.ravel()
-    data, err = frame.data[iy, ix].astype(float), frame.err[iy, ix].astype(float)
-    flags = frame.dq[iy, ix]
+    height, width = frame.data.shape
+    # A centroid can move across a rounding boundary even if the original
+    # integer peak was safe. Keep the requested offsets. Samples outside the
+    # array always have zero weight, DO_NOT_USE and no fabricated flux.
+    edge = (ix < 0) | (iy < 0) | (ix >= width) | (iy >= height)
+    sy, sx = (np.where(edge, 0, i) for i in (iy, ix)) if edge.any() else (iy, ix)
+    data, err = frame.data[sy, sx].astype(float), frame.err[sy, sx].astype(float)
+    flags = frame.dq[sy, sx]
+    flags[edge] = 1
     good = (
-        frame.usable[iy, ix]
+        frame.usable[sy, sx]
         & ((flags & 1) == 0)
         & np.isfinite(data)
         & np.isfinite(err)
@@ -440,7 +447,13 @@ def _normalize_grid(samples, os=4):
 
 def calibrate_psf(frame, peaks: Peaks):
     """Infer a frame response from well-measured isolated stars where possible."""
-    snr_ok = np.flatnonzero(peaks.snr >= 25)
+    # PSF references require complete 7 x 7 stamp footprints after the
+    # subpixel peak refinement. Retain all peaks for the isolation test.
+    centers = np.floor(peaks.xy + 0.5)
+    complete = np.all(
+        (centers >= 3) & (centers < np.asarray(frame.data.shape[::-1]) - 3), axis=1
+    )
+    snr_ok = np.flatnonzero((peaks.snr >= 25) & complete)
     if len(snr_ok):
         distances, _ = cKDTree(peaks.xy).query(peaks.xy[snr_ok], k=2)
         isolated = snr_ok[distances[:, 1] > 4.5]

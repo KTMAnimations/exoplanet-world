@@ -3,7 +3,7 @@ import { useState, type FormEvent } from "react";
 import { ArrowLeft, ArrowRight, LoaderCircle, Search, TriangleAlert } from "lucide-react";
 import { replaceInPlace } from "@/lib/in-place-navigation";
 import { filters, pageSize, querySuffix, romanPost, runActions, type RomanFilter, type RomanQuery } from "@/lib/roman-client";
-import type { RomanCoverage, RomanMetric, RomanRun, RomanRunDetail } from "@/lib/roman-types";
+import type { RomanCoverage, RomanExposureChecks, RomanMetric, RomanRun, RomanRunDetail } from "@/lib/roman-types";
 import {
   ArchiveInventory, Back, ExportButton, Loading, Metrics, Notices, Problem, dataKinds, decisions, dispositions, format, kinds,
   useRomanRead, utc, withUnit,
@@ -134,14 +134,39 @@ function RunSummary({ run, query, onChange }: { run: RomanRunDetail; query: Roma
   </>;
 }
 
+function ExposureChecks({ checks }: { checks: RomanExposureChecks }) {
+  const examples = checks.examples?.slice(0, 20) ?? [];
+  return <>
+    <h3>Exposure checks</h3>
+    {checks.status === "unavailable" ? <p>Exposure checks unavailable.</p> : <p>
+      {checks.flagged} of {checks.assessed} assessed exposures flagged.
+      {checks.unassessed ? ` ${checks.unassessed} unassessed.` : checks.status === "partial" ? " Partial coverage." : ""}
+      {checks.sampled_sources ? ` Checked ${checks.sampled_sources} sources.` : ""}
+      {checks.flagged > 0 && " Flags do not exclude measurements."}
+    </p>}
+    {checks.flagged > 0 && !!examples.length && <details>
+      <summary>Flagged exposures ({examples.length} of {checks.flagged})</summary>
+      <ul className={styles.exposures}>
+        {examples.map(item => <li key={item.exposure_id}>
+          <code>{item.exposure_id}</code>
+          <span>{[item.detector, item.band, ...item.issues.map(issue => issue.replaceAll("_", " "))].filter(Boolean).join(" · ")}</span>
+        </li>)}
+      </ul>
+    </details>}
+    {checks.limitations?.map(note => <p key={note}>{note}</p>)}
+  </>;
+}
+
 function Coverage({ report }: { report: RomanCoverage }) {
-  const { window: span } = report;
+  const { window: span, exposure_checks: checks } = report;
   const percent = (value: number | null) => value == null ? "—" : `${format(100 * value, 2)}%`;
   const precision = (values: RomanCoverage["valid_points"]) =>
     values.count ? `${withUnit(values.median, "ppm", 1)} · ${values.count} sources` : "Insufficient coverage";
   const repeated = span.periods.some(row => row.two_fraction != null && row.two_fraction > 0);
   return <details className={styles.section}>
-    <summary>Sampling and scatter · {report.valid_measurements.toLocaleString("en-US")} of {report.measurements.toLocaleString("en-US")} measurements usable</summary>
+    <summary>Sampling and scatter · {report.valid_measurements.toLocaleString("en-US")} of {report.measurements.toLocaleString("en-US")} measurements usable
+      {checks && checks.flagged > 0 && ` · ${checks.flagged} flagged exposure${checks.flagged === 1 ? "" : "s"}`}
+    </summary>
     <Metrics items={{
       "Sources with usable series": `${report.usable_sources} / ${report.sources}`,
       "Median usable points": format(report.valid_points.median, 1),
@@ -151,6 +176,7 @@ function Coverage({ report }: { report: RomanCoverage }) {
       "Two-hour scatter": precision(report.two_hour_scatter_ppm),
     }} />
     <p>For each source with at least 12 distinct usable points and a positive baseline, the most sampled band provides the scatter estimates. Two-hour scatter needs five complete bins.</p>
+    {checks && <ExposureChecks checks={checks} />}
     {span.sources > 0 ? <>
       <h3>Repeated transit coverage</h3>
       <p>For {span.sources.toLocaleString("en-US")} sources and {span.phases.toLocaleString("en-US")} phases per period, each {format(span.duration_hours)} h event must have data on both sides and no gap longer than {format(span.max_gap_minutes)} minutes.</p>

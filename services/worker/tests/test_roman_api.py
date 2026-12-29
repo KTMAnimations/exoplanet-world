@@ -110,6 +110,21 @@ class RomanApiTests(unittest.TestCase):
         self.assertIn("sky position", distant["warnings"][0])
         self.assertEqual(len(distant["pointings"]), 2)
 
+    def test_inventory_identifies_intentional_subset_without_echoing_private_notes(
+        self,
+    ):
+        test = {"method": "explicit_dataset_exclusion", "reason": "private selection"}
+        selected = summarize_products([product()], {"sensitivity": test})
+        self.assertIn("omits selected exposures", selected["warnings"][0])
+        self.assertIn("cannot independently confirm", selected["warnings"][0])
+        self.assertNotIn("private selection", str(selected))
+        self.assertFalse(selected["truncated"])
+        for meta in (None, True, [], {}, {"method": "other"}):
+            self.assertEqual(
+                summarize_products([product()], {"sensitivity": meta})["warnings"],
+                [],
+            )
+
     def test_inventory_resolves_mixed_fields_without_averaging_across_ra_wrap(self):
         items = [
             replace(product(i + 1), ra=ra, dec=0)

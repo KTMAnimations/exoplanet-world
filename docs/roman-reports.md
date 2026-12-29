@@ -26,13 +26,14 @@ Start with `report.md`. A dash in a table indicates an unavailable estimate. The
 | `residuals.png` | Check whether lensing residuals recur across passbands. The zoom uses the strongest reported anomaly or the fitted event center. Binary and parallax curves, when available, show alternative fits. |
 | `pixels.png` | Compare the reference, signed event difference and difference divided by the pixel uncertainty. The cross marks the expected target center. A ring marks the fitted offset when measured. Axes use detector pixels. |
 | `history.png` | Inspect the accepted VIRAC2 Ks measurements, their night groups and any available period folds. A nearby catalog star can be a different source. |
+| `ogle.png` | Compare the Roman measurements with an OGLE-IV eclipse template for a possible blend. Examine timing offsets from the saved VizieR ephemeris and errors when predicting omitted Roman visits. |
 | `field.png` | Compare the target with the stored host association, possible counterparts, nearby stars and any measured position of the changing light. Both panels have north up and east left. |
 
 The field map uses positions at the comparison epoch where proper motion is available. `field.csv` lists spherical offsets from the target in arcseconds and the method used for each position. Some records describe the same star. The optional Roman marker is a relative measurement. Marker sizes do not represent physical sizes or errors.
 
 When `context.localization.stamp_kind` is `variation`, the pixel figure compares the brighter and fainter parts of the fitted profile. Read `variation.diagnostics` for the effect of masking the peak pixel and omitting individual image pairs. These tests locate a [partial brightness change](roman-partial-localization.md). They do not supply a missing baseline. For the sampling window across all targets, inspect `coverage.json` in the [search export](roman-coverage.md).
 
-The plots use Matplotlib with a noninteractive canvas. Phase bins use inverse-variance weights and assume independent errors. The plotted residual is the observed flux minus the model, divided by the effective error. The shaded residual region spans ±1σ. A normalized residual does not account for every source of covariance. Raw overviews and lens residuals show at most three bands. Inspect the machine-readable arrays for the full data.
+The plots use Matplotlib with a noninteractive canvas. Phase bins use inverse-variance weights and assume independent errors. The transit and lensing plots show observed flux minus the model, divided by the effective error. The shaded residual region spans ±1σ. A normalized residual does not account for every source of covariance. Raw overviews and lens residuals show at most three bands. Inspect the machine-readable arrays for the full data.
 
 Absolute times and predictions remain in the stated input system. The time-axis offset is subtracted for display only. Check that the exposure midpoint, observer position and barycentric correction are appropriate before scheduling new observations. Treat predictions with missing uncertainty, unresolved timing, ambiguous periods or few events as provisional. The pipeline tests previously frozen ephemerides on later measurements separately from fitting a revised ephemeris.
 
@@ -49,6 +50,20 @@ The upper plot shows individual accepted Ks measurements and the same weighted g
 The first fold, when available, uses the strongest historical peak. A second fold uses the published period of the nearest eclipsing binary among the historical period matches. If there is no such match, the plot can compare the nearest cataloged eclipsing binary with a usable period. Check `history_plot.comparison.period_match` in `metadata.json` to distinguish these cases. A comparison alone does not establish period agreement. The accepted rows are still shown in time order when neither period is available. A missing, truncated or inconsistent snapshot cannot produce a history plot.
 
 Every fold sets phase zero at the first accepted VIRAC2 MJD. This arbitrary origin carries no eclipse timing information. The history plot never uses a Roman epoch, a published binary ephemeris zero point or an assumed clock conversion. Do not extrapolate phase to another survey. Check angular separation, unresolved neighbors, period aliases and the sampling window before associating the periodic source with the Roman target. The false-alarm estimate concerns the grouped historical measurements only.
+
+## Check a possible OGLE blend
+
+For an eligible nearby OGLE-IV eclipsing binary, the comparison tests whether its optical variability could contribute to the measured Roman flux. The OGLE light curve comes from the [OGLE-IV Galactic bulge collection](https://ogle.astrouw.edu.pl/cont/4_main/var/ogleiv/ecl_blg/). Credit [Soszyński et al. (2016), Acta Astron. 66, 405](https://acta.astrouw.edu.pl/Vol66/n4/a_66_4_1.html). After the comparison, read the saved plot without a new archive request.
+
+```sh
+python scripts/roman.py plot "$run_id" "$result_id" --kind ogle -o ogle.png
+```
+
+The `catalog` model uses the period and primary eclipse epoch in the saved VizieR match (`J/AcA/66/405/ecl`). Other releases may give a revised ephemeris. The I-band template uses OGLE data through 2015. Where coverage allows, forecasts of later OGLE seasons test the published timing and several models of timing drift. The selection uses only optical timing errors. The calculation treats OGLE HJD as heliocentric UTC and converts Roman BJD_TDB approximately. The phase offset is held fixed across the Roman window.
+
+The upper curves join predictions at the actual Roman exposures. Each template has a fitted flux offset and nonnegative scale in the Roman filter. The residuals are observed minus predicted flux as a percentage of the Roman median. When available, compare the template with constant, linear and quadratic trends in Roman flux. Each test withholds an entire visit while fitting the other visits. A smaller RMS error indicates closer predictions on these data. Correlation alone cannot identify the varying star or establish significance. Check crowding, color differences, timing changes and independent localization.
+
+The archive retains the optical source URL, its SHA-256 digest (`sha256`), the digest of the catalog results (`catalog_sha256`), the selected model and limitations in `context.ogle` when available. It excludes individual OGLE measurements. Replay redraws the stored comparison. To repeat the timing analysis, obtain the original optical file and verify its digest. An insufficient comparison records its reason without generating a plot.
 
 ## Review other stars in the field
 
@@ -128,6 +143,9 @@ The schema identifier is `roman-evidence-v1`. All CSV and JSON files use UTF-8. 
 | `pixels.npz` | Optional reference, difference, uncertainty and, when supplied, the localization template. Positive differences denote a dip during dimming searches and a brightening during lens searches. |
 | `history.npz`, `history.csv`, `history-groups.csv` | Optional accepted VIRAC2 Ks epochs and group arrays. Fields include `time_mjd`, `mag`, `error_mag` and, when available, `measured_phase` and `binary_phase`. NPZ group vectors have the prefix `grouped_`. See `history_plot` for the phase origin and periods. |
 | `history-peaks.csv`, `history-aliases.csv`, `history-known_period_matches.csv`, `history-nearby_records.csv` | Historical search clues and comparison objects when present. The full original epoch snapshot is preserved in `context.historical.snapshot`. |
+| `ogle-samples.csv` | Roman BJD_TDB sample times, exposure and visit identifiers when available, exposure seconds and median-normalized flux, uncertainty, selected prediction and saved VizieR prediction. |
+| `ogle-seasons.csv`, `ogle-backtests.csv` | OGLE seasonal summaries with median HJD, primary phase and offsets in minutes, plus absolute timing errors for each held-out season and method. |
+| `ogle-models.csv` | Timing shifts in cycles and minutes, median forecast errors in minutes, Pearson correlation, fitted flux scales and offsets, and RMS errors as fractions of the Roman median. |
 | `field-exposures.csv`, `field-ephemerides.csv` | Optional comparison-star measurements and neighboring signal matches. The exposure table separates `window_` and `target_peak_` measurements. See `context.field_vetting` for scope, flags and limitations. |
 | `checks.csv`, `matches.csv`, `neighbors.csv` | Optional catalog coverage, possible identifications and nearby objects. Replayable catalog snapshots are retained in `metadata.json` when supplied. |
 | `versions.json`, `requirements.txt`, `replay.py`, `report_plot.py`, `LICENSE` | Recorded dependencies, pinned plotting packages, offline verifier, plotting code and project license for the helpers. |

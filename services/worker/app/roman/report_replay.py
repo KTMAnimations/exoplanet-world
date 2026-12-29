@@ -50,7 +50,15 @@ def replay(directory, files, output, dpi):
         for name in ("curve.npz", "analysis.npz", "pixels.npz", "history.npz")
     )
     output.mkdir(parents=True, exist_ok=True)
-    for kind in ("overview", "events", "residuals", "pixels", "history", "field"):
+    for kind in (
+        "overview",
+        "events",
+        "residuals",
+        "pixels",
+        "history",
+        "field",
+        "ogle",
+    ):
         if f"{kind}.png" in files:
             image = render(
                 meta, curve, analysis, kind, stamps, history=history, dpi=dpi

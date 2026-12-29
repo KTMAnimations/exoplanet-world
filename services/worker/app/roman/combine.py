@@ -1,4 +1,4 @@
-"""Recompute Roman photometry and search on the union of compatible run ZIPs."""
+"""Refit Roman WFI products across windows or after explicit exclusions."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from .campaign import _cache_check
 from .cli import _Parser, _UsageError, _execute, _progress
 from .config import utc_time
 from .files import digest, read, revision_dir, save
+from .models import identifier
 from .pipeline import version_info
 from .workspace import Workspace
 
@@ -40,8 +41,8 @@ def _targets(rows):
 
 
 def _input(path, psf):
-    # Only the bounded replay reader handles ZIP members. Parent search rows
-    # are checked for completeness and discarded before building the union.
+    # Only the bounded replay reader handles ZIP members. Search rows are
+    # comparison data only. Never feed parent measurements to the search.
     data, bundle_sha = replay_run._read_bundle(path)
     try:
         rows, search = replay_run._check_inputs(data, psf)
@@ -49,6 +50,10 @@ def _input(path, psf):
             data[k] for k in ("run", "config", "provenance", "manifest")
         )
         recipe, audit = manifest["replay"], manifest["audit"]
+        if "sensitivity" in audit or "sensitivity" in (provenance.get("audit") or {}):
+            raise ValueError(
+                "Use the original unmasked run exports. A sensitivity test can only be replayed."
+            )
         settings = {key: config[key] for key in _SCIENCE if key in config}
         if not config["min_period_days"] < config["max_period_days"]:
             raise ValueError("Invalid original period interval.")
@@ -81,7 +86,18 @@ def _input(path, psf):
             ),
             "truncated": bool(audit.get("truncated")),
         }
-        return parent, settings, search, _targets(recipe["roster"]), manifest
+        origin = {
+            "source_run_id": run["id"],
+            "source_revision": run["revision"],
+            "bundle_sha256": bundle_sha,
+            "extraction_sha256": replay_run._extraction(
+                recipe["roster"], provenance, config
+            ),
+            "software": provenance["software"],
+            "search": search,
+            "rows": rows,
+        }
+        return parent, settings, search, manifest, origin
     except (
         KeyError,
         TypeError,
@@ -100,7 +116,8 @@ def assemble(paths, psf=None):
     software = digest(version_info())
     origins, products, hashes = {}, {}, {}
     for path in paths:
-        parent, config, options, targets, manifest = _input(path, psf)
+        parent, config, options, manifest, _ = _input(path, psf)
+        targets = _targets(manifest["replay"]["roster"])
         identity = (parent["run_id"], parent["revision"])
         if identity in origins:
             raise ValueError("An input run and revision was supplied twice.")
@@ -215,10 +232,175 @@ def assemble(paths, psf=None):
     return frozen, settings, ordered
 
 
+def _exclusions(args):
+    """Do not normalize IDs, expand patterns or infer any cut from the ZIP."""
+    ids = list(args.exclude_dataset)
+    if args.exclude_file:
+        limit = 4 * 1024**2
+        path = args.exclude_file[0].expanduser()
+        if not path.is_file() or path.stat().st_size > limit:
+            raise ValueError("Use a regular exclusion file of at most 4 MiB.")
+        with path.open("rb") as stream:
+            raw = stream.read(limit + 1)
+        if len(raw) > limit or not raw:
+            raise ValueError("Use a nonempty exclusion file of at most 4 MiB.")
+        # Accept LF or CRLF only. A single terminal newline is optional.
+        lines = raw.decode("ascii").replace("\r\n", "\n").removesuffix("\n")
+        if lines.count("\n") >= 100000:
+            raise ValueError("Too many exclusion IDs.")
+        ids.extend(lines.split("\n"))
+    if not 1 <= len(ids) <= 100000 or len(set(ids)) != len(ids):
+        raise ValueError(
+            "Specify 1 to 100,000 distinct exclusion IDs without duplicates."
+        )
+    return set(ids)
+
+
+def _check_references(recipe, products, pins, product_kind):
+    # Ingestion can accept older reference frames outside its current window.
+    # Cross-check references against *all* known pins before dropping any.
+    fields, comparisons = recipe["comparison_fields"], recipe["comparisons"]
+    if product_kind == "image":
+        from .acquisition import _saved_sources
+
+        if fields is not None or not isinstance(comparisons, list):
+            raise ValueError("Expected the original WFI image comparison list.")
+        _saved_sources(comparisons)
+        return
+
+    from .ingest_seeds import ComparisonFields
+
+    if comparisons is not None:
+        raise ValueError("Unexpected image comparisons in a catalog run.")
+    ComparisonFields._replay(fields)
+    for field in fields:
+        for name in ("anchor", "selected_from"):
+            ref = field.get(name)
+            if name == "selected_from" and ref is None:
+                continue
+            if not isinstance(ref, dict) or not isinstance(ref.get("dataset"), str):
+                raise ValueError("Expected catalog reference exposure provenance.")
+            p = products.get(ref["dataset"])
+            if p and (
+                ref.get("revision") != p.revision
+                or ref.get("sha256") != pins[p.filename]
+                or ref.get("uri") != p.uri
+                or ref.get("ra_deg") != p.ra
+                or ref.get("dec_deg") != p.dec
+            ):
+                raise ValueError(
+                    "Catalog reference provenance differs from the original exposure."
+                )
+
+
+def _sensitivity(args):
+    excluded = _exclusions(args)
+    reason = (
+        identifier(args.reason, "exclusion reason", 500)
+        if args.reason is not None
+        else "Manual sensitivity check. No reason supplied."
+    )
+    baseline, settings, search, original, origin = _input(args.bundles[0], args.psf)
+    # No completeness claims or coverage decisions inherited from the upload.
+    baseline.pop("coverage_confirmed")
+    baseline.pop("truncated")
+    baseline["software_changed"] = baseline["software_sha256"] != digest(version_info())
+    baseline["measurements_sha256"] = digest(origin["rows"])
+    baseline["extraction_sha256"] = origin["extraction_sha256"]
+    products = {
+        p.dataset: p for p in map(archive.Product.from_dict, original["products"])
+    }
+    pins = original["sha256"]
+    if len(set(pins.values())) != len(products):
+        raise ValueError("Different detector exposure IDs refer to identical bytes.")
+    # Each Product has already passed exact program, visit, detector and band validation.
+    unknown = excluded - products.keys()
+    if unknown:
+        raise ValueError(
+            f"Expected exact WFI IDs in the original run. Unknown ID {min(unknown)[:80]!r}."
+        )
+    if len(excluded) == len(products):
+        raise ValueError("Exclusions would remove every exposure.")
+    recipe = original["replay"]
+    _check_references(recipe, products, pins, settings["product"])
+    ordered = sorted(products.values(), key=lambda p: (p.start_utc, p.dataset))
+    kept = [p for p in ordered if p.dataset not in excluded]
+    removed = [
+        {
+            "dataset": p.dataset,
+            "filename": p.filename,
+            "revision": p.revision,
+            "sha256": pins[p.filename],
+            "start_utc": p.start_utc,
+            "size": p.size,
+        }
+        for p in ordered
+        if p.dataset in excluded
+    ]
+    fingerprint = digest([p.revision for p in kept])
+    warnings = [
+        "Intentional sensitivity test. The retained subset cannot establish archive completeness or independent confirmation.",
+        "Original target and comparison positions can depend on excluded exposures. Photometry and ensemble corrections are refitted on the retained products.",
+    ]
+    if baseline["software_changed"]:
+        warnings.append("The worker or its dependencies differ from the original run.")
+    summary = {
+        "method": "explicit_dataset_exclusion",
+        "baseline": baseline,
+        "reason": reason,
+        "mask_sha256": digest(sorted(excluded)),
+        "original_products": len(products),
+        "retained_products": len(kept),
+        "excluded_products": len(removed),
+        "excluded": removed,
+        "retained_selection": fingerprint,
+        "sources": len(recipe["roster"]),
+        "start_utc": kept[0].start_utc,
+        "end_utc": kept[-1].end_utc,
+        "warnings": warnings,
+    }
+    fixed = {
+        k: recipe[k]
+        for k in (
+            "roster",
+            "max_sources",
+            "comparison_fields",
+            "comparisons",
+            "psf_sha256",
+        )
+    }
+    fixed.update(search)
+    frozen = {
+        "audit": {
+            "sensitivity": summary,
+            "complete": False,
+            "scan_complete": False,
+            "returned_products": len(kept),
+            "bytes": sum(p.size for p in kept),
+        },
+        "products": [p.to_dict() for p in kept],
+        "sha256": {p.filename: pins[p.filename] for p in kept},
+        "fingerprint": fingerprint,
+        "replay": {**fixed, "sha256": digest(fixed)},
+    }
+    return frozen, settings, kept, origin
+
+
 def combine(args):
     if args.cache.exists() and not args.cache.is_dir():
         raise ValueError("Supply a product cache directory.")
-    frozen, settings, products = assemble(args.bundles, args.psf)
+    if args.exclude_dataset or args.exclude_file:
+        if len(args.bundles) != 1:
+            raise _UsageError("Exclusions require exactly one full WFI run ZIP.")
+        if len(args.exclude_file) > 1:
+            raise _UsageError("Use one --exclude-file or repeat --exclude-dataset.")
+        frozen, settings, products, origin = _sensitivity(args)
+        mode = "sensitivity"
+    else:
+        if args.reason is not None:
+            raise _UsageError("--reason requires explicit exposure exclusions.")
+        frozen, settings, products = assemble(args.bundles, args.psf)
+        mode, origin = "combination", None
     pins = frozen["sha256"]
     sizes = {"flat": 0, "verified": 0, "missing": 0}
     missing = []
@@ -227,23 +409,24 @@ def combine(args):
         sizes[kind] += product.size
         if kind == "missing":
             missing.append(product)
-    summary = frozen["audit"]["combination"]
+    summary = frozen["audit"][mode]
     key = digest(frozen)
     report = {
         **summary,
         **settings,
         "manifest_sha256": key,
-        "inputs": [
-            {k: v for k, v in origin.items() if k != "product_indices"}
-            for origin in summary["inputs"]
-        ],
         "product_bytes": sum(sizes.values()),
         "cached_bytes": sizes["flat"] + sizes["verified"],
         "transfer_bytes": sizes["missing"],
         "missing_products": len(missing),
     }
+    if mode == "combination":
+        report["inputs"] = [
+            {k: v for k, v in parent.items() if k != "product_indices"}
+            for parent in summary["inputs"]
+        ]
     if not args.execute:
-        return {"preview": True, "combination": report}
+        return {"preview": True, mode: report}
     if missing and not args.download:
         raise ValueError(
             f"Offline cache lacks {len(missing)} pinned products. Populate it or request bounded downloads."
@@ -278,17 +461,36 @@ def combine(args):
     )
     if args.psf:
         local["psf"] = str(args.psf)
+    label = (
+        f"Sensitivity {len(products)}/{summary['original_products']}"
+        if origin
+        else "Combined"
+    )
     request = {
         **settings,
         "mode": "archive",
-        "name": f"Combined {settings['program']} {settings['detector']} {settings['band']}",
+        "name": f"{label} {settings['program']} {settings['detector']} {settings['band']}",
         "max_exposures": len(products),
-        "max_sources": len(recipe["roster"]),
+        "max_sources": recipe["max_sources"],
         "watch": False,
         "catalog_checks": False,
     }
     run = ws.create(request, local=local)
+    if origin:
+        # Use the ordinary replay verifier and one-to-one event comparison.
+        # The request pins the retained subset. The search ledger is the full baseline.
+        path = ws.path(run["id"])
+        origin.update(
+            request_sha256=digest([read(path / "config.json"), ws.options(path)]),
+            manifest_sha256=key,
+            recipe_sha256=recipe["sha256"],
+            products_sha256=digest(pins),
+            sensitivity=summary,
+        )
+        save(path / replay_run._ORIGIN, origin, sync=True)
     run = _execute(ws, run["id"], args.progress)
+    if origin and "replay" in run:
+        report["comparison"] = run.pop("replay")
     if run["state"] == "complete":
         rev = revision_dir(ws.path(run["id"]), run["revision"])
         provenance = read(rev / "provenance.json")
@@ -298,17 +500,35 @@ def combine(args):
             or provenance["search"] != {k: recipe[k] for k in ("transit", "lensing")}
         ):
             raise RuntimeError(
-                f"Run {run['id']} differs from the combined request. Check its provenance."
+                f"Run {run['id']} differs from the {mode} request. Check its provenance."
             )
-    return {**run, "combination": {**report, "manifest_path": str(location)}}
+    return {**run, mode: {**report, "manifest_path": str(location)}}
 
 
 def main(argv=None):
     parser = _Parser(
         prog="roman-combine",
-        description="Preview a joint search from full WFI run ZIPs. Default is offline, with no new run.",
+        description="Combine multiple full WFI ZIPs, or refit one after explicit exposure exclusions. Default is offline preview.",
     )
     parser.add_argument("bundles", nargs="+", type=Path, metavar="RUN.zip")
+    parser.add_argument(
+        "--exclude-dataset",
+        action="append",
+        default=[],
+        metavar="ID",
+        help="Exclude exactly this WFI detector exposure for a sensitivity test. Repeat for each ID.",
+    )
+    parser.add_argument(
+        "--exclude-file",
+        action="append",
+        default=[],
+        type=Path,
+        metavar="FILE",
+        help="One ASCII file of exact WFI IDs, one per line, at most 4 MiB.",
+    )
+    parser.add_argument(
+        "--reason", help="Record the reason for these exclusions, up to 500 characters."
+    )
     parser.add_argument(
         "--cache",
         type=Path,
@@ -326,7 +546,7 @@ def main(argv=None):
     parser.add_argument(
         "--execute",
         action="store_true",
-        help="Create and execute a new combined WFI search.",
+        help="Create and execute a new WFI search.",
     )
     parser.add_argument(
         "--download",

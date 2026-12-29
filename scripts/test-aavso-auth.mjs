@@ -38,6 +38,7 @@ function loadSessionRoute(overrides = {}) {
   const mocks = {
     "next/server": { NextResponse: { json: (body, options) => ({ body, ...options }) } },
     "@/lib/aavso-session": { clearAavsoSession: (response) => { response.aavsoCleared = true; }, disconnectAavso: async () => { calls.push({ disconnect: true }); } },
+    "@/lib/roman-access": { clearRomanAccess: (response) => { response.romanCleared = true; } },
     "@/lib/session": { assertSameOrigin: () => {}, currentUser: async () => ({ id: "owner" }),
       deleteCurrentSession: async () => { calls.push({ deletedSession: true }); },
       clearSession: (response) => { response.cleared = true; }, refreshSession: async () => {} },
@@ -55,6 +56,7 @@ test("signing out clears this browser's cookies and session but keeps the stored
   assert.equal(response.body.ok, true);
   assert.equal(response.cleared, true, "the app session cookie is cleared");
   assert.equal(response.aavsoCleared, true, "the AAVSO session cookie is cleared");
+  assert.equal(response.romanCleared, true, "the private workspace is locked");
   assert.ok(route.calls.some((call) => call.deletedSession), "this device's session row is removed");
   assert.equal(route.calls.some((call) => call.disconnect), false, "sign-out must not forget the saved AAVSO credentials");
 });

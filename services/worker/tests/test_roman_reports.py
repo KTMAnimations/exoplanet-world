@@ -657,6 +657,137 @@ class RomanReports(unittest.TestCase):
         loc["variation"]["status"] = "off_target"
         self.assertEqual(assess(signal, ctx)["disposition"], "check_field")
 
+    def test_ogle_evidence_keeps_derived_records_and_replays_exactly(self):
+        sample = self.curve.subset(slice(1, 13))
+        record = {
+            "status": "compared",
+            "name": "OGLE-BLG-ECL-000001",
+            "band": "F146",
+            "ogle_band": "I",
+            "catalog_sha256": "a" * 64,
+            "sha256": "b" * 64,
+            "visits": 4,
+            "observations": 12,
+            "selected_model": "recent_linear",
+            "period_days": 1.01234567,
+            "epoch_hjd": 2457000.42,
+            "quadratic_omitted_rms_fraction": 0.02,
+            "limitations": ["Check optical timing."],
+            "seasons": [
+                {"year": 2022, "offset_minutes": -3.2},
+                {"year": 2024, "offset_minutes": -5.2},
+            ],
+            "backtests": [
+                {
+                    "year": 2024,
+                    "last_training_year": 2022,
+                    "absolute_error_minutes": {"catalog": 5.2, "recent_linear": 0.3},
+                }
+            ],
+            "models": [
+                {
+                    "method": "recent_linear",
+                    "scale": 0.9,
+                    "intercept": 0.1,
+                    "omitted_visit_rms_fraction": 0.035,
+                    "pearson": 0.89,
+                }
+            ],
+            "samples": [
+                {
+                    "time": t,
+                    "observed": f,
+                    "error": e,
+                    "predicted": 0.9 * f + 0.1,
+                    "catalog_prediction": 1.0,
+                    "visit": str(i // 3),
+                    "exposure_s": 47.5,
+                }
+                for i, (t, f, e) in enumerate(
+                    zip(sample.time, sample.flux, sample.error)
+                )
+            ],
+        }
+        ctx = {
+            "ogle": {**record, "raw_optical_rows": [{"hjd": 2457013.0, "mag": 15.7}]}
+        }
+        self.assertIn("ogle", plot_kinds(self.signal, ogle=record))
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            unzip(evidence_zip(self.curve, self.signal, context=ctx)) as z,
+        ):
+            self.assertEqual(
+                json.loads(z.read("metadata.json"))["context"]["ogle"], record
+            )
+            for suffix in ("samples", "models", "seasons", "backtests"):
+                self.assertIn(f"ogle-{suffix}.csv", z.namelist())
+            held_out = next(
+                csv.DictReader(z.read("ogle-backtests.csv").decode().splitlines())
+            )
+            self.assertEqual(float(held_out["recent_linear_error_minutes"]), 0.3)
+            self.assertIn("1.01234567", z.read("report.md").decode())
+            for name in ("report.md", "submission-draft.md"):
+                text = z.read(name).decode()
+                for phrase in (
+                    "Soszyński et al.",
+                    "saved VizieR",
+                    "source of the variation remains uncertain",
+                    "3.5%",
+                    "2%",
+                ):
+                    self.assertIn(phrase, text)
+            self.assertIn("Check optical timing.", z.read("report.md").decode())
+            self.assertEqual(
+                render_plot(self.curve, self.signal, kind="ogle", context=ctx),
+                z.read("ogle.png"),
+            )
+            z.extractall(folder)
+            subprocess.run(
+                [sys.executable, "replay.py"],
+                cwd=folder,
+                check=True,
+                capture_output=True,
+                timeout=60,
+            )
+            self.assertEqual(
+                (Path(folder) / "replayed" / "ogle.png").read_bytes(),
+                z.read("ogle.png"),
+            )
+        catalog_only = {
+            "status": "compared",
+            "selected_model": "catalog",
+            "samples": [
+                {**row, "predicted": row["catalog_prediction"]}
+                for row in record["samples"]
+            ],
+        }
+        self.assert_png(
+            render_plot(
+                self.curve, self.signal, kind="ogle", context={"ogle": catalog_only}
+            )
+        )
+        self.assertIn(
+            "No held-out Roman visit score",
+            report_markdown(self.curve, self.signal, context={"ogle": catalog_only}),
+        )
+
+    def test_ogle_insufficient_data_keeps_reason_without_plot(self):
+        record = {
+            "status": "insufficient",
+            "reason": "Too few earlier seasons.",
+            "selected_model": None,
+        }
+        self.assertNotIn("ogle", plot_kinds(self.signal, ogle=record))
+        with unzip(
+            evidence_zip(self.curve, self.signal, context={"ogle": record})
+        ) as z:
+            self.assertNotIn("ogle.png", z.namelist())
+            self.assertNotIn("ogle-samples.csv", z.namelist())
+            for name in ("report.md", "submission-draft.md"):
+                self.assertIn(record["reason"], z.read(name).decode())
+        with self.assertRaisesRegex(ValueError, "OGLE-IV"):
+            render_plot(self.curve, self.signal, kind="ogle", context={"ogle": record})
+
     def test_paired_photometry_and_revision_provenance(self):
         curve = replace(self.curve, metadata={"flux_unit": "relative"})
         pair = {

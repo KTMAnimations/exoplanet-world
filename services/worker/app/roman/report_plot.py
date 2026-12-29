@@ -648,6 +648,138 @@ def _history(fig, spec, data):
         ax.set_xticks(np.linspace(0, 1, 6))
 
 
+def _ogle(fig, meta):
+    """Compare a *possible* blend with the observed Roman flux at native epochs."""
+    record = meta["context"]["ogle"]
+    rows = sorted(record["samples"], key=lambda r: r["time"])
+    time, flux, error, pred, catalog = (
+        np.asarray([r.get(k) for r in rows], dtype=float)
+        for k in ("time", "observed", "error", "predicted", "catalog_prediction")
+    )
+    method = record.get("selected_model")
+    chosen = next(
+        (r for r in record.get("models") or [] if r.get("method") == method), {}
+    )
+    timing = {
+        "catalog": "Saved VizieR ephemeris",
+        "linear": "Linear drift",
+        "recent_linear": "Recent linear drift",
+        "quadratic": "Quadratic drift",
+    }.get(method, "Optical timing")
+
+    def finite(x):
+        return isinstance(x, (float, int)) and np.isfinite(x)
+
+    seasons = [
+        r
+        for r in record.get("seasons") or []
+        if finite(r.get("year")) and finite(r.get("offset_minutes"))
+    ]
+    scores = [
+        (label, value)
+        for label, value in (
+            ("I-band template", chosen.get("omitted_visit_rms_fraction")),
+            ("Constant flux", record.get("constant_omitted_rms_fraction")),
+            ("Linear trend", record.get("linear_omitted_rms_fraction")),
+            ("Quadratic trend", record.get("quadratic_omitted_rms_fraction")),
+        )
+        if finite(value) and value >= 0
+    ]
+    # Simple Roman trends are distinct from the optical timing models.
+    diagnostics = bool(seasons) + (len(scores) >= 2)
+    ratios = [2.1, 1.05, 1.75] if diagnostics else [2.0, 1.0]
+    grid = fig.add_gridspec(len(ratios), max(1, diagnostics), height_ratios=ratios)
+    main = fig.add_subplot(grid[0, :])
+    residual = fig.add_subplot(grid[1, :], sharex=main)
+    if np.ptp(time) <= 2:
+        x = (time - time[0]) * 24
+        xlabel = f"Hours from first sample (BJD_TDB {time[0]:.7f})"
+    else:
+        x, xlabel = _offset(time, "BJD_TDB")
+    name = _label(meta["source"]["source_id"], 22)
+    band = _label(record.get("band") or "photometry", 12)
+    counts = f"{len(rows):,} samples"
+    if record.get("visits"):
+        counts += f" in {record['visits']} visits"
+    main.set(title=f"Roman {band}  ·  {name}  ·  {counts}", ylabel="Flux / median")
+    main.tick_params(labelbottom=False)
+    main.errorbar(
+        x,
+        flux,
+        yerr=error,
+        color=TEAL,
+        fmt="o",
+        ms=4.7,
+        lw=1,
+        mec="white",
+        mew=0.5,
+        zorder=5,
+        label="Roman",
+    )
+    _fit(main, x, pred, timing)
+    if method != "catalog" and np.isfinite(catalog).any():
+        _fit(main, x, catalog, "Saved VizieR ephemeris", PURPLE, "--")
+        main.scatter(
+            x,
+            catalog,
+            s=14,
+            marker="s",
+            facecolors="none",
+            edgecolors=PURPLE,
+            lw=0.8,
+            zorder=4,
+        )
+    main.legend(ncol=3, handlelength=2.2)
+    main.margins(x=0.035, y=0.21)
+    residual.axhline(0, color=MUTED, lw=1, ls="--")
+    residual.errorbar(
+        x, (flux - pred) * 100, yerr=error * 100, fmt="o", ms=3.8, lw=0.9, color=TEAL
+    )
+    residual.set(ylabel="Residual (%)", xlabel=xlabel)
+    if seasons:
+        ax = fig.add_subplot(grid[2, 0])
+        ax.axhline(0, color=MUTED, lw=1, ls="--")
+        ax.scatter(
+            [r["year"] for r in seasons],
+            [r["offset_minutes"] for r in seasons],
+            color=PURPLE,
+            s=32,
+            lw=0,
+            zorder=3,
+        )
+        ax.set(
+            title="OGLE-IV primary timing",
+            ylabel="Offset from VizieR (min)",
+            xlabel="Optical season",
+        )
+        ax.xaxis.set_major_locator(MaxNLocator(nbins=6, integer=True))
+        if len(seasons) == 1:
+            ax.set_xticks([seasons[0]["year"]])
+        ax.margins(x=0.055, y=0.12)
+    if len(scores) >= 2:
+        ax = fig.add_subplot(grid[2, -1])
+        ax.grid(False)
+        ax.grid(axis="x")
+        values = [100 * v for _, v in scores]
+        bars = ax.barh(
+            [label for label, _ in scores],
+            values,
+            height=0.57,
+            color=[
+                ORANGE if name == "I-band template" else MUTED for name, _ in scores
+            ],
+        )
+        ax.bar_label(
+            bars, labels=[f"{value:.3g}" for value in values], padding=4, fontsize=9
+        )
+        ax.invert_yaxis()
+        ax.set(
+            xlim=(0, 1.25 * (max(values) or 1)),
+            title="One Roman visit omitted at a time",
+            xlabel="RMS error (% of median flux)",
+        )
+
+
 def render(
     meta, curve, analysis, kind="overview", stamps=None, *, history=None, dpi=124
 ):
@@ -665,7 +797,13 @@ def render(
     status = meta["data_kind"].upper()
     if family:
         status += "  /  UNVALIDATED"
-    if kind == "field":
+    if kind == "ogle":
+        record = meta["context"]["ogle"]
+        title = "OGLE-IV I-band template"
+        source = _label(record.get("name") or "Optical comparison", 32)
+        status = meta["data_kind"].upper() + "  /  POSSIBLE BLEND"
+        note = "Timing chosen using OGLE alone. Flux offset and scale fitted to Roman.   ·   OGLE / Soszyński et al. (2016), Acta Astron. 66, 405"
+    elif kind == "field":
         title = "Source positions"
         epoch = meta["sky_map"].get("comparison_jyear")
         year = (
@@ -717,6 +855,8 @@ def render(
             else 7.1
         )
     )
+    if kind == "ogle":
+        height = 8.85
     with _LOCK, rc_context(_STYLE):
         fig = Figure(figsize=(12, height), dpi=dpi, layout="constrained")
         try:
@@ -750,7 +890,9 @@ def render(
             fig.text(
                 0.028, 0.033, _label(note, 138), fontsize=9.5, color=MUTED, va="center"
             )
-            if kind == "field":
+            if kind == "ogle":
+                _ogle(fig, meta)
+            elif kind == "field":
                 _field(fig, meta["sky_map"])
             elif kind == "history":
                 _history(fig, spec, history)

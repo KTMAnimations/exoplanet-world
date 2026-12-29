@@ -70,6 +70,8 @@ def assess(signal: dict | None, context: dict | None = None) -> dict | None:
         checks.append("Catalog search")
     if history:
         checks.append("Historical photometry")
+    if (context.get("ogle") or {}).get("status") == "compared":
+        checks.append("OGLE eclipse timing")
     matches = history.get("known_period_matches") or []
     if matches:
         nearest = min(

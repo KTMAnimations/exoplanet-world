@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import type { RomanResultDetail } from "@/lib/roman-types";
+import type { RomanOgleComparison, RomanOgleMethod, RomanResultDetail } from "@/lib/roman-types";
 import { Metrics, Notices, dispositions, format, withUnit } from "./shared";
 import styles from "./roman.module.css";
 
@@ -450,6 +450,73 @@ export function HistoricalDetails({ result }: { result: RomanResultDetail }) {
       }} />
       <p>The formal probability assumes independent noise within this period search. Crowding and daily sampling can produce misleading peaks.</p>
     </details>}
+  </>;
+}
+
+const timingModels: Record<RomanOgleMethod, string> = {
+  catalog: "Catalog", linear: "Linear", quadratic: "Quadratic", recent_linear: "Recent linear",
+};
+
+export function OgleDetails({ comparison: data }: { comparison: RomanOgleComparison }) {
+  const compared = data.status === "compared";
+  const selected = data.models?.find(m => m.method === data.selected_model);
+  const validUrl = data.name && /^OGLE-BLG-ECL-[0-9]{6}$/.test(data.name) &&
+    data.url === `https://www.astrouw.edu.pl/ogle/ogle4/OCVS/blg/ecl/phot_ogle4/I/${data.name}.dat`;
+  const heldOutYears = data.backtests ?? [];
+  const models = data.models ?? [];
+  return <>
+    <Metrics items={{
+      "Catalog binary": data.name,
+      Separation: data.separation_arcsec != null ? withUnit(data.separation_arcsec, "″", 4) : null,
+      "Catalog period": data.period_days != null ? withUnit(data.period_days, "d", 8) : null,
+      "OGLE-IV samples": data.used != null ? `${data.used}${data.rows != null ? ` / ${data.rows}` : ""}` : null,
+      "Roman filter": data.band,
+      "Roman points": data.observations, Visits: data.visits,
+      "Timing model": compared && data.selected_model ? timingModels[data.selected_model] : null,
+      "Eclipse offset": selected ? withUnit(selected.offset_minutes, "min", 2) : null,
+      "Pearson r": selected ? format(selected.pearson, 4) : null,
+      "Held-out visit RMS": selected ? withUnit(ppm(selected.omitted_visit_rms_fraction), "ppm", 1) : null,
+    }} />
+    {compared ? <p>OGLE-IV measurements alone predict eclipse phase at the Roman epochs. Roman flux sets the scale and offset. A similar light curve can arise from a blend.</p>
+      : <p>{data.reason || "Insufficient measurements for a phase comparison."}</p>}
+    {compared && !!models.length && <details>
+      <summary>Timing models and visit checks</summary>
+      <Measurements title="Optical forecasts at Roman epochs" data={models} columns={{
+        Model: r => timingModels[r.method as RomanOgleMethod], "Shift (cycles)": r => format(r.phase_shift, 5),
+        "Offset (min)": r => format(r.offset_minutes, 2),
+        "Median forecast error (min)": r => format(r.median_backtest_error_minutes, 2),
+        "Pearson r": r => format(r.pearson, 4),
+        "Template RMS (ppm)": r => format(ppm(r.template_rms_fraction), 1),
+        "Held-out visit RMS (ppm)": r => format(ppm(r.omitted_visit_rms_fraction), 1),
+      }} />
+      <p>Compare the scatter on visits omitted from each fit with the same test on simple Roman flux trends.</p>
+      <Metrics items={{
+        "Constant RMS": withUnit(ppm(data.constant_omitted_rms_fraction), "ppm", 1),
+        "Linear RMS": withUnit(ppm(data.linear_omitted_rms_fraction), "ppm", 1),
+        "Quadratic RMS": withUnit(ppm(data.quadratic_omitted_rms_fraction), "ppm", 1),
+      }} />
+    </details>}
+    {!!data.seasons?.length && <details>
+      <summary>OGLE-IV seasons and forecast errors</summary>
+      <Measurements title="Primary eclipses by season" data={data.seasons} columns={{
+        Year: r => format(r.year), "Median HJD": r => epoch(r.median_hjd), Points: r => format(r.n),
+        Phase: r => format(r.primary_phase, 5), "Offset (min)": r => format(r.offset_minutes, 2),
+      }} />
+      <Measurements title="Absolute forecast errors on held-out seasons (min)" data={heldOutYears} columns={{
+        Year: r => format(r.year), "Trained through": r => format(r.last_training_year),
+        ...Object.fromEntries(models.map(({ method }) => [
+          timingModels[method], (r: Row) => format(row(r.absolute_error_minutes)[method], 2),
+        ])),
+      }} />
+    </details>}
+    {(validUrl || data.epoch_hjd != null || data.citations?.length || data.limitations?.length) ? <details>
+      <summary>Sources and limitations</summary>
+      {data.epoch_hjd != null && <p>Catalog primary eclipse · HJD {epoch(data.epoch_hjd)}</p>}
+      {validUrl && data.url && <a href={data.url} className={styles.text} target="_blank" rel="noreferrer">OGLE-IV I-band data</a>}
+      {data.sha256 && <p>SHA-256 · <code>{data.sha256}</code></p>}
+      {data.limitations?.map(note => <p key={note}>{note}</p>)}
+      {data.citations?.map(citation => <p key={citation}>{citation}</p>)}
+    </details> : null}
   </>;
 }
 

@@ -181,6 +181,7 @@ python scripts/roman.py inspect RUN RESULT --pretty
 python scripts/roman.py review RUN RESULT follow_up --note "Check the next predicted event."
 python scripts/roman.py catalogs RUN RESULT
 python scripts/roman.py historical RUN RESULT
+python scripts/roman.py ogle RUN RESULT
 python scripts/roman.py plot RUN RESULT --kind history -o output/history.png
 python scripts/roman.py plot RUN RESULT --kind field -o output/positions.png
 python scripts/roman.py calibrate RUN RESULT --trials 99 --seed 1420 --progress
@@ -191,6 +192,7 @@ python scripts/roman.py fit RUN RESULT --t-e-days 0.6 --u0 0.12
 - Review decisions are `unreviewed`, `follow_up`, `uncertain` and `rejected`. Omitting `--note` keeps the existing note. An empty string clears it.
 - `catalogs` permits public queries at this sky position. `--catalog-checks` at creation opts in for a shortlist. Use `--offline` when creating a run to prevent network queries. Supply local catalogs with repeated `--snapshot PATH`. A missing match cannot establish novelty.
 - After `catalogs`, use `historical` for an observed star with coordinates and an unambiguous ESO VIRAC2 counterpart. This permits a query for historical infrared measurements unless the run is offline, in which case only cached responses are available. Inspect `historical.status` and the flags before interpreting a possible period. Check daily and yearly aliases and the half and double periods. Request `--kind history` only if `inspect` includes `history` in `plots`. If a catalog update changes the association, the previous evidence is archived and the current historical check is cleared.
+- For a nearby published bulge eclipsing binary, [compare the optical eclipse timing](roman-ogle.md) using `ogle`. Retrieve the OGLE-IV series online or use a saved file on an offline run.
 - Use `calibrate` for a periodic transit. This shuffles blocks of residuals within observing stretches and reruns the period scan. Choose 1–10,000 trials. Local defaults are 99 trials and seed 1420. `--block-days` sets a target duration for the blocks. The test uses a data-dependent duration when omitted. Inspect `calibration.status`, coverage, exceedances, confidence interval and flags. With 99 trials the smallest reported p-value is 0.01. It is conditional on the star, filter, period grid, masks and detrending. It excludes the additional trials across stars and revisions and cannot establish planetary origin.
 - Use `follow-up` for a periodic transit or fitted lens and a later CSV with the same source ID, time system and detection filter. Supply up to 8 MiB of canonical CSV for one source, with observations beyond the original baseline. This tests the prediction on new measurements. If both positions are present they must agree to within one arcsecond.
 - Use `fit` for a lens signal. Optional `--epoch` and `--anomaly-epoch` use absolute days in the original time system, `--t-e-days` uses days and `--u0` uses Einstein radii. Pass `--no-binary` to omit the binary fit.
