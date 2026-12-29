@@ -9,6 +9,7 @@ const eslintConfig = defineConfig([
   globalIgnores([
     //next default ignores
     ".next/**",
+    ".venv/**",
     ".local-build/**",
     ".browser-build/**",
     "public/browser/**",

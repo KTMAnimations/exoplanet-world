@@ -157,3 +157,17 @@ setuptools==84.2.1
 threadpoolctl==3.7.0
 wrapt==2.5.1
 yarl==1.25.1
+
+# Roman science worker. The portable EXOTIC helper does not run survey jobs.
+roman-datamodels==1.2.0
+pyarrow==20.0.0
+VBMicrolensing==5.7
+asdf==6.0.0
+asdf-astropy==0.12.0
+asdf-coordinates-schemas==0.5.1
+asdf-standard==1.5.0
+asdf-transform-schemas==0.6.0
+asdf-wcs-schemas==0.5.0
+gwcs==1.0.3
+lz4==4.4.5
+rad==1.2.1

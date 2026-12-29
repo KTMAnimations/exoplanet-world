@@ -20,6 +20,12 @@ Every verified result shows up in the public gallery, along with a leaderboard o
 
 ![The light curve gallery](docs/images/gallery.png)
 
+## Search Roman observations
+
+[Roman searches](https://exoplanet.world/roman) can find transit and microlensing signals in public WFI catalogs, calibrated images and uploaded light curves. Start with the commissioning field or an offline simulation. Each search keeps a private record of the measurements, model fits, cross-checks and reviewer notes. Download the evidence for independent review. Roman results stay out of the public gallery and AAVSO queue.
+
+The [Roman guide](docs/roman.md) covers the web interface, [command line](docs/roman-cli.md), [multi-field campaigns](docs/roman-campaign.md), verification and reporting.
+
 Teachers can run it as a class or club project. [Get in touch](https://exoplanet.world/contact#educators) and we'll help you set it up.
 
 ## How it works, roughly

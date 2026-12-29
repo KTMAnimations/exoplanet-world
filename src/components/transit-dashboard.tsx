@@ -94,7 +94,9 @@ const AstrometryAccountSettings = dynamic(() => import("./astrometry-account-set
 const PlanetOrbit = dynamic(() => import("./planet-orbit").then(module => module.PlanetOrbit), { loading: () => <p role="status">Loading orbit…</p> });
 const ObservationSelection = dynamic(() => import("./observation-selection").then(module => module.ObservationSelection), { loading: () => <p role="status">Opening frame review…</p> });
 
-type View = "observations" | "workbench" | "gallery" | "settings";
+const RomanWorkspace = dynamic(() => import("./roman/workspace").then(module => module.RomanWorkspace), { loading: () => <p className="product-page" role="status">Opening Roman searches…</p> });
+
+type View = "observations" | "workbench" | "roman" | "gallery" | "settings";
 //pages read screen from persistent layout
 const DashboardPages = createContext<{ pages: Record<View, React.ReactNode>; view: View } | null>(null);
 
@@ -189,7 +191,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   //read job id from address
   const routeSegment = /^\/observations\/([^/]+)\/?$/.exec(pathname)?.[1];
   const routeJobId = routeSegment && routeSegment !== "new" ? decodeURIComponent(routeSegment) : undefined;
-  const view: View = pathname === "/settings" ? "settings" : pathname === "/gallery" || pathname.startsWith("/gallery/") ? "gallery" : pathname.startsWith("/observations/") ? "workbench" : "observations";
+  const view: View = pathname === "/roman" || pathname.startsWith("/roman/") ? "roman" : pathname === "/settings" ? "settings" : pathname === "/gallery" || pathname.startsWith("/gallery/") ? "gallery" : pathname.startsWith("/observations/") ? "workbench" : "observations";
   const [mobileNav, setMobileNav] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const preloads = useMemo(() => new ListingPreloads(user?.id), [user?.id]);
@@ -1346,6 +1348,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
             : <strong><LoaderCircle className="spin" /> Loading observation</strong>}
         </section></div>
       : <Workbench awaitingExecutionChoice={awaitingLocalChoice} inputRecovery={accountJob && recoverInputs ? <ObservationInputRecovery key={accountJob.id} job={accountJob} checking={inputs.checking} inputs={inputs.inputs} error={inputs.error} onRetry={() => void inputs.refresh()} onRestored={job => { setJobs(current => current.map(item => item.id === job.id ? job : item)); setExecutionChoices(current => ({ ...current, [job.id]: "server" })); }} /> : undefined} displayedExecution={browserView && browser.workspace && routeJobId ? browser.workspace.executionLocation(routeJobId) : currentExecution} browserView={browserView} operationBusy={reviewActivity || Boolean(browserJob && browser.workspace?.isBusy(browserJob.id))} onActivity={setReviewActivity} browserContent={<BrowserObservationWorkspace key={routeJobId} jobId={routeJobId} workspace={browser.workspace} job={browserJob} error={browser.error} requiresServer={browser.requiresServer} openingMessage={browser.openingMessage} waitingForLock={browser.waitingForLock} onTakeControl={() => routeJobId ? browser.takeControl(routeJobId) : Promise.resolve()} awaitingChoice={awaitingLocalChoice} preparation={routeJobId ? browser.preparation[routeJobId] : undefined} onOpenLocal={() => void chooseExecution("browser")} onServer={() => void chooseExecution("server")} onRetry={() => { if (routeJobId) void browser.open(routeJobId).catch(() => {}); }} onSynced={() => void loadAccount()} renderStage={(local, controls) => <ObservationStage local job={local} observerCode={user?.observerCode ?? null} disabled={jobActionBusy || controls.busy} onConnect={() => connectForObservation(local)} onStart={controls.start} onRetry={controls.retry} onEdit={controls.retry} onReset={useAnotherZip} onSubmit={() => void openSubmission(local)} onRetrySubmission={() => void retrySubmission(local)} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />} />} execution={currentExecution} onExecution={value => void chooseExecution(value)} archiveView={pathname === PUBLIC_ARCHIVE_PATH} onImported={openImportedObservation} queueing={queueing} picks={picks} queue={<AutoQueueStatus userId={user?.id} jobs={visibleJobs} away />} user={user} job={workbenchJob} uploadProgress={uploadProgress} checkoutOpened={checkoutOpened} jobAction={jobAction} onDelete={requestDeletion} onReopen={job => void reopenObservation(job)} canReopen={job => jobs.some(item => item.id === job.id)} onStop={(job, remove) => { if (remove) requestDeletion(job); else void stopObservation(job, false); }} onCheckout={() => { track("nasa"); prepareDataUpload(); }} onBrowse={() => { track("browse"); setCheckoutOpened(false); }} onHaveData={() => { track("zip_choice"); prepareDataUpload(); }} onSignIn={openSignIn} onUpload={uploadObservation} onRetry={(job) => void retryObservation(job)} onReset={useAnotherZip} onConnect={() => connectForObservation()} onStart={beginReduction} onSubmit={openSubmission} onRetrySubmission={retrySubmission} onCheckSubmission={() => void submitJob(true)} checkingSubmission={submissionBusy} submissionJobId={submissionJobId} />,
+    roman: <RomanWorkspace loading={loading} owner={user?.id} onSignIn={openSignIn} />,
     gallery: pathname === "/gallery/leaderboard" ? <div className="product-page page-enter">
       <header className="page-head"><h1>Leaderboard</h1></header>
       <GalleryTabs section="leaderboard" />
@@ -1371,6 +1374,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         <nav className="site-nav" aria-label="Main navigation">
           <NavItem inPlace pinned active={view === "observations"} href="/observations">Observations</NavItem>
           <NavItem inPlace repeated active={view === "workbench"} href="/observations/new" onIntent={prepareArchive} onNavigate={prepareNew}>New reductions</NavItem>
+          <NavItem active={view === "roman"} href="/roman">Roman</NavItem>
           <NavItem active={view === "gallery"} href="/gallery">Gallery</NavItem>
           <NavItem inPlace repeated active={view === "settings"} href="/settings">Settings</NavItem>
         </nav>
@@ -1387,6 +1391,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
         <div className="mobile-drawer">
           <div className="mobile-drawer__head"><Wordmark /><button onClick={() => setMobileNav(false)} aria-label="Close navigation"><X /></button></div>
           <nav aria-label="Mobile navigation">
+            <Link href="/roman" onNavigate={() => setMobileNav(false)}>Roman searches<NavigationProgress /></Link>
             <Link href="/gallery" onNavigate={() => setMobileNav(false)}>Gallery<NavigationProgress /></Link>
             <Link href="/settings" onNavigate={() => setMobileNav(false)}>Settings<NavigationProgress /></Link>
           </nav>

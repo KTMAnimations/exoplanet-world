@@ -68,8 +68,16 @@ async def lifespan(_app):
                 logging.getLogger(__name__).exception("Storage maintenance failed")
             await asyncio.sleep(300)
     catalog_stopping = Event()
+    roman_threads = []
     if os.environ.get('EXOPLANET_WORLD_LOCAL_HELPER') != '1':
         from . import nasa_snapshot
+        from .roman.service import serve as roman_serve
+        for priority in (False, True):
+            thread = Thread(target=roman_serve, args=(store.path.parent, catalog_stopping, executions.count),
+                            kwargs={"priority": priority},
+                            name="roman-follow-up" if priority else "roman-survey", daemon=True)
+            thread.start()
+            roman_threads.append(thread)
         #fallback copy only while nasa offline
         Thread(target=nasa_snapshot.maintain, args=(nasa_snapshot.folder(store.path.parent), catalog_stopping),
                name="nasa-catalog-copy", daemon=True).start()
@@ -80,6 +88,8 @@ async def lifespan(_app):
         yield
     finally:
         catalog_stopping.set()
+        for thread in roman_threads:
+            await asyncio.to_thread(thread.join, 8)
         liverpool_recent.close()
         recent_targets.close()  #write pending lco index
         raw_archives.close()
@@ -249,6 +259,11 @@ def authorize(authorization: Annotated[str | None, Header()] = None) -> None:
 
 Auth = Annotated[None, Depends(authorize)]
 
+
+if os.environ.get("EXOPLANET_WORLD_LOCAL_HELPER") != "1":
+    from .roman.api import router as roman_router
+
+    app.include_router(roman_router(lambda: store.path.parent, authorize, require_open))
 
 
 @app.get("/storage/expired-inputs")

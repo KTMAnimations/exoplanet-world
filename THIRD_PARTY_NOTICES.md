@@ -51,3 +51,18 @@ licensed under Creative Commons Attribution 4.0:
 https://creativecommons.org/licenses/by/4.0/ . The table is reorganized by planet,
 times are rounded to 1e-9 day, and uncertainty is conservatively bounded as
 documented in `docs/planet-recommendations.md`. No endorsement is implied.
+
+## Roman commissioning field
+
+The 1,000 rows in `services/worker/app/roman/data/rehearsal_sources.csv`
+are adapted from Terry et al. (2026), [Roman F146 source catalog](https://doi.org/10.5281/zenodo.24993197)
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The subset uses selected field 3, WFI06 stars with renamed, rounded columns,
+the original zero-based file index and no implied endorsement.
+The [associated paper](https://arxiv.org/abs/2612.19240) describes the photometry.
+The corresponding visit list is a selection from STScI's
+[High-Cadence Time Series Datasets](https://roman-docs.stsci.edu/roman-news-hub/roman-commissioning-datasets/high-cadence-time-series-datasets).
+
+The worker uses the separately installed [VBMicrolensing](https://github.com/valboz/VBMicrolensing)
+library (LGPL-3.0) for binary lenses, and
+[batman](https://github.com/lkreidberg/batman) (GPL-3.0) for transit models.

@@ -1,0 +1,404 @@
+"""A private workspace of restartable searches and versioned science products.
+
+The project path, never an input CSV value, determines the owner. A worker
+publishes an immutable revision and keeps prior result links valid. Reviewer
+decisions and additional measurements are separate from the frozen search.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import io
+import zipfile
+from pathlib import Path
+from uuid import uuid4
+
+from .config import VERSION, parse, utc_string, utc_time
+from .files import (
+    RUN_ID,
+    digest,
+    encoded,
+    ledger,
+    lock,
+    optional,
+    read,
+    revision_dir,
+    save,
+    temporary,
+)
+
+FILTERS = {
+    "signals",
+    "all",
+    "transit",
+    "lensing",
+    "rising",
+    "anomaly",
+    "counterpart",
+    "check_field",
+    "inconclusive",
+    "unreviewed",
+    "follow_up",
+    "uncertain",
+    "rejected",
+}
+DECISIONS = {"unreviewed", "follow_up", "uncertain", "rejected"}
+NON_SIGNALS = {"no_signal", "failed"}
+ACTIONS = {
+    "pause": {"queued", "running", "waiting"},
+    "resume": {"paused", "cancelled", "failed"},
+    "cancel": {"queued", "running", "waiting", "paused"},
+    "refresh": {"complete", "waiting", "failed"},
+}
+COUNTS = dict.fromkeys(
+    ("exposures", "sources", "searched", "signals", "flagged", "reviewed", "failed"), 0
+)
+
+
+def matches(row: dict, group: str, q: str) -> bool:
+    if q and q not in row["source_id"].casefold():
+        return False
+    kind = row["kind"]
+    if group == "all":
+        return True
+    if group == "transit":
+        return kind in {"transit", "single_dip"}
+    if group == "lensing":
+        return kind in {"microlensing", "short_lens"}
+    if group in {"rising", "anomaly", "counterpart", "check_field", "inconclusive"}:
+        return row.get("disposition") == group
+    if group == "unreviewed" and kind in NON_SIGNALS:
+        return False
+    if group in DECISIONS:
+        return row["review"]["decision"] == group
+    return kind not in NON_SIGNALS
+
+
+class Conflict(RuntimeError):
+    """A run or result is busy or an action cannot apply to its current state."""
+
+
+def public(state: dict) -> dict:
+    return {k: v for k, v in state.items() if not k.startswith("_")}
+
+
+def store_state(path: Path, state: dict, *, sync: bool = False) -> dict:
+    state["updated_at"] = utc_string()
+    save(path / "state.json", state, sync=sync)
+    return public(state)
+
+
+def pending(state: dict) -> bool:
+    return state["state"] in {"queued", "running"} or bool(
+        state["watch"]
+        and state["state"] in {"waiting", "complete"}
+        and state["next_check"]
+        and utc_time(state["next_check"]) <= dt.datetime.now(dt.timezone.utc)
+    )
+
+
+class Workspace:
+    def __init__(self, root: Path, *, hosted: bool = False):
+        self.root = Path(root).resolve()
+        self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.hosted = hosted
+
+    def path(self, run_id: str) -> Path:
+        if not isinstance(run_id, str) or not RUN_ID.fullmatch(run_id):
+            raise FileNotFoundError("Unknown Roman run.")
+        path = self.root / run_id
+        if (
+            not path.is_dir()
+            or path.is_symlink()
+            or not (path / "state.json").is_file()
+        ):
+            raise FileNotFoundError("Unknown Roman run.")
+        return path
+
+    def _check_limits(self, *, watch: bool, current: str | None = None):
+        if not self.hosted:
+            return
+        from ..storage import require_space
+
+        require_space(self.root, 256 * 1024**2)
+        others = [run for run in self.list_runs() if run["id"] != current]
+        if sum(run["state"] in {"queued", "running"} for run in others) >= 3:
+            raise Conflict("Let one of your three active searches finish first.")
+        if (
+            watch
+            and sum(
+                run["watch"] and run["state"] not in {"paused", "cancelled", "failed"}
+                for run in others
+            )
+            >= 2
+        ):
+            raise Conflict("Pause or stop a watch before starting another.")
+
+    def create(
+        self,
+        config: dict,
+        *,
+        local: dict | None = None,
+        _pair: dict | None = None,
+        _target: dict | None = None,
+    ) -> dict:
+        request, options, uploads, kind = parse(config, local, hosted=self.hosted)
+        run_id = str(uuid4())
+        path = self.root / run_id
+        with lock(self.root / ".create"):
+            self._check_limits(watch=request["watch"])
+            path.mkdir(mode=0o700)
+            for filename, contents in uploads.items():
+                with temporary(path / filename, sync=True) as fh:
+                    fh.write(contents.encode("utf-8"))
+            save(path / "config.json", request, sync=True)
+            if _pair:
+                save(path / "paired-request.json", _pair, sync=True)
+                save(path / "roster.json", [_pair["source"]], sync=True)
+            if _target:
+                save(path / "target-origin.json", _target["origin"], sync=True)
+                save(path / "roster.json", [_target["source"]], sync=True)
+            if options:
+                save(path / "local.json", options, sync=True)
+            now = utc_string()
+            state = {
+                "id": run_id,
+                "name": request["name"],
+                "mode": request["mode"],
+                "data_kind": kind,
+                "state": "queued",
+                "stage": "queued",
+                "message": "Queued for analysis.",
+                "progress": 0,
+                "created_at": now,
+                "updated_at": now,
+                "error": None,
+                "watch": request["watch"],
+                "next_check": None,
+                "revision": 0,
+                "counts": COUNTS.copy(),
+                "_version": VERSION,
+                "_generation": 0,
+                "_working": False,
+                "_queued_at": now,
+            }
+            return store_state(path, state, sync=True)
+
+    def list_runs(self) -> list[dict]:
+        runs = []
+        for path in self.root.iterdir():
+            if RUN_ID.fullmatch(path.name) and not path.is_symlink() and path.is_dir():
+                saved = optional(path / "state.json")
+                if saved:
+                    runs.append(public(saved))
+        return sorted(runs, key=lambda item: item["created_at"], reverse=True)
+
+    def get(self, run_id: str) -> dict:
+        return public(read(self.path(run_id) / "state.json"))
+
+    def options(self, path: Path) -> dict:
+        return {} if self.hosted else optional(path / "local.json", {})
+
+    def action(self, run_id: str, action: str) -> dict:
+        path = self.path(run_id)
+        if action not in (*ACTIONS, "stop_watch"):
+            raise ValueError("Unknown Roman run action.")
+        with lock(self.root / ".create"), lock(path / ".state"):
+            state = read(path / "state.json")
+            if action == "stop_watch":
+                if not state["watch"]:
+                    raise Conflict("This search has no active watch.")
+                state.update(watch=False, next_check=None)
+                if state["state"] in {"complete", "waiting"}:
+                    state.update(
+                        message="Watch stopped. Refresh to query the archive again."
+                    )
+                return store_state(path, state, sync=True)
+            if state["state"] not in ACTIONS[action]:
+                raise Conflict("That action does not apply to the current run state.")
+            if action == "refresh" and state["mode"] not in {
+                "archive",
+                "commissioning",
+            }:
+                raise Conflict("Only archive selections can be refreshed.")
+            if action in {"resume", "refresh"}:
+                self._check_limits(watch=state["watch"], current=run_id)
+                if action == "refresh":
+                    state["_rediscover"] = True
+                state.update(
+                    state="queued",
+                    stage="queued",
+                    message="Queued for analysis.",
+                    error=None,
+                    _queued_at=utc_string(),
+                )
+            elif action == "pause":
+                state.update(
+                    state="paused",
+                    stage="paused",
+                    message="Paused. Completed measurements are saved.",
+                )
+            else:
+                state.update(
+                    state="cancelled",
+                    stage="cancelled",
+                    message="Cancelled. Completed measurements are saved.",
+                    watch=False,
+                )
+            # A quick resume cannot accidentally revive work from an old process.
+            state["_generation"] += 1
+            state["next_check"] = None
+            return store_state(path, state, sync=True)
+
+    def detail(
+        self,
+        run_id: str,
+        *,
+        filter: str = "signals",
+        offset: int = 0,
+        limit: int = 50,
+        q: str = "",
+        revision: int | None = None,
+    ) -> dict:
+        if (
+            filter not in FILTERS
+            or type(offset) is not int
+            or offset < 0
+            or type(limit) is not int
+            or not 1 <= limit <= (200 if self.hosted else 100000)
+            or not isinstance(q, str)
+            or len(q) > 128
+        ):
+            raise ValueError("Invalid result filter, source query or page size.")
+        path = self.path(run_id)
+        run = self.get(run_id)
+        latest = run["revision"]
+        if revision is not None:
+            if type(revision) is not int or not 1 <= revision <= latest:
+                raise FileNotFoundError("Unknown revision.")
+            if revision != latest:
+                run = read(revision_dir(path, revision) / "completed.json")
+                run["watch"] = False
+                run["next_check"] = None
+        run["latest_revision"] = latest
+        paired = optional(path / "paired-request.json")
+        if paired:
+            run["image_check"] = {k: paired[k] for k in ("run_id", "result_id")}
+        if target := optional(path / "target-origin.json"):
+            run["target_origin"] = target
+        rows = []
+        warnings = (
+            optional(path / "poll.json", {}).get("warnings", [])
+            if run["revision"] == latest
+            else []
+        )
+        if run["revision"]:
+            rev = revision_dir(path, run["revision"])
+            if inventory := optional(rev / "inventory-summary.json"):
+                run["inventory"] = inventory
+            if coverage := optional(rev / "coverage.json"):
+                run["coverage"] = coverage
+            key = q.strip().casefold()
+            rows = [r for r in ledger(rev) if matches(r, filter, key)]
+            warnings = warnings + optional(rev / "warnings.json", [])
+            if run["mode"] == "benchmark":
+                metrics = optional(rev / "benchmark-summary.json")
+                if metrics:
+                    run["benchmark"] = metrics
+        return {
+            **run,
+            "config": read(path / "config.json"),
+            "warnings": list(dict.fromkeys(warnings)),
+            "results": rows[offset : offset + limit],
+            "total_results": len(rows),
+        }
+
+    def result(self, run_id: str, result_id: str) -> dict:
+        from .review import detail
+
+        return detail(self.path(run_id), result_id)
+
+    def update_result(
+        self, run_id: str, result_id: str, payload: dict, *, progress=None
+    ) -> dict:
+        from .review import update
+
+        return update(self, self.path(run_id), result_id, payload, progress=progress)
+
+    def plot(self, run_id: str, result_id: str, kind: str = "overview") -> bytes:
+        from .review import artifact
+
+        return artifact(self.path(run_id), result_id, kind)
+
+    def export(
+        self, run_id: str, result_id: str | None = None, *, revision: int | None = None
+    ) -> bytes:
+        if result_id is not None:
+            if revision is not None:
+                raise ValueError("The result ID already identifies its revision.")
+            from .review import artifact
+
+            return artifact(self.path(run_id), result_id, None)
+        path = self.path(run_id)
+        run = self.get(run_id)
+        latest = run["revision"]
+        if revision is not None:
+            if type(revision) is not int or not 1 <= revision <= latest:
+                raise FileNotFoundError("Unknown revision.")
+            if revision != latest:
+                run = read(revision_dir(path, revision) / "completed.json")
+        # JSON preserves exact source IDs, leading zeroes and signed residuals.
+        stream = io.BytesIO()
+        with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
+            bundle.writestr("run.json", encoded(run))
+            bundle.write(path / "config.json", "config.json")
+            if (path / "target-origin.json").is_file():
+                bundle.write(path / "target-origin.json", "target-origin.json")
+            if run["revision"] == latest and (path / "poll.json").exists():
+                bundle.write(path / "poll.json", "poll.json")
+            if run["revision"]:
+                rev = revision_dir(path, run["revision"])
+                bundle.writestr("results.json", encoded(ledger(rev)))
+                manifest = optional(rev / "manifest.json")
+                if manifest:
+                    roster = optional(path / "roster.json")
+                    state = optional(rev / "completed.json", {})
+                    if (
+                        roster
+                        and manifest.get("products")
+                        and state.get("state") in {"complete", "waiting"}
+                    ):
+                        provenance = read(rev / "provenance.json")
+                        opts = self.options(path)
+                        # Include the frozen extraction inputs in the owner's
+                        # full run export only. A single-target evidence bundle
+                        # should not disclose the owner's whole source list.
+                        recipe = {
+                            "roster": roster,
+                            "comparisons": provenance.get("comparisons"),
+                            "comparison_fields": provenance.get("ingestion", {}).get(
+                                "comparison_fields"
+                            ),
+                            "psf_sha256": provenance.get("psf_sha256"),
+                            "max_sources": read(path / "config.json")["max_sources"],
+                            "transit": opts.get("transit", {}),
+                            "lensing": opts.get("lensing", {}),
+                        }
+                        manifest["replay"] = {**recipe, "sha256": digest(recipe)}
+                    bundle.writestr("manifest.json", encoded(manifest))
+                for filename in (
+                    "provenance.json",
+                    "warnings.json",
+                    "benchmark.json",
+                    "trials.csv",
+                    "reviews.json",
+                    "review-history.jsonl",
+                    "predictions.json",
+                    "field.json",
+                    "coverage.json",
+                    "paired.json",
+                    "sources.json",
+                ):
+                    if (rev / filename).is_file():
+                        bundle.write(rev / filename, filename)
+        return stream.getvalue()
