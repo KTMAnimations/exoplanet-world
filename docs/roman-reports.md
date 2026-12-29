@@ -15,6 +15,8 @@ python scripts/roman.py export "$run_id" -o ledger.zip
 
 The result page also provides plots and a ZIP export. The bundle is private. It can contain a reviewer's notes, target coordinates, catalog rows and other observational data. Check access permissions, data rights and authorship before sharing any part of it.
 
+To verify an exposure check, compare the original full run ZIP's SHA-256 with `manifest.json` → `audit.sensitivity.baseline.bundle_sha256` in the check's export. The same exporter and compression library produce identical ZIP bytes for unchanged content, regardless of download time, time zone or file timestamps. Keep the original ZIP. Later archive polls, review edits, a newer revision or a change in export or compression algorithms can change the digest even when the fitted measurements agree.
+
 ## Review a result
 
 Start with `report.md`. A dash in a table indicates an unavailable estimate. The input screen accepts zero quality flags, finite flux and finite, positive uncertainties and exposure durations. Search-specific rules can exclude more samples. A failed model replay is labeled and the overview falls back to input photometry. A null or failed search has no submission draft. Check its diagnostics and coverage before interpreting the absence of a detection.

@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import datetime as dt
 import io
+import os
+import stat
 import zipfile
 from pathlib import Path
 from uuid import uuid4
@@ -95,6 +97,28 @@ def pending(state: dict) -> bool:
         and state["next_check"]
         and utc_time(state["next_check"]) <= dt.datetime.now(dt.timezone.utc)
     )
+
+
+def _run_member(bundle: zipfile.ZipFile, name: str, contents: bytes | Path) -> None:
+    """Write an owner-only ledger member independent of host and file metadata."""
+    entry = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+    entry.create_system = 3  # Unix permission bits on every platform.
+    entry.external_attr = (stat.S_IFREG | 0o600) << 16
+    entry.compress_type = zipfile.ZIP_DEFLATED
+    if isinstance(contents, bytes):
+        bundle.writestr(entry, contents)
+        return
+    with contents.open("rb") as source:
+        # Use the opened file's size for ZIP64 and stop at this boundary
+        # even if a concurrent reviewer appends to the history log.
+        remaining = entry.file_size = os.fstat(source.fileno()).st_size
+        with bundle.open(entry, "w") as target:
+            while remaining:
+                chunk = source.read(min(remaining, 128 * 1024))
+                if not chunk:
+                    raise OSError(f"{name} was truncated during export.")
+                target.write(chunk)
+                remaining -= len(chunk)
 
 
 class Workspace:
@@ -367,18 +391,19 @@ class Workspace:
                 raise FileNotFoundError("Unknown revision.")
             if revision != latest:
                 run = read(revision_dir(path, revision) / "completed.json")
+        # Keep a fixed member order for byte-identical exports of the same data.
         # JSON preserves exact source IDs, leading zeroes and signed residuals.
         stream = io.BytesIO()
         with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED) as bundle:
-            bundle.writestr("run.json", encoded(run))
-            bundle.write(path / "config.json", "config.json")
+            _run_member(bundle, "run.json", encoded(run))
+            _run_member(bundle, "config.json", path / "config.json")
             if (path / "target-origin.json").is_file():
-                bundle.write(path / "target-origin.json", "target-origin.json")
+                _run_member(bundle, "target-origin.json", path / "target-origin.json")
             if run["revision"] == latest and (path / "poll.json").exists():
-                bundle.write(path / "poll.json", "poll.json")
+                _run_member(bundle, "poll.json", path / "poll.json")
             if run["revision"]:
                 rev = revision_dir(path, run["revision"])
-                bundle.writestr("results.json", encoded(ledger(rev)))
+                _run_member(bundle, "results.json", encoded(ledger(rev)))
                 manifest = optional(rev / "manifest.json")
                 if manifest:
                     roster = optional(path / "roster.json")
@@ -405,7 +430,7 @@ class Workspace:
                             "lensing": opts.get("lensing", {}),
                         }
                         manifest["replay"] = {**recipe, "sha256": digest(recipe)}
-                    bundle.writestr("manifest.json", encoded(manifest))
+                    _run_member(bundle, "manifest.json", encoded(manifest))
                 for filename in (
                     "provenance.json",
                     "warnings.json",
@@ -420,5 +445,5 @@ class Workspace:
                     "sources.json",
                 ):
                     if (rev / filename).is_file():
-                        bundle.write(rev / filename, filename)
+                        _run_member(bundle, filename, rev / filename)
         return stream.getvalue()
