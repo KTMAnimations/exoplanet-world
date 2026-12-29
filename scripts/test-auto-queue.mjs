@@ -471,6 +471,17 @@ test("a row stopped because the account no longer listed it as this browser's ru
   assert.deepEqual(parseAutoQueue(JSON.stringify([last])), [{ ...last, state: "failed" }]);
 });
 
+test("a night whose plate solve timed out runs once more after the small field indexes", () => {
+  const note = "Plate solving failed. Local Astrometry.net did not finish within its time limit.";
+  const stopped = item("night", { state: "failed", rechecked: true, presolved: true, note });
+  const [again] = parseAutoQueue(JSON.stringify([stopped]));
+  assert.deepEqual(again, { id: "night", name: "night.zip", addedAt: 1, execution: "browser", state: "waiting", rechecked: true, resynced: undefined, presolved: true, refetched: undefined, reindexed: true });
+  const second = JSON.parse(JSON.stringify({ ...again, state: "failed", note }));
+  assert.deepEqual(parseAutoQueue(JSON.stringify([second])), [second], "A second timeout stays failed");
+  const unmatched = item("other", { state: "failed", rechecked: true, presolved: true, bad: "Star field not recognised", note: "Plate solving failed. Local Astrometry.net could not match this star field." });
+  assert.deepEqual(parseAutoQueue(JSON.stringify([unmatched])), [unmatched]);
+});
+
 test("auto mode does not offer a NASA request among the ways to get data", async () => {
   const { readFileSync } = await import("node:fs");
   const ts = (await import("typescript")).default, vm = await import("node:vm");

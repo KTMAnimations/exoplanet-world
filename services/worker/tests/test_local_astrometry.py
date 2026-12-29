@@ -237,6 +237,12 @@ else:
         self.assertIn("--ra", args)
         self.assertNotIn("--scale-low", args)
 
+    def test_position_and_scale_hint_gets_most_of_the_budget_first(self):
+        self._solve({"scale_est": .401, "scale_err": 25, "center_ra": 15, "center_dec": 20}, timeout=300)
+        args = json.loads(self.records.read_text())[0]["args"]
+        self.assertEqual(args[args.index("--cpulimit") + 1], "90")
+        self.assertIn("--scale-low", args)
+
     def test_timeout_is_one_total_budget_and_removes_temporary_files(self):
         self._program("time.sleep(30)\n")
         start = time.monotonic()

@@ -37,6 +37,8 @@ export type AutoQueueItem = {
   presolved?: boolean;
   //expired frames sent round again
   refetched?: boolean;
+  //solve timeout sent round after index added
+  reindexed?: boolean;
   //count of restarts from non person stops
   stops?: number;
 };
@@ -276,6 +278,7 @@ const OLDER_STOP = /^(Planet not identified\. Enter the full planet designation\
 const UNASSIGNED_STOP = /Local observation not found\./;
 const SOLVE_STOP = /^(Plate solving failed\.|Plate solving did not finish\.|The target star was not located on the solved image\.)/;
 const EXPIRED_STOP = /^Restore this observation's inputs/;
+const SOLVE_TIMEOUT = /^Plate solving failed\. Local Astrometry\.net did not finish within its time limit\./;
 //read saved queue, drop bad entries
 export function parseAutoQueue(text: string | null): AutoQueueItem[] {
   if (!text) return [];
@@ -302,6 +305,10 @@ export function parseAutoQueue(text: string | null): AutoQueueItem[] {
         : item.state === "failed" && !item.refetched && EXPIRED_STOP.test(item.note ?? "")
           ? { id: item.id, name: item.name, addedAt: item.addedAt, execution: item.execution, state: "waiting" as const, rechecked: item.rechecked, resynced: item.resynced,
             presolved: item.presolved, refetched: true }
+        //small field solves timed out once
+        : item.state === "failed" && !item.bad && !item.reindexed && SOLVE_TIMEOUT.test(item.note ?? "")
+          ? { id: item.id, name: item.name, addedAt: item.addedAt, execution: item.execution, state: "waiting" as const, rechecked: item.rechecked, resynced: item.resynced,
+            presolved: true, refetched: item.refetched, reindexed: true }
         //only person stops wait for a person
         : item.state === "review" && !item.candidate && !PERSON_STOPS.test(item.note ?? "")
           ? { ...item, state: "failed" as const, ...(dataStop(item.note ?? "") ? { bad: dataStop(item.note ?? "") } : {}) }

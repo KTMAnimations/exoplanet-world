@@ -256,6 +256,9 @@ def solve(content: bytes, work_root: Path, width: int, height: int,
             #give position only searches more time
             if number == 0 and len(attempts) == 2 and constraints and "--scale-low" not in constraints:
                 duration = min(120., remaining * .4)
+            #busy server needs over 30s
+            elif number == 0 and "--ra" in constraints and "--scale-low" in constraints:
+                duration = min(90., remaining * .4)
             else:
                 duration = remaining if number == len(attempts) - 1 else min(30., remaining / (len(attempts) - number + 1))
             attempt_deadline = min(deadline, time.monotonic() + duration)
