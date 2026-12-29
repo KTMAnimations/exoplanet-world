@@ -307,6 +307,12 @@ function Details({ result, path, runId, onChange }: { result: RomanResultDetail;
       `${jobs[result.activity.action]} failed.`} />}
     <SignalSummary result={result} />
     {result.target_origin && <Link className={styles.text} href={`/roman/${result.target_origin.run_id}/results/${result.target_origin.result_id}`}>Original source</Link>}
+    {result.field_refit && <p>Excluded {result.field_refit.excluded} flagged exposures.{" "}
+      {result.field_refit.original_results?.length ? result.field_refit.original_results.map(original =>
+        <Link key={original.id} className={styles.text} href={`/roman/${result.field_refit!.run_id}/results/${original.id}`}>
+          Original result · {kinds[original.kind]}{" "}
+        </Link>) : <Link className={styles.text} href={`/roman/${result.field_refit.run_id}?revision=${result.field_refit.revision}`}>Original search</Link>}
+    </p>}
     {candidate && <Assessment result={result} />}
     {result.flags.length > 3 ? <details className={styles.diagnostics}><summary>{result.flags.length} diagnostic flags</summary><Notices messages={result.flags} /></details> : <Notices messages={result.flags} />}
     <div className={styles.detailGrid}>

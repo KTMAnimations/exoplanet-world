@@ -637,6 +637,13 @@ class RomanReports(unittest.TestCase):
         with unzip(evidence_zip(curve, signal, context=ctx, stamps=stamps())) as bundle:
             report = bundle.read("report.md").decode()
             self.assertIn("Unresolved brightness variation", report.splitlines()[0])
+            self.assertIn("Einstein time unconstrained", report)
+            self.assertIn("Trial Einstein time", report)
+            self.assertIn("Baseline points in the peak window", report)
+            self.assertIn("one-third or three times", report)
+            draft_text = bundle.read("submission-draft.md").decode()
+            self.assertIn("Einstein time and lens mass remain undetermined", draft_text)
+            self.assertNotIn("has an Einstein timescale of", draft_text)
             self.assertIn(
                 "Unresolved brightness variation",
                 bundle.read("submission-draft.md").decode().splitlines()[0],
@@ -737,10 +744,15 @@ class RomanReports(unittest.TestCase):
                 ):
                     self.assertIn(phrase, text)
             self.assertIn("Check optical timing.", z.read("report.md").decode())
-            self.assertEqual(
-                render_plot(self.curve, self.signal, kind="ogle", context=ctx),
-                z.read("ogle.png"),
-            )
+            from matplotlib import rcParams, style
+
+            with style.context("ggplot"):
+                active = rcParams["axes.facecolor"]
+                self.assertEqual(
+                    render_plot(self.curve, self.signal, kind="ogle", context=ctx),
+                    z.read("ogle.png"),
+                )
+                self.assertEqual(rcParams["axes.facecolor"], active)
             z.extractall(folder)
             subprocess.run(
                 [sys.executable, "replay.py"],

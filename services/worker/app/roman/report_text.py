@@ -262,6 +262,15 @@ def _transit(s):
     ]
 
 
+def _unconstrained(signal):
+    vet = signal.get("vetting") or {}
+    return (
+        vet.get("status") == "unresolved_variability"
+        or vet.get("weak_geometry")
+        or vet.get("timescale_status") == "unconstrained"
+    )
+
+
 def _lensing(s):
     binary = s.get("binary_lens") or {}
     best = binary.get("best") or {}
@@ -269,16 +278,28 @@ def _lensing(s):
     parallax = alternatives.get("parallax") or {}
     single = s.get("single_lens") or {}
     color = s.get("achromaticity") or {}
+    vet = s.get("vetting") or {}
+    geometry = vet.get("geometry_test") or {}
+    uncertain = _unconstrained(s)
     return [
         "## Lensing model",
+        "**Einstein time unconstrained.** The timescale, impact parameter and flux decomposition "
+        "below describe one trial solution. Local errors cannot capture competing geometries."
+        if uncertain
+        else "The local Einstein time uncertainty overlaps the short-event threshold."
+        if vet.get("timescale_status") == "threshold_overlap"
+        else "",
         _key_values(
             {**s, "epoch": _time(s.get("epoch"))},
             [
                 ("epoch", "Peak epoch (d)"),
                 ("epoch_err_days", "Peak error (d)"),
                 ("duration_hours", "FWHM (h)"),
-                ("t_e_days", "Einstein time (d)"),
-                ("t_e_err_days", "Einstein time error (d)"),
+                (
+                    "t_e_days",
+                    "Trial Einstein time (d)" if uncertain else "Einstein time (d)",
+                ),
+                ("t_e_err_days", "Local Einstein time error (d)"),
                 ("u0", "Impact parameter"),
                 ("rho", "Normalized source radius"),
                 ("stage", "Coverage"),
@@ -287,6 +308,36 @@ def _lensing(s):
                 ("event_noise_scale", "Event noise scale"),
             ],
         ),
+        _key_values(
+            geometry,
+            [
+                ("local_baseline_points", "Baseline points in the peak window"),
+                ("separated_baseline_points", "Baseline points across gaps"),
+                ("gap_count", "Large gaps"),
+                (
+                    "factor_three_delta_chi2",
+                    "Best Δχ² at one-third or three times the trial Einstein time",
+                ),
+            ],
+        )
+        if geometry
+        else "",
+        _table(
+            ("Trial", "Einstein time (d)", "Within bounds", "Δχ²"),
+            [
+                (
+                    label,
+                    trial.get("t_e_days"),
+                    trial.get("admissible"),
+                    trial.get("delta_chi2"),
+                )
+                for label, trial in (geometry.get("factor_three_trials") or {}).items()
+            ],
+        ),
+        "These trials keep peak epoch and effective width parameters fixed and refit the fluxes. "
+        "A Δχ² of one or less demonstrates ambiguity. A larger value cannot exclude other solutions."
+        if geometry
+        else "",
         f"Single-lens model **{_text(single.get('model'))}**. "
         f"Achromaticity **{_text(color.get('status', 'unavailable'))}**.",
         _table(
@@ -1270,6 +1321,22 @@ def _held_out(test):
     ]
 
 
+def _refit_note(ctx):
+    audit = (ctx.get("provenance") or {}).get("audit") or {}
+    refit = ctx.get("field_refit") or audit.get("sensitivity")
+    if not isinstance(refit, dict) or not refit:
+        return ""
+    parent = refit.get("baseline") or refit
+    if not isinstance(parent, dict):
+        return ""
+    return (
+        f"**Exposure sensitivity check.** Remeasured {_text(refit.get('retained_products', refit.get('retained')))} "
+        f"exposures after excluding {_text(refit.get('excluded_products', refit.get('excluded')))} "
+        f"from run {_text(parent.get('run_id'))}, revision {_text(parent.get('revision'))}. "
+        "The measurements overlap the original search and cannot independently confirm it."
+    )
+
+
 def report(meta, curve):
     s, src, ctx = meta.get("signal"), meta["source"], meta["context"]
     kind = s["kind"] if s else None
@@ -1292,6 +1359,7 @@ def report(meta, curve):
     parts = [
         f"# {label} · {_text(src['source_id'])}",
         "**" + _LIMITS[meta["data_kind"]] + "**",
+        _refit_note(ctx),
         "Unvalidated signal. S/N is a detection statistic. Planet probability and novelty remain unknown."
         if s
         else "Inspect search diagnostics for insufficient coverage, processing failures and detection limits. "
@@ -1375,7 +1443,13 @@ def draft(meta):
     src, s = meta["source"], meta["signal"]
     ctx = meta["context"]
     assessment = "\n\n".join(
-        p for p in (*_assessment(ctx), *_ogle(ctx.get("ogle"), brief=True)) if p
+        p
+        for p in (
+            _refit_note(ctx),
+            *_assessment(ctx),
+            *_ogle(ctx.get("ogle"), brief=True),
+        )
+        if p
     )
     title = _signal_title(s)
     if (ctx.get("assessment") or {}).get("disposition") == "counterpart" or (
@@ -1394,7 +1468,12 @@ def draft(meta):
         else:
             observation += "The period is undetermined."
     else:
-        observation = f"The trial lens model has an Einstein timescale of {_text(s.get('t_e_days'))} d. A lens mass is undetermined."
+        if _unconstrained(s):
+            observation = "The Einstein time and lens mass remain undetermined."
+        else:
+            observation = f"The trial lens model has an Einstein timescale of {_text(s.get('t_e_days'))} d. A lens mass is undetermined."
+            if (s.get("vetting") or {}).get("timescale_status") == "threshold_overlap":
+                observation += " The uncertainty overlaps the short-event threshold."
         if (s.get("vetting") or {}).get("status") == "unresolved_variability":
             observation += (
                 " The data cannot distinguish this fit from other variability."

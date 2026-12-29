@@ -69,6 +69,14 @@ The check uses native, direct WFI photometry and the corresponding per-exposure 
 - In each example, `sources` counts sampled stars with a supplied row for that ID. `valid` and `valid_fraction` count all unrejected measurements, including zero and negative direct flux. `positive` and `positive_fraction` require positive valid direct flux. Both fractions use `sources` as their denominator. Missing rows do not count as rejections.
 - `reference_stars` counts stars that qualify for the retention check. `comparisons` counts positive measurements with four or more other positive reference epochs. When fewer than 64 comparisons survive, field ratios and measured scatter are null. The retention test can still identify an epoch with no surviving positive measurements.
 
+### When a few exposures dominate the fit
+
+`flagged_ids` lists all flagged exposure IDs in the assessed sample. The downloadable list uses one ID per line. `weight_by_field` groups the results by detector and filter. For each star with valid fluxes in both sets, divide the sum of inverse squared measurement errors on flagged exposures by the same sum on all valid exposures in the sampled group. The median treats each star equally. The denominator can include epochs with inadequate field coverage to assess. This calculation precedes model weighting, clipping and any allowance for correlated noise.
+
+`majority_weight` counts stars where this share exceeds one half. `majority_with_twelve_remaining` counts how many of those have at least 12 remaining valid measurements. That threshold gives no guarantee of distinct times, phase coverage or a positive baseline. `only_flagged` counts stars with no usable measurements outside the flagged set. These stars do not enter the median.
+
+In a 45-exposure WFI06 commissioning sample, ten early F146 exposures were flagged. The median weight share among stars measured on both sets was 86.3% for catalog PSF flux (391 stars), 3.3% for standard image extraction (548 stars) and 7.4% for uniform slopes (547 stars). Flagged data dominated 391, zero and one, respectively. A partial footprint alone can lower retention. Inspect the images and run a separate comparison before discarding data.
+
 ### Reference stars and thresholds
 
 Require at least five supported epochs in one detector and filter and at least 64 reference stars per assessed epoch. A reference star has positive valid flux on at least four epochs. For every source and exposure, withhold the tested point before estimating the reference median, median reported uncertainty and scaled MAD. The uncertainty and scatter must each be at most 10% of the reference median. At least 60% of the other positive measurements must lie within 20% of that median. The last condition keeps a variable with two plateaus from passing solely because its MAD is small.

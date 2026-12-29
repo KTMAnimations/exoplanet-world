@@ -18,6 +18,11 @@ function estimate(value: unknown, error?: unknown, unit = "", digits = 5) {
   return format(value, digits) + (typeof error === "number" ? ` ±\u00a0${format(error, digits)}` : "") + (unit ? `\u00a0${unit}` : "");
 }
 
+function unconstrained(signal: Row) {
+  const vet = row(signal.vetting);
+  return vet.weak_geometry === true || vet.status === "unresolved_variability" || vet.timescale_status === "unconstrained";
+}
+
 function Measurements({ title, columns, data }: {
   title: string;
   columns: Record<string, (entry: Row) => ReactNode>;
@@ -49,7 +54,7 @@ export function SignalSummary({ result }: { result: RomanResultDetail }) {
     [dip ? "Duration" : "FWHM"]: result.duration_hours != null ? estimate(result.duration_hours, signal.duration_err_hours, "h", 3) : null,
     Depth: dip ? estimate(ppm(result.depth), ppm(signal.depth_err), "ppm", 1) : null,
     "Covered events": dip ? result.event_count : null,
-    "Einstein time": lens ? estimate(signal.t_e_days, signal.t_e_err_days, "d") : null,
+    "Einstein time": lens ? unconstrained(signal) ? "Unconstrained" : estimate(signal.t_e_days, signal.t_e_err_days, "d") : null,
     Coverage: lens ? label(signal.stage) : null,
     "Model assessment": lens && row(signal.vetting).status ? label(row(signal.vetting).status) : null,
   }} />;
@@ -217,6 +222,9 @@ export function PredictionDetails({ result }: { result: RomanResultDetail }) {
 export function LensDiagnostics({ result }: { result: RomanResultDetail }) {
   const signal = row(result.signal);
   const single = row(signal.single_lens);
+  const vet = row(signal.vetting);
+  const geometry = row(vet.geometry_test);
+  const trials = Object.values(row(geometry.factor_three_trials)).map(row);
   const binary = row(signal.binary_lens);
   const best = row(binary.best);
   const anomalies = rows(signal.anomalies);
@@ -225,18 +233,34 @@ export function LensDiagnostics({ result }: { result: RomanResultDetail }) {
   const comparisons = Object.entries(row(signal.alternatives)).map(([name, fit]) => ({ name, ...row(fit) }));
   return <>
     <Metrics items={{
-      "Single lens": label(single.model), "Impact parameter u₀": format(signal.u0, 5),
+      "Single lens": label(single.model),
+      "Trial Einstein time": unconstrained(signal) ? withUnit(signal.t_e_days, "d", 5) : null,
+      [unconstrained(signal) ? "Trial impact parameter u₀" : "Impact parameter u₀"]: format(signal.u0, 5),
       "Source radius ρ": format(signal.rho, 6), "Event Δχ²": format(signal.delta_chi2, 1),
-      "Closest smooth model": row(signal.vetting).best_smooth_control ? label(row(signal.vetting).best_smooth_control) : null,
-      "ΔBIC vs smooth model": row(signal.vetting).delta_bic_vs_smooth_control != null ? format(row(signal.vetting).delta_bic_vs_smooth_control, 2) : null,
+      "Closest smooth model": vet.best_smooth_control ? label(vet.best_smooth_control) : null,
+      "ΔBIC vs smooth model": vet.delta_bic_vs_smooth_control != null ? format(vet.delta_bic_vs_smooth_control, 2) : null,
       "Achromaticity": label(row(signal.achromaticity).status), "Binary lens": label(binary.status),
     }} />
+    {!!trials.length && <details>
+      <summary>Einstein time and baseline</summary>
+      <Metrics items={{
+        "Baseline points in peak window": format(geometry.local_baseline_points, 0),
+        "Baseline points across gaps": format(geometry.separated_baseline_points, 0),
+        "Short-event threshold": withUnit(vet.short_event_days, "d", 4),
+      }} />
+      <Measurements title="Trial crossing times at fixed peak epoch" data={trials} columns={{
+        "Einstein time": r => withUnit(r.t_e_days, "d", 5),
+        "Impact parameter u₀": r => format(r.u0, 6),
+        "Δχ² after refitting flux": r => r.admissible === false ? "Outside bounds" : format(r.delta_chi2, 4),
+      }} />
+      <p>A Δχ² of one or less allows another crossing time. Larger values leave other possible solutions untested.</p>
+    </details>}
     {typeof binary.reason === "string" && <p>{binary.reason}</p>}
     {typeof targeted.reason === "string" && <p>{targeted.reason}</p>}
     {original.kind != null && <details><summary>Original search fit</summary>
       <Metrics items={{
         "S/N": format(original.snr), "Peak epoch": epoch(original.epoch),
-        "Einstein time": withUnit(original.t_e_days, "d", 5), "Impact parameter u₀": format(original.u0, 5),
+        "Einstein time": unconstrained(original) ? "Unconstrained" : withUnit(original.t_e_days, "d", 5), "Impact parameter u₀": format(original.u0, 5),
         "Event Δχ²": format(original.delta_chi2, 1),
       }} />
     </details>}

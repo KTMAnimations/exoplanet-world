@@ -42,6 +42,10 @@ Open an observed result with sky coordinates and choose **Find WFI visits**. Thi
 
 ## Interpret the output
 
+To test the [influence of flagged exposures](roman-coverage.md#when-a-few-exposures-dominate-the-fit), open **Sampling and scatter** in a completed WFI search. Inspect or download the flagged IDs. If at least 12 exposures would remain, open **Compare without flagged exposures** and check the transfer size before selecting **Start comparison**. The server downloads the exact retained product revisions with checksum verification and measures the same stars in a separate search. The original results remain available, including a direct link to the original star from each comparison result. This is a sensitivity check using overlapping data. It cannot establish independent confirmation.
+
+The web action requires a completed revision with no failed sources and the full recorded list of flags. Older searches may have only a partial example list. Repeating the action opens the existing comparison. It has no hourly watch, refresh or automatic catalog queries. Resume it to retry a failed transfer. If MAST changed the file bytes, start a fresh original search. A comparison cannot itself start another comparison.
+
 For a WFI search with flagged exposures, the [local refit command](roman-combine.md#test-sensitivity-to-specific-exposures) accepts a full search ZIP and an explicit list of dataset IDs. It records what changed, checks the original product hashes and compares the search results. Keep the full run alongside each refit.
 
 A search result is a hypothesis. S/N ranks observations within a model. It cannot supply a planet probability, an event mass or an assessment of discovery priority. Catalog matches and automated dispositions guide review, and never remove a detection. The current thresholds and fits have not been calibrated against the complete survey population.

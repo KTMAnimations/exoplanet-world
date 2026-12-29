@@ -173,8 +173,19 @@ def _compact_signal(signal):
         "time_system",
     )
     result = {k: signal[k] for k in keys if k in signal}
-    if signal.get("vetting", {}).get("status"):
-        result["vetting_status"] = signal["vetting"]["status"]
+    vetting = signal.get("vetting") or {}
+    if vetting.get("status"):
+        result["vetting_status"] = vetting["status"]
+    if vetting.get("timescale_status"):
+        result["timescale_status"] = vetting["timescale_status"]
+        geometry = vetting.get("geometry_test") or {}
+        for key in (
+            "factor_three_degenerate",
+            "factor_three_delta_chi2",
+            "local_baseline_points",
+        ):
+            if key in geometry:
+                result[key] = geometry[key]
     if "anomalies" in signal:
         result["anomalies"] = [
             {
@@ -262,6 +273,8 @@ def _csv_row(case):
         "signal_count": len(signals) if case["status"] == "ok" else None,
         "found_kind": best.get("kind"),
         "vetting_status": best.get("vetting_status"),
+        "timescale_status": best.get("timescale_status"),
+        "factor_three_delta_chi2": best.get("factor_three_delta_chi2"),
         "found_epoch": best.get("epoch"),
         "found_period_days": best.get("period_days"),
         "found_depth": best.get("depth"),

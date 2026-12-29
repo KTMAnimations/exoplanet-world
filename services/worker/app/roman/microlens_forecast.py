@@ -77,6 +77,13 @@ def check_lens_prediction(curve: LightCurve, signal: dict, *, model="single") ->
     if not params or params.get("status") != "fitted":
         return stop("The requested model has no frozen fit.")
     flags = result["flags"]
+    vet = signal.get("vetting") or {}
+    if model == "single" and (
+        vet.get("weak_geometry") or vet.get("status") == "unresolved_variability"
+    ):
+        flags.append(
+            "The original timescale is unconstrained. This tests one trial trajectory only."
+        )
     # The file reader calls an unspecified linear scale "arbitrary".
     frozen_unit = signal.get("flux_unit") or "arbitrary"
     current_unit = curve.metadata.get("flux_unit") or "arbitrary"

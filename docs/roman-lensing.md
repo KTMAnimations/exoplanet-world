@@ -45,7 +45,8 @@ For an existing run, inspect the source and residual images before running `pyth
 | `vetting.status` | `unresolved_variability` indicates an implausible baseline or a weakly identified lens shape. `partial` denotes incomplete coverage. `candidate` still requires review. |
 | `epoch`, `duration_hours` | Time of closest approach and full width at half the modeled excess flux for an instantaneous exposure. The event window may extend outside the observations. |
 | `t_e_days`, `u0`, `rho` | Einstein-radius crossing time, closest separation and angular source radius in Einstein radii. `rho` is absent from the point-source model. |
-| `short_lens` | A fitted Einstein time under two days by default, unless variability is unresolved. Lens mass, distance and proper motion remain degenerate. |
+| `short_lens` | A provisional Einstein time whose local one-sigma upper limit falls below the configured threshold, two days by default. Lens mass, distance and proper motion remain degenerate. |
+| `vetting.timescale_status` | `unconstrained` with weak geometry or unresolved variability, `threshold_overlap` within one local standard error of the boundary, otherwise `provisional`. A generic microlensing alert can have no duration class. |
 | `snr` | Square root of the constant-to-lens improvement in χ², divided by the time-averaging noise scale. It is a ranking statistic with search trials and fitted parameters. |
 | `single_lens` | Model used for residuals. Local errors are conditional on the lens model and weights. They can underestimate uncertainty with correlated noise, anomalies or incomplete coverage. |
 | `anomalies` | Signed residual windows in individual bands. The epoch is the positive-weight centroid of the signed, clipped residuals. `peak_epoch` gives the most extreme sample. `support_start` and `support_end` include adjacent detections. |
@@ -54,6 +55,16 @@ For an existing run, inspect the source and residual images before running `pyth
 | `achromaticity` | Compares shared geometry to separately fitted trajectories in well-sampled filters. Uneven coverage of a sharp anomaly can mimic a color effect. |
 
 A few hours of measurements can constrain the presence and timing of a change while leaving the physical timescale indeterminate. Inspect `vetting.observed_hours`, `span_over_fwhm`, `points_beyond_two_fwhm`, `all_elevated`, signed blend flux and the fit boundary flags. The smooth-control ΔBIC equals the lowest smooth-control BIC minus the ordinary single-lens BIC. Small or negative values indicate a competitive alternative. A monotonic quadratic is a diagnostic for smooth curvature. A well-sampled trough can veto a partial event. If a trough remains competitive within ten BIC units, inspect `vetting.competitive_trough` and the measurements before the fitted minimum. Short rising events can share this ambiguity.
+
+### Distinguish an alert from a crossing time
+
+At high magnification, a smaller impact parameter, fainter source and longer Einstein time can describe nearly the same peak. [Woźniak and Paczyński](https://arxiv.org/abs/astro-ph/9702194) discuss the blending degeneracy. `vetting.geometry_test` checks two particular alternatives at the same epoch, with one-third and three times the fitted Einstein time. Scale the impact parameter and any source radius inversely. This preserves the products of those parameters with the Einstein time. Integrate each model over the exposure and refit the baseline and nonnegative source flux in each band with the same ordinary weights, including for a robust nominal solution.
+
+Read `factor_three_trials` for bounds and changes in χ² relative to the nominal geometry. A permitted trial with Δχ² ≤ 1, including a better fit, triggers `factor_three_degenerate`. Absence of this warning cannot establish uniqueness. No confidence level is assigned to this diagnostic. Other signs of weak geometry include reaching a bound, failure to converge, a missing time error or a local error above half the fitted time.
+
+The primary band is split at gaps wider than both ten times its median spacing and twice the fitted full width at half maximum. Points farther than two widths from the peak are counted separately inside and outside its observing block. A peak inside a large gap has no local baseline. An extrapolated peak uses the nearest edge block. A weak single lens with reduced χ² above three stays at `unresolved_variability` if a threefold alternative fits or there are fewer than six local baseline points. The peak stays in the ledger and the complete trial parameters remain available. A poor single-lens fit can also signal a real binary anomaly. Inspect its residuals and alternative models.
+
+For example, the commissioning F146 experiment added artificial short events to measured detector catalog light curves. Of 100 trials testable both with and without a sparse earlier observing block, 23 matched the peak timing and width with the earlier data present. All 23 allowed a threefold change in crossing time. None earned model support after this check. Removing the earlier block yielded 98 peak matches and 13 supported events. Only two of those fitted times were within 20% of the injected time. These numbers describe a selected commissioning sample. They cannot estimate the survey yield.
 
 ## Measurement model
 

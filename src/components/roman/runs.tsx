@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { ArrowLeft, ArrowRight, LoaderCircle, Search, TriangleAlert } from "lucide-react";
 import { replaceInPlace } from "@/lib/in-place-navigation";
@@ -87,6 +88,10 @@ function RunSummary({ run, query, onChange }: { run: RomanRunDetail; query: Roma
     </header>
     {run.image_check && <Link className={styles.text} href={`/roman/${run.image_check.run_id}/results/${run.image_check.result_id}`}>Original catalog signal</Link>}
     {run.target_origin && <Link className={styles.text} href={`/roman/${run.target_origin.run_id}/results/${run.target_origin.result_id}`}>Original source</Link>}
+    {run.field_refit && <p>
+      Excluded {run.field_refit.excluded} flagged exposures from the{" "}
+      <Link className={styles.text} href={`/roman/${run.field_refit.run_id}?revision=${run.field_refit.revision}`}>original search</Link>.
+    </p>}
     {archive && run.revision > 0 && <nav className={styles.revisions} aria-label="Search revisions">
       {run.revision > 1 && <Link href={revisionHref(run.revision - 1)}><ArrowLeft size={14} aria-hidden />Previous</Link>}
       <strong>Revision {run.revision} of {run.latest_revision}</strong>
@@ -130,12 +135,50 @@ function RunSummary({ run, query, onChange }: { run: RomanRunDetail; query: Roma
       </div>
     </section>
     <Notices messages={run.warnings} />
-    {run.coverage && <Coverage report={run.coverage} />}
+    {run.coverage && <Coverage report={run.coverage} run={run} />}
   </>;
 }
 
-function ExposureChecks({ checks }: { checks: RomanExposureChecks }) {
+function FieldRefit({ run, ids }: { run: RomanRunDetail; ids: string[] }) {
+  const router = useRouter();
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<unknown>();
+  const bytes = run.inventory?.bytes;
+  const remaining = run.counts.exposures - ids.length;
+  if (!bytes || run.field_refit || run.counts.failed || !["complete", "waiting"].includes(run.state) ||
+      !["archive", "commissioning"].includes(run.mode)) return null;
+  if (remaining < 12) return <p>Fewer than 12 exposures would remain after excluding all flags.</p>;
+  async function start() {
+    if (pending) return;
+    setPending(true);
+    setError(undefined);
+    try {
+      const check = await romanPost<RomanRun>(`/${run.id}`, {
+        action: "refit", revision: run.revision, exclude: ids, max_bytes: bytes,
+      });
+      router.push(`/roman/${check.id}`);
+    } catch (e) {
+      setError(e);
+      setPending(false);
+    }
+  }
+  return <details className={styles.stack}>
+    <summary>Compare without flagged exposures</summary>
+    <p>Remeasure {remaining} exposures for the same stars in a separate search.
+      The server may download up to {bytes >= 1e9 ? `${Math.ceil(bytes / 1e7) / 100} GB` : `${Math.ceil(bytes / 1e6)} MB`} from MAST.
+      The original search stays unchanged.</p>
+    <div className={styles.actions}>
+      <button type="button" className="secondary-button" disabled={pending} onClick={start}>
+        {pending && <LoaderCircle className="spin" size={15} aria-hidden />}Start comparison
+      </button>
+    </div>
+    <Problem error={error} />
+  </details>;
+}
+
+function ExposureChecks({ checks, run }: { checks: RomanExposureChecks; run: RomanRunDetail }) {
   const examples = checks.examples?.slice(0, 20) ?? [];
+  const ids = checks.flagged_ids ?? examples.map(item => item.exposure_id);
   return <>
     <h3>Exposure checks</h3>
     {checks.status === "unavailable" ? <p>Exposure checks unavailable.</p> : <p>
@@ -144,6 +187,19 @@ function ExposureChecks({ checks }: { checks: RomanExposureChecks }) {
       {checks.sampled_sources ? ` Checked ${checks.sampled_sources} sources.` : ""}
       {checks.flagged > 0 && " Flags do not exclude measurements."}
     </p>}
+    {checks.weight_by_field?.map(group => <p key={group.detector + group.band}>
+      {group.detector} · {group.band} ·{" "}
+      {group.both > 0 && group.median_weight_fraction != null
+        ? <>Flagged exposures carry over half the inverse-variance weight for {group.majority_weight} of {group.both} stars measured in both sets. Median share {format(100 * group.median_weight_fraction, 1)}%. </>
+        : "No stars measured in both sets. "}
+      {group.only_flagged > 0 && <>{group.only_flagged} measured only on flagged exposures. </>}
+      {group.majority_with_twelve_remaining > 0 && <>{group.majority_with_twelve_remaining} heavily weighted sources retain at least 12 points for a separate check.</>}
+    </p>)}
+    {checks.flagged > 0 && ids.length === checks.flagged && <a
+      download="roman-flagged-exposures.txt"
+      href={`data:text/plain;charset=utf-8,${encodeURIComponent(ids.join("\n") + "\n")}`}
+    >Download flagged exposure IDs</a>}
+    {checks.flagged > 0 && ids.length === checks.flagged && <FieldRefit run={run} ids={ids} />}
     {checks.flagged > 0 && !!examples.length && <details>
       <summary>Flagged exposures ({examples.length} of {checks.flagged})</summary>
       <ul className={styles.exposures}>
@@ -157,7 +213,7 @@ function ExposureChecks({ checks }: { checks: RomanExposureChecks }) {
   </>;
 }
 
-function Coverage({ report }: { report: RomanCoverage }) {
+function Coverage({ report, run }: { report: RomanCoverage; run: RomanRunDetail }) {
   const { window: span, exposure_checks: checks } = report;
   const percent = (value: number | null) => value == null ? "—" : `${format(100 * value, 2)}%`;
   const precision = (values: RomanCoverage["valid_points"]) =>
@@ -176,7 +232,7 @@ function Coverage({ report }: { report: RomanCoverage }) {
       "Two-hour scatter": precision(report.two_hour_scatter_ppm),
     }} />
     <p>For each source with at least 12 distinct usable points and a positive baseline, the most sampled band provides the scatter estimates. Two-hour scatter needs five complete bins.</p>
-    {checks && <ExposureChecks checks={checks} />}
+    {checks && <ExposureChecks checks={checks} run={run} />}
     {span.sources > 0 ? <>
       <h3>Repeated transit coverage</h3>
       <p>For {span.sources.toLocaleString("en-US")} sources and {span.phases.toLocaleString("en-US")} phases per period, each {format(span.duration_hours)} h event must have data on both sides and no gap longer than {format(span.max_gap_minutes)} minutes.</p>

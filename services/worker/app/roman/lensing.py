@@ -20,6 +20,7 @@ from .lens_fit import (
     prepare,
     robust_refit,
 )
+from .lens_identifiability import identify_geometry
 from .lens_physics import (
     binary_magnification,
     finite_magnification,
@@ -261,11 +262,13 @@ def _vetting(
     span = np.ptp(data.t[ix])
     relative = fit.x[ix] / np.max(fit.x[ix])
     all_elevated = np.mean(relative > 0.1) >= 0.95
+    geometry = identify_geometry(data, fit, primary)
     weak = (
         m["at_bound"]
         or not m["converged"]
         or m["t_e_err_days"] is None
         or m["t_e_err_days"] > 0.5 * m["t_e_days"]
+        or geometry["factor_three_degenerate"]
     )
     competing = min(
         ("linear", "quadratic", "flare", "gaussian", "dimming"),
@@ -282,9 +285,20 @@ def _vetting(
         and dimming["bic"] - reference["bic"] < 10
     )
     negative_baseline = data.direct and m["bands"][primary]["baseline_flux"] <= 0
+    # A distant observing block can supply every nominal baseline point.
+    # Beating an even worse smooth model does not rescue a poorly fitting
+    # lens with a flat timescale direction or no independent local baseline.
+    poorly_identified = (
+        weak
+        and (m["reduced_chi2"] or 0) > 3
+        and (
+            geometry["factor_three_degenerate"] or geometry["local_baseline_points"] < 6
+        )
+    )
     unresolved = (
         negative_baseline
         or (weak and all_elevated)
+        or poorly_identified
         or (delta < 10 and (weak or stage != "peaked" or baseline_points < 6))
     )
     return {
@@ -300,6 +314,8 @@ def _vetting(
         "all_elevated": all_elevated,
         "nonpositive_direct_baseline": negative_baseline,
         "weak_geometry": weak,
+        "geometry_test": geometry,
+        "poor_fit_with_weak_geometry": poorly_identified,
         "best_smooth_control": competing,
         "competitive_trough": competitive_trough,
         "delta_bic_vs_smooth_control": delta,
@@ -307,7 +323,7 @@ def _vetting(
 
 
 def _candidate_flags(
-    data, info, fit, primary, stage, points, baseline_points, chromatic, short
+    data, info, fit, primary, stage, points, baseline_points, chromatic, short, vetting
 ):
     m = fit.model
     flags = []
@@ -325,12 +341,21 @@ def _candidate_flags(
         flags.append(
             "Signed difference flux without a reference. Absolute blend flux is unknown."
         )
-    if (
-        m["at_bound"]
-        or m["t_e_err_days"] is None
-        or m["t_e_err_days"] > 0.5 * m["t_e_days"]
-    ):
+    geometry = vetting["geometry_test"]
+    if geometry["factor_three_degenerate"]:
+        flags.append(
+            "A threefold change in Einstein time fits within one χ² unit or better. "
+            "The timescale and blend are not separately constrained."
+        )
+    elif vetting["weak_geometry"]:
         flags.append("Lens geometry is weakly constrained or at a fit boundary.")
+    if geometry["local_baseline_points"] < 6 <= baseline_points:
+        flags.append(
+            "The peak window alone has fewer than six baseline points. "
+            "Check for calibration shifts and refit the peak window separately."
+        )
+    if vetting["timescale_status"] == "threshold_overlap":
+        flags.append("The Einstein time uncertainty crosses the short-event threshold.")
     if not m["converged"]:
         flags.append("Single-lens optimization reached its evaluation limit.")
     if any(
@@ -618,9 +643,19 @@ def _search(
     vetting["photometry_checks"] = photometry_checks(curve, data, primary)
     if prior_rise:
         vetting.update(status="unresolved_variability", prior_rise=prior_rise)
+    # Preserve the peak alert and fitted parameters for reproducibility even
+    # when no duration class is defensible.
+    if vetting["weak_geometry"] or vetting["status"] == "unresolved_variability":
+        timescale_status = "unconstrained"
+    elif abs(m["t_e_days"] - config.short_event_days) <= m["t_e_err_days"]:
+        timescale_status = "threshold_overlap"
+    else:
+        timescale_status = "provisional"
+    vetting.update(
+        timescale_status=timescale_status, short_event_days=config.short_event_days
+    )
     short = (
-        m["t_e_days"] < config.short_event_days
-        and vetting["status"] != "unresolved_variability"
+        timescale_status == "provisional" and m["t_e_days"] < config.short_event_days
     )
     flags = _candidate_flags(
         data,
@@ -632,6 +667,7 @@ def _search(
         baseline_points,
         chromatic,
         short,
+        vetting,
     )
     if vetting["status"] == "unresolved_variability":
         flags.insert(

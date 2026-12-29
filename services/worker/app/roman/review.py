@@ -21,6 +21,7 @@ from .files import (
     optional,
     read,
     record,
+    result_id,
     save,
     save_curve,
     source_path,
@@ -115,6 +116,27 @@ def _review(path, rev, rid, payload):
             save(rev / "completed.json", done)
 
 
+def _parent_results(path, run, source_id):
+    """Link to the exact original source, including a quiet baseline row."""
+    check = run.get("field_refit")
+    if not check:
+        return None
+    from .workspace import Workspace
+
+    try:
+        parent = Workspace(path.parent).path(check["run_id"])
+        first = result_id(check["revision"], source_id, 0)
+        _, data, _ = record(parent, first)
+    except FileNotFoundError:
+        return check
+    matches = [
+        {k: row["summary"][k] for k in ("id", "kind")}
+        for row in data["results"]
+        if row["summary"]["source_id"] == source_id
+    ]
+    return {**check, "original_results": matches}
+
+
 def _data(path, rid):
     from .ogle import candidate
     from .reports import plot_kinds
@@ -175,6 +197,7 @@ def _data(path, rid):
         ),
         "image_check": values.get("image_check"),
         "target_origin": optional(path / "target-origin.json"),
+        "field_refit": _parent_results(path, run, source["source"]["source_id"]),
         "paired_photometry": values.get("paired_photometry"),
         "localization": values.get("localization"),
         "follow_up": values.get("follow_up"),
@@ -263,6 +286,7 @@ def artifact(path, rid, kind):
             "field_vetting",
             "paired_photometry",
             "target_origin",
+            "field_refit",
         )
     }
     context.update(

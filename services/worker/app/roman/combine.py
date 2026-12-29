@@ -300,7 +300,12 @@ def _sensitivity(args):
         if args.reason is not None
         else "Manual sensitivity check. No reason supplied."
     )
-    baseline, settings, search, original, origin = _input(args.bundles[0], args.psf)
+    return select_subset(args.bundles[0], args.psf, excluded, reason)
+
+
+def select_subset(bundle, psf, excluded: set[str], reason: str):
+    """Verify the parent run and pin an explicitly requested subset."""
+    baseline, settings, search, original, origin = _input(bundle, psf)
     # No completeness claims or coverage decisions inherited from the upload.
     baseline.pop("coverage_confirmed")
     baseline.pop("truncated")

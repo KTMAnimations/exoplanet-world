@@ -43,12 +43,12 @@ export function activeTask(result: Pick<RomanResultDetail, "activity">) {
   return task?.state === "queued" || task?.state === "running" ? task : undefined;
 }
 
-export function runActions({ state, mode, watch }: Pick<RomanRun, "mode" | "state" | "watch">) {
+export function runActions({ state, mode, watch, field_refit }: Pick<RomanRun, "mode" | "state" | "watch" | "field_refit">) {
   const actions: ("pause" | "resume" | "cancel" | "refresh" | "stop_watch")[] = [];
   const active = state === "running" || state === "queued" || state === "waiting";
   if (active) actions.push("pause");
   if (state === "paused" || state === "failed" || state === "cancelled") actions.push("resume");
-  if ((mode === "archive" || mode === "commissioning") && (state === "complete" || state === "waiting" || state === "failed")) actions.push("refresh");
+  if (!field_refit && (mode === "archive" || mode === "commissioning") && (state === "complete" || state === "waiting" || state === "failed")) actions.push("refresh");
   if (watch) actions.push("stop_watch");
   if (active || state === "paused") actions.push("cancel");
   return actions;

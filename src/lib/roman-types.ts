@@ -58,6 +58,10 @@ export type RomanRun = {
   watch: boolean;
   next_check: string | null;
   revision: number;
+  field_refit?: {
+    run_id: string; revision: number; excluded: number; retained: number;
+    product_bytes: number; mask_sha256: string;
+  };
   counts: { exposures: number; sources: number; searched: number; signals: number; flagged: number; reviewed: number; failed: number };
 };
 export type RomanReview = { decision: RomanDecision; note: string; updated_at?: string };
@@ -99,6 +103,12 @@ export type RomanExposureChecks = {
   flagged: number;
   unassessed?: number;
   sampled_sources?: number;
+  flagged_ids?: string[];
+  weight_by_field?: {
+    detector: string; band: string; only_flagged: number; both: number;
+    median_weight_fraction: number | null; majority_weight: number;
+    majority_with_twelve_remaining: number;
+  }[];
   examples?: {
     exposure_id: string; band?: string; detector?: string; issues: string[];
     sources?: number; valid?: number; positive?: number; positive_fraction?: number | null;
@@ -167,6 +177,7 @@ export type RomanOgleComparison = {
 };
 export type RomanResultDetail = RomanResult & {
   target_origin?: RomanOrigin | null;
+  field_refit?: (NonNullable<RomanRun["field_refit"]> & { original_results?: Pick<RomanResult, "id" | "kind">[] }) | null;
   data_kind: RomanRun["data_kind"];
   run_name: string;
   activity?: { action: "fit" | "catalogs" | "calibrate" | "historical" | "ogle" | "refine"; state: "queued" | "running" | "complete" | "failed"; error: string | null; updated_at: string };

@@ -161,6 +161,14 @@ def assess(signal: dict | None, context: dict | None = None) -> dict | None:
                     "Only part of the fitted lens profile is observed.",
                     "Obtain a longer baseline and test the forecast.",
                 )
+        if vet.get("weak_geometry"):
+            note(
+                "inconclusive",
+                "The data allow substantially different crossing times at the same peak epoch."
+                if (vet.get("geometry_test") or {}).get("factor_three_degenerate")
+                else "The data leave the lens timescale and blending uncertain.",
+                "Measure the unmagnified source independently and check the fit in each observing window.",
+            )
     else:
         if (
             abs(vet.get("odd_even_sigma") or 0) >= 3.5

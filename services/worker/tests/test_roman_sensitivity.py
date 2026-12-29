@@ -305,6 +305,42 @@ class SensitivityTests(unittest.TestCase):
         self.assertEqual(score["match"]["class"], "strict")
         self.assertEqual(score["outcome"], "unresolved_lens")
 
+    def test_peak_support_does_not_imply_a_measured_crossing_time(self):
+        # An unclassified event must not earn "long" credit by default.
+        truth = dict(family="lens", epoch=42, duration_hours=3, t_e_days=5, short=False)
+        window = dict(covered=True, reason="covered")
+        results = []
+        for status, te in (
+            ("unconstrained", 450),
+            ("threshold_overlap", 2),
+            ("provisional", 5),
+        ):
+            signal = dict(
+                kind="microlensing",
+                epoch=42,
+                duration_hours=3,
+                t_e_days=te,
+                timescale_status=status,
+                vetting_status="candidate",
+            )
+            trial = {**_quiet(), "signals": [signal]}
+            row = audit._score(truth, window, _quiet(), trial)
+            self.assertEqual(row["outcome"], "recovered")
+            self.assertEqual(
+                "timescale_class_match" in row["match"], status == "provisional"
+            )
+            results.append(
+                dict(status="ok", truth=truth, window=window, prior_alert=False, **row)
+            )
+        result = audit._scenario(results)
+        self.assertEqual(result["testable_recovery"]["count"], 3)
+        report = result["lens_characterization"]
+        self.assertEqual(report["classified_timescale"]["count"], 1)
+        self.assertEqual(report["classified_timescale"]["total"], 3)
+        self.assertEqual(report["correct_among_classified"]["total"], 1)
+        self.assertEqual(report["correct_among_classified"]["count"], 1)
+        self.assertEqual(report["recovered_within_20_percent"]["count"], 1)
+
     def test_peak_and_wings_must_be_measured_in_one_filter(self):
         c = _curve("color", n=40)
         truth = {"family": "lens", "duration_hours": 2, "epoch": c.time[20]}

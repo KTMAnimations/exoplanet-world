@@ -414,6 +414,11 @@ class Campaign:
         )
 
     def run(self):
+        selection = None
+        if self.state.get("field_refit") or self.state.get("_refit_sha256"):
+            from . import field_refit
+
+            selection = field_refit.bind(self)
         configs = analysis.settings(self.cfg, self.local)
         if not self.prepare():
             return
@@ -422,6 +427,8 @@ class Campaign:
             "lensing": json_safe(configs[1]),
         }
         keys, exposures = self.inputs()
+        if selection:
+            field_refit.verify(self, selection)
         self.progress(
             "inputs",
             "Measurement inventory saved.",

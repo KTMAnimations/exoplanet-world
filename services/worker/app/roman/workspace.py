@@ -141,11 +141,23 @@ class Workspace:
         local: dict | None = None,
         _pair: dict | None = None,
         _target: dict | None = None,
+        _refit: tuple[dict, dict] | None = None,
     ) -> dict:
         request, options, uploads, kind = parse(config, local, hosted=self.hosted)
         run_id = str(uuid4())
         path = self.root / run_id
         with lock(self.root / ".create"):
+            if _refit:
+                source, frozen = _refit
+                if not self.hosted or _pair or _target or request["watch"] or uploads:
+                    raise ValueError(
+                        "Exposure checks require an isolated hosted search."
+                    )
+                # A double click or a retried POST must not trigger a second
+                # download. A saved check can be resumed after an interruption.
+                for old in self.list_runs():
+                    if old.get("field_refit") == source:
+                        return old
             self._check_limits(watch=request["watch"])
             path.mkdir(mode=0o700)
             for filename, contents in uploads.items():
@@ -182,6 +194,10 @@ class Workspace:
                 "_working": False,
                 "_queued_at": now,
             }
+            if _refit:
+                save(path / "field-selection.json", frozen, sync=True)
+                state["field_refit"] = source
+                state["_refit_sha256"] = digest([request, frozen])
             return store_state(path, state, sync=True)
 
     def list_runs(self) -> list[dict]:
@@ -216,6 +232,10 @@ class Workspace:
                 return store_state(path, state, sync=True)
             if state["state"] not in ACTIONS[action]:
                 raise Conflict("That action does not apply to the current run state.")
+            if action == "refresh" and state.get("field_refit"):
+                raise Conflict(
+                    "Exposure checks keep a fixed selection. Refresh the original search."
+                )
             if action == "refresh" and state["mode"] not in {
                 "archive",
                 "commissioning",

@@ -156,7 +156,19 @@ def _lens_match(truth, signals):
         }
         if s.get("t_e_days"):
             result["t_e_relative_error"] = s["t_e_days"] / truth["t_e_days"] - 1
-        if "short" in truth and s.get("vetting_status") != "unresolved_variability":
+        for key in (
+            "timescale_status",
+            "factor_three_degenerate",
+            "factor_three_delta_chi2",
+            "local_baseline_points",
+        ):
+            if key in s:
+                result[key] = s[key]
+        if (
+            "short" in truth
+            and s.get("vetting_status") in ("candidate", "partial")
+            and s.get("timescale_status") == "provisional"
+        ):
             result["timescale_class_match"] = (s["kind"] == "short_lens") == truth[
                 "short"
             ]
@@ -323,8 +335,16 @@ def summarize(cases: list[dict], synthetic: bool) -> dict:
         ),
         "lens_recovery_by_centered_snr": by_strength(lenses),
         "lens_characterization": {
+            "classified_timescale": rate(
+                supported_lenses, lambda r: "timescale_class_match" in r["match"]
+            ),
             "correct_timescale_class": rate(
-                supported_lenses, lambda r: r["match"]["timescale_class_match"]
+                supported_lenses,
+                lambda r: r["match"].get("timescale_class_match") is True,
+            ),
+            "correct_among_classified": rate(
+                [r for r in supported_lenses if "timescale_class_match" in r["match"]],
+                lambda r: r["match"]["timescale_class_match"],
             ),
             "unresolved_variability": rate(
                 matched_lenses,

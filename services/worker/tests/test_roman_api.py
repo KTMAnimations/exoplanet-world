@@ -390,6 +390,151 @@ class RomanApiTests(unittest.TestCase):
                 origin,
             )
 
+    def test_refit_removes_only_confirmed_exposures_with_frozen_inputs(self):
+        from app.roman.files import file_sha, revision_dir
+        from test_roman_ingest_catalog import detector
+
+        # Use real WFI-schema Parquet inputs and actual ensemble photometry.
+        coords = np.arange(96) * 0.001 + 10
+        pairs = [
+            detector(
+                self.root,
+                i,
+                coords,
+                warning_flags=(np.arange(96) < (50 if i == 1 else 0)).astype("i4"),
+            )
+            for i in range(1, 14)
+        ]
+        products = [p for p, _ in pairs]
+        pins = {
+            path: dict(
+                filename=p.filename,
+                revision=p.revision,
+                size=p.size,
+                sha256=file_sha(path),
+            )
+            for p, path in pairs
+        }
+        calls = []
+
+        def fetch(p, _cache, **kwargs):
+            path = self.root / p.filename
+            calls.append((p.dataset, kwargs.get("expected_sha256")))
+            return path
+
+        self.enterContext(
+            patch.object(acquisition.archive, "download", side_effect=fetch)
+        )
+        self.enterContext(
+            patch.object(
+                acquisition.archive,
+                "download_receipt",
+                side_effect=lambda p: pins[p].copy(),
+            )
+        )
+        spec = {
+            "mode": "archive",
+            "program": 1054,
+            "search": "lensing",
+            "datasets": [p.dataset for p in products],
+            "sources_csv": "source_id,ra_deg,dec_deg\n"
+            + "".join(f"{i:04},{ra},0\n" for i, ra in enumerate(coords)),
+        }
+        run = self.ws.create(spec)["id"]
+        with patch.object(acquisition.archive, "discover", return_value=products):
+            self.assertEqual(execute(self.ws, run)["state"], "complete")
+        parent = self.ws.detail(run)
+        flagged = parent["coverage"]["exposure_checks"]["flagged_ids"]
+        self.assertEqual(flagged, [products[0].dataset])
+        original = self.ws.path(run)
+        rev = revision_dir(original, 1)
+        baseline = [
+            file_sha(rev / f) for f in ("manifest.json", "completed.json", "index.json")
+        ]
+        request = dict(
+            action="refit",
+            revision=1,
+            exclude=flagged,
+            max_bytes=parent["inventory"]["bytes"],
+        )
+        url = f"{self.prefix}/{run}"
+        calls.clear()
+        self.assertEqual(
+            self.client.post(f"{self.other}/{run}", json=request).status_code, 404
+        )
+        for change in (
+            dict(exclude=[products[1].dataset]),
+            dict(exclude=[]),
+            dict(exclude=flagged * 2),
+            dict(revision=True),
+            dict(revision=2),
+            dict(max_bytes=True),
+            dict(max_bytes=1),
+            dict(manifest="manifest.json"),
+        ):
+            with self.subTest(request=change):
+                self.assertIn(
+                    self.client.post(url, json={**request, **change}).status_code,
+                    (400, 409),
+                )
+        self.assertEqual(len(self.ws.list_runs()), 1)
+        start = self.client.post(url, json=request)
+        self.assertEqual(start.status_code, 200, start.text)
+        child = start.json()["id"]
+        self.assertEqual(self.client.post(url, json=request).json()["id"], child)
+        self.assertFalse(calls)
+        self.assertFalse(start.json()["watch"])
+        self.assertEqual(start.json()["field_refit"]["run_id"], run)
+        self.assertNotIn("_refit_sha256", start.json())
+        with patch.object(
+            acquisition.archive,
+            "discover",
+            side_effect=AssertionError("Unexpected discovery"),
+        ):
+            result = execute(self.ws, child)
+        self.assertEqual(result["state"], "complete", result.get("error"))
+        self.assertEqual(result["counts"]["exposures"], 12)
+        self.assertEqual(result["counts"]["searched"], len(coords))
+        self.assertEqual(
+            calls, [(p.dataset, pins[path]["sha256"]) for p, path in pairs[1:]]
+        )
+        self.assertEqual(
+            baseline,
+            [
+                file_sha(rev / f)
+                for f in ("manifest.json", "completed.json", "index.json")
+            ],
+        )
+        self.assertEqual(len(self.ws.list_runs()), 2)
+        self.assertEqual(
+            self.client.post(
+                f"{self.prefix}/{child}", json={"action": "refresh"}
+            ).status_code,
+            409,
+        )
+        self.assertEqual(
+            self.client.post(f"{self.prefix}/{child}", json=request).status_code, 409
+        )
+        with zipfile.ZipFile(io.BytesIO(self.ws.export(child))) as z:
+            manifest = json.loads(z.read("manifest.json"))
+            self.assertEqual(manifest["audit"]["sensitivity"]["excluded_products"], 1)
+            self.assertFalse(manifest["audit"]["complete"])
+            self.assertEqual(len(manifest["replay"]["roster"]), len(coords))
+            self.assertEqual(len(manifest["sha256"]), 12)
+        rid = self.ws.detail(child, filter="all")["results"][0]["id"]
+        row = self.ws.result(child, rid)
+        (link,) = row["field_refit"]["original_results"]
+        self.assertEqual(self.ws.result(run, link["id"])["source_id"], row["source_id"])
+        self.assertEqual(link["kind"], "no_signal")
+        with zipfile.ZipFile(io.BytesIO(self.ws.export(child, rid))) as z:
+            self.assertIn("Exposure sensitivity check", z.read("report.md").decode())
+            self.assertEqual(
+                json.loads(z.read("metadata.json"))["context"]["field_refit"][
+                    "excluded"
+                ],
+                1,
+            )
+
     def test_image_check_retains_parent_and_restricts_exposures(self):
         catalog = [product(n) for n in range(1, 54)]
 

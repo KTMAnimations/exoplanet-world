@@ -250,6 +250,41 @@ class RomanLensingTests(unittest.TestCase):
 
 
 class LensVettingTests(unittest.TestCase):
+    def test_offset_earlier_block_can_pin_spurious_timescale(self):
+        # A true 0.09-day event, plus four badly calibrated high-weight points
+        # almost a fortnight earlier. The peak is real, the inferred tE is not.
+        t = np.r_[np.linspace(-14, -13.96, 4), np.linspace(-0.11, 0.11, 35)]
+        c = curve(t, point(t, 0.28, 0.09), noise=2.0)
+        c.flux[:4] -= 300
+        c.error[:4] *= 0.06
+        (signal,) = search_lensing(c)["signals"]
+        vet = signal["vetting"]
+        self.assertAlmostEqual(signal["epoch"], EPOCH, delta=0.01)
+        self.assertEqual(signal["kind"], "microlensing")
+        self.assertEqual(vet["status"], "unresolved_variability")
+        self.assertTrue(vet["weak_geometry"])
+        self.assertTrue(vet["poor_fit_with_weak_geometry"])
+        self.assertEqual(vet["timescale_status"], "unconstrained")
+        g = vet["geometry_test"]
+        self.assertTrue(g["factor_three_degenerate"])
+        self.assertEqual(g["local_baseline_points"], 0)
+        self.assertEqual(g["separated_baseline_points"], 4)
+        self.assertTrue(any("threefold" in flag for flag in signal["flags"]))
+
+    def test_threshold_overlap_keeps_event_but_does_not_call_it_short(self):
+        t = np.linspace(-5, 5, 400)
+        c = curve(t, point(t, te=1.0))
+        (clean,) = search_lensing(c)["signals"]
+        self.assertEqual(clean["kind"], "short_lens")
+        self.assertEqual(clean["vetting"]["timescale_status"], "provisional")
+        limit = clean["t_e_days"] + 0.5 * clean["t_e_err_days"]
+        cfg = LensConfig(short_event_days=limit)
+        (event,) = search_lensing(c, config=cfg)["signals"]
+        self.assertEqual(event["kind"], "microlensing")
+        self.assertEqual(event["vetting"]["status"], "candidate")
+        self.assertEqual(event["vetting"]["timescale_status"], "threshold_overlap")
+        self.assertFalse(event["vetting"]["weak_geometry"])
+
     def test_short_baseline_unresolved_variability_and_correlation(self):
         t = np.linspace(-0.12, 0.09, 30)
         brightness = 0.3 * np.exp(-0.5 * (t / 0.13) ** 2)

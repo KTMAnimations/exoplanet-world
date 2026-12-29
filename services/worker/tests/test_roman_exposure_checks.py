@@ -58,6 +58,45 @@ def _report(curves):
     return result
 
 
+def test_flagged_weight_is_per_star_not_per_measurement():
+    curves = list(_grid(n=14))
+    for i, c in enumerate(curves):
+        c.flux[0] *= 0.55
+        if i < 80:
+            c.error[0] *= 0.05
+        if i < 10:
+            c.quality[1:3] = 1
+        if 80 <= i < 100:
+            c.quality[0] = 1
+        if 100 <= i < 110:
+            c.quality[1:] = 1
+    report = _report(curves)
+    assert report["flagged_ids"] == [curves[0].exposure_id[0]]
+    (group,) = report["weight_by_field"]
+    assert (group["band"], group["detector"]) == ("F146", "WFI06")
+    assert group["both"] == 130
+    assert group["only_flagged"] == 10
+    assert group["majority_weight"] == 80
+    assert group["majority_with_twelve_remaining"] == 70
+    assert group["median_weight_fraction"] == pytest.approx(400 / 413)
+    assert group["median_flagged_points"] == 1
+    assert _report(reversed(curves))["weight_by_field"] == [group]
+
+
+def test_flagged_weight_survives_extreme_errors_and_zero_overlap():
+    curves = list(_grid(n=6))
+    for i, c in enumerate(curves):
+        c.flux[0] *= 0.5
+        c.error[:] *= 1e-200 if i % 2 else 1e200
+    (group,) = _report(curves)["weight_by_field"]
+    assert group["median_weight_fraction"] == pytest.approx(1 / 6)
+    for c in curves:
+        c.quality[0] = 1
+    (group,) = _report(curves)["weight_by_field"]
+    assert group["both"] == group["only_flagged"] == group["majority_weight"] == 0
+    assert group["median_weight_fraction"] is None
+
+
 @pytest.mark.parametrize(
     "metadata", [IMAGE, CATALOG, {**IMAGE, "photometry": "native_forced_scene"}]
 )

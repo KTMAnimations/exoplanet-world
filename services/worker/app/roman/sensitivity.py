@@ -403,6 +403,27 @@ def _scenario(rows):
         result["stellar_models"] = _counts(
             (r["truth"] for r in injected), "stellar_model"
         )
+    if any(r["truth"]["family"] == "lens" for r in injected):
+        supported = [r for r in testable if recovered(r)]
+        classified = [r for r in supported if "timescale_class_match" in r["match"]]
+        result["lens_characterization"] = {
+            "timescale_status": dict(
+                Counter(
+                    r["match"].get("timescale_status", "unknown") for r in supported
+                )
+            ),
+            "classified_timescale": _rate95(
+                supported, lambda r: "timescale_class_match" in r["match"]
+            ),
+            "correct_among_classified": _rate95(
+                classified, lambda r: r["match"]["timescale_class_match"]
+            ),
+            "recovered_within_20_percent": _rate95(
+                testable,
+                lambda r: recovered(r)
+                and abs(r["match"].get("t_e_relative_error", float("inf"))) <= 0.2,
+            ),
+        }
     if any("anomaly" in r["truth"] for r in injected):
         anomaly = [r for r in testable if r["window"]["anomaly_covered"]]
         result["anomaly_recovery"] = _rate95(

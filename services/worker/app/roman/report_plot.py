@@ -6,7 +6,7 @@ import io
 import threading
 
 import numpy as np
-from matplotlib import rc_context
+from matplotlib import style
 from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.figure import Figure
 from matplotlib.ticker import MaxNLocator
@@ -857,7 +857,9 @@ def render(
     )
     if kind == "ogle":
         height = 8.85
-    with _LOCK, rc_context(_STYLE):
+    # A long-lived worker may have rendered other plots under a global theme.
+    # Start from Matplotlib defaults, just as a clean evidence replay does.
+    with _LOCK, style.context(_STYLE, after_reset=True):
         fig = Figure(figsize=(12, height), dpi=dpi, layout="constrained")
         try:
             FigureCanvasAgg(fig)

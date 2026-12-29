@@ -48,6 +48,7 @@ _CONTEXT_KEYS = {
     "later_eclipse_limits",
     "paired_photometry",
     "target_origin",
+    "field_refit",
     "localization",
     "review",
     "follow_up",

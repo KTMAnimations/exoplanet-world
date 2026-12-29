@@ -262,6 +262,9 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(result["summary"]["transit_recovery"]["count"], 1)
         self.assertEqual(result["summary"]["lens_recovery"]["count"], 1)
         self.assertEqual(result["summary"]["supported_lens_recovery"]["count"], 1)
+        rates = result["summary"]["lens_characterization"]
+        self.assertEqual(rates["classified_timescale"]["count"], 1)
+        self.assertEqual(rates["correct_among_classified"]["total"], 1)
         self.assertEqual(result["summary"]["control_alerts"]["count"], 0)
         self.assertEqual(result["summary"]["transit_alerts_on_lenses"]["count"], 0)
         self.assertEqual(result["summary"]["lens_alerts_on_transits"]["count"], 0)

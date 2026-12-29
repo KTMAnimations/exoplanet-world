@@ -179,6 +179,40 @@ def _assess(rows):
             yield max(scores), row
 
 
+def _weight_share(errors, names, flagged):
+    """Measure the raw inverse-variance influence of a flagged set.
+
+    Compare like units in one detector and band. A missing or invalid sample
+    contributes nothing. Normalizing errors first avoids squaring huge
+    reciprocals when a calibrated uncertainty is very small.
+    """
+    selected = {row["exposure_id"] for _, row in flagged}
+    mask = np.array([name in selected for name in names])
+    valid = errors > 0
+    on = valid[:, mask].sum(axis=1)
+    off = valid[:, ~mask].sum(axis=1)
+    both = (on > 0) & (off > 0)
+    ok = valid[both]
+    e = errors[both]
+    scale = np.min(e, where=ok, initial=np.inf, axis=1, keepdims=True)
+    w = np.divide(scale, e, out=np.zeros_like(e), where=ok) ** 2
+    share = w[:, mask].sum(axis=1) / w.sum(axis=1)
+    dominant = share > 0.5
+    _, detector, band = names[0].rsplit("_", 2)
+    return {
+        "detector": detector.upper(),
+        "band": band.upper(),
+        "flagged_exposures": len(selected),
+        "sampled_exposures": len(names),
+        "only_flagged": int(((on > 0) & (off == 0)).sum()),
+        "both": len(share),
+        "median_flagged_points": float(np.median(on[both])) if len(share) else None,
+        "median_weight_fraction": float(np.median(share)) if len(share) else None,
+        "majority_weight": int(dominant.sum()),
+        "majority_with_twelve_remaining": int((dominant & (off[both] >= 12)).sum()),
+    }
+
+
 class ExposureChecks:
     """One-pass, order-independent bottom-hash samples on both axes."""
 
@@ -364,6 +398,7 @@ class ExposureChecks:
             )
         assessed = ratios_assessed = 0
         flagged = []
+        weights = []
         for names in by_group.values():
             if len(names) <= _MIN_OTHERS:
                 continue
@@ -380,7 +415,10 @@ class ExposureChecks:
                 continue
             assessed += len(rows)
             ratios_assessed += sum(row["median_ratio"] is not None for row in rows)
-            flagged.extend(_assess(rows))
+            issues = list(_assess(rows))
+            if issues:
+                flagged.extend(issues)
+                weights.append(_weight_share(errors, names, issues))
         unassessed = len(self._slots) - assessed
         if unassessed or not assessed:
             limits.append(
@@ -415,5 +453,7 @@ class ExposureChecks:
             "exposure_limit": _MAX_EXPOSURES,
             "exposures_truncated": self._truncated,
             "examples": [row for _, row in flagged[:20]],
+            "flagged_ids": sorted(row["exposure_id"] for _, row in flagged),
+            "weight_by_field": weights,
             "limitations": limits,
         }

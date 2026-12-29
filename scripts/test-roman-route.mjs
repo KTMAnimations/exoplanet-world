@@ -91,6 +91,23 @@ test("Roman submit and read paths are separate, with bounded input", async () =>
   assert.equal(web.calls.length, 0);
 });
 
+test("an exposure check requires the private workspace and sends the exact selection to the owner", async () => {
+  const body = { action: "refit", revision: 7, exclude: ["r0105402002001002003_0003_wfi06_f146"], max_bytes: 520003 };
+  for (const [options, status] of [[{ origin: false }, 403], [{ signedIn: false }, 401], [{ unlocked: false }, 403]]) {
+    const blocked = site(options);
+    assert.equal((await blocked.request([run], body)).status, status);
+    assert.equal(blocked.calls.length, 0);
+  }
+  const web = site();
+  const response = await web.request([run], body);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  const [call] = web.calls;
+  assert.equal(call.account, owner);
+  assert.equal(call.path, "/" + run);
+  assert.deepEqual(JSON.parse(call.init.body), body);
+});
+
 test("Roman downloads return only the requested media, with private headers", async () => {
   const ok = site({ reply: () => new Response("bundle", { headers: { "content-type": "application/zip" } }) });
   const res = await ok.request([run, "results", result, "export"]);

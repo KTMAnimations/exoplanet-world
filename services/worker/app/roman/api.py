@@ -139,6 +139,11 @@ def router(root, authorize, require_open):
 
     @routes.post("/{run_id}")
     def control(run_id: UUID, payload: dict, ws: Workspace = Depends(workspace)):
+        if payload.get("action") == "refit":
+            from .field_refit import create as create_refit
+
+            with errors(), render():
+                return create_refit(ws, str(run_id), payload)
         if set(payload) != {"action"} or not isinstance(payload["action"], str):
             raise HTTPException(400, "Expected one run action.")
         with errors():
