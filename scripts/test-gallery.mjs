@@ -646,7 +646,7 @@ test('cancelling a ZIP stream stops before loading later output files', async ()
   assert.deepEqual(reads, ['one.csv']);
 });
 
-function downloadServer() {
+function downloadServer(overrides = {}) {
   const id = '3ac16b2d-5d61-4475-a507-bb07f62a1663', reads = [], queries = [], checks = [];
   const report = Buffer.from('#OBSCODE=RVBA\n#EXOPLANET_NAME=WASP-2 b\n#EMAIL=private@example.test\n#OBSERVER_NAME=Private name\n2459999,1,.01,1,1\n');
   const published = new Map([
@@ -668,6 +668,7 @@ function downloadServer() {
     '@/lib/db': { query: async sql => { queries.push(sql); return { rows: state.rows }; } },
     '@/lib/aavso-archive': { recordExists: async record => { checks.push(record); return state.exists; }, archivedOutputs: async () => state.entries },
     '@/lib/gallery': gallery, '@/lib/fit-snr': { fitSnr, fitSnrFromParams }, '@/lib/zip': { ZIP_LIMITS },
+    ...overrides,
   };
   mocks['@/lib/result-files'] = resultSourceMock(mocks);
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/lib/gallery-server.ts', import.meta.url), 'utf8'), {
@@ -675,6 +676,48 @@ function downloadServer() {
   }).outputText, { exports, require: name => mocks[name], process: { env: { EXOPLANET_WORLD_WORK_ROOT: '/work' } }, Buffer });
   return { ...exports, id, state, published, files, reads, queries, checks, report };
 }
+
+test('gallery reconciles distinct receipts across observers and verifies recovered reports', async () => {
+  const history = { RVBA: ['123', '124'], TEST: ['125', '126', '127'], EMPTY: [] };
+  const archiveReads = [];
+  const h = downloadServer({
+    '@/lib/db': { query: async sql => ({ rows: sql.includes('aavso_accounts')
+      ? Object.keys(history).map(observer_code => ({ observer_code })) : h.state.rows }) },
+    '@/lib/aavso-submission-presence': { aavsoSubmissionPresent: async () => true },
+    '@/lib/aavso-observations': { aavsoObservations: async code => history[code].map(id => ({
+      id, observerCode: code, observedAt: '2024-12-02', target: 'WASP-2 b',
+    })) },
+    '@/lib/aavso-archive': {
+      archiveUrl: id => `https://apps.aavso.org/exosite/d/${id}/`,
+      recordExists: async () => true,
+      archivedOutputs: async id => {
+        archiveReads.push(id);
+        if (id === '18518') return null;
+        const code = id === '124' || id === '127' ? 'RVBA' : 'TEST';
+        const notes = id === '126' ? 'Other software.' : 'Reduced with Exoplanet World.';
+        return new Map([['archive/AAVSO_target.txt', Buffer.from(`#OBSCODE=${code}\n#EXOPLANET_NAME=WASP-2 b\n#EMAIL=private@example.test\n#NOTES=${notes}\n`)]]);
+      },
+    },
+  });
+  h.state.rows[0].artifacts[0].kind = 'report';
+  h.state.rows.push({ ...h.state.rows[0], submission: {receiptUrl:'https://app.aavso.org/exosite/g/123'} });
+  assert.equal((await h.galleryPreview()).length, 1);
+  const cards = await h.verifiedGallery();
+  assert.deepEqual(Array.from(cards, item => item.id).sort(), [h.id, 'aavso-124', 'aavso-125'].sort());
+  assert.ok(!archiveReads.includes('123'));
+  const card = cards.find(item => item.id === 'aavso-125');
+  assert.equal(card.observerCode, 'TEST');
+  assert.equal(card.observedAt, '2024-12-02');
+  assert.match(card.outputs[0].url, /gallery\/aavso-125\/artifacts/);
+  const html = renderToStaticMarkup(React.createElement(views.card, { contribution: gallery.galleryCard(card), own: true }));
+  assert.doesNotMatch(html, /Open observation/);
+  assert.match(html, /View AAVSO record/);
+  assert.doesNotMatch((await h.publicFile(card.id, card.outputs[0].path)).toString(), /private@/);
+  assert.equal((await h.publicTransitInputs(card.id)).planet_name, 'WASP-2 b');
+  assert.ok(await h.publicDownload(card.id));
+  for (const id of ['126','127','999']) assert.equal(await h.publicDownload('aavso-' + id), null);
+  assert.ok(!archiveReads.includes('999'));
+});
 
 test('gallery bundles only verified published outputs, sanitizes reports and keeps duplicate basenames in separate folders', async () => {
   const h = downloadServer(), download = await h.publicDownload(h.id);

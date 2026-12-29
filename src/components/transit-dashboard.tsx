@@ -1810,7 +1810,7 @@ function ContributionCard({ contribution, planetHref, own = false }: { contribut
         <div><dt>Observer</dt><dd>{observerAttribution(contribution)}</dd></div>
       </dl>
       <div className="gallery-card__links"><a href={contribution.receiptUrl} target="_blank" rel="noreferrer">View AAVSO record <ArrowUpRight /></a>
-        {own && <Link href={`/observations/${encodeURIComponent(contribution.id)}`}>Open observation <ArrowRight /><NavigationProgress /></Link>}
+        {own && !contribution.id.startsWith("aavso-") && <Link href={`/observations/${encodeURIComponent(contribution.id)}`}>Open observation <ArrowRight /><NavigationProgress /></Link>}
         {contribution.hasDownload && <a href={`/api/gallery/${encodeURIComponent(contribution.id)}/download`} aria-label={`Download all files for ${contribution.target} as ZIP`}><Download /> Download ZIP</a>}
       </div>
     </div>

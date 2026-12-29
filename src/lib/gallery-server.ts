@@ -1,5 +1,6 @@
 import { join, resolve } from "node:path";
 import { query } from "@/lib/db";
+import { aavsoObservations, type AavsoObservation } from "@/lib/aavso-observations";
 import { aavsoSubmissionPresent } from "@/lib/aavso-submission-presence";
 import { archivedOutputs, archiveUrl, recordExists } from "@/lib/aavso-archive";
 import { aavsoRecordId, isPublicOutput, observationSource, primaryReport, publicGraphs, publicOutputs, publicReport, reportMetadata, residualScatterFromParams, sortGalleryContributions } from "@/lib/gallery";
@@ -25,7 +26,7 @@ type GalleryRow = {
 //colab submission predates website jobs
 const IMPORTED_RECORD = "18518";
 
-async function submittedJobs(id?: string, limit = 2000) {
+async function submittedJobs(id?: string, limit?: number) {
   if (id && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) return [];
   const result = await query<GalleryRow>(
     `SELECT id, updated_at::text AS version, target, telescope, source_name, observed_at, frame_count, artifacts, submission, quality
@@ -34,7 +35,7 @@ async function submittedJobs(id?: string, limit = 2000) {
         AND submission->>'state' = 'submitted'
         ${id ? "AND id = $1" : ""}
       ORDER BY submission->>'submittedAt' DESC NULLS LAST, updated_at DESC, id DESC LIMIT ${id ? "$2" : "$1"}`,
-    id ? [id, limit] : [limit],
+    id ? [id, 1] : [limit ?? null],
   );
   return result.rows;
 }
@@ -125,39 +126,110 @@ async function readContribution(row: GalleryRow, record: string): Promise<Public
   };
 }
 
-function importedFiles(entries: Map<string, Buffer>): PublicOutput[] {
+async function readLinkedRecords() {
+  const { rows } = await query<{ observer_code: string }>(
+    `SELECT DISTINCT upper(observer_code) AS observer_code FROM aavso_accounts
+       WHERE observer_code ~ '^[a-zA-Z0-9]{1,10}$'`);
+  const records = new Map<string, AavsoObservation>();
+  let next = 0, partial = false;
+  async function read() {
+    while (next < rows.length) {
+      const code = rows[next++].observer_code;
+      if (!code) continue;
+      try {
+        const history = await aavsoObservations(code, 5 * 60_000);
+        for (const item of history) if (item.observerCode === code) records.set(item.id, item);
+      } catch {
+        partial = true;
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(rows.length, 3) }, read));
+  return { records, partial };
+}
+
+//share lookups across gallery requests
+let linked: { until: number; request: ReturnType<typeof readLinkedRecords> } | undefined;
+function linkedRecords() {
+  if (!linked || linked.until <= Date.now()) {
+    const request = readLinkedRecords();
+    linked = { request, until: Date.now() + 60_000 };
+    void request.catch(() => { if (linked?.request === request) linked = undefined; });
+  }
+  return linked.request;
+}
+
+async function importedEntries(record: string, listing?: AavsoObservation) {
+  if (record === IMPORTED_RECORD) return archivedOutputs(record);
+  if (!/^[1-9]\d{0,9}$/.test(record)) return null;
+  const item = listing ?? (await linkedRecords()).records.get(record);
+  if (!item) return null;
+  const entries = await archivedOutputs(record);
+  if (!entries) return null;
+  const report = [...entries].find(([path]) => /\/(?:\d+_)?AAVSO_.*\.txt$/i.test(path))?.[1].toString("utf8");
+  if (!report || !/^#NOTES=.*\bReduced with Exoplanet World\./im.test(report)
+      || reportMetadata(report).observerCode !== item.observerCode) return null;
+  return entries;
+}
+
+function importedFiles(entries: Map<string, Buffer>, record: string): PublicOutput[] {
   return [...entries].filter(([path]) => /\/(?:\d+_)?(?:FOV_.*\.png|AAVSO_.*\.txt|Dmag\.txt|Rnflux\.txt)$/i.test(path))
     .map(([path, data]) => ({
       path, name: path.split("/").at(-1)!, size: data.length,
-      url: `/api/gallery/aavso-${IMPORTED_RECORD}/artifacts/${path.split("/").map(encodeURIComponent).join("/")}`,
+      url: `/api/gallery/aavso-${record}/artifacts/${path.split("/").map(encodeURIComponent).join("/")}`,
     }));
 }
 
-async function importedContribution(): Promise<PublicContribution | null> {
-  const entries = await archivedOutputs(IMPORTED_RECORD);
+async function importedContribution(listing?: AavsoObservation): Promise<PublicContribution | null> {
+  const record = listing?.id ?? IMPORTED_RECORD;
+  const entries = await importedEntries(record, listing);
   if (!entries) return null;
   const report = [...entries].find(([path]) => /\/(?:\d+_)?AAVSO_.*\.txt$/i.test(path));
   if (!report) return null;
-  const metadata = reportMetadata(report[1].toString("utf8"));
+  const text = report[1].toString("utf8");
+  const metadata = reportMetadata(text);
   if (!metadata.observerCode || !metadata.target) return null;
+  const notes = text.match(/^#NOTES=(.*)$/im)?.[1] ?? "";
+  const dataSource = /Public LCO archival data/i.test(notes) ? "LCO"
+    : /Original filter: MObs\b/i.test(notes) ? "MOBS" : observationSource(null, null, metadata.secondaryObserverCode);
   const date = report[0].match(/_(\d{4})(\d{2})(\d{2})__/);
-  const receiptUrl = `https://apps.aavso.org/exosite/g/${IMPORTED_RECORD}/`;
-  const outputs = importedFiles(entries);
+  const receiptUrl = `https://apps.aavso.org/exosite/g/${record}/`;
+  const outputs = importedFiles(entries, record);
   const graphs = publicGraphs(outputs, receiptUrl);
   const params = [...entries].find(([path]) => /(?:^|\/)(?:\d+_)?FinalParams_.*\.json$/i.test(path)
     && !/\/comp\d+\/|\/variables\//i.test(path));
   const original = params?.[1].toString("utf8");
   return {
-    id: `aavso-${IMPORTED_RECORD}`, target: metadata.target, telescope: "Cecilia",
-    observedAt: date ? `${date[1]}-${date[2]}-${date[3]}` : null,
+    id: `aavso-${record}`, target: metadata.target, telescope: listing ? null : "Cecilia",
+    observedAt: listing?.observedAt ?? (date ? `${date[1]}-${date[2]}-${date[3]}` : null),
     frameCount: null, pointCount: metadata.pointCount, fitSnr: original ? fitSnrFromParams(original) : null,
     residualScatterPercent: original ? residualScatterFromParams(original) : null,
     observerCode: metadata.observerCode, secondaryObserverCode: metadata.secondaryObserverCode,
-    dataSource: observationSource(null, null, metadata.secondaryObserverCode),
-    submittedAt: null, receiptUrl, sourceUrl: archiveUrl(IMPORTED_RECORD),
-    plotUrl: null, recordLabel: `AAVSO RECORD ${IMPORTED_RECORD}`, directRecord: true,
+    dataSource,
+    submittedAt: null, receiptUrl, sourceUrl: archiveUrl(record),
+    plotUrl: null, recordLabel: `AAVSO RECORD ${record}`, directRecord: true,
     source: "imported", graphs, outputs,
   };
+}
+
+//share results until observer history refreshes
+const recovered = new WeakMap<AavsoObservation, Promise<PublicContribution | null>>();
+function recoverContribution(item: AavsoObservation) {
+  const cached = recovered.get(item);
+  if (cached) return cached;
+  const request = importedContribution(item);
+  recovered.set(item, request);
+  void request.catch(() => recovered.delete(item));
+  return request;
+}
+
+function uniqueReceipts(items: (PublicContribution | null)[]) {
+  const seen = new Set<string>();
+  return items.filter((item): item is PublicContribution => {
+    if (!item || seen.has(item.receiptUrl)) return false;
+    seen.add(item.receiptUrl);
+    return true;
+  });
 }
 
 const PREVIEW_SIZE = 4;
@@ -165,7 +237,7 @@ const PREVIEW_SIZE = 4;
 export async function galleryPreview() {
   const rows = await submittedJobs(undefined, PREVIEW_SIZE);
   const items = await Promise.all(rows.slice(0, PREVIEW_SIZE).map(row => jobContribution(row, true)));
-  return items.filter((item): item is PublicContribution => item !== null);
+  return uniqueReceipts(items);
 }
 
 export async function verifiedGallery(onUnavailable?: () => void) {
@@ -187,15 +259,25 @@ export async function verifiedGallery(onUnavailable?: () => void) {
     await Promise.all(Array.from({length:Math.min(8, rows.length)}, check));
     return contributions.filter((item): item is PublicContribution => item !== null);
   };
-  const [contributions, imported] = await Promise.all([jobs(), importedContribution().catch(unavailable)]);
-  if (imported && !contributions.some(item => item.receiptUrl === imported.receiptUrl)) contributions.push(imported);
-  return sortGalleryContributions(contributions);
+  const [contributions, imported, history] = await Promise.all([
+    jobs(), importedContribution().catch(unavailable), linkedRecords().catch(unavailable),
+  ]);
+  if (imported) contributions.push(imported);
+  if (history?.partial) onUnavailable?.();
+  const known = new Set(contributions.map(item => aavsoRecordId(item.receiptUrl)));
+  const missing = [...(history?.records.values() ?? [])].filter(item => !known.has(item.id) && item.id !== IMPORTED_RECORD);
+  for (let offset = 0; offset < missing.length; offset += 2) {
+    const batch = await Promise.all(missing.slice(offset, offset + 2).map(item => recoverContribution(item).catch(unavailable)));
+    for (const item of batch) if (item) contributions.push(item);
+  }
+  return sortGalleryContributions(uniqueReceipts(contributions));
 }
 
 export async function publicFile(id: string, path: string) {
-  if (id === `aavso-${IMPORTED_RECORD}`) {
-    const entries = await archivedOutputs(IMPORTED_RECORD);
-    const data = entries && importedFiles(entries).some((file) => file.path === path) ? entries.get(path) ?? null : null;
+  if (id.startsWith("aavso-")) {
+    const record = id.slice(6);
+    const entries = await importedEntries(record);
+    const data = entries && importedFiles(entries, record).some((file) => file.path === path) ? entries.get(path) ?? null : null;
     return data ? publicFileData(path.split("/").at(-1)!, data) : null;
   }
   const [row] = await submittedJobs(id);
@@ -217,10 +299,11 @@ export async function publicDownload(id: string, signal?: AbortSignal) {
     }
     files.push({ name, read });
   };
-  if (id === `aavso-${IMPORTED_RECORD}`) {
-    const entries = await archivedOutputs(IMPORTED_RECORD);
+  if (id.startsWith("aavso-")) {
+    const record = id.slice(6);
+    const entries = await importedEntries(record);
     if (!entries) return null;
-    for (const file of importedFiles(entries)) {
+    for (const file of importedFiles(entries, record)) {
       const data = entries.get(file.path)!;
       add(file.path, data.length, async () => publicFileData(file.name, data));
     }
@@ -251,8 +334,9 @@ export async function primaryPlot(id: string) {
 export async function publicTransitInputs(id: string) {
   let report: Buffer | null = null, params: Buffer | null = null, curve: Buffer | null = null;
   const native = (path: string) => !/\/(?:comp\d+|variables)\//i.test(path);
-  if (id === `aavso-${IMPORTED_RECORD}`) {
-    const entries = await archivedOutputs(IMPORTED_RECORD);
+  if (id.startsWith("aavso-")) {
+    const record = id.slice(6);
+    const entries = await importedEntries(record);
     if (!entries) return null;
     const files = [...entries].filter(([path]) => native(path))
       .sort(([a], [b]) => Number(/\/Diagnostics\//i.test(a)) - Number(/\/Diagnostics\//i.test(b)) || a.localeCompare(b));

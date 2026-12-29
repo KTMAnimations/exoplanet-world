@@ -54,6 +54,9 @@ export async function archivedOutputs(id: string) {
     chunks.push(value);
   }
   const entries = readArchive(Buffer.concat(chunks));
+  //bound retained archive memory
+  for (const [key, value] of bundleCache) if (value.expires <= Date.now()) bundleCache.delete(key);
+  if (bundleCache.size >= 4) bundleCache.delete(bundleCache.keys().next().value!);
   bundleCache.set(id, { expires: Date.now() + CACHE_MS, entries });
   return entries;
 }
