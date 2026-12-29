@@ -169,6 +169,40 @@ class SearchTests(unittest.TestCase):
         self.assertEqual(arguments["json"], {"outfields": ["md5sum"], "search": [["telescope", "ct09m"]]})
         self.assertEqual(arguments["timeout"], (10, 60))
 
+    def test_same_search_reuses_rows_for_ten_minutes(self):
+        calls = []
+
+        def session():
+            calls.append(1)
+            body = json.dumps([{"META": {}, "PARAMETERS": {}}, {"md5sum": "a" * 32, "caldat": "2018-01-06"}]).encode()
+            return SessionReturning(Response(200, body))
+
+        client = noirlab.Client(session)
+        search = [["telescope", "ct09m"], ["caldat", "2018-01-06", "2018-01-06"]]
+        with patch.object(noirlab.time, "monotonic", return_value=1000.):
+            first, _ = client.find(search, ["md5sum"])
+            first[0]["caldat"] = "changed"
+            second, _ = client.find(search, ["md5sum"])
+            client.find([["telescope", "ct1m"]], ["md5sum"])
+        self.assertEqual(second[0]["caldat"], "2018-01-06")
+        self.assertEqual(len(calls), 2)
+        with patch.object(noirlab.time, "monotonic", return_value=1000. + noirlab.SEARCH_SECONDS):
+            client.find(search, ["md5sum"])
+        self.assertEqual(len(calls), 3)
+
+    def test_outage_answers_try_later(self):
+        import os
+        from fastapi.testclient import TestClient
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {"EXORELAY_WORKER_TOKEN": "noirlab-test-token",
+                "EXORELAY_WORK_ROOT": temporary + "/work", "EXORELAY_DATA_ROOT": temporary + "/data"}):
+            from app import main
+            fields = {"target": "WASP-129", "night": "2018-03-04", "instrument": "ccd_imager", "telescope": "ct09m"}
+            headers = {"Authorization": "Bearer noirlab-test-token"}
+            for error, status in ((noirlab.ArchiveUnavailable("NOIRLab's archive is unavailable. Try again later."), 503),
+                                  (ValueError("Choose a NOIRLab sequence from the results."), 422)):
+                with patch.object(main.raw_archives, "listing", side_effect=error):
+                    self.assertEqual(TestClient(main.app).get("/archives/noirlab", params=fields, headers=headers).status_code, status)
+
     def test_archive_errors_are_temporary_and_bad_searches_are_not(self):
         for status, error in ((503, noirlab.ArchiveUnavailable), (429, noirlab.ArchiveUnavailable), (400, ValueError)):
             client = noirlab.Client(lambda: SessionReturning(Response(status, b"{}")))

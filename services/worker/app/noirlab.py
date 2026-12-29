@@ -49,6 +49,8 @@ AUX_FIELDS = {
 }
 POSITION_FIELDS = ["md5sum", "telescope", "instrument", "caldat", "release_date", "ra_center", "dec_center", "exposure"]
 DOWNLOAD_ATTEMPTS, DOWNLOAD_WAITS = 4, (2, 5, 15)
+SEARCH_SECONDS = 600             #reuse a search ten minutes
+SEARCH_ROWS = 60_000             #rows kept across saved searches
 MISSING_CALIBRATION = "NOIRLab bias or flat frames are missing for this night."
 #object frames mislabelled as calibrations
 CALIBRATION_LABEL = re.compile(r"(?:^|[^a-z])(?:d|dome|sky|tw|twilight)?[_\s-]?(?:flat|bias|zero|dark)", re.I)
@@ -99,6 +101,7 @@ class Client:
     def __init__(self, session_factory=requests.Session):
         self.session_factory = session_factory
         self.headers = OrderedDict()
+        self.searches = OrderedDict()
         self.lock = Lock()
         self.on_request = None
 
@@ -125,13 +128,25 @@ class Client:
         """adv_search find over files"""
         if type(limit) is not int or not 1 <= limit <= MAX_ROWS or not search or not outfields:
             raise ValueError("Invalid NOIRLab search.")
+        #queue retries must not research
+        key = json.dumps([search, list(outfields), limit], sort_keys=True, default=str)
+        with self.lock:
+            saved = self.searches.pop(key, None)
+            if saved and time.monotonic() - saved[0] < SEARCH_SECONDS:
+                self.searches[key] = saved
+                return [dict(row) for row in saved[1]], saved[2]
         data = self._call("POST", f"{FIND}?rectype=file&limit={limit}", json={"outfields": list(outfields), "search": search})
         if not isinstance(data, list) or not data or not isinstance(data[0], dict) or "PARAMETERS" not in data[0]:
             raise ArchiveUnavailable("NOIRLab returned an unreadable search result. Try again later.")
         rows = data[1:]
         if not all(isinstance(row, dict) and re.fullmatch(r"[a-f0-9]{32}", str(row.get("md5sum", ""))) for row in rows):
             raise ArchiveUnavailable("NOIRLab returned an unreadable search result. Try again later.")
-        return rows, len(rows) >= limit
+        truncated = len(rows) >= limit
+        with self.lock:
+            self.searches[key] = (time.monotonic(), rows, truncated)
+            while len(self.searches) > 1 and sum(len(item[1]) for item in self.searches.values()) > SEARCH_ROWS:
+                self.searches.popitem(last=False)
+        return [dict(row) for row in rows], truncated
 
     def position_search(self, ra, dec, radius_deg=.05, night=None):
         """raw object images near a position"""

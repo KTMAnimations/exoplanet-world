@@ -32,6 +32,12 @@ def listing(provider: str, fields: dict, selected: str = "") -> dict:
     return {**result, "runs": [run for run in result["runs"] if same(run)]}
 
 
+def unavailable(error) -> bool:
+    """archive outage not bad request"""
+    import sys
+    return any(isinstance(error, getattr(sys.modules.get(f"{__package__}.{provider}"), "ArchiveUnavailable", ())) for provider in PROVIDERS)
+
+
 def select(provider: str, run_id: str, fields: dict) -> dict:
     return module(provider).archive.select(run_id, query(provider, fields))
 

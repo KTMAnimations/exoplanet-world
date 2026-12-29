@@ -1142,7 +1142,8 @@ def browse_raw_archive(_: Auth, provider: str, target: str, night: str, instrume
     try:
         return raw_archives.listing(provider, fields, selected)
     except ValueError as error:
-        raise HTTPException(status_code=422, detail=str(error)) from error
+        #outage means try later
+        raise HTTPException(status_code=503 if raw_archives.unavailable(error) else 422, detail=str(error)) from error
 
 
 @app.get("/archives/{provider}/recent")
