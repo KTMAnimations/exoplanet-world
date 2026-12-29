@@ -138,7 +138,7 @@ test('prefetch endpoints enforce owner, archive phase and feature flag before ac
       '@/lib/session':{requireUser:async()=>{if(changes.signedIn===false)throw new Response('Sign in',{status:401});return {id:'owner'};}},
       '@/lib/worker':{getWorkerBrowserPrefetch:async(...args)=>{calls.push(args);return Response.json(status([frames[0]]));}},
     };
-    vm.runInNewContext(code,{exports,require:name=>mocks[name]??archiveRegistry(name),Response,Headers,URL,process:{env:{EXORELAY_LOCAL_EXECUTION_ENABLED:changes.enabled===false?'false':'true'}}});
+    vm.runInNewContext(code,{exports,require:name=>mocks[name]??archiveRegistry(name),Response,Headers,URL,process:{env:{EXOPLANET_WORLD_LOCAL_EXECUTION_ENABLED:changes.enabled===false?'false':'true'}}});
     const response=await exports.GET(new Request(`https://example.test/api/jobs/${id}/browser-prefetch${changes.search??''}`),{params:Promise.resolve({id})});
     assert.equal(response.status,expected,JSON.stringify(changes));assert.equal(calls.length,expected===200?1:0);
     assert.equal(response.headers.get('x-browser-source-receipt'),null);

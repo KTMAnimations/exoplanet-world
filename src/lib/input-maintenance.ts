@@ -7,7 +7,7 @@ import type { JobRow } from "@/lib/jobs";
 declare global { var __exoplanetInputMaintenance: ReturnType<typeof setInterval> | undefined; }
 
 export async function expireUploadedInputs() {
-  const root = (process.env.EXOPLANET_WORLD_DATA_ROOT ?? process.env.EXORELAY_DATA_ROOT) ?? join(process.cwd(), "runtime", "data");
+  const root = process.env.EXOPLANET_WORLD_DATA_ROOT ?? join(process.cwd(), "runtime", "data");
   let removed = 0;
   for (const item of await expiredInputUploads()) {
     if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(item.job_id)) continue;

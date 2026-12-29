@@ -8,7 +8,7 @@ import path from "node:path";
 //matches saved nasa ps table url
 export const SAVED_NASA_URL = "https://exoplanet.world/api/nasa-ps";
 
-export async function savedNasaCatalog(workRoot = process.env.EXOPLANET_WORLD_WORK_ROOT || process.env.EXORELAY_WORK_ROOT || "/work") {
+export async function savedNasaCatalog(workRoot = process.env.EXOPLANET_WORLD_WORK_ROOT || "/work") {
   const folder = path.join(workRoot, "nasa-ps");
   try {
     const metadata = JSON.parse(await readFile(path.join(folder, "ps.json"), "utf8"));

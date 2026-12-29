@@ -116,7 +116,7 @@ class RecentTargets:
         self.flush_timer = None
 
     def _path(self):
-        return self.path or Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "runtime/work"))) / "lco-host-index.json"
+        return self.path or Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", "runtime/work")) / "lco-host-index.json"
 
     def _load(self):
         if self.loaded:

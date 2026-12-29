@@ -18,7 +18,7 @@ from app.store import JobStore
 class SelectionStartTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
-        self.environment = patch.dict(os.environ, {"EXORELAY_WORK_ROOT": self.temporary.name})
+        self.environment = patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": self.temporary.name})
         self.environment.start()
         from app import main
         self.main = main

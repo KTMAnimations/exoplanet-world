@@ -51,7 +51,7 @@ class ResourceTests(unittest.TestCase):
 
     def test_dimensions_and_real_byte_sizes_control_admission_not_frame_count(self):
         disk = shutil._ntuple_diskusage(2 * GIB, 0, 2 * GIB)
-        with patch("app.lco_resources.shutil.disk_usage", return_value=disk), patch.dict("os.environ", {"EXORELAY_MIN_FREE_BYTES": str(GIB)}):
+        with patch("app.lco_resources.shutil.disk_usage", return_value=disk), patch.dict("os.environ", {"EXOPLANET_WORLD_MIN_FREE_BYTES": str(GIB)}):
             small = check_import_space(Path("/unused"), 662, 32, 32, downloaded=1, total_bytes=10000, written_bytes=0)
             self.assertEqual(small["frames"], 662)
             with self.assertRaisesRegex(ValueError, "complete sequence needs"):
@@ -59,7 +59,7 @@ class ResourceTests(unittest.TestCase):
 
     def test_larger_later_files_recalculate_the_remaining_storage_budget(self):
         with patch("app.lco_resources.shutil.disk_usage", return_value=shutil._ntuple_diskusage(2 * GIB, 0, 2 * GIB)), \
-             patch.dict("os.environ", {"EXORELAY_MIN_FREE_BYTES": str(GIB)}):
+             patch.dict("os.environ", {"EXOPLANET_WORLD_MIN_FREE_BYTES": str(GIB)}):
             check_import_space(Path("/unused"), 10, 32, 32, downloaded=1, total_bytes=1024**2, written_bytes=0)
             with self.assertRaises(ValueError):
                 check_import_space(Path("/unused"), 10, 32, 32, downloaded=2, total_bytes=512 * 1024**2, written_bytes=1024**2)
@@ -142,7 +142,7 @@ class NativeLcoTests(unittest.TestCase):
 
     def test_662_frames_import_and_stage_as_one_reduction_without_legacy_zip_caps(self):
         self.source(662)
-        with patch.dict("os.environ", {"EXORELAY_MAX_ARCHIVE_FILES": "2", "EXORELAY_MAX_UPLOAD_BYTES": "128", "EXORELAY_MAX_UNPACKED_BYTES": "128"}):
+        with patch.dict("os.environ", {"EXOPLANET_WORLD_MAX_ARCHIVE_FILES": "2", "EXOPLANET_WORLD_MAX_UPLOAD_BYTES": "128", "EXOPLANET_WORLD_MAX_UNPACKED_BYTES": "128"}):
             self.assertEqual(self.publish(), (662, 1), "Downloads must not accumulate concurrent image buffers")
             dataset = self.root / "dataset"
             archive = dataset / "lco-provenance.json"
@@ -255,8 +255,8 @@ print("native preview ready; ordinary upload preparation guard preserved")
 '''
             worker = str(Path(__file__).resolve().parents[1])
             result = subprocess.run([sys.executable, "-c", script, identifier], text=True, capture_output=True, timeout=30,
-                env={**os.environ, "PYTHONPATH": worker, "EXORELAY_WORK_ROOT": str(work),
-                     "EXORELAY_DATA_ROOT": str(work / "data"), "EXORELAY_WORKER_TOKEN": "fixture"})
+                env={**os.environ, "PYTHONPATH": worker, "EXOPLANET_WORLD_WORK_ROOT": str(work),
+                     "EXOPLANET_WORLD_DATA_ROOT": str(work / "data"), "EXOPLANET_WORLD_WORKER_TOKEN": "fixture"})
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("ordinary upload preparation guard preserved", result.stdout)
 

@@ -59,7 +59,7 @@ test("package downloads verify ownership before refresh and stream one atomic fi
       }
       return file;
     } },
-  }, { process: { env: { EXORELAY_WORK_ROOT: root } } });
+  }, { process: { env: { EXOPLANET_WORLD_WORK_ROOT: root } } });
   const request = new Request("https://example.test/observations/observation");
   const context = { params: Promise.resolve({ id, artifact: ["submission.zip"] }) };
   try {
@@ -94,7 +94,7 @@ test("artifact misses before publication cannot be cached and the saved image be
     "@/lib/session": { requireUser: async () => { if (!signedIn) throw new Response("Authentication required.", { status: 401 }); return { id: "owner" }; } },
     "@/lib/db": { query: async () => ({ rows: [{ artifacts: published ? [{ path }] : [] }] }) },
     "@/lib/worker": {}, "node:path": paths, "node:stream": { Readable }, "node:fs/promises": { open },
-  }, { process: { env: { EXORELAY_WORK_ROOT: root } } });
+  }, { process: { env: { EXOPLANET_WORLD_WORK_ROOT: root } } });
   try {
     const missing = await route.GET(request, context);
     assert.equal(missing.status, 404);
@@ -120,8 +120,8 @@ test("artifact misses before publication cannot be cached and the saved image be
 
 test("web-owned ZIP cleanup preserves reports, other jobs and symlink targets", async () => {
   const root = await mkdtemp(join(tmpdir(), "submitted-storage-"));
-  const previous = process.env.EXORELAY_DATA_ROOT;
-  process.env.EXORELAY_DATA_ROOT = root;
+  const previous = process.env.EXOPLANET_WORLD_DATA_ROOT;
+  process.env.EXOPLANET_WORLD_DATA_ROOT = root;
   const id = "00000000-0000-0000-0000-000000000001";
   const linkId = "00000000-0000-0000-0000-000000000002";
   try {
@@ -139,8 +139,8 @@ test("web-owned ZIP cleanup preserves reports, other jobs and symlink targets", 
     assert.equal(await readFile(join(root, id, "input.txt"), "utf8"), "report");
     await removeSubmittedArchive(id); //retry after partial cleanup
   } finally {
-    if (previous === undefined) delete process.env.EXORELAY_DATA_ROOT;
-    else process.env.EXORELAY_DATA_ROOT = previous;
+    if (previous === undefined) delete process.env.EXOPLANET_WORLD_DATA_ROOT;
+    else process.env.EXOPLANET_WORLD_DATA_ROOT = previous;
     await rm(root, { recursive: true, force: true });
   }
 });
@@ -491,7 +491,7 @@ test("a reduction removed from AAVSO can be submitted again", async () => {
 
 function transport(response) {
   return compile("../src/lib/submission.ts", { "server-only": {} }, {
-    process: { env: { EXORELAY_SUBMISSION_TOKEN: "test-token" } },
+    process: { env: { EXOPLANET_WORLD_SUBMISSION_TOKEN: "test-token" } },
     AbortSignal, fetch: async () => response,
   }).submitAavso({ jobId: "job", ownerId: "owner", browserSession: "session", observerCode: "REAL",
     telescope: "Cecilia", observatory: "MicroObservatory", reportPath: "report.txt", imagePaths: ["plot.png"] });
@@ -510,7 +510,7 @@ test('cancellation transport confirms the exact finished attempt before returnin
   const calls = [];
   let result = completed;
   const api = compile('../src/lib/submission.ts', { 'server-only': {} }, {
-    process: { env: { EXORELAY_SUBMISSION_TOKEN: 'token' } }, AbortSignal,
+    process: { env: { EXOPLANET_WORLD_SUBMISSION_TOKEN: 'token' } }, AbortSignal,
     fetch: async (url, options) => { calls.push({ url, body: JSON.parse(options.body), authorization: options.headers.Authorization }); return Response.json(result); },
   });
   assert.equal((await api.cancelAavsoSubmission('job', 'owner', 'attempt')).result.status, 'cancelled');

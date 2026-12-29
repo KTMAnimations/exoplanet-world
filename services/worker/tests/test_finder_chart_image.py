@@ -272,7 +272,7 @@ class BrowserFinderChartTests(unittest.TestCase):
 class FinderChartEndpointTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
-        self.environment = patch.dict(os.environ, {"EXORELAY_WORK_ROOT": self.temporary.name, "EXORELAY_WORKER_TOKEN": "fixture-token"})
+        self.environment = patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": self.temporary.name, "EXOPLANET_WORLD_WORKER_TOKEN": "fixture-token"})
         self.environment.start()
         from fastapi.testclient import TestClient
         from app import main

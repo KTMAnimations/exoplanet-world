@@ -8,14 +8,14 @@ const filename = /^(\d{13})-([a-f0-9]{64})-([a-f0-9]{24})\.signin(\.tmp)?$/;
 type SignIn = { at: string; event: "signup" | "login" | "active"; ip: string };
 
 function directory() {
-  const root = process.env.EXOPLANET_WORLD_DATA_ROOT ?? process.env.EXORELAY_DATA_ROOT;
+  const root = process.env.EXOPLANET_WORLD_DATA_ROOT;
   if (!root) throw new Error("Sign-in storage is not configured.");
   return join(/*keep turbopack from tracing this path*/ root, "account-settings", "sign-ins");
 }
 
 function accountKeys(code: string) {
   if (!/^[A-Z0-9-]{2,16}$/.test(code)) throw new Error("Invalid observer code.");
-  const secret = process.env.EXOPLANET_WORLD_SESSION_SECRET ?? process.env.EXORELAY_SESSION_SECRET;
+  const secret = process.env.EXOPLANET_WORLD_SESSION_SECRET;
   if (!secret || secret.length < 32) throw new Error("Sign-in encryption is not configured.");
   const derive = (purpose: string) => createHmac("sha256", secret).update(`sign-in:${purpose}:${code}`).digest();
   return { index: derive("index").toString("hex"), key: derive("key") };

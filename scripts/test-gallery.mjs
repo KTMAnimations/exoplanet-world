@@ -491,7 +491,7 @@ test("gallery fit metrics use saved values and backfill only missing metrics fro
   };
   mocks['@/lib/result-files'] = resultSourceMock(mocks);
   const source=ts.transpileModule(readFileSync(new URL("../src/lib/gallery-server.ts",import.meta.url),"utf8"),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
-  vm.runInNewContext(source,{exports,require:name=>mocks[name],process:{env:{EXORELAY_WORK_ROOT:"/work"}},Buffer});
+  vm.runInNewContext(source,{exports,require:name=>mocks[name],process:{env:{EXOPLANET_WORLD_WORK_ROOT:"/work"}},Buffer});
   const preview = await exports.galleryPreview();
   assert.equal(preview.length, 4);
   const card = gallery.galleryCard(preview[0]);
@@ -614,7 +614,7 @@ test('public geometry reads only verified target scientific files, including his
   const exports={};
   mocks['@/lib/result-files'] = resultSourceMock(mocks);
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/lib/gallery-server.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText,
-    {exports,require:name=>mocks[name],process:{env:{EXORELAY_WORK_ROOT:'/work'}},Buffer});
+    {exports,require:name=>mocks[name],process:{env:{EXOPLANET_WORLD_WORK_ROOT:'/work'}},Buffer});
   assert.equal(await exports.publicTransitInputs(id),null); assert.equal(read.length,0);
   assert.ok(sql.every(statement=>statement.includes("state = 'succeeded'")&&statement.includes("submission->>'state' = 'submitted'")));
   rows=[{id,artifacts:files,submission:{receiptUrl:'https://apps.aavso.org/exosite/g/123/'}}];

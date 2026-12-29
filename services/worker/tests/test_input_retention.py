@@ -25,7 +25,7 @@ class InputRetentionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root, _ = self.observation(folder)
             before = (root / retention.MARKER).read_bytes()
-            with patch.dict(os.environ, {'EXOPLANET_WORLD_WORKER_TOKEN': 'expiry-status-test', 'EXORELAY_WORK_ROOT': folder}), \
+            with patch.dict(os.environ, {'EXOPLANET_WORLD_WORKER_TOKEN': 'expiry-status-test', 'EXOPLANET_WORLD_WORK_ROOT': folder}), \
                  patch.object(main, 'store', JobStore()):
                 client = TestClient(main.app, base_url='http://localhost')
                 self.assertEqual(client.post('/storage/input-status', json=[root.name]).status_code, 401)
@@ -52,7 +52,7 @@ class InputRetentionTests(unittest.TestCase):
         from fastapi.testclient import TestClient
         from app import main
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
-                "EXORELAY_WORK_ROOT": folder, "EXOPLANET_WORLD_WORKER_TOKEN": "offload-test"}):
+                "EXOPLANET_WORLD_WORK_ROOT": folder, "EXOPLANET_WORLD_WORKER_TOKEN": "offload-test"}):
             root, review = self.observation(folder)
             store = JobStore()
             store.create(ReductionStatus(job_id=root.name, state=JobState.READY, progress=18, message="Review"))
@@ -111,7 +111,7 @@ class InputRetentionTests(unittest.TestCase):
 
     def test_a_finished_reduction_releases_its_frames_after_an_hour_and_unreduced_data_after_six(self):
         from fastapi.testclient import TestClient
-        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'EXORELAY_WORK_ROOT': folder, 'EXOPLANET_WORLD_WORKER_TOKEN': 'finished-test'}):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'EXOPLANET_WORLD_WORK_ROOT': folder, 'EXOPLANET_WORLD_WORKER_TOKEN': 'finished-test'}):
             from app import main
             store = JobStore()
             roots = {}
@@ -141,7 +141,7 @@ class InputRetentionTests(unittest.TestCase):
                     self.assertEqual(main.cleanup_inactive_inputs()['expired_jobs'], 2)
 
     def test_a_finished_refit_keeps_its_report_for_the_full_day(self):
-        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'EXORELAY_WORK_ROOT': folder}):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'EXOPLANET_WORLD_WORK_ROOT': folder}):
             from app import main
             store = JobStore()
             root = Path(folder) / str(uuid4())
@@ -158,7 +158,7 @@ class InputRetentionTests(unittest.TestCase):
 
     def test_held_source_bytes_count_only_what_expiry_removes_and_reading_them_changes_nothing(self):
         from fastapi.testclient import TestClient
-        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'EXORELAY_WORK_ROOT': folder, 'EXOPLANET_WORLD_WORKER_TOKEN': 'usage-test'}):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'EXOPLANET_WORLD_WORK_ROOT': folder, 'EXOPLANET_WORLD_WORKER_TOKEN': 'usage-test'}):
             from app import main
             root, review = self.observation(folder)
             other, _ = self.observation(folder)
@@ -283,7 +283,7 @@ class InputRetentionTests(unittest.TestCase):
         import numpy as np
         from astropy.io import fits
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
-                'EXORELAY_WORK_ROOT': folder + '/work', 'EXORELAY_DATA_ROOT': folder + '/data'}):
+                'EXOPLANET_WORLD_WORK_ROOT': folder + '/work', 'EXOPLANET_WORLD_DATA_ROOT': folder + '/data'}):
             from app import main
             store = JobStore(); job = str(uuid4()); root = store.path.parent / job
             source = Path(folder) / 'data' / job; source.mkdir(parents=True)
@@ -317,7 +317,7 @@ class InputRetentionTests(unittest.TestCase):
         import numpy as np
         from astropy.io import fits
         with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
-                'EXORELAY_WORK_ROOT': folder + '/work', 'EXORELAY_DATA_ROOT': folder + '/data'}):
+                'EXOPLANET_WORLD_WORK_ROOT': folder + '/work', 'EXOPLANET_WORLD_DATA_ROOT': folder + '/data'}):
             from app import main
             store = JobStore(); job = str(uuid4()); root = store.path.parent / job
             source = Path(folder) / 'data' / job; source.mkdir(parents=True)
@@ -345,7 +345,7 @@ class InputRetentionTests(unittest.TestCase):
                 self.assertFalse((root / 'execution-handoff.json').exists())
 
     def test_expiry_skips_active_jobs_and_aids_but_can_clean_unrelated_idle_jobs(self):
-        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'EXORELAY_WORK_ROOT': folder}):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'EXOPLANET_WORLD_WORK_ROOT': folder}):
             from app import main
             store = JobStore()
             jobs = []
@@ -373,7 +373,7 @@ class InputRetentionTests(unittest.TestCase):
             def locked(self):
                 return self.inner.locked()
 
-        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'EXORELAY_WORK_ROOT': folder}):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'EXOPLANET_WORLD_WORK_ROOT': folder}):
             from app import main
             store = JobStore()
             roots = []
@@ -410,7 +410,7 @@ class InputRetentionTests(unittest.TestCase):
             self.assertEqual(sum((root / 'dataset').exists() for root in more), 1)
 
     def test_opening_stale_inputs_expires_before_touch_and_restore_reuses_same_cancelled_id(self):
-        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'EXORELAY_WORK_ROOT': folder}):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'EXOPLANET_WORLD_WORK_ROOT': folder}):
             from app import main
             store = JobStore(); root, review = self.observation(folder)
             retention.write(root / 'lco-source.json', {'selected': [123]})

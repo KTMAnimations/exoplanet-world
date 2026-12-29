@@ -193,8 +193,8 @@ class SearchTests(unittest.TestCase):
     def test_outage_answers_try_later(self):
         import os
         from fastapi.testclient import TestClient
-        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {"EXORELAY_WORKER_TOKEN": "noirlab-test-token",
-                "EXORELAY_WORK_ROOT": temporary + "/work", "EXORELAY_DATA_ROOT": temporary + "/data"}):
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {"EXOPLANET_WORLD_WORKER_TOKEN": "noirlab-test-token",
+                "EXOPLANET_WORLD_WORK_ROOT": temporary + "/work", "EXOPLANET_WORLD_DATA_ROOT": temporary + "/data"}):
             from app import main
             fields = {"target": "WASP-129", "night": "2018-03-04", "instrument": "ccd_imager", "telescope": "ct09m"}
             headers = {"Authorization": "Bearer noirlab-test-token"}

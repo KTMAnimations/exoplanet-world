@@ -8,7 +8,7 @@ import { CATALOG_VERSION, catalogEntryFresh, nasaImage, nasaPlanetEntry, storedC
 
 const NASA = "https://science.nasa.gov/wp-json/wp/v2";
 const WAIT = 4000, LOOKUP_LIMIT = 15_000, ACTIVE_LIMIT = 2, QUEUE_LIMIT = 400;
-const file = () => join(/*keep turbopack from tracing this path*/ (process.env.EXOPLANET_WORLD_DATA_ROOT ?? process.env.EXORELAY_DATA_ROOT) ?? join(process.cwd(), "runtime", "data"), "planet-catalog.json");
+const file = () => join(/*keep turbopack from tracing this path*/ process.env.EXOPLANET_WORLD_DATA_ROOT ?? join(process.cwd(), "runtime", "data"), "planet-catalog.json");
 
 let entries: Map<string, StoredPlanet> | undefined, loading: Promise<Map<string, StoredPlanet>> | undefined;
 let active = 0, saving: Promise<void> | undefined, unsaved = false;

@@ -53,7 +53,7 @@ class LocalResultTests(unittest.TestCase):
         destination = self.root / "server"
         (destination / "dataset").mkdir(parents=True)
         (destination / "dataset/existing.fits").write_bytes(b"original")
-        with patch.dict(os.environ, {"EXORELAY_MIN_FREE_BYTES": "0"}):
+        with patch.dict(os.environ, {"EXOPLANET_WORLD_MIN_FREE_BYTES": "0"}):
             result = import_bundle(self.bundle, destination, **self.expected)
         self.assertTrue(any(item.kind == "report" for item in result.artifacts))
         self.assertTrue((destination / "submission.zip").is_file())
@@ -81,7 +81,7 @@ class LocalResultTests(unittest.TestCase):
         report = (self.source / "output/AAVSO_WASP12.txt").read_bytes()
         plot = (self.source / "output/FinalLightCurve_WASP12.png").read_bytes()
         destination = self.root / "server"
-        with patch("app.local_results.worker_digest", return_value="0" * 64), patch.dict(os.environ, {"EXORELAY_MIN_FREE_BYTES": "0"}):
+        with patch("app.local_results.worker_digest", return_value="0" * 64), patch.dict(os.environ, {"EXOPLANET_WORLD_MIN_FREE_BYTES": "0"}):
             import_bundle(self.bundle, destination, **self.expected)
         self.assertEqual((destination / "output/AAVSO_WASP12.txt").read_bytes(), report)
         self.assertEqual((destination / "output/FinalLightCurve_WASP12.png").read_bytes(), plot)
@@ -153,8 +153,8 @@ class LocalResultTests(unittest.TestCase):
         previous = work / self.job / "output/old.txt"
         previous.parent.mkdir(parents=True)
         previous.write_text("keep me")
-        with patch.dict(os.environ, {"EXORELAY_DATA_ROOT": str(data), "EXORELAY_WORK_ROOT": str(work),
-                                     "EXORELAY_MIN_FREE_BYTES": "0", "EXORELAY_WORKER_TOKEN": "test-only-token"}):
+        with patch.dict(os.environ, {"EXOPLANET_WORLD_DATA_ROOT": str(data), "EXOPLANET_WORLD_WORK_ROOT": str(work),
+                                     "EXOPLANET_WORLD_MIN_FREE_BYTES": "0", "EXOPLANET_WORLD_WORKER_TOKEN": "test-only-token"}):
             with patch.object(main, "store", JobStore()), TestClient(main.app) as client:
                 response = client.post(f"/jobs/{self.job}/import-local", headers={"Authorization": "Bearer test-only-token"},
                     json={"archive_path": f"{self.job}/local-{self.attempt}.zip", "attempt": self.attempt,

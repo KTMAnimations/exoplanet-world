@@ -40,7 +40,7 @@ export async function GET(_request: Request, context: Context) {
     if (!allowed) return NextResponse.json({ error: "Artifact not found." }, { status: 404, headers: noStore });
     if (relative === "submission.zip") await workerAction(id, "package", "POST");
 
-    const root = resolve((process.env.EXOPLANET_WORLD_WORK_ROOT ?? process.env.EXORELAY_WORK_ROOT) ?? join(process.cwd(), "runtime", "work"), id);
+    const root = resolve(process.env.EXOPLANET_WORLD_WORK_ROOT ?? join(process.cwd(), "runtime", "work"), id);
     const absolute = resolve(root, relative);
     if (absolute !== root && !absolute.startsWith(`${root}${sep}`)) {
       return NextResponse.json({ error: "Artifact path rejected." }, { status: 400, headers: noStore });

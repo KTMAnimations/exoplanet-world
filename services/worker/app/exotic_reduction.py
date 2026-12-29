@@ -102,7 +102,7 @@ def command(request, directory):
         from .exotic_portable import runtime_directory
     except ImportError:
         from exotic_portable import runtime_directory
-    node = os.environ.get("EXOPLANET_WORLD_NODE_EXECUTABLE", os.environ.get("EXORELAY_NODE_EXECUTABLE")) or shutil.which("node")
+    node = os.environ.get("EXOPLANET_WORLD_NODE_EXECUTABLE") or shutil.which("node")
     if not node:
         raise RuntimeError("The shared scientific engine requires Node.js.")
     runtime = runtime_directory()
@@ -112,7 +112,7 @@ def command(request, directory):
         from local_results import worker_digest
     if json.loads((runtime / "runtime.json").read_text()).get("workerSha256") != worker_digest():
         raise RuntimeError("The scientific engine does not match this application version. Try again shortly.")
-    cache = Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", Path.home() / ".cache/exoplanet-world"))) / "science-runtime"
+    cache = Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", Path.home() / ".cache/exoplanet-world")) / "science-runtime"
     cache.mkdir(parents=True, exist_ok=True)
     source, result = Path(directory) / "request.json", Path(directory) / "result.json"
     source.write_text(json.dumps(request, allow_nan=False))
@@ -122,8 +122,8 @@ def command(request, directory):
 def prepare(request, *, cancelled=None, inspection_progress=None):
     from .models import ObservationMetadata
     from .runner import wait_for_process, process_options
-    data_root = Path(os.environ.get("EXOPLANET_WORLD_DATA_ROOT", os.environ.get("EXORELAY_DATA_ROOT", "/data"))).resolve()
-    work_root = Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve()
+    data_root = Path(os.environ.get("EXOPLANET_WORLD_DATA_ROOT", "/data")).resolve()
+    work_root = Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", "/work")).resolve()
     from .runner import _safe_child
     root = _safe_child(work_root, request.job_id)
     archive = _safe_child(data_root, request.archive_path)
@@ -166,7 +166,7 @@ def prepare(request, *, cancelled=None, inspection_progress=None):
 
 
 def reduce(argv=None):
-    root = os.environ.get("EXOPLANET_WORLD_JOB_ROOT", os.environ.get("EXORELAY_JOB_ROOT"))
+    root = os.environ.get("EXOPLANET_WORLD_JOB_ROOT")
     if not root:
         raise ValueError("The scientific engine requires an observation workspace.")
     with tempfile.TemporaryDirectory(prefix="science-reduce-") as directory:

@@ -12,7 +12,7 @@ JOB = "00000000-0000-4000-8000-000000000000"
 
 class DeleteWhileBusyTest(unittest.TestCase):
     def test_a_deletion_that_cannot_start_promptly_is_refused_and_removes_nothing(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": tmp}):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": tmp}):
             from app import main
             store = JobStore()
             store.create(ReductionStatus(job_id=JOB, state=JobState.SUCCEEDED, progress=100, message="Done"))

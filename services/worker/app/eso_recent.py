@@ -69,7 +69,7 @@ class RecentSequences:
                 "scanned_frames": 0, "error": None, "retry_after": 0}
 
     def _path(self):
-        return self.path or Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "runtime/work"))) / "eso-index.json"
+        return self.path or Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", "runtime/work")) / "eso-index.json"
 
     def _load(self):
         if self.loaded:

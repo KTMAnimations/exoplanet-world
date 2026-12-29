@@ -445,8 +445,8 @@ class LiverpoolTests(unittest.TestCase):
                 session = CalibrationSession(dataset)
                 self.assertEqual(session.files, [])
                 self.assertEqual(calibration_inventory(dataset, reference)["counts"], {"bias": 0, "dark": 0, "flat": 0})
-            with patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": str(root), "EXORELAY_WORK_ROOT": str(root),
-                                         "EXOPLANET_WORLD_DATA_ROOT": str(root / "data"), "EXORELAY_DATA_ROOT": str(root / "data")}):
+            with patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": str(root),
+                                         "EXOPLANET_WORLD_DATA_ROOT": str(root / "data")}):
                 from app import main
                 with patch.object(main, "observation_review", return_value={"frames": [{"path": reference["reference_file"], "error": None}]}), \
                         patch.object(main, "reference_context", return_value=reference), \

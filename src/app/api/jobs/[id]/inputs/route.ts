@@ -100,11 +100,11 @@ export async function PUT(request: Request, context: Context) {
     const over = job.source_name.toLowerCase().endsWith(".txt") ? null : await sourceAllowanceRefusal(user.id);
     if (over) return Response.json({ error: over, storageLimit: true }, { status: 409, headers });
     const size = Number(job.source_size), report = job.source_name.toLowerCase().endsWith(".txt");
-    const maximum = report ? 5_000_000 : Number((process.env.EXOPLANET_WORLD_MAX_UPLOAD_BYTES ?? process.env.EXORELAY_MAX_UPLOAD_BYTES) ?? 1024 ** 3);
+    const maximum = report ? 5_000_000 : Number(process.env.EXOPLANET_WORLD_MAX_UPLOAD_BYTES ?? 1024 ** 3);
     if (!Number.isSafeInteger(size) || size < 1 || size > maximum || !/^[a-f0-9]{64}$/.test(job.checksum_sha256 ?? "")) {
       throw new Response("The original input cannot be verified. Open this file as a new observation.", { status: 422 });
     }
-    const root = (process.env.EXOPLANET_WORLD_DATA_ROOT ?? process.env.EXORELAY_DATA_ROOT) ?? join(process.cwd(), "runtime", "data");
+    const root = process.env.EXOPLANET_WORLD_DATA_ROOT ?? join(process.cwd(), "runtime", "data");
     await requireStorageSpace(root, size);
     previous = await transaction(async client => {
       const current = (await client.query<JobRow>("SELECT * FROM jobs WHERE id=$1 AND user_id=$2 FOR UPDATE", [id, user.id])).rows[0];

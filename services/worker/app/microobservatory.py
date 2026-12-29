@@ -176,7 +176,7 @@ def read_response(response, limit: int, cancelled: Event | None = None) -> bytes
 
 
 def archive_file_limit():
-    return min(599, int(os.environ.get("EXOPLANET_WORLD_MAX_ARCHIVE_FILES", os.environ.get("EXORELAY_MAX_ARCHIVE_FILES", "600"))) - 1)
+    return min(599, int(os.environ.get("EXOPLANET_WORLD_MAX_ARCHIVE_FILES", "600")) - 1)
 
 
 class Archive:
@@ -230,8 +230,8 @@ def import_archive(root: Path, progress, cancelled: Event) -> None:
     files = [{**image, "observed_at": frame_time(image["url"].rsplit("/", 1)[-1].removesuffix(".FITS"), datetime.fromisoformat(image["observed_at"])).isoformat()}
              for image in manifest["files"]]
     temporary = root / ".microobservatory-downloading"
-    max_bytes = min(int(os.environ.get("EXOPLANET_WORLD_MAX_UPLOAD_BYTES", os.environ.get("EXORELAY_MAX_UPLOAD_BYTES", str(1024**3)))),
-                    int(os.environ.get("EXOPLANET_WORLD_MAX_UNPACKED_BYTES", os.environ.get("EXORELAY_MAX_UNPACKED_BYTES", str(2 * 1024**3)))))
+    max_bytes = min(int(os.environ.get("EXOPLANET_WORLD_MAX_UPLOAD_BYTES", str(1024**3))),
+                    int(os.environ.get("EXOPLANET_WORLD_MAX_UNPACKED_BYTES", str(2 * 1024**3))))
     total = 0
     provenance = []
     started = time.monotonic()

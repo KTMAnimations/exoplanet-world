@@ -50,8 +50,8 @@ class LocalRunnerTests(unittest.TestCase):
         for name in ("work", "data", "static"):
             (self.root / name).mkdir()
         (self.root / "static/index.html").write_text("<!doctype html><div id='root'></div>")
-        self.env = patch.dict(os.environ, {"EXORELAY_WORK_ROOT": str(self.root / "work"), "EXORELAY_DATA_ROOT": str(self.root / "data"),
-            "EXORELAY_WORKER_TOKEN": "test-only-private-token", "EXORELAY_MIN_FREE_BYTES": "0"})
+        self.env = patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": str(self.root / "work"), "EXOPLANET_WORLD_DATA_ROOT": str(self.root / "data"),
+            "EXOPLANET_WORLD_WORKER_TOKEN": "test-only-private-token", "EXOPLANET_WORLD_MIN_FREE_BYTES": "0"})
         self.env.start()
         from app import main
         self.worker = main

@@ -18,7 +18,7 @@ QUERIES = {"confirmed": "select pl_name,hostname,tic_id,tran_flag from pscomppar
 
 
 def catalog_path():
-    return Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "runtime/work"))) / "lco-host-catalog.json"
+    return Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", "runtime/work")) / "lco-host-catalog.json"
 
 
 def host_key(name):

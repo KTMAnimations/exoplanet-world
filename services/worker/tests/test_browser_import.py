@@ -71,9 +71,9 @@ class DirectoryPrefetchTests(unittest.TestCase):
         from app.models import JobState, ReductionStatus
         from uuid import uuid4
         #keeps app storage for later tests
-        with patch.dict("os.environ", {"EXORELAY_WORK_ROOT": _application_root.name}):
+        with patch.dict("os.environ", {"EXOPLANET_WORLD_WORK_ROOT": _application_root.name}):
             from app import main
-        with tempfile.TemporaryDirectory() as directory, patch.dict("os.environ", {"EXORELAY_WORK_ROOT": directory, "EXORELAY_WORKER_TOKEN": "prefetch-test-token"}):
+        with tempfile.TemporaryDirectory() as directory, patch.dict("os.environ", {"EXOPLANET_WORLD_WORK_ROOT": directory, "EXOPLANET_WORLD_WORKER_TOKEN": "prefetch-test-token"}):
             job = ReductionStatus(job_id=str(uuid4()), state=JobState.RUNNING, progress=3, message="Downloading")
             root = Path(directory) / job.job_id
             root.mkdir()
@@ -103,9 +103,9 @@ class DirectoryPrefetchTests(unittest.TestCase):
         from fastapi.testclient import TestClient
         from app.models import JobState, ReductionStatus
         from uuid import uuid4
-        with patch.dict("os.environ", {"EXORELAY_WORK_ROOT": _application_root.name}):
+        with patch.dict("os.environ", {"EXOPLANET_WORLD_WORK_ROOT": _application_root.name}):
             from app import main
-        with tempfile.TemporaryDirectory() as directory, patch.dict("os.environ", {"EXORELAY_WORKER_TOKEN":"prefetch-test-token"}):
+        with tempfile.TemporaryDirectory() as directory, patch.dict("os.environ", {"EXOPLANET_WORLD_WORKER_TOKEN":"prefetch-test-token"}):
             job = ReductionStatus(job_id=str(uuid4()), state=JobState.RUNNING, progress=16, message="Inspecting")
             root = Path(directory) / job.job_id
             root.mkdir()

@@ -8,9 +8,9 @@ from uuid import uuid4
 
 
 def root() -> Path:
-    work = Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work")))
+    work = Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", "/work"))
     default = work.parent / "submission-cache" / "aavso-sessions" if work.parent != Path("/") else Path.home() / ".cache" / "aavso-sessions"
-    return Path(os.environ.get("EXOPLANET_WORLD_AAVSO_SESSION_ROOT", os.environ.get("EXORELAY_AAVSO_SESSION_ROOT", str(default))))
+    return Path(os.environ.get("EXOPLANET_WORLD_AAVSO_SESSION_ROOT", str(default)))
 
 
 def session_path(token: str) -> Path | None:

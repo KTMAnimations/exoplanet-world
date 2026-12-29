@@ -43,7 +43,7 @@ class BrowserPlateSolveTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary.name)
-        self.environment = patch.dict(os.environ, {"EXORELAY_WORK_ROOT": str(self.root), "EXORELAY_WORKER_TOKEN": "test-solve-token"})
+        self.environment = patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": str(self.root), "EXOPLANET_WORLD_WORKER_TOKEN": "test-solve-token"})
         self.environment.start()
         self.job = uuid4()
         self.context = {"attempt": str(uuid4()), "reference_file": "science/frame.fits", "revision": "a" * 64,

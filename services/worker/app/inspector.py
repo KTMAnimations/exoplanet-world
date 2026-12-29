@@ -33,8 +33,8 @@ CALIBRATION_FOLDERS = {"darks": {"dark", "darks", "cal"}, "flats": {"flat", "fla
 
 def _safe_extract(archive: Path, destination: Path, cancelled: Event | None = None, *,
                   progress: Callable[[int, int], None] | None = None) -> None:
-    max_files = int(os.environ.get("EXOPLANET_WORLD_MAX_ARCHIVE_FILES", os.environ.get("EXORELAY_MAX_ARCHIVE_FILES", "600")))
-    max_unpacked = int(os.environ.get("EXOPLANET_WORLD_MAX_UNPACKED_BYTES", os.environ.get("EXORELAY_MAX_UNPACKED_BYTES", str(2 * 1024**3))))
+    max_files = int(os.environ.get("EXOPLANET_WORLD_MAX_ARCHIVE_FILES", "600"))
+    max_unpacked = int(os.environ.get("EXOPLANET_WORLD_MAX_UNPACKED_BYTES", str(2 * 1024**3)))
     destination.mkdir(parents=True, exist_ok=True)
     declared_total = 0
     extracted_total = 0

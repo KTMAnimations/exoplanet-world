@@ -283,7 +283,7 @@ async function inputsRoute({ owned = true, signedIn = true, state = 'ready', kin
       },
     },
   };
-  const route = compile('../src/app/api/jobs/[id]/inputs/route.ts', mocks, { process: { env: { EXORELAY_DATA_ROOT: root }, cwd: () => root } });
+  const route = compile('../src/app/api/jobs/[id]/inputs/route.ts', mocks, { process: { env: { EXOPLANET_WORLD_DATA_ROOT: root }, cwd: () => root } });
   const context = { params: Promise.resolve({ id }) };
   return { root, calls, job,
     get: () => route.GET(new Request('https://example.test/inputs'), context),
@@ -398,7 +398,7 @@ test('uploaded-source cleanup retains observations, results, active work and sym
         expiredInputUploads: async () => ids.map(job_id => ({ job_id })),
         observationInputs: async id => ({ expired: id !== ids[2], expires_at: id === ids[3] ? Date.now() / 1000 + 86400 : 1 }),
       },
-    }, { process: { env: { EXORELAY_DATA_ROOT: root }, cwd: () => root } });
+    }, { process: { env: { EXOPLANET_WORLD_DATA_ROOT: root }, cwd: () => root } });
     assert.equal(await cleanup.expireUploadedInputs(), 3);
     assert.deepEqual(await readdir(join(root, ids[0])), ['output.txt']);
     for (const id of ids.slice(1)) assert.equal(await readFile(join(root, id, 'input.zip'), 'utf8'), id === ids[4] ? 'external' : 'raw');

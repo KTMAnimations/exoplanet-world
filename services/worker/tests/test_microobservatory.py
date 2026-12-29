@@ -113,7 +113,7 @@ class DirectoryTests(unittest.TestCase):
 
     def test_source_outage_endpoint_returns_availability_json_and_retains_authentication(self):
         from fastapi.testclient import TestClient
-        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": root, "EXORELAY_WORKER_TOKEN": "archive-test-token"}):
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": root, "EXOPLANET_WORLD_WORKER_TOKEN": "archive-test-token"}):
             from app import main
             with patch.object(main.microobservatory, "listing", side_effect=ValueError("The source directory is unavailable.")):
                 client = TestClient(main.app)
@@ -256,7 +256,7 @@ class ImportTests(unittest.TestCase):
 
 class ImportLifecycleTests(unittest.TestCase):
     def test_import_is_persisted_before_queueing_and_retries_use_the_same_snapshot(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": tmp}):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": tmp}):
             from app import main
             store = JobStore()
             run = group_runs([image()])[0]
@@ -277,7 +277,7 @@ class ImportLifecycleTests(unittest.TestCase):
                 self.assertIs(submit.call_args.kwargs["executor"], main.import_executor)
 
     def test_a_retry_supplies_the_selection_an_import_never_received(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": tmp}):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": tmp}):
             from app import main
             store = JobStore()
             run = group_runs([image()])[0]
@@ -311,7 +311,7 @@ class ImportLifecycleTests(unittest.TestCase):
 
     def test_imported_zip_is_read_from_work_without_writing_to_upload_storage(self):
         from app.runner import inspect_observation
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": tmp, "EXORELAY_DATA_ROOT": "/does-not-exist"}):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": tmp, "EXOPLANET_WORLD_DATA_ROOT": "/does-not-exist"}):
             root = Path(tmp)/"import-local"
             root.mkdir()
             (root/MANIFEST).write_text("{}")

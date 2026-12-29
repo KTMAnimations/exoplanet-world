@@ -68,14 +68,9 @@ def ensure_sampler(interpreter: Path) -> None:
 
 
 def requirements_current(environment: Path, digest: str) -> bool:
-    """adopt old stamp skip reinstall"""
+    """matching stamp skips reinstall"""
     stamp = environment / "exoplanet-world-requirements.sha256"
-    previous = stamp if stamp.is_file() else environment / "exorelay-requirements.sha256"
-    if not previous.is_file() or previous.read_text() != digest:
-        return False
-    if previous != stamp:
-        stamp.write_text(digest)
-    return True
+    return stamp.is_file() and stamp.read_text() == digest
 
 
 def main():
@@ -102,7 +97,7 @@ def main():
     base = Path(__file__).resolve().parent
     packaged = base.name != "local_runner" or (base.parent / "worker").is_dir()
     package = base if base.name != "local_runner" else base.parent
-    if not args.no_install and os.environ.get("EXOPLANET_WORLD_LOCAL_BOOTSTRAPPED", os.environ.get("EXORELAY_LOCAL_BOOTSTRAPPED")) != "1":
+    if not args.no_install and os.environ.get("EXOPLANET_WORLD_LOCAL_BOOTSTRAPPED") != "1":
         environment = package / ".venv"
         interpreter = environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
         requirements = package / "requirements.txt"

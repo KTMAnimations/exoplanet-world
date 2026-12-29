@@ -206,7 +206,7 @@ def guarded_fitting(namespace):
         if skipped:
             namespace["log"].warning("Skipped unusable light-curve candidates: " + "; ".join(
                 f"{count} with {reason}" for reason, count in sorted(skipped.items())))
-        if root := os.environ.get("EXOPLANET_WORLD_JOB_ROOT", os.environ.get("EXORELAY_JOB_ROOT")):
+        if root := os.environ.get("EXOPLANET_WORLD_JOB_ROOT"):
             temporary = Path(root) / "fit-trials.json.tmp"
             try:
                 temporary.write_text(json.dumps({"version": 1, "skipped_candidates": dict(skipped),

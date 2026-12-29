@@ -100,8 +100,8 @@ class ExecutionWorkspaceTests(unittest.TestCase):
         from app.models import ReductionStatus, JobState
         from app.store import JobStore
         with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {
-            'EXORELAY_WORK_ROOT': temporary + '/work', 'EXORELAY_DATA_ROOT': temporary + '/data',
-            'EXORELAY_WORKER_TOKEN': 'handoff-token',
+            'EXOPLANET_WORLD_WORK_ROOT': temporary + '/work', 'EXOPLANET_WORLD_DATA_ROOT': temporary + '/data',
+            'EXOPLANET_WORLD_WORKER_TOKEN': 'handoff-token',
         }):
             from app import main
             store = JobStore(); job_id = str(uuid4()); root = store.path.parent / job_id
@@ -133,8 +133,8 @@ class ExecutionWorkspaceTests(unittest.TestCase):
         from fastapi.testclient import TestClient
         from app.store import JobStore
         with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {
-            'EXORELAY_WORK_ROOT': temporary + '/work', 'EXORELAY_DATA_ROOT': temporary + '/data',
-            'EXORELAY_WORKER_TOKEN': 'handoff-token',
+            'EXOPLANET_WORLD_WORK_ROOT': temporary + '/work', 'EXOPLANET_WORLD_DATA_ROOT': temporary + '/data',
+            'EXOPLANET_WORLD_WORKER_TOKEN': 'handoff-token',
         }):
             from app import main
             store = JobStore(); job_id = str(uuid4()); root = store.path.parent / job_id

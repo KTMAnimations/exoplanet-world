@@ -34,7 +34,7 @@ from .verification import VerificationGate, VerificationAction
 from .receipts import SearchUnavailable, downloaded_match, find_matching_record
 
 browser_sessions = BrowserSessions()
-connections = AavsoConnections(browser_sessions, Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))))
+connections = AavsoConnections(browser_sessions, Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", "/work")))
 
 
 @asynccontextmanager
@@ -84,7 +84,7 @@ def set_progress(job_id: UUID, percent: int, message: str, *, active: bool = Tru
 
 
 def authorize(authorization: Annotated[str | None, Header()] = None) -> None:
-    expected = os.environ.get("EXOPLANET_WORLD_SUBMISSION_TOKEN", os.environ.get("EXORELAY_SUBMISSION_TOKEN", ""))
+    expected = os.environ.get("EXOPLANET_WORLD_SUBMISSION_TOKEN", "")
     if not expected:
         raise HTTPException(status_code=503, detail="Submission authentication is not configured")
     supplied = authorization.removeprefix("Bearer ") if authorization else ""
@@ -372,7 +372,7 @@ async def withdraw_submission(request: WithdrawalRequest, _: Auth) -> Withdrawal
         except TimeoutError:
             return WithdrawalResponse(status="busy", message="Another AAVSO submission is running. Nothing was deleted; try again shortly.")
         async with asyncio.timeout(150):
-            work_root = Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work")))
+            work_root = Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", "/work"))
             report = accepted_report(artifact_path(work_root, str(request.job_id), request.report_path, max_bytes=MAX_REPORT_BYTES), request)
             async with portal_session(request) as session:
                 found = await find_matching_record(session.page, report, request.observer_code)
@@ -530,7 +530,7 @@ async def _submit(request: SubmissionRequest) -> SubmissionResponse:
             await turn.acquire()
             acquired = True
             progress(2, "Checking AAVSO" if request.verify_only else "Starting submission")
-            work_root = Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work")))
+            work_root = Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", "/work"))
             report, images = submission_package(request, work_root)
             report = accepted_report(report, request)
             completed.append(f"Checked the EXOTIC report and {len(images)} image" + ("" if len(images) == 1 else "s"))

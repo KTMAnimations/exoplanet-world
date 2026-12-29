@@ -61,7 +61,7 @@ class NasaCatalogTests(unittest.TestCase):
         from types import SimpleNamespace
         self.identity.side_effect = lambda name: {"planet_name": "WASP-11 b", "host_name": "WASP-11"}
         self.get.return_value = response('pl_name\n"WASP-11 b"\n')
-        with tempfile.TemporaryDirectory() as root, patch.dict("os.environ", {"EXORELAY_JOB_ROOT": root}):
+        with tempfile.TemporaryDirectory() as root, patch.dict("os.environ", {"EXOPLANET_WORLD_JOB_ROOT": root}):
             catalog_query(SimpleNamespace(planet="HATP-10 b"), BASE, {**NAMES, "where": "tran_flag=1 and pl_name = 'HATP-10 b'"})
             identity = json.loads((Path(root) / "planet-identity.json").read_text())
             self.assertEqual(identity["requested_name"], "HATP-10 b")
@@ -73,7 +73,7 @@ class NasaCatalogTests(unittest.TestCase):
         self.get.return_value = response('pl_name,pl_orbper\n"WASP-39 b",4.0552941\n')
         saved = {"version": 1, "source": "NASA Exoplanet Archive", "requested_name": "WASP-39 b",
                  "planet_name": "WASP-39 b", "host_name": "WASP-39"}
-        with tempfile.TemporaryDirectory() as root, patch.dict("os.environ", {"EXORELAY_JOB_ROOT": root}):
+        with tempfile.TemporaryDirectory() as root, patch.dict("os.environ", {"EXOPLANET_WORLD_JOB_ROOT": root}):
             (Path(root) / "planet-identity.json").write_text(json.dumps(saved))
             table = catalog_query(SimpleNamespace(planet="WASP-39 b"), BASE,
                 {**NAMES, "select": "pl_name,pl_orbper", "where": "tran_flag=1 and pl_name = 'WASP-39 b'"})
@@ -87,7 +87,7 @@ class NasaCatalogTests(unittest.TestCase):
         self.get.return_value = response('pl_name\n"WASP-11 b"\n')
         saved = {"version": 1, "source": "NASA Exoplanet Archive", "requested_name": "HATP-10 b",
                  "planet_name": "WASP-11 b", "host_name": "WASP-11"}
-        with tempfile.TemporaryDirectory() as root, patch.dict("os.environ", {"EXORELAY_JOB_ROOT": root}):
+        with tempfile.TemporaryDirectory() as root, patch.dict("os.environ", {"EXOPLANET_WORLD_JOB_ROOT": root}):
             file = Path(root) / "planet-identity.json"
             for name in ["HATP-10 b", "WASP-11 b"]:
                 file.write_text(json.dumps(saved))
@@ -104,7 +104,7 @@ class NasaCatalogTests(unittest.TestCase):
         saved = {"version": 1, "source": "NASA Exoplanet Archive", "requested_name": "TrES-5 b", "planet_name": "TrES-5 b"}
         self.identity.side_effect = OSError("Name lookup unavailable")
         query = {**NAMES, "where": "tran_flag=1 and pl_name = 'TrES-5 b'"}
-        with tempfile.TemporaryDirectory() as root, patch.dict("os.environ", {"EXORELAY_JOB_ROOT": root}):
+        with tempfile.TemporaryDirectory() as root, patch.dict("os.environ", {"EXOPLANET_WORLD_JOB_ROOT": root}):
             file = Path(root) / "planet-identity.json"
             for invalid in [{**saved, "source": "FITS header"}, {**saved, "version": 0},
                             {**saved, "planet_name": "TrES-5"}, {**saved, "requested_name": None}, []]:

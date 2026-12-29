@@ -22,7 +22,7 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
     const { state, error } = owned.rows[0];
     const stoppedAtFit = state === "failed" && Boolean(error?.includes("predicted mid-transit is outside these frames"));
     if (state !== "running" && !stoppedAtFit) return NextResponse.json({ preview: null }, { headers });
-    const folder = join((process.env.EXOPLANET_WORLD_WORK_ROOT ?? process.env.EXORELAY_WORK_ROOT) ?? join(process.cwd(), "runtime", "work"), id);
+    const folder = join(process.env.EXOPLANET_WORLD_WORK_ROOT ?? join(process.cwd(), "runtime", "work"), id);
     //preliminary fit or growing aperture sums
     for (const name of state === "running" ? ["quick-look.json", "quick-look.registration.json"] : ["quick-look.json"]) {
       const file = join(folder, name);

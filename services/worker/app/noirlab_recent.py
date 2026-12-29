@@ -46,7 +46,7 @@ class RecentTargets:
         self.state = {"version": VERSION, "hosts": {}, "nights": {}, "requests": [], "error": None, "retry_after": 0}
 
     def _path(self):
-        return self.path or Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "runtime/work"))) / "noirlab-index.json"
+        return self.path or Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", "runtime/work")) / "noirlab-index.json"
 
     def _load(self):
         if self.loaded:

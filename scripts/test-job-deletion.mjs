@@ -28,7 +28,7 @@ function route({ job = { id, state: "succeeded", progress: 100 }, claim = true, 
     "@/lib/worker": { getWorkerJob: async () => { calls.push({ workerGet: true }); return workerHolds ? { state: job?.state ?? "succeeded", progress: job?.progress ?? 100 } : null; }, cancelWorkerJob: async () => calls.push({ workerCancel: true }), removeWorkerUpload: async jobId => { calls.push({ workerDelete: jobId }); if (workerError) throw new Response("Still running", { status: 409 }); if (workerSilent) throw new Error("The operation timed out."); } },
   };
   const source = ts.transpileModule(readFileSync(new URL("../src/app/api/jobs/[id]/route.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
-  vm.runInNewContext(source, { exports, require: name => mocks[name] ?? archiveRegistry(name), Response, URL, process: { env: { EXORELAY_DATA_ROOT: "/test/data" } } });
+  vm.runInNewContext(source, { exports, require: name => mocks[name] ?? archiveRegistry(name), Response, URL, process: { env: { EXOPLANET_WORLD_DATA_ROOT: "/test/data" } } });
   return { remove: (bad = false) => exports.DELETE(new Request(`https://example.test${bad ? "?badData=true" : ""}`), { params: Promise.resolve({ id }) }), calls };
 }
 test("completed deletion claims ownership, removes only the requested files, then deletes its record", async () => {

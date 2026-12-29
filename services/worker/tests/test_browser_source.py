@@ -16,8 +16,8 @@ class BrowserSourceTests(unittest.TestCase):
         from fastapi.testclient import TestClient
         from app.models import ReductionStatus, JobState
         from types import SimpleNamespace
-        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {'EXORELAY_WORKER_TOKEN': 'source-test-token',
-                'EXORELAY_WORK_ROOT': temporary + '/work', 'EXORELAY_DATA_ROOT': temporary + '/data'}):
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {'EXOPLANET_WORLD_WORKER_TOKEN': 'source-test-token',
+                'EXOPLANET_WORLD_WORK_ROOT': temporary + '/work', 'EXOPLANET_WORLD_DATA_ROOT': temporary + '/data'}):
             from app import main
             job_id = str(uuid4())
             queued = ReductionStatus(job_id=job_id, state=JobState.QUEUED, progress=0, message='Restoring observation inputs')
@@ -43,8 +43,8 @@ class BrowserSourceTests(unittest.TestCase):
         from fastapi.testclient import TestClient
         from app.models import ReductionStatus, JobState
         from app.store import JobStore
-        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {'EXORELAY_WORKER_TOKEN': 'source-test-token',
-                'EXORELAY_WORK_ROOT': temporary + '/work', 'EXORELAY_DATA_ROOT': temporary + '/data'}):
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {'EXOPLANET_WORLD_WORKER_TOKEN': 'source-test-token',
+                'EXOPLANET_WORLD_WORK_ROOT': temporary + '/work', 'EXOPLANET_WORLD_DATA_ROOT': temporary + '/data'}):
             from app import main
             store = JobStore(); busy, waiting = str(uuid4()), str(uuid4())
             account, other = str(uuid4()), str(uuid4())
@@ -74,8 +74,8 @@ class BrowserSourceTests(unittest.TestCase):
         from fastapi.testclient import TestClient
         from app.models import ReductionStatus, JobState
         from app.store import JobStore
-        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {'EXORELAY_WORKER_TOKEN': 'source-test-token',
-                'EXORELAY_WORK_ROOT': temporary + '/work', 'EXORELAY_DATA_ROOT': temporary + '/data'}):
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {'EXOPLANET_WORLD_WORKER_TOKEN': 'source-test-token',
+                'EXOPLANET_WORLD_WORK_ROOT': temporary + '/work', 'EXOPLANET_WORLD_DATA_ROOT': temporary + '/data'}):
             from app import main
             store = JobStore(); failed = str(uuid4())
             account, other = str(uuid4()), str(uuid4())
@@ -109,8 +109,8 @@ class BrowserSourceTests(unittest.TestCase):
         from test_browser_lco_inputs import BrowserLcoInputTests
         from app.browser_lco_inputs import directory_source
         with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {
-            'EXORELAY_WORK_ROOT': temporary + '/work', 'EXORELAY_DATA_ROOT': temporary + '/data',
-            'EXORELAY_WORKER_TOKEN': 'source-test-token'}):
+            'EXOPLANET_WORLD_WORK_ROOT': temporary + '/work', 'EXOPLANET_WORLD_DATA_ROOT': temporary + '/data',
+            'EXOPLANET_WORLD_WORKER_TOKEN': 'source-test-token'}):
             from app import main
             store = JobStore(); job_id = str(uuid4())
             store.create(ReductionStatus(job_id=job_id, state=JobState.READY, progress=18, message='Ready'))
@@ -207,7 +207,7 @@ class BrowserSourceTests(unittest.TestCase):
         from fastapi.testclient import TestClient
         from app.models import ReductionStatus, JobState
         from app.store import JobStore
-        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": temporary + "/work", "EXORELAY_DATA_ROOT": temporary + "/data", "EXORELAY_WORKER_TOKEN": "source-test-token"}):
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": temporary + "/work", "EXOPLANET_WORLD_DATA_ROOT": temporary + "/data", "EXOPLANET_WORLD_WORKER_TOKEN": "source-test-token"}):
             from app import main
             store = JobStore(); job_id = str(uuid4())
             store.create(ReductionStatus(job_id=job_id, state=JobState.READY, progress=18, message="Ready"))
@@ -242,7 +242,7 @@ class BrowserSourceTests(unittest.TestCase):
         from fastapi.testclient import TestClient
         from app.models import ReductionStatus, JobState
         from app.store import JobStore
-        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": temporary + "/work", "EXORELAY_DATA_ROOT": temporary + "/data", "EXORELAY_WORKER_TOKEN": "source-test-token"}):
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": temporary + "/work", "EXOPLANET_WORLD_DATA_ROOT": temporary + "/data", "EXOPLANET_WORLD_WORKER_TOKEN": "source-test-token"}):
             from app import main
             store = JobStore(); job_id = str(uuid4())
             error = "This complete sequence needs about 29.3 GB free for import, review and reduction; 29.1 GB is available."
@@ -272,8 +272,8 @@ class ImportPreviewTests(unittest.TestCase):
         from app.store import JobStore
         from test_browser_lco_inputs import BrowserLcoInputTests
         with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {
-            'EXORELAY_WORK_ROOT': temporary + '/work', 'EXORELAY_DATA_ROOT': temporary + '/data',
-            'EXORELAY_WORKER_TOKEN': 'source-test-token'}):
+            'EXOPLANET_WORLD_WORK_ROOT': temporary + '/work', 'EXOPLANET_WORLD_DATA_ROOT': temporary + '/data',
+            'EXOPLANET_WORLD_WORKER_TOKEN': 'source-test-token'}):
             from app import main
             store = JobStore(); job_id = str(uuid4())
             store.create(ReductionStatus(job_id=job_id, state=JobState.RUNNING, progress=5, message='Downloading frames 2 of 3'))

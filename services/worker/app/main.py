@@ -74,7 +74,7 @@ async def lifespan(_app):
         Thread(target=nasa_snapshot.maintain, args=(nasa_snapshot.folder(store.path.parent), catalog_stopping),
                name="nasa-catalog-copy", daemon=True).start()
     #folders deleted before last restart
-    removal.sweep(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve())
+    removal.sweep(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", "/work")).resolve())
     task = asyncio.create_task(maintain())
     try:
         yield
@@ -108,7 +108,7 @@ async def busy_database(request: Request, exc: sqlite3.OperationalError):
 
 store = JobStore()
 executor = ThreadPoolExecutor(
-    max_workers=int(os.environ.get("EXOPLANET_WORLD_WORKER_CONCURRENCY", os.environ.get("EXORELAY_WORKER_CONCURRENCY", "1"))),
+    max_workers=int(os.environ.get("EXOPLANET_WORLD_WORKER_CONCURRENCY", "1")),
     thread_name_prefix="exotic",
 )
 executions = JobExecutions(executor)
@@ -167,7 +167,7 @@ def cleanup_storage() -> dict:
         if not free:
             return {"skipped": "busy"}
     return cleanup_generated(store.path.parent, _LiveStates(), turn=lambda: storage_turn(idle_only=True),
-        budget=int(os.environ.get("EXOPLANET_WORLD_PREVIEW_CACHE_BYTES", os.environ.get("EXORELAY_PREVIEW_CACHE_BYTES", 2 * 1024**3))))
+        budget=int(os.environ.get("EXOPLANET_WORLD_PREVIEW_CACHE_BYTES", 2 * 1024**3)))
 
 
 EXPIRABLE = {"ready", "failed", "cancelled", "succeeded"}
@@ -239,7 +239,7 @@ def require_open() -> None:
 
 
 def authorize(authorization: Annotated[str | None, Header()] = None) -> None:
-    expected = os.environ.get("EXOPLANET_WORLD_WORKER_TOKEN", os.environ.get("EXORELAY_WORKER_TOKEN", ""))
+    expected = os.environ.get("EXOPLANET_WORLD_WORKER_TOKEN", "")
     if not expected:
         raise HTTPException(status_code=503, detail="Worker authentication is not configured")
     supplied = authorization.removeprefix("Bearer ") if authorization else ""
@@ -254,7 +254,7 @@ Auth = Annotated[None, Depends(authorize)]
 @app.get("/storage/expired-inputs")
 def expired_input_uploads(_: Auth):
     result = []
-    data = Path(os.environ.get("EXOPLANET_WORLD_DATA_ROOT", os.environ.get("EXORELAY_DATA_ROOT", "/data")))
+    data = Path(os.environ.get("EXOPLANET_WORLD_DATA_ROOT", "/data"))
     states = job_states()
     for root in store.path.parent.iterdir():
         if input_retention.JOB_ID.fullmatch(root.name) and root.is_dir() and not root.is_symlink():
@@ -344,7 +344,7 @@ def queue_input_restore(job: str, observer_code: str | None, workspace=None, acc
         archive = any((root / name).is_file() for name in input_retention.MANIFESTS)
         if archive:
             require_download_turn(account)
-        data = Path(os.environ.get("EXOPLANET_WORLD_DATA_ROOT", os.environ.get("EXORELAY_DATA_ROOT", "/data"))) / job
+        data = Path(os.environ.get("EXOPLANET_WORLD_DATA_ROOT", "/data")) / job
         source = next((name for name in ("input.zip", "input.txt") if (data / name).is_file()), None)
         if not archive and not source:
             raise HTTPException(status_code=410, detail="Upload the original ZIP or report to restore this observation.")
@@ -462,7 +462,7 @@ def export_browser_source(job_id: UUID, _auth: Auth, disk: bool = False, frame: 
             paths = [*manager.tasks, *getattr(manager, "catalog_tasks", {})]
             if any(path.parent.resolve() == root for path in paths):
                 raise HTTPException(status_code=409, detail="Stop server star analysis before moving this observation to the browser.")
-    data = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_DATA_ROOT", os.environ.get("EXORELAY_DATA_ROOT", "/data"))).resolve(), str(job_id))
+    data = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_DATA_ROOT", "/data")).resolve(), str(job_id))
     try:
         from .archive_providers import PROVIDERS, provider_for_root
         provider = provider_for_root(root)
@@ -509,7 +509,7 @@ def import_local_result(job_id: UUID, request: LocalResultRequest, _: Auth):
     with job_lock:
         if executions.active(job):
             raise HTTPException(status_code=409, detail="This observation is still running on the server.")
-        archive = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_DATA_ROOT", os.environ.get("EXORELAY_DATA_ROOT", "/data"))), request.archive_path)
+        archive = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_DATA_ROOT", "/data")), request.archive_path)
         root = _safe_child(store.path.parent, job)
         try:
             result = import_bundle(archive, root, job_id=job, attempt=request.attempt,
@@ -529,7 +529,7 @@ def observation_review(job_id: str) -> dict:
     status = store.get(job_id)
     if status is None:
         raise HTTPException(status_code=404, detail="Job not found")
-    root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve(), job_id)
+    root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", "/work")).resolve(), job_id)
     if input_retention.status(root)["expired"]:
         raise HTTPException(status_code=410, detail="These inputs are no longer stored. Restore the data to continue.")
     touch_cache(root)
@@ -608,7 +608,7 @@ def get_workspace(job_id: UUID, _: Auth):
     busy = workspace_busy(job_id, include_frame_preparation=False)
     source_available = False
     try:
-        original, files = source_inputs(root, Path(os.environ.get("EXOPLANET_WORLD_DATA_ROOT", os.environ.get("EXORELAY_DATA_ROOT", "/data"))) / str(job_id))
+        original, files = source_inputs(root, Path(os.environ.get("EXOPLANET_WORLD_DATA_ROOT", "/data")) / str(job_id))
         source_available = bool(original or files)
     except (OSError, ValueError):
         pass
@@ -646,7 +646,7 @@ def accept_workspace(job_id: UUID, _: Auth, payload: dict = Body(...)):
                 if current and current.state in (JobState.FAILED, JobState.CANCELLED):
                     current = store.return_to_review(job)
                 return {"status": (current or ReductionStatus(job_id=job, state=JobState.READY, progress=18, message="Ready for review")).model_dump(mode="json")}
-            source = Path(os.environ.get("EXOPLANET_WORLD_DATA_ROOT", os.environ.get("EXORELAY_DATA_ROOT", "/data"))) / job
+            source = Path(os.environ.get("EXOPLANET_WORLD_DATA_ROOT", "/data")) / job
             archive = next((path for path in (source / "input.zip", source / "input.txt") if path.is_file()), None)
             if archive is None:
                 raise HTTPException(status_code=409, detail="Transfer the original input before choosing Server.")
@@ -670,7 +670,7 @@ def reopen_job(job_id: UUID, _: Auth) -> ReductionStatus:
     """reopen finished observation with saved settings"""
     require_open()
     job = str(job_id)
-    root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve(), job)
+    root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", "/work")).resolve(), job)
     with job_lock:
         current = store.get(job)
         if current is None:
@@ -691,7 +691,7 @@ def reopen_job(job_id: UUID, _: Auth) -> ReductionStatus:
 def get_review(job_id: UUID, _: Auth, prepare: bool = True) -> dict:
     review = observation_review(str(job_id))
     revision = review_revision(review)
-    root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve(), str(job_id))
+    root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", "/work")).resolve(), str(job_id))
     with preview_lock:
         review = add_cached_frame_warnings(root / "dataset", review, revision)
     if prepare:
@@ -723,7 +723,7 @@ def preparation_status(job_id: UUID, _: Auth, revision: str):
     review = observation_review(str(job_id))
     if revision != review_revision(review):
         raise HTTPException(status_code=409, detail="The observation changed. Reload its review.")
-    root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve(), str(job_id))
+    root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", "/work")).resolve(), str(job_id))
     return frame_preparation.status(root / "dataset", revision)
 
 
@@ -732,7 +732,7 @@ def retry_preparation(job_id: UUID, _: Auth, revision: str):
     review = observation_review(str(job_id))
     if revision != review_revision(review):
         raise HTTPException(status_code=409, detail="The observation changed. Reload its review.")
-    root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve(), str(job_id))
+    root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", "/work")).resolve(), str(job_id))
     return frame_preparation.start(root / "dataset", review, revision, retry=True)
 
 
@@ -748,7 +748,7 @@ def update_exclusions(job_id: UUID, request: FrameExclusionsRequest, _: Auth) ->
         review = observation_review(job)
         if request.revision != review_revision(review):
             raise HTTPException(status_code=409, detail="The observation changed. Reload its review.")
-        root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve(), job)
+        root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", "/work")).resolve(), job)
         try:
             paths = save_exclusions(root, review, request.revision, request.excluded_frames)
         except ValueError as exc:
@@ -769,7 +769,7 @@ def get_frame(job_id: UUID, index: int, _: Auth, view: Literal["uploaded", "cali
         frame = review["frames"][index]
         if frame["error"]:
             raise HTTPException(status_code=422, detail="This frame cannot be previewed.")
-        root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve(), job)
+        root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", "/work")).resolve(), job)
         preview_options = {"max_size": 512} if resolution == "preview" else {"lossless_full": True} if pixel_encoding == "lossless" else {}
         try:
             context = reference_context(root / "dataset", frame["path"], review=review)
@@ -809,7 +809,7 @@ def aid_context(job_id: UUID, reference_file: str, revision: str) -> tuple[Path,
     if status.state != JobState.READY or executions.active(job):
         raise HTTPException(status_code=409, detail="Image aids are available before starting EXOTIC.")
     observation_review(job)
-    dataset = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve(), job) / "dataset"
+    dataset = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", "/work")).resolve(), job) / "dataset"
     try:
         return dataset, reference_context(dataset, reference_file, revision)
     except ValueError as exc:
@@ -1011,7 +1011,7 @@ def _inspect_job(request: ReductionRequest, cancelled: Event) -> None:
         error=None,
     )
     try:
-        root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve(), request.job_id)
+        root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", "/work")).resolve(), request.job_id)
         restoring = input_retention.status(root)["expired"]
         old_review = json.loads((root / "input-restore-review.json").read_text()) if restoring and (root / "input-restore-review.json").is_file() else None
         previous = json.loads((root / "input-restore-state.json").read_text()) if restoring and (root / "input-restore-state.json").is_file() else {}
@@ -1216,10 +1216,10 @@ def get_report_review(job_id: UUID, _: Auth):
         raise HTTPException(status_code=404, detail="Job not found")
     if status.state != JobState.READY or executions.active(job):
         raise HTTPException(status_code=409, detail="The report is not ready for review")
-    root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve(), job)
+    root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", "/work")).resolve(), job)
     if input_retention.status(root)["expired"]:
         raise HTTPException(status_code=410, detail="Upload the original report to restore this observation.")
-    file = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_DATA_ROOT", os.environ.get("EXORELAY_DATA_ROOT", "/data"))).resolve(), f"{job}/input.txt")
+    file = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_DATA_ROOT", "/data")).resolve(), f"{job}/input.txt")
     try:
         return inspect_report(file, root)
     except (ValueError, OSError) as exc:
@@ -1233,7 +1233,7 @@ def prepare_observing_setup(job_id: UUID, _: Auth):
         raise HTTPException(status_code=404, detail="Job not found")
     if status.state != JobState.SUCCEEDED or executions.active(str(job_id)):
         raise HTTPException(status_code=409, detail="Complete the reduction before preparing its observing setup.")
-    root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve(), str(job_id))
+    root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", "/work")).resolve(), str(job_id))
     from .observing_setup import refresh_lco_setup
     try:
         with preview_lock:
@@ -1257,7 +1257,7 @@ def transit_model(job_id: UUID, _: Auth, planet_name: PlanetName, refresh: bool 
     status = store.get(str(job_id))
     if status is None:
         raise HTTPException(status_code=404, detail="Job not found")
-    root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve(), str(job_id))
+    root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", "/work")).resolve(), str(job_id))
     with job_lock:
         result = saved_result(root, planet_name) if status.state == JobState.SUCCEEDED else None
     nasa, error = nasa_parameters(planet_name, refresh) if catalog else (None, None)
@@ -1280,7 +1280,7 @@ def start_refit(job_id: UUID, request: StartRefitRequest, _: Auth):
             raise HTTPException(status_code=404, detail="Job not found")
         if status.state != JobState.READY or executions.active(job):
             raise HTTPException(status_code=409, detail="The report is not ready to run")
-        file = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_DATA_ROOT", os.environ.get("EXORELAY_DATA_ROOT", "/data"))).resolve(), f"{job}/input.txt")
+        file = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_DATA_ROOT", "/data")).resolve(), f"{job}/input.txt")
         try:
             parsed = parse_report(file)
             if parsed["revision"] != request.settings.revision:
@@ -1386,7 +1386,7 @@ def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
     with job_lock:
-        root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve(), request.job_id)
+        root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", "/work")).resolve(), request.job_id)
         importing = request.microobservatory_run is not None or request.lco_run is not None or request.liverpool_run is not None or request.archive_run is not None or any((root / name).is_file() for name in input_retention.MANIFESTS)
         if importing and (store.get(request.job_id) is None or manifest is not None):
             require_download_turn(request.account)
@@ -1445,7 +1445,7 @@ def start_job(job_id: str, request: StartReductionRequest, _: Auth) -> Reduction
             review = observation_review(job_id)
             retained = validate_selection(request.selection, review["frames"])
             validate_frame_count(len(retained))
-            dataset = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve(), job_id) / "dataset"
+            dataset = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", "/work")).resolve(), job_id) / "dataset"
             patterns = {frame.get("bayer_pattern") for frame in retained}
             if len(patterns) != 1:
                 raise ValueError("Retained science frames must have the same Bayer pattern or all be monochrome")
@@ -1484,7 +1484,7 @@ def cancel_job(job_id: UUID, _: Auth) -> ReductionStatus:
         if status.state != JobState.CANCELLED:
             raise HTTPException(status_code=409, detail="This reduction has already finished.")
     executions.cancel(job)
-    root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve(), job)
+    root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", "/work")).resolve(), job)
     if (root / "observation-review.json").exists():
         plate_solver.cancel_all(root / "dataset")
         comparison_suggester.cancel_all(root / "dataset")
@@ -1521,7 +1521,7 @@ def delete_upload(job_id: UUID, _: Auth) -> None:
         status = store.get(job)
         if executions.active(job):
             raise HTTPException(status_code=409, detail="The reduction is still stopping. Try deleting it again shortly.")
-        job_path = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))).resolve(), job)
+        job_path = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", "/work")).resolve(), job)
         if status is not None and status.state not in {JobState.READY, JobState.FAILED, JobState.CANCELLED, JobState.SUCCEEDED}:
             raise HTTPException(status_code=409, detail="Cancel the active reduction before deleting it.")
         frame_preparation.cancel(job_path / "dataset")

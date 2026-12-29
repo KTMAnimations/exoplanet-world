@@ -39,7 +39,7 @@ def _has_index(folder: Path) -> bool:
 def index_folders() -> list[Path]:
     """configured folders holding real indexes"""
     #path separator joins added index sets
-    value = os.environ.get("EXOPLANET_WORLD_ASTROMETRY_INDEX", os.environ.get("EXORELAY_ASTROMETRY_INDEX", "/opt/astrometry/data"))
+    value = os.environ.get("EXOPLANET_WORLD_ASTROMETRY_INDEX", "/opt/astrometry/data")
     found = []
     for part in value.split(os.pathsep):
         try:
@@ -51,7 +51,7 @@ def index_folders() -> list[Path]:
 
 
 def configuration() -> tuple[Path, Path] | None:
-    configured = os.environ.get("EXOPLANET_WORLD_SOLVE_FIELD_EXE", os.environ.get("EXORELAY_SOLVE_FIELD_EXE"))
+    configured = os.environ.get("EXOPLANET_WORLD_SOLVE_FIELD_EXE")
     executable = Path(configured or "/usr/bin/solve-field")
     if not configured and not executable.is_file():
         executable = Path(shutil.which("solve-field") or executable)

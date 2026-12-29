@@ -21,7 +21,7 @@ export const dynamic = "force-dynamic";
 const MAX_DEFAULT = 1024 * 1024 * 1024;
 
 function dataRoot() {
-  return (process.env.EXOPLANET_WORLD_DATA_ROOT ?? process.env.EXORELAY_DATA_ROOT) ?? join(process.cwd(), "runtime", "data");
+  return process.env.EXOPLANET_WORLD_DATA_ROOT ?? join(process.cwd(), "runtime", "data");
 }
 
 function uploadName(request: Request) {
@@ -79,7 +79,7 @@ export async function POST(request: Request) {
     }
     if (!request.body) return NextResponse.json({ error: "The upload was empty." }, { status: 400 });
 
-    const maxBytes = isReport ? 5_000_000 : Number((process.env.EXOPLANET_WORLD_MAX_UPLOAD_BYTES ?? process.env.EXORELAY_MAX_UPLOAD_BYTES) ?? MAX_DEFAULT);
+    const maxBytes = isReport ? 5_000_000 : Number(process.env.EXOPLANET_WORLD_MAX_UPLOAD_BYTES ?? MAX_DEFAULT);
     const limit = maxBytes % (1024 ** 3) === 0 ? `${maxBytes / (1024 ** 3)} GiB`
       : maxBytes % 1_000_000 === 0 ? `${maxBytes / 1_000_000} MB` : `${maxBytes.toLocaleString("en-US")} bytes`;
     const declaredSize = Number(request.headers.get("content-length") ?? 0);

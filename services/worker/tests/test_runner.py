@@ -21,7 +21,7 @@ from app.executions import ReductionCancelled
 
 class ValidateExoticOutputTests(unittest.TestCase):
     def test_run_forwards_preparation_counts_before_launching_exotic(self):
-        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": directory}):
             updates = []
             metadata = ObservationMetadata(target="WASP-39 b", telescope="LCO", observed_at="2024-06-06",
                                            frame_count=80, initialization_path=f"{directory}/job/inits.json")
@@ -70,20 +70,19 @@ class ValidateExoticOutputTests(unittest.TestCase):
     def test_large_night_can_run_past_two_hours_but_remains_bounded(self):
         with patch.dict(os.environ):
             os.environ.pop("EXOPLANET_WORLD_JOB_TIMEOUT", None)
-            os.environ.pop("EXORELAY_JOB_TIMEOUT", None)
             self.assertGreater(reduction_timeout(566), 2 * 3600)
             self.assertGreater(reduction_timeout(566), reduction_timeout(80))
             self.assertGreaterEqual(reduction_timeout(1689), 1800 + 30 * 1689)
             self.assertEqual(reduction_timeout(100000), reduction_timeout(10000))
             self.assertEqual(reduction_timeout(566, refit=True), 2 * 3600)
-        with patch.dict(os.environ, {"EXORELAY_JOB_TIMEOUT": "1234"}):
+        with patch.dict(os.environ, {"EXOPLANET_WORLD_JOB_TIMEOUT": "1234"}):
             self.assertEqual(reduction_timeout(566), 1234)
             self.assertEqual(reduction_timeout(566, refit=True), 1234)
-        with patch.dict(os.environ, {"EXOPLANET_WORLD_JOB_TIMEOUT": "4567", "EXORELAY_JOB_TIMEOUT": "1234"}):
+        with patch.dict(os.environ, {"EXOPLANET_WORLD_JOB_TIMEOUT": "4567"}):
             self.assertEqual(reduction_timeout(1689), 4567)
 
     def test_explicit_exception_summary_preserves_corrupt_reference_retry(self):
-        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": directory}):
             root = Path(directory) / "corrupt-reference"
             root.mkdir()
             metadata = ObservationMetadata(target="WASP-39 b", telescope="LCO", observed_at="2024-06-06",
@@ -102,7 +101,7 @@ class ValidateExoticOutputTests(unittest.TestCase):
             self.assertEqual(process.call_count, 2)
 
     def test_actual_fitting_exception_is_shown_instead_of_trailing_debug_messages(self):
-        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": directory}):
             root = Path(directory) / "fitting-failure"
             root.mkdir()
             metadata = ObservationMetadata(target="WASP-39 b", telescope="LCO", observed_at="2024-06-06",
@@ -120,7 +119,7 @@ class ValidateExoticOutputTests(unittest.TestCase):
     def test_catalog_outage_is_reported_cleanly_and_native_cli_flags_are_preserved(self):
         for archive, mode, catalog_mode in [("input.zip", "-red", "-nea"), ("input.txt", "-pre", "-ov")]:
             with self.subTest(archive=archive), tempfile.TemporaryDirectory() as directory, \
-                    patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):
+                    patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": directory}):
                 root = Path(directory) / "fixture-job"
                 root.mkdir()
                 metadata = ObservationMetadata(target="TrES-5 b", telescope="Cecilia", observed_at="2014-07-09",
@@ -210,7 +209,7 @@ class ValidateExoticOutputTests(unittest.TestCase):
             self.assertEqual(metrics.residual_scatter_percent, .12)
 
     def test_failed_retry_cannot_reuse_a_previous_report_and_plot(self):
-        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": directory}):
             root = Path(directory) / "retry-job"
             output = root / "output"
             output.mkdir(parents=True)

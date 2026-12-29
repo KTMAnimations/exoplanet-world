@@ -269,7 +269,7 @@ class LcoTests(unittest.TestCase):
     def test_complete_sequence_ignores_the_uploaded_zip_frame_cap(self):
         archive = Archive()
         scoped = query("HAT-P-32", "2020-11-13", "2020-11-13", "123", camera="kb92", filter="V", site="elp", telescope_id="0m4a")
-        with patch.dict("os.environ", {"EXORELAY_MAX_ARCHIVE_FILES": "6"}), patch("app.lco.api_json", return_value={"results": self.raw}):
+        with patch.dict("os.environ", {"EXOPLANET_WORLD_MAX_ARCHIVE_FILES": "6"}), patch("app.lco.api_json", return_value={"results": self.raw}):
             result = archive.listing(**scoped)["runs"][0]
             self.assertIsNone(result["import_error"])
             self.assertNotIn("refine_query", result)

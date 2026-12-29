@@ -33,7 +33,7 @@ COLUMNS = tuple(sorted((
 
 
 def folder(work_root: str | Path | None = None) -> Path:
-    root = work_root or os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work"))
+    root = work_root or os.environ.get("EXOPLANET_WORLD_WORK_ROOT", "/work")
     return Path(root) / "nasa-ps"
 
 

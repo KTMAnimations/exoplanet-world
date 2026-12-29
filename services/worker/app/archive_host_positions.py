@@ -24,7 +24,7 @@ _lock = Lock()
 
 
 def positions_path():
-    return Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "runtime/work"))) / "archive-host-positions.json"
+    return Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", "runtime/work")) / "archive-host-positions.json"
 
 
 def fetch_table(sql, opener=urllib.request.urlopen):

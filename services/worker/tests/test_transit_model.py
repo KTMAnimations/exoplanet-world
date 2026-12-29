@@ -33,7 +33,7 @@ class TransitCatalogTests(unittest.TestCase):
         self.identity = identity.start(); self.addCleanup(identity.stop)
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
-        environment = patch.dict(os.environ, {"EXORELAY_WORK_ROOT": self.directory.name})
+        environment = patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": self.directory.name})
         environment.start(); self.addCleanup(environment.stop)
         get = patch("app.transit_model.requests.get")
         self.get = get.start(); self.addCleanup(get.stop)
@@ -230,11 +230,11 @@ class SavedTransitResultTests(unittest.TestCase):
 
     def test_published_endpoint_requires_worker_auth_and_parses_without_accessing_private_jobs(self):
         from fastapi.testclient import TestClient
-        with patch.dict(os.environ, {"EXORELAY_WORK_ROOT": str(self.root), "EXORELAY_DATA_ROOT": str(self.root / "data")}):
+        with patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": str(self.root), "EXOPLANET_WORLD_DATA_ROOT": str(self.root / "data")}):
             from app import main
         report = (self.output / "AAVSO_TrES-3_b.txt").read_text() + "#EMAIL=private@example.test\n"
         body = {"planet_name": "TrES-3 b", "report": report, "catalog": False}
-        with patch.dict(os.environ, {"EXORELAY_WORKER_TOKEN": "geometry-test-token"}), \
+        with patch.dict(os.environ, {"EXOPLANET_WORLD_WORKER_TOKEN": "geometry-test-token"}), \
                 patch.object(main.store, "get", side_effect=AssertionError("Public parsing must not read private jobs")), \
                 patch("app.main.nasa_parameters", return_value=(None, None)) as nasa:
             client = TestClient(main.app)

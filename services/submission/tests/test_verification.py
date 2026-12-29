@@ -192,7 +192,7 @@ class VerificationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_public_service_routes_require_private_service_authorization(self):
         from app import main
-        with patch.dict('os.environ', {'EXORELAY_SUBMISSION_TOKEN': 'private-test-token'}):
+        with patch.dict('os.environ', {'EXOPLANET_WORLD_SUBMISSION_TOKEN': 'private-test-token'}):
             with TestClient(main.app, base_url="http://localhost") as client:
                 for method in (client.get, client.post):
                     response = method(f'/connections/{self.token}/verification?owner_id={self.owner}')

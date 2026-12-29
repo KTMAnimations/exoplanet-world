@@ -12,7 +12,7 @@ export async function requireStorageSpace(path: string, additionalBytes = 0) {
       existing = dirname(existing);
     }
   }
-  const reserve = BigInt((process.env.EXOPLANET_WORLD_MIN_FREE_BYTES ?? process.env.EXORELAY_MIN_FREE_BYTES) ?? 1024 ** 3);
+  const reserve = BigInt(process.env.EXOPLANET_WORLD_MIN_FREE_BYTES ?? 1024 ** 3);
   if (disk.bavail * disk.bsize < reserve + BigInt(Math.max(0, additionalBytes))) {
     throw new Response("Storage is low. New uploads are paused until space is available.", { status: 507 });
   }

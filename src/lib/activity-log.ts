@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { activityEvents, type ActivityEvent } from "./activity-events.ts";
 
 export function activityDirectory() {
-  const root = process.env.EXOPLANET_WORLD_DATA_ROOT ?? process.env.EXORELAY_DATA_ROOT;
+  const root = process.env.EXOPLANET_WORLD_DATA_ROOT;
   if (!root) throw new Error("Activity storage is not configured.");
   return join(/*keeps turbopack from tracing path*/ root, "site-activity");
 }

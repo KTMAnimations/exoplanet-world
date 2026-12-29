@@ -81,7 +81,7 @@ class StorageTests(unittest.TestCase):
 
     def test_reserve_includes_next_allocation(self):
         disk = namedtuple('Disk', 'total used free')(10000, 8000, 2000)
-        with patch.dict(os.environ, {'EXORELAY_MIN_FREE_BYTES':'1000'}), patch('app.storage.shutil.disk_usage', return_value=disk):
+        with patch.dict(os.environ, {'EXOPLANET_WORLD_MIN_FREE_BYTES':'1000'}), patch('app.storage.shutil.disk_usage', return_value=disk):
             require_space(Path('/'), 1000)
             with self.assertRaises(StorageFullError):
                 require_space(Path('/'), 1001)

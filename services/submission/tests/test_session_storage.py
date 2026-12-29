@@ -17,7 +17,7 @@ from app.connections import AavsoConnections
 class PersistentSessionTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.environment = patch.dict(os.environ, {"EXORELAY_AAVSO_SESSION_ROOT": self.temp.name})
+        self.environment = patch.dict(os.environ, {"EXOPLANET_WORLD_AAVSO_SESSION_ROOT": self.temp.name})
         self.environment.start()
         self.owner = uuid4()
         self.token = "a" * 64

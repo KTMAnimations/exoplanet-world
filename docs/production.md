@@ -9,7 +9,7 @@ Releases: [automatic deployment](automatic-deployment.md). Settings and secrets 
 - Expose only the web service. Postgres, the worker and the submission service stay on loopback.
 - Set proxy upload and request timeouts above the ZIP size limit and EXOTIC run time. Rate-limit AAVSO sign-in and uploads at the proxy.
 - Back up PostgreSQL and `runtime/`.
-- Existing databases keep their original database and user names. `DATABASE_URL` picks the database.
+- The database and its user are both `exoplanet_world`. `DATABASE_URL` picks the database.
 
 ## Submission
 
@@ -24,7 +24,3 @@ Releases: [automatic deployment](automatic-deployment.md). Settings and secrets 
 - Keep the daily maintenance timer on. Never delete scientific records to free space.
 - Keep worker concurrency at 1 until memory and CPU are measured.
 - Keep checksums, `inits.json`, EXOTIC logs and the AAVSO receipt for each submission.
-
-## Legacy names
-
-Each `EXOPLANET_WORLD_*` setting falls back to its `EXORELAY_*` name when unset. An explicitly empty value stays empty. When renaming private settings, keep secret values exactly; changing one breaks signatures and encryption keys. Cookies are `exoplanet_world_session` and `exoplanet_world_discovery`; old cookies still work and are cleared on sign-in or logout. Workers read both `EXOPLANET_WORLD_STAGE:` and the old progress prefix.

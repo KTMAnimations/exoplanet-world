@@ -36,7 +36,7 @@ class LcoCredentialTests(unittest.TestCase):
 
     def test_token_is_sent_only_in_header_with_redirects_disabled(self):
         secret = 'test-private-lco-token'
-        with patch.dict(os.environ, {'EXORELAY_LCO_API_TOKEN': secret}):
+        with patch.dict(os.environ, {'EXOPLANET_WORLD_LCO_API_TOKEN': secret}):
             self.assertTrue(configured())
             self.assertEqual((page_size(), daily_requests()), (1000, 30_000))
             with patch('app.lco.requests.get', return_value=self.response()) as get:
@@ -50,8 +50,8 @@ class LcoCredentialTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             path = Path(temporary) / 'lco-token'
             path.write_text('private-file-token\n')
-            with patch.dict(os.environ, {'EXORELAY_LCO_API_TOKEN_FILE': str(path),
-                                         'EXORELAY_LCO_API_TOKEN': 'unused-environment-token'}):
+            with patch.dict(os.environ, {'EXOPLANET_WORLD_LCO_API_TOKEN_FILE': str(path),
+                                         'EXOPLANET_WORLD_LCO_API_TOKEN': 'unused-environment-token'}):
                 self.assertEqual(headers(), {'Authorization': 'Token private-file-token'})
                 for value in ('', 'Token contains-space', 'secret\nheader', 'x' * 4097):
                     path.write_text(value)
@@ -65,7 +65,7 @@ class LcoCredentialTests(unittest.TestCase):
 
     def test_rejected_token_is_not_retried_or_sent_anonymously(self):
         for status in (401, 403):
-            with patch.dict(os.environ, {'EXORELAY_LCO_API_TOKEN': 'private-test-token'}), \
+            with patch.dict(os.environ, {'EXOPLANET_WORLD_LCO_API_TOKEN': 'private-test-token'}), \
                  patch('app.lco.requests.get', return_value=self.response(status)) as get:
                 with self.assertRaisesRegex(ValueError, 'rejected the configured'):
                     api_json(attempts=2)
@@ -77,7 +77,7 @@ class LcoCredentialTests(unittest.TestCase):
             params = kwargs['params']
             offset = params['offset']
             return {'results': rows[offset:offset + params['limit']], 'count': 1, 'next': None}
-        with patch.dict(os.environ, {'EXORELAY_LCO_API_TOKEN': 'private-test-token'}):
+        with patch.dict(os.environ, {'EXOPLANET_WORLD_LCO_API_TOKEN': 'private-test-token'}):
             with patch('app.lco.api_json', side_effect=listing) as api:
                 result = Archive(remember=False, page_size=page_size).listing('HAT-P-32')
             self.assertEqual(result['runs'][0]['frames'], 1050)
@@ -103,7 +103,7 @@ class LcoCredentialTests(unittest.TestCase):
             params = kwargs['params']
             return {'results': rows[params['offset']:params['offset'] + params['limit']], 'next': None}
 
-        with patch.dict(os.environ, {'EXORELAY_LCO_API_TOKEN': 'private-test-token'}), \
+        with patch.dict(os.environ, {'EXOPLANET_WORLD_LCO_API_TOKEN': 'private-test-token'}), \
              patch.object(service_archive, 'cache', OrderedDict()), patch.object(service_archive, 'remember', False), \
              patch('app.lco.time.monotonic', side_effect=lambda: clock[0]), \
              patch('app.lco.api_json', side_effect=listing) as api:

@@ -104,7 +104,7 @@ class SavedTableTests(unittest.TestCase):
         self.assertTrue(nasa_snapshot.due(self.directory, time.time() + nasa_snapshot.REFRESH_SECONDS))
 
     def test_worker_serves_the_saved_copy_with_its_checksum(self):
-        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": root, "EXORELAY_WORKER_TOKEN": "fixture-token"}):
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": root, "EXOPLANET_WORLD_WORKER_TOKEN": "fixture-token"}):
             from fastapi.testclient import TestClient
             from app import main
             client = TestClient(main.app)

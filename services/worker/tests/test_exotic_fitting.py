@@ -201,7 +201,7 @@ class CandidateFittingTests(unittest.TestCase):
             return result,np.ones(len(times)),np.ones(len(times))
         native=selection_loop(False,fit)()
         guarded=selection_loop(True,fit)()
-        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {"EXORELAY_JOB_ROOT": root}):
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {"EXOPLANET_WORLD_JOB_ROOT": root}):
             reported = selection_loop(True, reporting_candidates(fit))()
             #replay cli psf and aperture pairs
             self.assertEqual(read_progress(Path(root)), (14, 14))
@@ -224,7 +224,7 @@ class CandidateFittingTests(unittest.TestCase):
         self.assertIsNot(entry.__code__,original_entry.__code__)
         original=Mock()
         namespace.update(fit_lightcurve=original,log=logging.getLogger(__name__))
-        with tempfile.TemporaryDirectory() as root,patch.dict(os.environ,{'EXORELAY_JOB_ROOT':root}):
+        with tempfile.TemporaryDirectory() as root,patch.dict(os.environ,{'EXOPLANET_WORLD_JOB_ROOT':root}):
             with self.assertRaisesRegex(RuntimeError,'stop'):
                 with guarded_fitting(namespace):
                     self.assertEqual(namespace['fit_lightcurve'](np.array([])),(None,None,None))
@@ -237,7 +237,7 @@ class CandidateFittingTests(unittest.TestCase):
         expected=(object(), np.ones(2), np.ones(2))
         original=Mock(return_value=expected)
         namespace=dict(fit_lightcurve=original,log=logging.getLogger(__name__))
-        with tempfile.TemporaryDirectory() as root,patch.dict(os.environ,{'EXORELAY_JOB_ROOT':root}), \
+        with tempfile.TemporaryDirectory() as root,patch.dict(os.environ,{'EXOPLANET_WORLD_JOB_ROOT':root}), \
                 patch.object(Path,'write_text',side_effect=OSError('disk full')), \
                 patch.object(Path,'unlink',side_effect=OSError('cleanup unavailable')):
             with guarded_fitting(namespace):

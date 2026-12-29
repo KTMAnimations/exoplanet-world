@@ -42,7 +42,7 @@ async function notifyGalleryChanges(stateFile: string) {
 }
 
 export function startGalleryIndexNow() {
-  const root = process.env.EXOPLANET_WORLD_DATA_ROOT ?? process.env.EXORELAY_DATA_ROOT;
+  const root = process.env.EXOPLANET_WORLD_DATA_ROOT;
   if (!root || process.env.NODE_ENV !== "production" || process.env.NEXT_PUBLIC_APP_URL?.replace(/\/$/, "") !== SITE_URL) return;
   const stateFile = join(/*keep turbopack from tracing this path*/ root, "indexnow-gallery.json");
   async function run() {

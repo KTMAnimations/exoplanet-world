@@ -12,7 +12,7 @@ class SavedCredentialsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             owner = uuid4()
             secret = "unchanged-private-encryption-token-123"
-            with patch.dict(os.environ, {"EXORELAY_AAVSO_SESSION_ROOT": root, "EXORELAY_SUBMISSION_TOKEN": secret}, clear=True):
+            with patch.dict(os.environ, {"EXOPLANET_WORLD_AAVSO_SESSION_ROOT": root, "EXOPLANET_WORLD_SUBMISSION_TOKEN": secret}, clear=True):
                 credentials.save(owner, "user@example.test", "private-password", "TEST")
                 before = credentials.path(owner).read_bytes()
             with patch.dict(os.environ, {"EXOPLANET_WORLD_AAVSO_SESSION_ROOT": root, "EXOPLANET_WORLD_SUBMISSION_TOKEN": secret}, clear=True):
@@ -20,7 +20,7 @@ class SavedCredentialsTests(unittest.TestCase):
                 self.assertEqual(credentials.path(owner).read_bytes(), before)
 
     def test_encrypted_owner_bound_login_can_be_claimed_and_removed(self):
-        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {"EXORELAY_AAVSO_SESSION_ROOT": root, "EXORELAY_SUBMISSION_TOKEN": "test-private-encryption-token-123"}):
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {"EXOPLANET_WORLD_AAVSO_SESSION_ROOT": root, "EXOPLANET_WORLD_SUBMISSION_TOKEN": "test-private-encryption-token-123"}):
             pending, canonical, other = uuid4(), uuid4(), uuid4()
             credentials.save(pending, "user@example.com", "private-password", "TEST")
             data = credentials.path(pending).read_bytes()
@@ -42,7 +42,7 @@ class RememberedDeviceTests(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.TemporaryDirectory()
         self.addCleanup(self.root.cleanup)
-        environment = patch.dict(os.environ, {"EXORELAY_AAVSO_SESSION_ROOT": self.root.name, "EXORELAY_SUBMISSION_TOKEN": "test-private-encryption-token-123"})
+        environment = patch.dict(os.environ, {"EXOPLANET_WORLD_AAVSO_SESSION_ROOT": self.root.name, "EXOPLANET_WORLD_SUBMISSION_TOKEN": "test-private-encryption-token-123"})
         environment.start(); self.addCleanup(environment.stop)
         self.state = {"cookies": [{"name": "auth0", "value": "private-cookie", "domain": "auth.aavso.org"}], "origins": []}
 

@@ -265,7 +265,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
             (root / "observing-setup.json").write_text(json.dumps(metadata()))
             report = root / "report.txt"
             report.write_text('#FILTER-XC={"fwhm":[{"value":589,"units":"nm"},{"value":589.3,"units":"nm"}]}\n')
-            with (patch.dict("os.environ", {"EXORELAY_WORK_ROOT": directory}),
+            with (patch.dict("os.environ", {"EXOPLANET_WORLD_WORK_ROOT": directory}),
                   patch("app.main.find_matching_record", new=AsyncMock(return_value=None)),
                   patch("app.main.submission_package", return_value=(report, [])),
                   patch.object(main.browser_sessions, "restore", new=AsyncMock(return_value=(session, None))),
@@ -322,7 +322,7 @@ class BackgroundSubmissionTests(unittest.IsolatedAsyncioTestCase):
         self.req = request()
         self.req.attempt_id = uuid4()
         self.directory = tempfile.TemporaryDirectory()
-        self.environment = patch.dict('os.environ', {'EXORELAY_AAVSO_SESSION_ROOT': str(Path(self.directory.name) / 'sessions')})
+        self.environment = patch.dict('os.environ', {'EXOPLANET_WORLD_AAVSO_SESSION_ROOT': str(Path(self.directory.name) / 'sessions')})
         self.environment.start()
         self.main.submission_progress.clear()
 
@@ -994,7 +994,7 @@ class SubmissionHardeningTests(unittest.IsolatedAsyncioTestCase):
             uploaded["path"], uploaded["text"] = report, report.read_text()
             progress(88, 'Waiting for AAVSO receipt')
             return SubmissionResponse(status=SubmissionStatus.SUBMITTED, message='AAVSO accepted the submission.')
-        with tempfile.TemporaryDirectory() as directory, patch.dict('os.environ', {'EXORELAY_AAVSO_SESSION_ROOT': str(Path(directory) / 'sessions')}):
+        with tempfile.TemporaryDirectory() as directory, patch.dict('os.environ', {'EXOPLANET_WORLD_AAVSO_SESSION_ROOT': str(Path(directory) / 'sessions')}):
             result, _ = await self.run_flow(find=[None, self.receipt], form=accepted_form)
             self.assertEqual(result.status, SubmissionStatus.SUBMITTED)
             self.assertNotEqual(uploaded["path"], self.report)
@@ -1012,7 +1012,7 @@ class SubmissionHardeningTests(unittest.IsolatedAsyncioTestCase):
     async def test_failed_attempts_are_logged_with_their_last_step(self):
         from app.models import SubmissionResponse
         self.main.submission_stages[str(self.req.job_id)] = 'Finishing AAVSO submission sign-in'
-        with tempfile.TemporaryDirectory() as directory, patch.dict('os.environ', {'EXORELAY_AAVSO_SESSION_ROOT': str(Path(directory) / 'sessions')}), \
+        with tempfile.TemporaryDirectory() as directory, patch.dict('os.environ', {'EXOPLANET_WORLD_AAVSO_SESSION_ROOT': str(Path(directory) / 'sessions')}), \
                 self.assertLogs('app.main', 'WARNING') as logs:
             self.main.complete_submission(self.req, SubmissionResponse(status=SubmissionStatus.INTERACTION_REQUIRED,
                 message='AAVSO did not finish submission sign-in. Reconnect AAVSO and try again.'))

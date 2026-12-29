@@ -30,7 +30,7 @@ def decode(value):
 
 
 def runtime_directory():
-    if configured := os.environ.get("EXOPLANET_WORLD_FIT_RUNTIME", os.environ.get("EXORELAY_FIT_RUNTIME")):
+    if configured := os.environ.get("EXOPLANET_WORLD_FIT_RUNTIME"):
         candidates = [Path(configured)]
     else:
         candidates = [parent / suffix for parent in Path(__file__).resolve().parents
@@ -45,11 +45,11 @@ def fit_in_portable_runtime(fit):
     import shutil
     import subprocess
     import tempfile
-    node = os.environ.get("EXOPLANET_WORLD_NODE_EXECUTABLE", os.environ.get("EXORELAY_NODE_EXECUTABLE")) or shutil.which("node")
+    node = os.environ.get("EXOPLANET_WORLD_NODE_EXECUTABLE") or shutil.which("node")
     if not node:
         raise RuntimeError("The shared scientific fitting runtime requires Node.js.")
     runtime = runtime_directory()
-    cache = Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", Path.home() / ".cache/exoplanet-world"))) / "science-runtime"
+    cache = Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", Path.home() / ".cache/exoplanet-world")) / "science-runtime"
     cache.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="fit-", dir=cache) as folder:
         folder = Path(folder)

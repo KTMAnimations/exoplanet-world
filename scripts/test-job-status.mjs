@@ -315,7 +315,7 @@ test("storage admission preserves headroom and rejects before accepting more byt
   const storage = load("../src/lib/storage.ts", {
     "node:path": { dirname, resolve },
     "node:fs/promises": { statfs: async () => ({bavail: free, bsize:1n}) },
-  }, { Response, process:{env:{EXORELAY_MIN_FREE_BYTES:"1000"}} });
+  }, { Response, process:{env:{EXOPLANET_WORLD_MIN_FREE_BYTES:"1000"}} });
   await storage.requireStorageSpace("/data",1000);
   await assert.rejects(storage.requireStorageSpace("/data",1001), error => error instanceof Response && error.status===507);
   free=0n;
@@ -336,7 +336,7 @@ test("a low-space upload returns 507 before creating a directory, job or worker 
     "@/lib/db":{query:unexpected},"@/lib/worker":{createWorkerJob:unexpected},
     "@/lib/job-status":{},"@/lib/aavso-submission-state":{},
     "@/lib/storage":{requireStorageSpace:async()=>{throw new Response("Storage is low",{status:507});}},
-  },{Response,process:{env:{EXORELAY_DATA_ROOT:"/data"}},console});
+  },{Response,process:{env:{EXOPLANET_WORLD_DATA_ROOT:"/data"}},console});
   const response=await route.POST(new Request("https://example.test/api/jobs",{method:"POST",headers:{"x-file-name":"frames.zip","content-length":"5"},body:"bytes"}));
   assert.equal(response.status,507);
   assert.equal(writes,0);
@@ -357,7 +357,7 @@ test("a ZIP upload is refused while the account holds more unreduced data than i
     "@/lib/db": { query: unexpected }, "@/lib/worker": { createWorkerJob: unexpected },
     "@/lib/job-status": {}, "@/lib/aavso-submission-state": {},
     "@/lib/storage": { requireStorageSpace: async () => { throw new Response("Storage is low", { status: 507 }); } },
-  }, { Response, process: { env: { EXORELAY_DATA_ROOT: "/data" } }, console });
+  }, { Response, process: { env: { EXOPLANET_WORLD_DATA_ROOT: "/data" } }, console });
   const upload = name => route.POST(new Request("https://example.test/api/jobs", { method: "POST", headers: { "x-file-name": name, "content-length": "5" }, body: "bytes" }));
   const refused = await upload("frames.zip");
   assert.equal(refused.status, 409);

@@ -41,8 +41,8 @@ shutil.copyfile(os.environ['ASTAP_TEST_WCS'], image.with_suffix('.wcs'))
 print('Solution found')
 """
         self.executable.write_text(self.program); self.executable.chmod(0o755)
-        self.environment = patch.dict(os.environ, {"EXORELAY_ASTAP_EXE": str(self.executable),
-            "EXORELAY_ASTAP_CATALOG": str(self.catalog), "ASTAP_TEST_WCS": str(self.fixture),
+        self.environment = patch.dict(os.environ, {"EXOPLANET_WORLD_ASTAP_EXE": str(self.executable),
+            "EXOPLANET_WORLD_ASTAP_CATALOG": str(self.catalog), "ASTAP_TEST_WCS": str(self.fixture),
             "ASTAP_TEST_ARGS": str(self.root / "args.json")})
         self.environment.start()
         buffer = io.BytesIO()

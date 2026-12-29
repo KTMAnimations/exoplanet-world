@@ -7,9 +7,9 @@ import { getAccountAstrometryKey, saveAccountAstrometryKey } from '../src/lib/ac
 
 test('account keys persist encrypted, remain isolated, and can be replaced or removed', async () => {
   const root = await mkdtemp(path.join(tmpdir(), 'astrometry-account-'));
-  const oldRoot = process.env.EXORELAY_DATA_ROOT, oldSecret = process.env.EXORELAY_SESSION_SECRET;
-  process.env.EXORELAY_DATA_ROOT = root;
-  process.env.EXORELAY_SESSION_SECRET = 'test-account-encryption-secret-with-enough-length';
+  const oldRoot = process.env.EXOPLANET_WORLD_DATA_ROOT, oldSecret = process.env.EXOPLANET_WORLD_SESSION_SECRET;
+  process.env.EXOPLANET_WORLD_DATA_ROOT = root;
+  process.env.EXOPLANET_WORLD_SESSION_SECRET = 'test-account-encryption-secret-with-enough-length';
   const first = '11111111-1111-4111-8111-111111111111', second = '22222222-2222-4222-8222-222222222222';
   try {
     assert.equal(await getAccountAstrometryKey(first), null);
@@ -27,8 +27,8 @@ test('account keys persist encrypted, remain isolated, and can be replaced or re
     await saveAccountAstrometryKey(first, null);
     assert.equal(await getAccountAstrometryKey(first), null);
   } finally {
-    if (oldRoot === undefined) delete process.env.EXORELAY_DATA_ROOT; else process.env.EXORELAY_DATA_ROOT = oldRoot;
-    if (oldSecret === undefined) delete process.env.EXORELAY_SESSION_SECRET; else process.env.EXORELAY_SESSION_SECRET = oldSecret;
+    if (oldRoot === undefined) delete process.env.EXOPLANET_WORLD_DATA_ROOT; else process.env.EXOPLANET_WORLD_DATA_ROOT = oldRoot;
+    if (oldSecret === undefined) delete process.env.EXOPLANET_WORLD_SESSION_SECRET; else process.env.EXOPLANET_WORLD_SESSION_SECRET = oldSecret;
     await rm(root, { recursive: true, force: true });
   }
 });

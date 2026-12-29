@@ -167,7 +167,7 @@ class LauncherTests(unittest.TestCase):
         exec(compile(ast.Module(body=body, type_ignores=[]), str(source), "exec"), namespace)
         exec("def main():\n    record(check_coordinates(1216., 1210., 1205., 1185., 1., 1., 1205, 1185))\n", namespace)
         original_prompt = namespace["prompt_user_for_coordinates"]
-        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_JOB_ROOT": directory}), \
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXOPLANET_WORLD_JOB_ROOT": directory}), \
              patch("app.exotic_process.runpy.run_module", return_value=namespace):
             run_exotic()
             audit = json.loads((Path(directory) / "photometry-review.json").read_text())
@@ -208,7 +208,7 @@ class LauncherTests(unittest.TestCase):
         namespace.update(files=np.asarray(status.filenameList), fits=SimpleNamespace(getdata=Mock(return_value=pixels)),
                          exotic_UIprevTPX=40, exotic_UIprevTPY=35, log_info=Mock(), info=info)
         exec(compile(ast.fix_missing_locations(ast.Module(body=[entry],type_ignores=[])),str(source),"exec"),namespace)
-        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ,{"EXORELAY_JOB_ROOT":directory}), \
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ,{"EXOPLANET_WORLD_JOB_ROOT":directory}), \
              patch("app.exotic_process.runpy.run_module",return_value=namespace):
             run_exotic()
             audit = json.loads((Path(directory)/"photometry-review.json").read_text())

@@ -93,7 +93,7 @@ def cached_catalog_scrape(original, catalog_error, saved_identity):
 
     @wraps(original)
     def scrape(self, filename="eaConf.json"):
-        root = os.environ.get("EXOPLANET_WORLD_JOB_ROOT", os.environ.get("EXORELAY_JOB_ROOT"))
+        root = os.environ.get("EXOPLANET_WORLD_JOB_ROOT")
         root = Path(root).resolve() if root else None
         path = Path(filename).absolute()
         #cache belongs to one private job

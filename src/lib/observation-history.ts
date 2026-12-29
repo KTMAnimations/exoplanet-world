@@ -13,7 +13,7 @@ export async function observationHistory(userId: string, includeFrames = true, t
     COALESCE(submission->>'state' = 'submitted', false) AS submitted,
     submission->>'receiptUrl' AS receipt_url
     FROM jobs WHERE user_id = $1 ORDER BY updated_at DESC LIMIT 1000`, [userId]);
-  const work = includeFrames ? await realpath(/*keep turbopack from tracing this path*/ resolve(/*keep turbopack from tracing this path*/ (process.env.EXOPLANET_WORLD_WORK_ROOT ?? process.env.EXORELAY_WORK_ROOT) ?? join(process.cwd(), "runtime", "work"))).catch(() => null) : null;
+  const work = includeFrames ? await realpath(/*keep turbopack from tracing this path*/ resolve(/*keep turbopack from tracing this path*/ process.env.EXOPLANET_WORLD_WORK_ROOT ?? join(process.cwd(), "runtime", "work"))).catch(() => null) : null;
   const history: ObservationHistory[] = [];
   for (let offset = 0; offset < rows.length; offset += 12) {
     const batch = await Promise.all(rows.slice(offset, offset + 12).map(async row => {

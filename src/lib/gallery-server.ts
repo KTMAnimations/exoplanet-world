@@ -43,7 +43,7 @@ async function submittedJobs(id?: string, limit?: number) {
 
 async function scientificSource(id: string, artifact: Artifact) {
   if (!isPublicOutput(artifact)) return null;
-  return resultFileSource(resolve((process.env.EXOPLANET_WORLD_WORK_ROOT ?? process.env.EXORELAY_WORK_ROOT)
+  return resultFileSource(resolve(process.env.EXOPLANET_WORLD_WORK_ROOT
     ?? join(process.cwd(), "runtime", "work"), id), artifact.path);
 }
 

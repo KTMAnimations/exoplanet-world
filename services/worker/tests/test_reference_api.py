@@ -21,7 +21,7 @@ from app.store import JobStore
 class ReferenceApiTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
-        self.environment = patch.dict(os.environ, {"EXORELAY_WORK_ROOT": self.temporary.name, "EXORELAY_WORKER_TOKEN": "fixture-token"})
+        self.environment = patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": self.temporary.name, "EXOPLANET_WORLD_WORKER_TOKEN": "fixture-token"})
         self.environment.start()
         from app import main
         self.main = main

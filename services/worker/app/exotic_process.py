@@ -223,7 +223,7 @@ def saved_catalog_identity(name):
 
 def saved_planet_identity(name):
     """reuse verified nasa name, not parameters"""
-    root = os.environ.get("EXOPLANET_WORLD_JOB_ROOT", os.environ.get("EXORELAY_JOB_ROOT"))
+    root = os.environ.get("EXOPLANET_WORLD_JOB_ROOT")
     if not root:
         return None
     path = Path(root) / "planet-identity.json"
@@ -257,7 +257,7 @@ def catalog_query(self, base_url, query, dataframe=True):
                     raise NasaCatalogError("The selected planet's catalog identity could not be verified. Retry the lookup before reducing.") from error
             if not identity:
                 raise NasaCatalogError("No unique catalog planet matches the selected name. Confirm its full designation.")
-            if root := os.environ.get("EXOPLANET_WORLD_JOB_ROOT", os.environ.get("EXORELAY_JOB_ROOT")):
+            if root := os.environ.get("EXOPLANET_WORLD_JOB_ROOT"):
                 temporary = None
                 try:
                     with tempfile.NamedTemporaryFile(mode="w", dir=root, suffix=".tmp", delete=False) as file:
@@ -439,7 +439,7 @@ def run_exotic():
             except _ReferenceStarAbort as stopped:
                 raise stopped.error from None
     finally:
-        if (root := os.environ.get("EXOPLANET_WORLD_JOB_ROOT", os.environ.get("EXORELAY_JOB_ROOT"))) and (target_validity or initialization["wcs_target_disagreements"]):
+        if (root := os.environ.get("EXOPLANET_WORLD_JOB_ROOT")) and (target_validity or initialization["wcs_target_disagreements"]):
             try:
                 path = Path(root) / "photometry-review.json"
                 temporary = path.with_suffix(".json.tmp")
@@ -487,7 +487,7 @@ def reduction_main():
     NASAExoplanetArchive._new_scrape = cached_catalog_scrape(
         NASAExoplanetArchive._new_scrape, NasaCatalogError, saved_planet_identity)
     try:
-        job_root = os.environ.get("EXOPLANET_WORLD_JOB_ROOT", os.environ.get("EXORELAY_JOB_ROOT"))
+        job_root = os.environ.get("EXOPLANET_WORLD_JOB_ROOT")
         with reproducible_sampling(job_root, portable=True), native_lco_inputs(job_root), noninteractive_input():
             try:
                 from .mid_transit_choice import apply as apply_mid_transit

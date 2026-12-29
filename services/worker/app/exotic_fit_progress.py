@@ -23,7 +23,7 @@ def read_progress(root):
 
 def reporting_candidates(original, observer=None):
     completed, total, last_write = 0, None, float("-inf")
-    root = Path(value) if (value := os.environ.get("EXOPLANET_WORLD_JOB_ROOT", os.environ.get("EXORELAY_JOB_ROOT"))) else None
+    root = Path(value) if (value := os.environ.get("EXOPLANET_WORLD_JOB_ROOT")) else None
 
     def publish():
         nonlocal last_write

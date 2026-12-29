@@ -214,7 +214,7 @@ class PortalSessionTests(unittest.IsolatedAsyncioTestCase):
         self.sessions.api_request = AsyncMock(side_effect=self.observer_api())
         await self.sessions.profile(self.session, include_equipment=False)
         self.session.context.storage_state = AsyncMock(return_value={"cookies": [], "origins": []})
-        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {"EXORELAY_AAVSO_SESSION_ROOT": root}), \
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {"EXOPLANET_WORLD_AAVSO_SESSION_ROOT": root}), \
                 patch("app.credentials.save_device") as device:
             self.session.token = "t" * 48
             await self.sessions.persist(self.session, {"observerCode": "RVBA"})

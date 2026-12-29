@@ -15,7 +15,7 @@ from .exotic_fit_progress import read_progress
 
 class JobStore:
     def __init__(self) -> None:
-        work_root = Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "/work")))
+        work_root = Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", "/work"))
         work_root.mkdir(parents=True, exist_ok=True)
         self.path = work_root / "jobs.sqlite3"
         self.lock = Lock()
@@ -215,7 +215,7 @@ class JobStore:
                 advance(26, "Starting the reduction")
             if "Dark subtracting images" in clean_tail:
                 advance(28, "Calibrating science frames")
-            startup = re.findall(r"^(?:EXOPLANET_WORLD|EXORELAY)_STAGE: (2[0-9])\t([^\n]{1,200})$", clean_tail, re.MULTILINE)
+            startup = re.findall(r"^EXOPLANET_WORLD_STAGE: (2[0-9])\t([^\n]{1,200})$", clean_tail, re.MULTILINE)
             if startup and progress < 30:
                 percent, description = startup[-1]
                 advance(max(progress, int(percent)), description)

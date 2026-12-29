@@ -176,7 +176,7 @@ class LcoAuditTests(unittest.TestCase):
             self.assertIn("lco-provenance.json",bundle.namelist())
             self.assertNotIn("dataset/original.fits",bundle.namelist())
         destination=self.root/"server"
-        with patch.dict(os.environ,{"EXORELAY_MIN_FREE_BYTES":"0"}):
+        with patch.dict(os.environ,{"EXOPLANET_WORLD_MIN_FREE_BYTES":"0"}):
             import_bundle(archive,destination,job_id=job,attempt=attempt,source_sha256="a"*64,observer_code="TEST")
         with zipfile.ZipFile(destination/"submission.zip") as bundle:
             self.assertEqual(json.loads(bundle.read("lco-provenance.json"))["files"][0]["id"],123)

@@ -5,7 +5,6 @@ import { query } from "@/lib/db";
 import { recordActivity } from "@/lib/sign-in-audit";
 
 const COOKIE_NAME = "exoplanet_world_session";
-const LEGACY_COOKIE_NAME = "exorelay_session";
 //logins never expire until sign out
 const COOKIE_SECONDS = 60 * 60 * 24 * 400;
 
@@ -31,7 +30,7 @@ export function hashSessionToken(token: string) {
 
 export async function currentUser(): Promise<SessionUser | null> {
   const jar = await cookies();
-  const token = jar.get(COOKIE_NAME)?.value ?? jar.get(LEGACY_COOKIE_NAME)?.value;
+  const token = jar.get(COOKIE_NAME)?.value;
   if (!token) return null;
   const result = await query<SessionRow>(
     `SELECT u.id, u.email, u.display_name, a.observer_code, u.aavso_profile
@@ -71,13 +70,6 @@ export async function createSession(userId: string) {
 }
 
 export function attachSession(response: NextResponse, token: string) {
-  response.cookies.set(LEGACY_COOKIE_NAME, "", {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production" && process.env.NEXT_PUBLIC_APP_URL?.startsWith("https://"),
-    maxAge: 0,
-    path: "/",
-  });
   response.cookies.set(COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: "lax",
@@ -91,12 +83,12 @@ export function attachSession(response: NextResponse, token: string) {
 //slide login cookie forward each visit
 export async function refreshSession(response: NextResponse) {
   const jar = await cookies();
-  const token = jar.get(COOKIE_NAME)?.value ?? jar.get(LEGACY_COOKIE_NAME)?.value;
+  const token = jar.get(COOKIE_NAME)?.value;
   if (token) attachSession(response, token);
 }
 
 export function clearSession(response: NextResponse) {
-  for (const name of [LEGACY_COOKIE_NAME, COOKIE_NAME]) response.cookies.set(name, "", {
+  response.cookies.set(COOKIE_NAME, "", {
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production" && process.env.NEXT_PUBLIC_APP_URL?.startsWith("https://"),
@@ -115,6 +107,6 @@ export function assertSameOrigin(request: Request) {
 
 export async function deleteCurrentSession() {
   const jar = await cookies();
-  const token = jar.get(COOKIE_NAME)?.value ?? jar.get(LEGACY_COOKIE_NAME)?.value;
+  const token = jar.get(COOKIE_NAME)?.value;
   if (token) await query("DELETE FROM sessions WHERE token_hash = $1", [hashSessionToken(token)]);
 }

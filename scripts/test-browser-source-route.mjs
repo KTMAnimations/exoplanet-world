@@ -17,7 +17,7 @@ function route({owned=true,signedIn=true,state='ready',progress=3,execution=null
     '@/lib/worker':{getWorkerBrowserSource:async(jobId,options)=>{calls.push({worker:jobId,options});return new Response('zip',{headers:{'Content-Length':String(size),'Content-Type':type,'X-Browser-Source-Sha256':'a'.repeat(64),...(inputSize?{'X-Browser-Source-Size':String(inputSize)}:{})}});}},
   };
   const source=ts.transpileModule(readFileSync(new URL('../src/app/api/jobs/[id]/browser-source/route.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText;
-  vm.runInNewContext(source,{exports,require:name=>mocks[name]??archiveRegistry(name),Response,URL,process:{env:{EXORELAY_LOCAL_EXECUTION_ENABLED:'true',EXORELAY_SESSION_SECRET:secret}}});
+  vm.runInNewContext(source,{exports,require:name=>mocks[name]??archiveRegistry(name),Response,URL,process:{env:{EXOPLANET_WORLD_LOCAL_EXECUTION_ENABLED:'true',EXOPLANET_WORLD_SESSION_SECRET:secret}}});
   return {calls,get:(search='')=>exports.GET(new Request('https://example.test/api/jobs/'+id+'/browser-source'+search),{params:Promise.resolve({id})})};
 }
 test('browser input downloads enforce account ownership and ready server state before reading any files',async()=>{
@@ -196,7 +196,7 @@ async function sourceUpload({owned=true,state='ready',attempt=id,submission=null
     '@/lib/storage':{requireStorageSpace:async()=>{}},
   };
   const source=ts.transpileModule(readFileSync(new URL('../src/app/api/jobs/[id]/execution/source/route.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText;
-  vm.runInNewContext(source,{exports,require:name=>name.startsWith('node:')?nativeRequire(name):mocks[name],Response,process:{env:{EXORELAY_DATA_ROOT:root},cwd:()=>root}});
+  vm.runInNewContext(source,{exports,require:name=>name.startsWith('node:')?nativeRequire(name):mocks[name],Response,process:{env:{EXOPLANET_WORLD_DATA_ROOT:root},cwd:()=>root}});
   const response=await exports.PUT(new Request('https://example.test/api/jobs/'+id+'/execution/source',{method:'PUT',headers:{'x-browser-attempt':id},body:input}),{params:Promise.resolve({id})});
   return {response,root,calls};
 }

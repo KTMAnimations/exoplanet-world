@@ -23,7 +23,7 @@ class DrainTests(unittest.TestCase):
             self.assertFalse(drain.draining(root, 1000))
 
     def test_new_work_is_refused_and_nothing_is_recorded_while_a_deployment_waits(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": tmp}):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": tmp}):
             from app import main
             store = JobStore()
             request = ReductionRequest(job_id="held", archive_path="held/input.zip", inspect_only=True)

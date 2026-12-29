@@ -6,7 +6,7 @@ import type { NextResponse } from "next/server";
 const COOKIE = "exoplanet_aavso_login";
 type Login = { owner: string; session: string; expires: number; email?: string };
 function mac(value: string) {
-  const secret = (process.env.EXOPLANET_WORLD_SESSION_SECRET ?? process.env.EXORELAY_SESSION_SECRET);
+  const secret = process.env.EXOPLANET_WORLD_SESSION_SECRET;
   if (!secret || secret.length < 32) throw new Error("Session authentication is not configured.");
   return createHmac("sha256", secret).update(`aavso-login:${value}`).digest("hex");
 }

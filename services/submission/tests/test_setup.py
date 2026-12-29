@@ -35,7 +35,7 @@ class MatchHintTests(unittest.TestCase):
         import os
         from app import setup_hints
         owner = uuid4()
-        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {"EXORELAY_AAVSO_SESSION_ROOT": root}):
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {"EXOPLANET_WORLD_AAVSO_SESSION_ROOT": root}):
             self.assertEqual(setup_hints.load(owner, "TEST"), {})
             matches = {f'["sites", "{index}"]': [str(index + 1), True] for index in range(70)}
             setup_hints.save(owner, "TEST", matches)

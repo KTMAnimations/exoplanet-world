@@ -236,7 +236,7 @@ function loginCookies() {
   let cookie;
   const exports = {};
   const source = ts.transpileModule(readFileSync(new URL("../src/lib/aavso-login.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
-  vm.runInNewContext(source, { exports, Buffer, Date, process: { env: { EXORELAY_SESSION_SECRET: "test-session-secret-for-cookie-signature" } }, require: (name) => {
+  vm.runInNewContext(source, { exports, Buffer, Date, process: { env: { EXOPLANET_WORLD_SESSION_SECRET: "test-session-secret-for-cookie-signature" } }, require: (name) => {
     if (name === "server-only") return {};
     if (name === "next/headers") return { cookies: async () => ({ get: () => cookie ? { value: cookie } : undefined }) };
     return realRequire(name);

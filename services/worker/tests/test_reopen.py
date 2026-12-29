@@ -15,7 +15,7 @@ class ReopenTests(unittest.TestCase):
         from app.models import ReductionStatus, JobState
         from app.store import JobStore
         with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {
-            'EXORELAY_WORK_ROOT': temporary + '/work', 'EXORELAY_DATA_ROOT': temporary + '/data', 'EXORELAY_WORKER_TOKEN': 'reopen-token',
+            'EXOPLANET_WORLD_WORK_ROOT': temporary + '/work', 'EXOPLANET_WORLD_DATA_ROOT': temporary + '/data', 'EXOPLANET_WORLD_WORKER_TOKEN': 'reopen-token',
         }):
             from app import main
             store = JobStore(); headers = {'Authorization': 'Bearer reopen-token'}

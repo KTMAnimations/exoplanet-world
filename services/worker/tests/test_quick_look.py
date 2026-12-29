@@ -40,7 +40,7 @@ class QuickLookTests(unittest.TestCase):
                 scope = {"log_info": logger, "np": np}
                 exec("def entry(photometry_info):\n" + "\n".join("    " + line for line in native.splitlines()), scope)
                 original = scope["log_info"]
-                with patch.dict("os.environ", {"EXORELAY_JOB_ROOT": directory}), quick_look(scope, scope["entry"]):
+                with patch.dict("os.environ", {"EXOPLANET_WORLD_JOB_ROOT": directory}), quick_look(scope, scope["entry"]):
                     scope["entry"]({"best_fit_lc": fit, "comp_star_num": 2,
                                     "min_aperture": aperture, "min_annulus": 9, "min_std": .01})
                 self.assertIs(scope["log_info"], original)
@@ -76,7 +76,7 @@ class QuickLookTests(unittest.TestCase):
         scope = {"log_info": Mock()}
         exec('def entry(photometry_info):\n    log_info("Best Comparison Star: #1")\n    return "posterior still runs"', scope)
         for error in [ValueError("bad data"), OSError("read only")]:
-            with patch.dict("os.environ", {"EXORELAY_JOB_ROOT": "/unused"}), patch("app.quick_look.save_preview", side_effect=error) as save:
+            with patch.dict("os.environ", {"EXOPLANET_WORLD_JOB_ROOT": "/unused"}), patch("app.quick_look.save_preview", side_effect=error) as save:
                 with quick_look(scope, scope["entry"]):
                     self.assertEqual(scope["entry"]({"best_fit_lc": fixture()}), "posterior still runs")
                 save.assert_called_once()
@@ -84,7 +84,7 @@ class QuickLookTests(unittest.TestCase):
     def test_only_selected_fit_and_only_once(self):
         scope = {"log_info": Mock()}
         exec('def entry(photometry_info):\n    log_info("Best Comparison Star: None")\n    log_info("Best Comparison Star: None")', scope)
-        with patch.dict("os.environ", {"EXORELAY_JOB_ROOT": "/unused"}), patch("app.quick_look.save_preview") as save:
+        with patch.dict("os.environ", {"EXOPLANET_WORLD_JOB_ROOT": "/unused"}), patch("app.quick_look.save_preview") as save:
             with quick_look(scope, scope["entry"]):
                 scope["log_info"]("Best Comparison Star: #9")
                 save.assert_not_called()

@@ -22,59 +22,44 @@ function load(name, env, mocks = {}, extra = {}) {
 const jar = values => ({ get: name => name in values ? { value: values[name] } : undefined });
 const secret = "same-private-session-signing-secret-123";
 
-test("current service configuration wins while existing configuration remains usable", async () => {
-  for (const env of [
-    { EXORELAY_SUBMISSION_URL: "http://existing", EXORELAY_SUBMISSION_TOKEN: "same-token" },
-    { EXOPLANET_WORLD_SUBMISSION_URL: "http://existing", EXOPLANET_WORLD_SUBMISSION_TOKEN: "same-token" },
-    { EXOPLANET_WORLD_SUBMISSION_URL: "http://existing", EXOPLANET_WORLD_SUBMISSION_TOKEN: "same-token",
-      EXORELAY_SUBMISSION_URL: "http://previous", EXORELAY_SUBMISSION_TOKEN: "previous-token" },
-  ]) {
-    const calls = [];
-    const api = load("submission", env, {}, { fetch: async (url, options) => {
+test("service configuration uses the Exoplanet World names", async () => {
+  const calls = [];
+  const api = load("submission", { EXOPLANET_WORLD_SUBMISSION_URL: "http://existing", EXOPLANET_WORLD_SUBMISSION_TOKEN: "same-token" }, {}, {
+    fetch: async (url, options) => {
       calls.push([url, options.headers.Authorization]);
       return Response.json({ percent: 25, message: "Preparing equipment", active: true });
     } });
-    await api.submissionProgress("job");
-    assert.deepEqual(calls, [["http://existing/status/job", "Bearer same-token"]]);
-  }
-  const disabled = load("submission", { EXOPLANET_WORLD_SUBMISSION_TOKEN: "", EXORELAY_SUBMISSION_TOKEN: "previous-token" });
+  await api.submissionProgress("job");
+  assert.deepEqual(calls, [["http://existing/status/job", "Bearer same-token"]]);
+  const disabled = load("submission", { EXOPLANET_WORLD_SUBMISSION_TOKEN: "" });
   await assert.rejects(disabled.submissionProgress("job"), /EXOPLANET_WORLD_SUBMISSION_TOKEN is not configured/);
 });
 
-test("existing login cookies retain the same database session and current cookies take precedence", async () => {
-  for (const values of [
-    { exorelay_session: "same-session" },
-    { exoplanet_world_session: "same-session" },
-    { exorelay_session: "previous-session", exoplanet_world_session: "same-session" },
-  ]) {
-    const calls = [];
-    const api = load("session", {}, {
-      "next/headers": { cookies: async () => jar(values), headers: async () => new Headers({ "cf-connecting-ip": "192.0.2.7" }) },
-      "@/lib/db": { query: async (_sql, parameters) => { calls.push(parameters); return { rows: [{ id: "owner", email: "observer@example.test", observer_code: "TEST" }] }; } },
-    });
-    activity.length = 0;
-    assert.equal((await api.currentUser()).id, "owner");
-    assert.deepEqual(activity, [["192.0.2.7", "TEST"]], "a signed-in request records the account's address");
-    assert.equal(calls[0][0], createHash("sha256").update("same-session").digest("hex"));
-    await api.deleteCurrentSession();
-    assert.equal(calls[1][0], calls[0][0]);
-  }
-});
-
-test("an invalid current login cookie cannot fall back to a valid legacy cookie", async () => {
+test("the login cookie finds its database session and logout deletes it", async () => {
   const calls = [];
   const api = load("session", {}, {
-    "next/headers": { cookies: async () => jar({ exoplanet_world_session: "invalid-current", exorelay_session: "valid-previous" }) },
-    "@/lib/db": { query: async (_sql, parameters) => { calls.push(parameters); return { rows: [] }; } },
+    "next/headers": { cookies: async () => jar({ exoplanet_world_session: "same-session" }), headers: async () => new Headers({ "cf-connecting-ip": "192.0.2.7" }) },
+    "@/lib/db": { query: async (_sql, parameters) => { calls.push(parameters); return { rows: [{ id: "owner", email: "observer@example.test", observer_code: "TEST" }] }; } },
   });
-  assert.equal(await api.currentUser(), null);
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0][0], createHash("sha256").update("invalid-current").digest("hex"));
+  activity.length = 0;
+  assert.equal((await api.currentUser()).id, "owner");
+  assert.deepEqual(activity, [["192.0.2.7", "TEST"]], "a signed-in request records the account's address");
+  assert.equal(calls[0][0], createHash("sha256").update("same-session").digest("hex"));
+  await api.deleteCurrentSession();
+  assert.equal(calls[1][0], calls[0][0]);
 });
 
-test("sign-in uses the current cookie and logout clears both spellings", () => {
+test("a request without the login cookie is signed out", async () => {
+  const api = load("session", {}, {
+    "next/headers": { cookies: async () => jar({ other_session: "unrelated" }) },
+    "@/lib/db": { query: async () => { throw new Error("no lookup without the login cookie"); } },
+  });
+  assert.equal(await api.currentUser(), null);
+});
+
+test("sign-in sets the login cookie and logout clears it", () => {
   const api = load("session", { NODE_ENV: "production", NEXT_PUBLIC_APP_URL: "https://exoplanet.world" }, { "@/lib/db": {}, "next/headers": {} });
-  const values = { exorelay_session: "previous-session" };
+  const values = {};
   const response = { cookies: { set(name, value, options) {
     assert.equal(options.httpOnly, true);
     assert.equal(options.secure, true);
@@ -83,7 +68,6 @@ test("sign-in uses the current cookie and logout clears both spellings", () => {
   } } };
   api.attachSession(response, "current-session");
   assert.deepEqual(values, { exoplanet_world_session: "current-session" });
-  values.exorelay_session = "previous-session";
   api.clearSession(response);
   assert.deepEqual(values, {});
 });

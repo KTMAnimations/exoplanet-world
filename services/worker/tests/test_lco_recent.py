@@ -615,7 +615,7 @@ class LcoRecentTests(unittest.TestCase):
         archive = RecentTargets(self.path); archive._load()
         archive.requests = [time.time()] * 850
         archive._save()
-        with patch.dict(os.environ, {'EXORELAY_LCO_API_TOKEN': 'private-test-token'}):
+        with patch.dict(os.environ, {'EXOPLANET_WORLD_LCO_API_TOKEN': 'private-test-token'}):
             reloaded = RecentTargets(self.path); reloaded.thread = object()
             result = reloaded.listing()
             self.assertEqual(result['request_budget_daily'], 30_000)

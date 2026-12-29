@@ -30,7 +30,7 @@ function route({ signedIn = true, owned = true, state = "running", error = null,
     "@/lib/quick-look": { parseQuickLook },
     "node:fs/promises": { stat: async file => { reads.push(file); if (missing || file.endsWith("registration.json") && registration === undefined) throw Error("ENOENT"); return { size }; },
       readFile: async file => { reads.push(file); return file.endsWith("registration.json") ? registration : content; } },
-  }, { Response, process: { env: { EXORELAY_WORK_ROOT: "/work" } } });
+  }, { Response, process: { env: { EXOPLANET_WORLD_WORK_ROOT: "/work" } } });
   return { call: (jobId = id) => GET(new Request("https://example.test"), { params: Promise.resolve({ id: jobId }) }), reads, queries };
 }
 

@@ -36,7 +36,7 @@ if (mode === "--read") {
   };
 
   //needed to read all accounts
-  const emails = new Map(single ? [] : onHost(["sudo -n -u postgres psql -X -At -d exorelay -c",
+  const emails = new Map(single ? [] : onHost(["sudo -n -u postgres psql -X -At -d exoplanet_world -c",
     "'SELECT a.observer_code, u.aavso_email FROM aavso_accounts a JOIN users u ON u.id = a.user_id ORDER BY 1'",
   ]).map(line => line.split("|")).filter(([code]) => validCode(code)));
   const codes = single ? [single] : [...emails.keys()];

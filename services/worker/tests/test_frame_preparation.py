@@ -25,8 +25,8 @@ class FramePreparationTests(unittest.TestCase):
         job = str(uuid4()); root = Path(self.temp.name) / job; root.mkdir()
         shutil.move(str(self.dataset), root / 'dataset')
         self.dataset = root / 'dataset'
-        with patch.dict(os.environ, {'EXORELAY_WORK_ROOT': self.temp.name, 'EXORELAY_DATA_ROOT': self.temp.name + '/inputs',
-                                    'EXORELAY_WORKER_TOKEN': 'local-review-transfer-test'}):
+        with patch.dict(os.environ, {'EXOPLANET_WORLD_WORK_ROOT': self.temp.name, 'EXOPLANET_WORLD_DATA_ROOT': self.temp.name + '/inputs',
+                                    'EXOPLANET_WORLD_WORKER_TOKEN': 'local-review-transfer-test'}):
             from app import main
             with patch.object(main, 'store', SimpleNamespace(path=Path(self.temp.name) / 'jobs.sqlite3')), \
                  patch.object(main, 'observation_review', return_value=self.review), \

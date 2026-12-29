@@ -92,7 +92,7 @@ def check_import_space(root: Path, frames: int, width: int, height: int, *,
     estimated_bytes = total_bytes + math.ceil(total_bytes / downloaded * 1.2) * (frames - downloaded)
     working_bytes = 512 * 1024**2 + width * height * 16 + frames * 65536
     additional = estimated_bytes - written_bytes + working_bytes
-    reserve = int(os.environ.get("EXOPLANET_WORLD_MIN_FREE_BYTES", os.environ.get("EXORELAY_MIN_FREE_BYTES", GIB)))
+    reserve = int(os.environ.get("EXOPLANET_WORLD_MIN_FREE_BYTES", GIB))
     free = shutil.disk_usage(root).free
     if additional + reserve > free:
         raise ValueError(f"This complete sequence needs about {(additional + reserve) / GIB:.1f} GB free "

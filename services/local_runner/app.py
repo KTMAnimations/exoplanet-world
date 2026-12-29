@@ -61,7 +61,7 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
     session = secrets.token_urlsafe(32)
     static = static or Path(__file__).with_name("static")
     origin = f"http://127.0.0.1:{port}"
-    internal_headers = {"Authorization": f"Bearer {os.environ['EXOPLANET_WORLD_WORKER_TOKEN' if 'EXOPLANET_WORLD_WORKER_TOKEN' in os.environ else 'EXORELAY_WORKER_TOKEN']}"}
+    internal_headers = {"Authorization": f"Bearer {os.environ['EXOPLANET_WORLD_WORKER_TOKEN']}"}
 
     async def native(method, path, *, body=None, params=None):
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=worker.app), base_url="http://worker") as client:
@@ -188,10 +188,10 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
         if not report and not name.lower().endswith(".zip"):
             raise HTTPException(422, "Choose a ZIP or an EXOTIC report (.txt).")
         job_id = str(uuid4())
-        directory = Path(os.environ["EXOPLANET_WORLD_DATA_ROOT" if "EXOPLANET_WORLD_DATA_ROOT" in os.environ else "EXORELAY_DATA_ROOT"]) / job_id
+        directory = Path(os.environ["EXOPLANET_WORLD_DATA_ROOT"]) / job_id
         directory.mkdir(parents=True)
         archive = directory / ("input.txt" if report else "input.zip")
-        limit = 5_000_000 if report else int(os.environ.get("EXOPLANET_WORLD_MAX_UPLOAD_BYTES", os.environ.get("EXORELAY_MAX_UPLOAD_BYTES", 1024**3)))
+        limit = 5_000_000 if report else int(os.environ.get("EXOPLANET_WORLD_MAX_UPLOAD_BYTES", 1024**3))
         size, checked = 0, 0
         digest = hashlib.sha256()
         try:
@@ -385,7 +385,7 @@ def create_app(root: Path, server: str, port: int, *, worker=None, static: Path 
             if response.status_code >= 400:
                 return response
             import shutil
-            data = _safe_child(Path(os.environ["EXOPLANET_WORLD_DATA_ROOT" if "EXOPLANET_WORLD_DATA_ROOT" in os.environ else "EXORELAY_DATA_ROOT"]), job_id)
+            data = _safe_child(Path(os.environ["EXOPLANET_WORLD_DATA_ROOT"]), job_id)
             await asyncio.to_thread(shutil.rmtree, data, True)
             (cloud.root / "jobs" / f"{job_id}.json").unlink(missing_ok=True)
             return {"removed": True}

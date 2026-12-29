@@ -11,7 +11,7 @@ export async function register() {
     setInterval(clean, 60 * 60 * 1000).unref();
   }
   if (process.env.NEXT_RUNTIME === "nodejs" && process.env.DATABASE_URL
-    && (process.env.EXOPLANET_WORLD_WORKER_TOKEN ?? process.env.EXORELAY_WORKER_TOKEN)) {
+    && process.env.EXOPLANET_WORLD_WORKER_TOKEN) {
     const { startInputMaintenance } = await import("@/lib/input-maintenance");
     startInputMaintenance();
     const { startJobSync } = await import("@/lib/job-sync");

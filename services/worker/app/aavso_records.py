@@ -42,7 +42,7 @@ class RecordCount:
         self.forced = 0
 
     def _path(self):
-        return self.path or Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", os.environ.get("EXORELAY_WORK_ROOT", "runtime/work"))) / "aavso-record-count.json"
+        return self.path or Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", "runtime/work")) / "aavso-record-count.json"
 
     def _load(self):
         if self.state is None:

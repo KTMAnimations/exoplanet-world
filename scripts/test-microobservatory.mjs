@@ -89,7 +89,7 @@ function flagModule(dataRoot, workRoot) {
   const exports = {};
   const source = ts.transpileModule(readFileSync(new URL("../src/lib/archive-flags.ts", import.meta.url), "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
   vm.runInNewContext(source, { exports, require: name => ({ "node:fs/promises": fs, "node:path": path, "node:crypto": crypto })[name] ?? archiveRegistry(name),
-    process: { env: { EXORELAY_DATA_ROOT: dataRoot, EXORELAY_WORK_ROOT: workRoot }, cwd: () => process.cwd() } });
+    process: { env: { EXOPLANET_WORLD_DATA_ROOT: dataRoot, EXOPLANET_WORLD_WORK_ROOT: workRoot }, cwd: () => process.cwd() } });
   return exports;
 }
 const { archiveDatasetKey } = flagModule();
@@ -457,7 +457,7 @@ test("observation history reads only owned reviews and the summary route never r
   const source=ts.transpileModule(readFileSync(new URL("../src/lib/observation-history.ts",import.meta.url),"utf8"),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText;
   vm.runInNewContext(source,{exports,require:name=>({"node:fs/promises":fs,"node:path":path,"@/lib/db":{query:async(sql,values)=>{
     calls.push({sql,values});return {rows:[row]};
-  }}})[name],process:{env:{EXORELAY_WORK_ROOT:root}}});
+  }}})[name],process:{env:{EXOPLANET_WORLD_WORK_ROOT:root}}});
   const result=await exports.observationHistory("owner");
   assert.match(calls[0].sql,/WHERE user_id = \$1/);
   assert.deepEqual(Array.from(calls[0].values),["owner"]);

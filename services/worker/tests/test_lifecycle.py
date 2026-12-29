@@ -18,7 +18,7 @@ class QueueAdmissionTests(unittest.TestCase):
         from app import main
         for operation in (main._run_job, main._inspect_job):
             with self.subTest(operation=operation.__name__), tempfile.TemporaryDirectory() as directory, \
-                    patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": directory, "EXORELAY_WORK_ROOT": directory}):
+                    patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": directory}):
                 store = JobStore()
                 job = str(uuid4())
                 root = Path(directory) / job

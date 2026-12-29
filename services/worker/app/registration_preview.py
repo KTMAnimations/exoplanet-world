@@ -68,7 +68,7 @@ def save(root: Path, payload) -> None:
 @contextmanager
 def registration_preview(namespace, entry):
     original = namespace.get("air_mass")
-    root = os.environ.get("EXOPLANET_WORLD_JOB_ROOT", os.environ.get("EXORELAY_JOB_ROOT"))
+    root = os.environ.get("EXOPLANET_WORLD_JOB_ROOT")
     if not callable(original) or not root:
         yield
         return

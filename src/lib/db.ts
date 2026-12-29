@@ -15,7 +15,7 @@ function pool() {
   if (global.__exoplanetWorldPool) return global.__exoplanetWorldPool;
   const instance = new Pool({
     connectionString: databaseUrl(),
-    max: Number((process.env.EXOPLANET_WORLD_DATABASE_POOL_SIZE ?? process.env.EXORELAY_DATABASE_POOL_SIZE) ?? 8),
+    max: Number(process.env.EXOPLANET_WORLD_DATABASE_POOL_SIZE ?? 8),
   });
   global.__exoplanetWorldPool = instance;
   return instance;

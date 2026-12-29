@@ -12,7 +12,7 @@ from app.store import JobStore
 
 class JobStoreConnectionTests(unittest.TestCase):
     def test_connections_close_after_committing_and_rolling_back(self):
-        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": directory}):
             store = JobStore()
             with store._connect() as committed:
                 committed.execute("INSERT INTO jobs(job_id,state,progress,message) VALUES ('kept','ready',18,'Ready')")
@@ -30,7 +30,7 @@ class JobStoreConnectionTests(unittest.TestCase):
 
 class JobStoreProgressTests(unittest.TestCase):
     def test_old_fit_log_cannot_advance_inspection_or_science_preparation(self):
-        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": directory}):
             store = JobStore()
             for percent in (3, 16, 18, 19):
                 job = f"inspection-{percent}"
@@ -44,23 +44,23 @@ class JobStoreProgressTests(unittest.TestCase):
                 self.assertEqual(current.message, "Checking originals 20 of 1689")
 
     def test_startup_counts_and_named_stages_update_then_yield_to_frame_progress(self):
-        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": directory}):
             store = JobStore()
             store.create(ReductionStatus(job_id="startup", state=JobState.RUNNING, progress=20, message="Loading"))
             root = Path(directory) / "startup"
             root.mkdir()
             log = root / "exotic.log"
             for count in [0, 20, 40]:
-                log.write_text(f"Starting Reduction Process\nEXORELAY_STAGE: 26\tChecking EXOTIC FITS {count} of 80\n")
+                log.write_text(f"Starting Reduction Process\nEXOPLANET_WORLD_STAGE: 26\tChecking EXOTIC FITS {count} of 80\n")
                 current = store.get("startup")
                 self.assertEqual(current.message, f"Checking EXOTIC FITS {count} of 80")
-            log.write_text("EXORELAY_STAGE: 29\tChecking WCS and comparison stars\nFinding transformation 1 of 80\n")
+            log.write_text("EXOPLANET_WORLD_STAGE: 29\tChecking WCS and comparison stars\nFinding transformation 1 of 80\n")
             self.assertEqual(store.get("startup").message, "Registered 0 of 80 frames")
             store.update("startup", progress=90, message="Posterior fit")
             self.assertEqual(store.get("startup").message, "Posterior fit")
 
     def test_worker_startup_message_yields_to_the_next_frame_and_later_fit(self):
-        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": directory}):
             store = JobStore()
             store.create(ReductionStatus(job_id="workers", state=JobState.RUNNING, progress=20, message="Loading"))
             root = Path(directory) / "workers"
@@ -82,7 +82,7 @@ class JobStoreProgressTests(unittest.TestCase):
             self.assertNotEqual(store.get("workers").message, message)
 
     def test_candidate_counts_update_within_the_same_overall_percent_and_yield_to_posterior(self):
-        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": directory}):
             store = JobStore()
             store.create(ReductionStatus(job_id="candidates", state=JobState.RUNNING, progress=75, message="Running"))
             root = Path(directory) / "candidates"
@@ -124,7 +124,7 @@ class JobStoreProgressTests(unittest.TestCase):
             self.assertEqual(len(list((root / "previous-attempts").glob("*/photometry-progress.json"))), 1)
 
     def test_an_old_registration_log_does_not_replace_a_later_fit_status(self):
-        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": directory}):
             store = JobStore()
             store.create(ReductionStatus(job_id="late-fit", state=JobState.RUNNING, progress=90, message="Fitting"))
             root = Path(directory) / "late-fit"
@@ -135,7 +135,7 @@ class JobStoreProgressTests(unittest.TestCase):
             self.assertEqual(status.message, "Fitting")
 
     def test_registration_message_updates_even_when_integer_percentage_is_unchanged(self):
-        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": directory}):
             store = JobStore()
             store.create(ReductionStatus(job_id="alignment", state=JobState.RUNNING, progress=20, message="EXOTIC"))
             root = Path(directory) / "alignment"
@@ -153,7 +153,7 @@ class JobStoreProgressTests(unittest.TestCase):
             self.assertEqual(store.get("alignment").message, "Registered 200 of 200 frames")
 
     def test_cancelled_status_cannot_be_overwritten_by_a_late_callback(self):
-        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": directory}):
             store = JobStore()
             store.create(ReductionStatus(job_id="cancel-test", state=JobState.RUNNING, progress=30, message="Running"))
             self.assertEqual(store.cancel("cancel-test").state, JobState.CANCELLED)
@@ -164,14 +164,14 @@ class JobStoreProgressTests(unittest.TestCase):
             self.assertEqual(JobStore().get("cancel-test").state, JobState.CANCELLED)
 
     def test_cancellation_does_not_change_a_completed_reduction(self):
-        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXORELAY_WORK_ROOT": directory}):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": directory}):
             store = JobStore()
             store.create(ReductionStatus(job_id="complete-test", state=JobState.SUCCEEDED, progress=100, message="Done"))
             self.assertEqual(store.cancel("complete-test").state, JobState.SUCCEEDED)
 
     def test_inferred_exotic_progress_is_saved_and_never_moves_backward(self) -> None:
         with tempfile.TemporaryDirectory() as directory, patch.dict(
-            os.environ, {"EXORELAY_WORK_ROOT": directory}
+            os.environ, {"EXOPLANET_WORLD_WORK_ROOT": directory}
         ):
             store = JobStore()
             store.create(
@@ -203,7 +203,7 @@ class JobStoreProgressTests(unittest.TestCase):
 
     def test_queued_transition_can_reset_progress_for_a_retry(self) -> None:
         with tempfile.TemporaryDirectory() as directory, patch.dict(
-            os.environ, {"EXORELAY_WORK_ROOT": directory}
+            os.environ, {"EXOPLANET_WORLD_WORK_ROOT": directory}
         ):
             store = JobStore()
             store.create(

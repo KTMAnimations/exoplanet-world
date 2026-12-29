@@ -106,7 +106,7 @@ def active_jobs(services=SERVICES) -> int:
     if not clauses:
         return 0
     query = 'SELECT count(*) FROM jobs WHERE ' + ' OR '.join(clauses)
-    count = int(run('runuser', '-u', 'postgres', '--', '/usr/bin/psql', '-d', 'exorelay', '-Atc', query,
+    count = int(run('runuser', '-u', 'postgres', '--', '/usr/bin/psql', '-d', 'exoplanet_world', '-Atc', query,
                     capture=True, timeout=15))
     database = APP / 'runtime/work/jobs.sqlite3'
     if 'worker' in services and database.exists():

@@ -73,7 +73,7 @@ class StorageFullError(OSError):
 
 
 def require_space(path: Path, additional: int = 0) -> None:
-    reserve = int(os.environ.get("EXOPLANET_WORLD_MIN_FREE_BYTES", os.environ.get("EXORELAY_MIN_FREE_BYTES", GIB)))
+    reserve = int(os.environ.get("EXOPLANET_WORLD_MIN_FREE_BYTES", GIB))
     if shutil.disk_usage(path).free < reserve + max(0, additional):
         raise StorageFullError("Storage is low. Try again when space is available.")
 

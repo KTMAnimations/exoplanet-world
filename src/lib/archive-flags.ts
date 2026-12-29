@@ -43,7 +43,7 @@ export function isBadArchiveDataset(value: Dataset, flags: Set<string>) {
 
 function accountDirectory(userId: string) {
   if (!uuid.test(userId)) throw new Error("Invalid account.");
-  return join((process.env.EXOPLANET_WORLD_DATA_ROOT ?? process.env.EXORELAY_DATA_ROOT) ?? join(process.cwd(), "runtime", "data"), "account-settings", `${userId}.archive`);
+  return join(process.env.EXOPLANET_WORLD_DATA_ROOT ?? join(process.cwd(), "runtime", "data"), "account-settings", `${userId}.archive`);
 }
 
 export async function badArchiveDatasets(userId: string): Promise<Set<string>> {
@@ -81,7 +81,7 @@ export async function rememberArchiveImport(userId: string, jobId: string, run: 
 export async function importedArchiveDataset(userId: string, jobId: string): Promise<Dataset | null> {
   try { return dataset(JSON.parse(await readFile(importPath(userId, jobId), "utf8"))); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-  const work = await realpath(/*keeps turbopack from tracing path*/ resolve(/*keeps turbopack from tracing path*/ (process.env.EXOPLANET_WORLD_WORK_ROOT ?? process.env.EXORELAY_WORK_ROOT) ?? join(process.cwd(), "runtime", "work"))).catch(() => null);
+  const work = await realpath(/*keeps turbopack from tracing path*/ resolve(/*keeps turbopack from tracing path*/ process.env.EXOPLANET_WORLD_WORK_ROOT ?? join(process.cwd(), "runtime", "work"))).catch(() => null);
   if (!work) return null;
   for (const manifest of SOURCE_MANIFESTS) {
     try {
@@ -98,7 +98,7 @@ export async function unstartedArchiveImport(userId: string, jobId: string): Pro
   let receipt: Dataset;
   try { receipt = dataset(JSON.parse(await readFile(importPath(userId, jobId), "utf8"))); }
   catch { return null; }
-  const work = resolve(/*keeps turbopack from tracing path*/ (process.env.EXOPLANET_WORLD_WORK_ROOT ?? process.env.EXORELAY_WORK_ROOT) ?? join(process.cwd(), "runtime", "work"));
+  const work = resolve(/*keeps turbopack from tracing path*/ process.env.EXOPLANET_WORLD_WORK_ROOT ?? join(process.cwd(), "runtime", "work"));
   for (const manifest of SOURCE_MANIFESTS) {
     if (await stat(/*keeps turbopack from tracing path*/ join(/*keeps turbopack from tracing path*/ work, jobId, manifest)).then(() => true, error => (error as NodeJS.ErrnoException).code !== "ENOENT")) return null;
   }

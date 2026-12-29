@@ -24,7 +24,7 @@ class CatalogSnapshotTests(unittest.TestCase):
         self.root = Path(directory.name).resolve()
         context = chdir(self.root)
         context.__enter__(); self.addCleanup(context.__exit__, None, None, None)
-        environment = patch.dict(os.environ, {"EXORELAY_JOB_ROOT": str(self.root)})
+        environment = patch.dict(os.environ, {"EXOPLANET_WORLD_JOB_ROOT": str(self.root)})
         environment.start(); self.addCleanup(environment.stop)
         self.identity = {"planet_name": "WASP-39 b", "host_name": "WASP-39"}
         self.verified = Mock(return_value=self.identity)

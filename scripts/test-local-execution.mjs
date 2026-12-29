@@ -22,10 +22,10 @@ function load(path, mocks, globals = {}) {
 
 test("local protocol uses real PostgreSQL semantics for pairing, isolation, attempts and publication", async t => {
   const db = new PGlite();
-  const root = await mkdtemp(join(tmpdir(), "exorelay-local-api-"));
+  const root = await mkdtemp(join(tmpdir(), "exoplanet-world-local-api-"));
   const owner = randomUUID(), other = randomUUID(); let currentUser = owner;
-  const environment = { env: { EXORELAY_LOCAL_EXECUTION_ENABLED: "true", EXORELAY_DATA_ROOT: root,
-    EXORELAY_SESSION_SECRET: "test-only-signing-key-".repeat(3) }, cwd: () => root };
+  const environment = { env: { EXOPLANET_WORLD_LOCAL_EXECUTION_ENABLED: "true", EXOPLANET_WORLD_DATA_ROOT: root,
+    EXOPLANET_WORLD_SESSION_SECRET: "test-only-signing-key-".repeat(3) }, cwd: () => root };
   await db.exec(`CREATE TABLE users (id uuid PRIMARY KEY);
     CREATE TABLE aavso_accounts (user_id uuid REFERENCES users(id), observer_code text);
     CREATE TABLE jobs (id uuid PRIMARY KEY, user_id uuid REFERENCES users(id), source_name text, source_size bigint,
@@ -243,7 +243,7 @@ test("local protocol uses real PostgreSQL semantics for pairing, isolation, atte
       currentUser = owner;
       const importedId = randomUUID(), importAttempt = randomUUID();
       await db.query("INSERT INTO jobs (id,user_id,source_name,source_size,state,progress) VALUES ($1,$2,'LCO-night.zip',123,'ready',18)", [importedId,owner]);
-      const receipt = browserSource.browserSourceReceipt({ owner, jobId: importedId, checksum, size: 123, name: "LCO-night.zip" }, environment.env.EXORELAY_SESSION_SECRET);
+      const receipt = browserSource.browserSourceReceipt({ owner, jobId: importedId, checksum, size: 123, name: "LCO-night.zip" }, environment.env.EXOPLANET_WORLD_SESSION_SECRET);
       const adoption = { ...source, jobId: importedId, attempt: importAttempt, sourceName: "LCO-night.zip", adoptReceipt: receipt };
       assert.equal((await browserCall("jobs", { ...adoption, checksumSha256: "b".repeat(64) })).status, 409);
       await db.query("UPDATE jobs SET state='running' WHERE id=$1", [importedId]);
@@ -259,13 +259,13 @@ test("local protocol uses real PostgreSQL semantics for pairing, isolation, atte
       assert.equal((await browserCall("jobs", adoption)).status, 202, "adoption retries are idempotent");
       assert.equal(Number((await db.query("SELECT count(*) AS count FROM jobs WHERE id=$1", [importedId])).rows[0].count), 1);
       const deletedId = randomUUID();
-      const deletedReceipt = browserSource.browserSourceReceipt({ owner, jobId: deletedId, checksum, size: 123, name: "LCO-night.zip" }, environment.env.EXORELAY_SESSION_SECRET);
+      const deletedReceipt = browserSource.browserSourceReceipt({ owner, jobId: deletedId, checksum, size: 123, name: "LCO-night.zip" }, environment.env.EXOPLANET_WORLD_SESSION_SECRET);
       assert.equal((await browserCall("jobs", {...adoption,jobId:deletedId,adoptReceipt:deletedReceipt})).status,409,"A transfer cannot recreate a deleted server observation");
       assert.equal((await browserCall(`jobs/${browserJob}/status`, { ...progress, attempt: browserAttempt })).body.accepted, true);
       await db.query("UPDATE local_devices SET revoked_at = now() WHERE id=$1", [browserId]);
       assert.equal((await browserCall(`jobs/${browserJob}/status`, { ...progress, attempt: browserAttempt, sequence: 2 })).status, 401);
     });
-    environment.env.EXORELAY_LOCAL_EXECUTION_ENABLED = "false";
+    environment.env.EXOPLANET_WORLD_LOCAL_EXECUTION_ENABLED = "false";
     assert.deepEqual((await call("devices", { method: "GET" })).body, { enabled: false, devices: [] });
     assert.equal((await call("pair", { body: {} })).status, 503);
     await t.test("bounded JSON rejects chunked oversized bodies", async () => {
