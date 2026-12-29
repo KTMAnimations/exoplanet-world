@@ -18,9 +18,9 @@ function release() {
   if (next) next(); else activeRequests--;
 }
 
-function snapshotIdentities(name: string): PlanetIdentity[] {
+function snapshotIdentities(name: string, anyAge = false): PlanetIdentity[] {
   const age = Date.now() - Date.parse(catalogSnapshot.retrieved);
-  if (!Number.isFinite(age) || age < 0 || age > 30 * 86_400_000) throw new Error("Saved NASA catalog is too old");
+  if (!anyAge && (!Number.isFinite(age) || age < 0 || age > 30 * 86_400_000)) throw new Error("Saved NASA catalog is too old");
   if (!snapshotIndexes) {
     snapshotIndexes = { planets: new Map(), hosts: new Map() };
     for (const [planet, host] of catalogSnapshot.planets) {
@@ -52,9 +52,12 @@ export async function planetIdentities(name: string): Promise<PlanetIdentity[]> 
     await acquire();
     try {
       let local: PlanetIdentity[] | undefined;
-      try { local = snapshotIdentities(name); } catch { /*live lookup covers names missing from snapshot*/ }
+      //old snapshot still spells names
+      try { local = snapshotIdentities(name, true); } catch { /*live lookup covers names missing from snapshot*/ }
       const localPlanet = local?.find(identity => identity.aliases.some(alias => planetCatalogKey(alias) === planetCatalogKey(name)));
-      const queryName = localPlanet?.name ?? local?.[0]?.hosts[0] ?? name.trim().replace(/^hat[\s_-]*p[\s_-]*(?=\d)/i, "HAT-P-");
+      //nasa wants space before letter
+      const queryName = localPlanet?.name ?? local?.[0]?.hosts[0]
+        ?? name.trim().replace(/^hat[\s_-]*p[\s_-]*(?=\d)/i, "HAT-P-").replace(/(\d)([b-z])$/, "$1 $2");
       const url = new URL("https://exoplanetarchive.ipac.caltech.edu/cgi-bin/Lookup/nph-aliaslookup.py");
       url.searchParams.set("objname", queryName);
       let data;
@@ -63,7 +66,7 @@ export async function planetIdentities(name: string): Promise<PlanetIdentity[]> 
         if (!response.ok) throw new Error("NASA alias lookup unavailable");
         data = await response.json();
       } catch {
-        const identities = local ?? snapshotIdentities(name);
+        const identities = snapshotIdentities(name);
         if (cache.size >= 512) cache.delete(cache.keys().next().value!);
         cache.set(key, { expires: Date.now() + 300_000, value: identities });
         return identities;

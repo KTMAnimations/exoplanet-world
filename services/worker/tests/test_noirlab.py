@@ -809,6 +809,40 @@ class ImportTests(unittest.TestCase):
             self.run_import()
         self.assertFalse((self.root / "dataset").exists())
 
+    def with_flats(self, levels):
+        """manifest with extra flats at levels"""
+        manifest, self.bodies = copy.deepcopy(self.manifest), dict(self.bodies)
+        for index, level in enumerate(levels):
+            data, _, merged = synthetic("ct09m-roi1024", "flat", seed=60 + index, level=level)
+            item = {**file_entry(merged, "flat", md5=hashlib.md5(b"f%d" % index).hexdigest()), "bytes_expected": len(data)}
+            manifest["files"].append(item)
+            FakeSession.responses[item["url"]] = [(200, data)]
+            self.bodies[item["url"]] = data
+        (self.root / noirlab.MANIFEST).write_text(json.dumps(manifest))
+        return manifest
+
+    def test_one_bad_calibration_frame_is_left_out(self):
+        manifest = self.with_flats([None, None, 60000])
+        bright = manifest["files"][-1]
+        damaged = manifest["files"][-2]
+        FakeSession.responses[damaged["url"]] = [(200, self.damaged(damaged["url"]))]
+        cache = self.run_import()
+        self.assertEqual(len(cache.published["files"]), len(manifest["files"]) - 2)
+        self.assertNotIn(bright["filename"], cache.written)
+        self.assertEqual({entry["id"]: entry["reason"] for entry in cache.published["unusable"]},
+                         {damaged["id"]: noirlab.CALIBRATION_DAMAGED,
+                          bright["id"]: "A NOIRLab flat frame is saturated or underexposed. Choose another night."})
+        self.assertNotIn("damaged", cache.published)
+        stored = json.loads((self.root / noirlab.MANIFEST).read_text())
+        self.assertNotIn(bright["id"], {item["id"] for item in stored["files"]})
+        self.assertEqual(noirlab.check_manifest(stored), stored["files"])
+
+    def test_mostly_bad_flats_stop_the_import(self):
+        self.with_flats([60000, 100])
+        with self.assertRaisesRegex(ValueError, "saturated or underexposed"):
+            self.run_import()
+        self.assertIsNone(FakeCache.last.published)
+
     def test_files_of_another_size_are_retried_then_refused(self):
         item = self.manifest["files"][4]
         manifest = copy.deepcopy(self.manifest)

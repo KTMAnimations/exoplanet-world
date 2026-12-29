@@ -65,6 +65,10 @@ class DamagedImage(ValueError):
     """bytes received are not complete archive file"""
 
 
+class UnusableFrame(ValueError):
+    """calibration frame unfit for its role"""
+
+
 def retrieve_url(md5):
     return f"{API}/retrieve/{md5}/"
 
@@ -677,9 +681,9 @@ def transcode(data, frame_entry, *, target=None, layout=None, host=None):
                     level = float(np.median(pixels[y0:y1:4, x0:x1:4]))
                     bias = float(np.median(pixels[overscan[0]:overscan[1], overscan[2]:overscan[3]]))
                     if role == "bias" and abs(level - bias) > 300:
-                        raise ValueError("A NOIRLab bias frame records light. Choose another night.")
+                        raise UnusableFrame("A NOIRLab bias frame records light. Choose another night.")
                     if role == "flat" and (level - bias < 1000 or level > 50000):
-                        raise ValueError("A NOIRLab flat frame is saturated or underexposed. Choose another night.")
+                        raise UnusableFrame("A NOIRLab flat frame is saturated or underexposed. Choose another night.")
             header = _merged_header(headers, key, frame_entry, role, code, source_sha, host)
     stored = io.BytesIO()
     with warnings.catch_warnings():
@@ -708,6 +712,7 @@ def stored_header(stored):
 #some archive files damaged in noirlab copy
 DAMAGED_FRACTION = .1
 DAMAGED = "NOIRLab's copy of more than one in ten frames in this sequence is damaged. Choose another night."
+CALIBRATION_DAMAGED = "NOIRLab's copy of a calibration frame for this night is damaged. Choose another night."
 
 
 def damaged_limit(science_frames):
@@ -744,7 +749,7 @@ def import_archive(root: Path, progress, cancelled):
     while not LOCK.acquire(timeout=.25):
         check_cancelled(cancelled)
         progress(3, "Waiting for another NOIRLab import")
-    provenance, files, damaged = [], [], []
+    provenance, files, damaged, unusable = [], [], [], []
     try:
         manifest = json.loads((root / MANIFEST).read_text())
         files = check_manifest(manifest)
@@ -787,6 +792,14 @@ def import_archive(root: Path, progress, cancelled):
                     check_cancelled(stopped)
                 attempt += 1
 
+        def convert(data, item):
+            try:
+                stored, header = transcode(data, item, target=target, layout=layout, host=host)
+            except UnusableFrame as error:
+                #skip one bad calibration frame
+                return None, str(error), hashlib.sha256(data).hexdigest(), None
+            return stored, header, header["NLSRCSHA"], None
+
         def fetch(index, session, stopped):
             check_cancelled(stopped)
             item = files[index]
@@ -800,23 +813,24 @@ def import_archive(root: Path, progress, cancelled):
                 return stored, header, text(header["NLSRCSHA"]), digest
             data = download(item, session, stopped)
             try:
-                stored, header = transcode(data, item, target=target, layout=layout, host=host)
+                return convert(data, item)
             except DamagedImage:
                 again = download(item, session, stopped)
                 if hashlib.sha256(again).digest() != hashlib.sha256(data).digest():
                     #transfer fault so archive copy fine
-                    stored, header = transcode(again, item, target=target, layout=layout, host=host)
-                    return stored, header, header["NLSRCSHA"], None
-                if item["role"] != "science":
-                    raise ValueError("NOIRLab's copy of a calibration frame for this night is damaged. Choose another night.") from None
-                return None, None, hashlib.sha256(data).hexdigest(), None
-            return stored, header, header["NLSRCSHA"], None
+                    return convert(again, item)
+                return None, None if item["role"] == "science" else CALIBRATION_DAMAGED, hashlib.sha256(data).hexdigest(), None
 
         report("Downloading")
         with ordered_downloads(len(files), fetch, requests.Session, cancelled) as downloads:
             for index, (stored, header, source_sha, saved_digest) in enumerate(downloads):
                 check_cancelled(cancelled)
                 item = files[index]
+                if stored is None and item["role"] != "science":
+                    unusable.append({**{k: v for k, v in item.items() if k != "url"}, "source_sha256": source_sha, "reason": header})
+                    cache.names.discard(f"{FOLDERS[item['role']]}/{item['filename']}")
+                    report("Downloading")
+                    continue
                 if stored is None:
                     damaged.append({**{k: v for k, v in item.items() if k != "url"}, "source_sha256": source_sha})
                     if len(damaged) > damaged_limit(sum(entry["role"] == "science" for entry in files)):
@@ -839,10 +853,20 @@ def import_archive(root: Path, progress, cancelled):
                                    "sha256": digest, "source_sha256": source_sha, "transform": transform_note(layout)})
                 report("Checking saved" if saved_digest else "Downloading")
         check_cancelled(cancelled)
-        if damaged:
+        for role in sorted({entry["role"] for entry in unusable}):
+            left_out = [entry for entry in unusable if entry["role"] == role]
+            chosen = sum(item["role"] == role for item in files)
+            #night needs half its calibration
+            if (chosen - len(left_out)) * 2 < chosen:
+                raise ValueError(left_out[0]["reason"])
+        if damaged or unusable:
             #stored sequence lists damaged frames apart
-            kept = [item for item in files if item["id"] not in {entry["id"] for entry in damaged}]
-            manifest = {**manifest, "files": kept, "damaged": damaged}
+            gone = {entry["id"] for entry in damaged + unusable}
+            manifest = {**manifest, "files": [item for item in files if item["id"] not in gone]}
+            if damaged:
+                manifest["damaged"] = damaged
+            if unusable:
+                manifest["unusable"] = unusable
             check_manifest(manifest)
             temporary = root / (MANIFEST + ".tmp")
             temporary.write_text(json.dumps(manifest))

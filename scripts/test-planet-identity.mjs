@@ -84,6 +84,22 @@ test('old saved catalogs cannot resolve hosts after a live lookup failure', asyn
   await assert.rejects(planetIdentities('Qatar-1'), /too old/);
 });
 
+test('archive labels reach NASA spelled the way it resolves them', async () => {
+  for (const [retrieved, planets] of [['2000-01-01', snapshot.planets], [new Date().toISOString().slice(0, 10), []]]) {
+    const requests = [];
+    const { planetIdentities } = load('../src/lib/planet-identity.ts', {
+      '@/lib/finder-chart': { planetCatalogKey }, '@/lib/reference-aids': { catalogHost },
+      '@/data/nasa-planet-names.json': { default: { ...snapshot, retrieved, planets } },
+    }, { URL, AbortSignal, fetch: async url => {
+      requests.push(url.searchParams.get('objname'));
+      return { ok: true, json: async () => ({ manifest: { lookup_status: 'OK' }, system: { objects: { planet_set: { planets: {
+        b: alias('LHS 1678 b', ['LHS 1678 b', 'TOI-696.01']), c: alias('LHS 1678 c', ['LHS 1678 c']) } } } } }) };
+    } });
+    assert.equal((await planetIdentities('lhs-1678b'))[0].name, 'LHS 1678 b');
+    assert.match(requests[0], /^(LHS 1678 b|lhs-1678 b)$/);
+  }
+});
+
 test('submission matching uses verified planet aliases while retaining dates and planet identity', async () => {
   const identity = identities({ b: alias('WASP-11 b', ['HAT-P-10 b', 'WASP-11 b']) });
   const loaded = load('../src/lib/archive-submission-matches.ts', {
