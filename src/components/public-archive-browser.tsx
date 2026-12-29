@@ -13,6 +13,14 @@ import { firstLcoSessions, whenIdle } from "@/lib/listing-preloads";
 type Provider = "microobservatory" | "lco" | "liverpool" | "eso" | "noirlab";
 //raw frame archives each get a tab
 const RAW_TABS = ["eso", "noirlab"] as const;
+//quickest archive to run first
+const TABS: [Provider, string, string | null][] = [
+  ["microobservatory", "MicroObservatory", null],
+  ["noirlab", "NOIRLab", "/api/noirlab"],
+  ["liverpool", "Liverpool Telescope", "/api/liverpool"],
+  ["eso", "ESO SPECULOOS", "/api/eso"],
+  ["lco", "Las Cumbres Observatory", firstLcoSessions],
+];
 
 export function PublicArchiveBrowser(props: { onImported: (job: JobRecord) => void; queueing?: boolean; picks?: AutoPicks }) {
   const [provider, setProvider] = useState<Provider>("microobservatory");
@@ -32,10 +40,7 @@ export function PublicArchiveBrowser(props: { onImported: (job: JobRecord) => vo
   };
   return <>
     <div className="record-tabs archive-providers" role="group" aria-label="Data archive">
-      <button className={provider === "microobservatory" ? "active" : ""} aria-pressed={provider === "microobservatory"} onClick={() => choose("microobservatory")}>MicroObservatory</button>
-      <button className={provider === "liverpool" ? "active" : ""} aria-pressed={provider === "liverpool"} onPointerEnter={() => warm("liverpool", "/api/liverpool")} onFocus={() => warm("liverpool", "/api/liverpool")} onTouchStart={() => warm("liverpool", "/api/liverpool")} onClick={() => choose("liverpool")}>Liverpool Telescope</button>
-      <button className={provider === "lco" ? "active" : ""} aria-pressed={provider === "lco"} onPointerEnter={() => warm("lco", firstLcoSessions)} onFocus={() => warm("lco", firstLcoSessions)} onTouchStart={() => warm("lco", firstLcoSessions)} onClick={() => choose("lco")}>Las Cumbres Observatory</button>
-      {RAW_TABS.map(tab => <button key={tab} className={provider === tab ? "active" : ""} aria-pressed={provider === tab} onPointerEnter={() => warm(tab, `/api/${tab}`)} onFocus={() => warm(tab, `/api/${tab}`)} onTouchStart={() => warm(tab, `/api/${tab}`)} onClick={() => choose(tab)}>{tab === "eso" ? "ESO SPECULOOS" : "NOIRLab"}</button>)}
+      {TABS.map(([tab, label, url]) => <button key={tab} className={provider === tab ? "active" : ""} aria-pressed={provider === tab} onPointerEnter={url ? () => warm(tab, url) : undefined} onFocus={url ? () => warm(tab, url) : undefined} onTouchStart={url ? () => warm(tab, url) : undefined} onClick={() => choose(tab)}>{label}</button>)}
     </div>
     <div hidden={provider !== "microobservatory"}><MicroObservatoryBrowser {...props} preloads={preloads ?? undefined} onChooseLco={() => choose("lco")} /></div>
     {visited.includes("liverpool") && <div hidden={provider !== "liverpool"}><LiverpoolBrowser {...props} preloads={preloads ?? undefined} active={provider === "liverpool"} /></div>}
