@@ -8,6 +8,7 @@ import json
 import math
 import re
 import time
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event, Lock
@@ -27,12 +28,23 @@ from .color_camera import read_identification_image
 GAIA = ("https://gea.esac.esa.int/tap-server/tap/sync", "https://gaia.ari.uni-heidelberg.de/tap/sync")
 #ask down gaia archive last
 GAIA_FAILURE_PAUSE = 600
+GAIA_COLUMNS = {"source_id", "ra", "dec", "phot_g_mean_mag", "bp_rp", "ruwe", "phot_g_mean_flux_over_error",
+                "phot_variable_flag", "pmra", "pmdec", "ref_epoch"}
+GAIA_CACHE_SECONDS = 600
+GAIA_CACHE_FIELDS = 4
+GAIA_CACHE_BYTES = 512_000
+CATALOG_LIMIT = 5_000_000
 _gaia_failures: dict[str, float] = {}
+_gaia_queries: OrderedDict[str, tuple[float, str]] = OrderedDict()
+_gaia_lock = Lock()
 
 
 def gaia_endpoints(now: float | None = None) -> list[str]:
     now = time.monotonic() if now is None else now
-    return sorted(GAIA, key=lambda endpoint: now - _gaia_failures.get(endpoint, -math.inf) < GAIA_FAILURE_PAUSE)
+    with _gaia_lock:
+        return sorted(GAIA, key=lambda endpoint: now - _gaia_failures.get(endpoint, -math.inf) < GAIA_FAILURE_PAUSE)
+
+
 BANDS = {"v": "V", "johnsonv": "V", "b": "B", "johnsonb": "B", "r": "Rc",
          "rc": "Rc", "cousinsr": "Rc", "cousinsrc": "Rc", "i": "Ic", "ic": "Ic",
          "cousinsi": "Ic", "cousinsic": "Ic"}
@@ -64,36 +76,82 @@ def download(url: str, *, params=None, data=None, event: Event) -> str:
     with requests.request("POST" if data else "GET", url, params=params, data=data,
                           timeout=(5, 20), stream=True) as response:
         response.raise_for_status()
+        if response.status_code != 200:
+            raise ValueError("Incomplete catalog response.")
+        if int(response.headers.get("Content-Length") or 0) > CATALOG_LIMIT:
+            raise ValueError("Catalog response exceeds the field limit.")
         chunks, size = [], 0
         for chunk in response.iter_content(8192):
             if event.is_set():
                 raise InterruptedError
             size += len(chunk)
-            if size > 5_000_000:
+            if size > CATALOG_LIMIT:
                 raise ValueError("Catalog response exceeds the field limit.")
             chunks.append(chunk)
-        return b"".join(chunks).decode("utf-8")
+        if event.is_set():
+            raise InterruptedError
+        return b"".join(chunks).decode("utf-8-sig")
+
+
+def _gaia_rows(result: str, event: Event) -> list[dict]:
+    reader = csv.reader(io.StringIO(result.removeprefix("\ufeff")), strict=True)
+    columns = [name.strip().lower() for name in next(reader, [])]
+    if len(columns) != len(GAIA_COLUMNS) or set(columns) != GAIA_COLUMNS:
+        raise ValueError("Invalid Gaia catalog columns.")
+    rows = []
+    for fields in reader:
+        if event.is_set():
+            raise InterruptedError
+        if not fields:
+            continue
+        if len(fields) != len(columns) or len(rows) >= 2000:
+            raise ValueError("Invalid Gaia catalog row.")
+        row = dict(zip(columns, fields))
+        ra, dec = number(row["ra"]), number(row["dec"])
+        if (not re.fullmatch(r"[0-9]{1,19}", row["source_id"]) or ra is None or not 0 <= ra < 360
+                or dec is None or not -90 <= dec <= 90 or number(row["phot_g_mean_mag"]) is None):
+            raise ValueError("Invalid Gaia catalog star.")
+        rows.append(row)
+    if event.is_set():
+        raise InterruptedError
+    return rows
 
 
 def query_gaia(center: SkyCoord, radius: float, event: Event, *, deep=False) -> list[dict]:
+    if event.is_set():
+        raise InterruptedError
     query = f"""SELECT TOP 2000 source_id,ra,dec,phot_g_mean_mag,bp_rp,ruwe,
         phot_g_mean_flux_over_error,phot_variable_flag,pmra,pmdec,ref_epoch
         FROM gaiadr3.gaia_source WHERE CONTAINS(POINT('ICRS',ra,dec),
         CIRCLE('ICRS',{center.ra.deg:.8f},{center.dec.deg:.8f},{radius:.8f}))=1
         AND phot_g_mean_mag<{21 if deep else 17} ORDER BY phot_g_mean_mag ASC"""
+    with _gaia_lock:
+        saved = _gaia_queries.pop(query, None)
+        if saved and time.monotonic() - saved[0] < GAIA_CACHE_SECONDS:
+            _gaia_queries[query] = saved
+        else:
+            saved = None
+    if saved:
+        #each caller gets independent rows
+        return _gaia_rows(saved[1], event)
     for endpoint in gaia_endpoints():
         try:
             result = download(endpoint, data={"REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": "csv",
                                              "MAXREC": "2000", "QUERY": query}, event=event)
-            rows = list(csv.DictReader(io.StringIO(result)))
-            if rows and not {"ra", "dec", "source_id"}.issubset(rows[0]):
-                raise ValueError("Invalid catalog response")
-            _gaia_failures.pop(endpoint, None)
+            rows = _gaia_rows(result, event)
+            with _gaia_lock:
+                _gaia_failures.pop(endpoint, None)
+                if rows and len(result) <= GAIA_CACHE_BYTES and result.isascii():
+                    _gaia_queries[query] = (time.monotonic(), result)
+                    while len(_gaia_queries) > GAIA_CACHE_FIELDS:
+                        _gaia_queries.popitem(last=False)
             return rows
         #try next mirror if csv fails
         except (requests.RequestException, ValueError, csv.Error):
-            _gaia_failures[endpoint] = time.monotonic()
-            continue
+            if event.is_set():
+                raise InterruptedError from None
+            with _gaia_lock:
+                _gaia_failures[endpoint] = time.monotonic()
     raise ValueError("Gaia catalog lookup is unavailable.")
 
 

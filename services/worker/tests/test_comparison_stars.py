@@ -305,9 +305,18 @@ if __name__ == "__main__":
 
 
 class GaiaMirrorTests(unittest.TestCase):
+    columns = ("source_id,ra,dec,phot_g_mean_mag,bp_rp,ruwe,phot_g_mean_flux_over_error,phot_variable_flag,"
+               "pmra,pmdec,ref_epoch\n")
+    star = "2801541166419139840,10.5,20.5,12.3,,,65,NOT_AVAILABLE,-3.5,1.25,2016.0\n"
+    table = columns + star
+
     def setUp(self):
         from app import comparison_stars
+        self.center = coordinate(10.5, 20.5)
         comparison_stars._gaia_failures.clear()
+        comparison_stars._gaia_queries.clear()
+        self.addCleanup(comparison_stars._gaia_queries.clear)
+        self.addCleanup(comparison_stars._gaia_failures.clear)
 
     def test_a_gaia_archive_that_did_not_answer_is_asked_last_for_ten_minutes(self):
         from astropy.coordinates import SkyCoord
@@ -320,10 +329,10 @@ class GaiaMirrorTests(unittest.TestCase):
             asked.append(endpoint)
             if endpoint == first:
                 raise requests.Timeout("no answer")
-            return "source_id,ra,dec\n1,10.5,20.5\n"
+            return self.table
         with patch.object(comparison_stars, "download", side_effect=download):
             comparison_stars.query_gaia(SkyCoord(10.5, 20.5, unit=u.deg), .1, Event())
-            comparison_stars.query_gaia(SkyCoord(10.5, 20.5, unit=u.deg), .1, Event())
+            comparison_stars.query_gaia(SkyCoord(10.5, 20.5, unit=u.deg), .2, Event())
         self.assertEqual(asked, [first, second, second])
         later = comparison_stars.time.monotonic() + comparison_stars.GAIA_FAILURE_PAUSE + 1
         self.assertEqual(comparison_stars.gaia_endpoints(later), [first, second])
@@ -333,8 +342,96 @@ class GaiaMirrorTests(unittest.TestCase):
         import astropy.units as u
         from app import comparison_stars
         #field longer than csv limit
-        replies = ['source_id,ra,dec\n"' + "x" * 200_000, "source_id,ra,dec\n1,10.5,20.5\n"]
+        replies = [self.columns + '"' + "x" * 200_000, self.table]
         with patch.object(comparison_stars, "download", side_effect=replies) as download:
             rows = comparison_stars.query_gaia(SkyCoord(10.5, 20.5, unit=u.deg), .1, Event())
         self.assertEqual(download.call_count, 2)
-        self.assertEqual(rows, [{"source_id": "1", "ra": "10.5", "dec": "20.5"}])
+        self.assertEqual(rows, [dict(zip(self.columns.strip().split(","), self.star.strip().split(",")))])
+
+    def test_error_pages_and_corrupt_rows_are_not_empty_fields(self):
+        from app import comparison_stars as stars
+        for result in ("", "<html>Maintenance</html>", "ERROR", "source_id,ra,dec\n",
+                       self.table.replace("pmra", "pmdec"), self.table + "incomplete\n",
+                       self.columns + '"unclosed', self.columns + "," * 10 + "\n",
+                       self.table.replace("10.5", "NaN"), self.table.replace("10.5", "360"),
+                       self.table.replace("20.5", "-91"), self.table.replace("12.3", "inf"),
+                       self.table.replace("2801541166419139840", "invalid"), self.columns + self.star * 2001):
+            with self.subTest(result=result[:128]), patch.object(stars, "download", return_value=result) as ask:
+                with self.assertRaisesRegex(ValueError, "lookup is unavailable"):
+                    stars.query_gaia(self.center, .1, Event())
+                self.assertEqual(ask.call_count, 2)
+                self.assertFalse(stars._gaia_queries)
+
+    def test_header_only_is_a_valid_empty_field_but_not_cached(self):
+        from app import comparison_stars as stars
+        replies = [self.columns, "\ufeff" + self.columns.upper() + self.star]
+        with patch.object(stars, "download", side_effect=replies) as ask:
+            self.assertEqual(stars.query_gaia(self.center, .1, Event()), [])
+            self.assertFalse(stars._gaia_failures)
+            rows = stars.query_gaia(self.center, .1, Event())
+        self.assertEqual(ask.call_count, 2)
+        self.assertEqual(rows[0]["pmra"], "-3.5")
+        self.assertEqual(rows[0]["ruwe"], "")
+
+    def test_only_identical_verified_queries_are_reused_for_ten_minutes(self):
+        from app import comparison_stars as stars
+        with patch.object(stars, "download", return_value=self.table) as ask, \
+                patch.object(stars.time, "monotonic", return_value=100.) as now:
+            rows = stars.query_gaia(self.center, .1, Event())
+            rows[0].update(ra="0", pmra="0")
+            again = stars.query_gaia(self.center, .1, Event())
+            self.assertEqual((again[0]["ra"], again[0]["pmra"]), ("10.5", "-3.5"))
+            self.assertEqual(ask.call_count, 1)
+            stars.query_gaia(self.center, .1, Event(), deep=True)
+            stars.query_gaia(self.center, .2, Event())
+            stars.query_gaia(coordinate(10.51, 20.5), .1, Event())
+            self.assertEqual(ask.call_count, 4)
+            now.return_value += stars.GAIA_CACHE_SECONDS
+            stars.query_gaia(self.center, .1, Event())
+            self.assertEqual(ask.call_count, 5)
+            stars.query_gaia(self.center, .3, Event())
+            self.assertEqual(len(stars._gaia_queries), stars.GAIA_CACHE_FIELDS)
+            stars.query_gaia(self.center, .1, Event(), deep=True)
+            self.assertEqual(ask.call_count, 7)
+
+    def test_large_verified_fields_bypass_cache(self):
+        from app import comparison_stars as stars
+        with patch.object(stars, "GAIA_CACHE_BYTES", len(self.table) - 1), patch.object(stars, "download", return_value=self.table):
+            self.assertEqual(len(stars.query_gaia(self.center, .1, Event())), 1)
+            self.assertFalse(stars._gaia_queries)
+
+    def test_cancellation_does_not_retry_or_mark_the_mirror_down(self):
+        from app import comparison_stars as stars
+        event = Event()
+
+        def cancel(*args, **kwargs):
+            event.set()
+            return self.table
+
+        with patch.object(stars, "download", side_effect=cancel) as ask, self.assertRaises(InterruptedError):
+            stars.query_gaia(self.center, .1, event)
+        self.assertEqual(ask.call_count, 1)
+        self.assertFalse(stars._gaia_queries)
+        self.assertFalse(stars._gaia_failures)
+        with patch.object(stars, "download", return_value=self.table) as ask:
+            stars.query_gaia(self.center, .1, Event())
+            with self.assertRaises(InterruptedError):
+                stars.query_gaia(self.center, .1, event)
+            self.assertEqual(ask.call_count, 1)
+
+    def test_download_refuses_partial_or_oversized_responses(self):
+        from app import comparison_stars as stars
+        with patch.object(stars.requests, "request") as request:
+            response = request.return_value.__enter__.return_value
+            response.status_code = 206
+            with self.assertRaisesRegex(ValueError, "Incomplete"):
+                stars.download(stars.GAIA[0], event=Event())
+            response.status_code, response.headers = 200, {"Content-Length": str(stars.CATALOG_LIMIT + 1)}
+            with self.assertRaisesRegex(ValueError, "exceeds"):
+                stars.download(stars.GAIA[0], event=Event())
+            response.iter_content.assert_not_called()
+            response.headers = {}
+            response.iter_content.return_value = [b"\xef\xbb\xbf", b"example"]
+            self.assertEqual(stars.download(stars.GAIA[0], event=Event()), "example")
+            with patch.object(stars, "CATALOG_LIMIT", 8), self.assertRaisesRegex(ValueError, "exceeds"):
+                stars.download(stars.GAIA[0], event=Event())
