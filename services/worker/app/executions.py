@@ -29,7 +29,7 @@ class JobExecutions:
         self.lock = RLock()
         self.jobs: dict[str, Execution] = {}
 
-    def submit(self, job_id: str, operation: Callable, request, *, executor: ThreadPoolExecutor | None = None, owner: str = "") -> None:
+    def submit(self, job_id: str, operation: Callable, request, *, executor: ThreadPoolExecutor | None = None, owner: str = "") -> Future:
         with self.lock:
             if self.active(job_id):
                 raise ValueError("This job is still stopping. Try again shortly.")
@@ -42,6 +42,7 @@ class JobExecutions:
                 self.jobs.pop(job_id, None)
                 raise
             execution.future.add_done_callback(lambda _: self._finished(job_id, execution))
+            return execution.future
 
     def _finished(self, job_id: str, execution: Execution) -> None:
         with self.lock:

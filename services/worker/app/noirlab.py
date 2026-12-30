@@ -7,6 +7,7 @@ from functools import partial
 import hashlib
 import io
 import json
+import logging
 import math
 from pathlib import Path
 import re
@@ -845,6 +846,7 @@ def import_archive(root: Path, progress, cancelled):
         return
     check_cancelled(cancelled)
     from .archive_downloads import completed_downloads, remember_retry_warnings
+    from .noirlab_transfers import shareable, transfers
     provenance, files, damaged, unusable = [], [], [], []
     checks, remaining_cards = {}, 100_000
     try:
@@ -858,6 +860,7 @@ def import_archive(root: Path, progress, cancelled):
         counts = Counter(item["role"] for item in files)
         rejected = Counter()
         total, signature, progress_lock = 0, None, Lock()
+        shared_sizes = []
         target, layout, host = manifest.get("target"), manifest["layout"], manifest.get("host")
 
         def report(action):
@@ -885,7 +888,7 @@ def import_archive(root: Path, progress, cancelled):
                         #md5sum predates header updates so check size
                         raise DamagedImage("NOIRLab returned an incomplete image. Retry the import.")
                     verify_checksums(data)
-                    return data
+                    return data, shareable(response, item["url"])
                 except (requests.RequestException, ArchiveUnavailable, DamagedImage) as error:
                     status = getattr(getattr(error, "response", None), "status_code", None)
                     if status is not None and 400 <= status < 500 and status not in (408, 429):
@@ -912,6 +915,7 @@ def import_archive(root: Path, progress, cancelled):
         def fetch(index, session, stopped):
             check_cancelled(stopped)
             item = pending[index]
+            shared = transfers.take(root.name, manifest["id"], item)
             saved = cache.read_verified(item, MAX_FILE)
             if saved:
                 stored, digest = saved
@@ -919,11 +923,22 @@ def import_archive(root: Path, progress, cancelled):
                     receipt = cache.verified[FOLDERS[item["role"]] + "/" + item["filename"]]
                     header, warning = _inspect_saved(stored, item, layout, receipt)
                 return stored, header, text(header["NLSRCSHA"]), digest, warning
-            data = download(item, session, stopped)
+            can_share = False
+            if shared is None:
+                data, can_share = download(item, session, stopped)
+            else:
+                data = shared
+                verify_checksums(data)
             try:
-                return convert(data, item, stopped)
+                result = convert(data, item, stopped)
+                if can_share and result[0] is not None:
+                    transfers.offer(root.name, manifest["id"], item, data)
+                if shared is not None and result[0] is not None:
+                    with progress_lock:
+                        shared_sizes.append(len(data))
+                return result
             except DamagedImage:
-                again = download(item, session, stopped, recheck=True)
+                again, _ = download(item, session, stopped, recheck=True)
                 if hashlib.sha256(again).digest() != hashlib.sha256(data).digest():
                     #transfer fault so archive copy fine
                     return convert(again, item, stopped)
@@ -994,6 +1009,9 @@ def import_archive(root: Path, progress, cancelled):
         cache.publish({**{k: v for k, v in manifest.items() if k != "files"}, "files": provenance,
                        "frame_checks_version": FRAME_CHECKS_VERSION,
                        "acknowledgement": ACKNOWLEDGEMENT, "imported_at": datetime.now(timezone.utc).isoformat()})
+        if shared_sizes:
+            logging.getLogger("uvicorn.error").info("NOIRLab reused %d public frames (%d bytes)",
+                                                     len(shared_sizes), sum(shared_sizes))
         return checks
     except ArchiveUnavailable as error:
         if checks:

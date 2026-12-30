@@ -1,6 +1,6 @@
 """noirlab provider search through import"""
 import copy
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import nullcontext
 from datetime import date
 import hashlib
@@ -18,7 +18,7 @@ import numpy as np
 import requests
 from astropy.io import fits
 
-from app import noirlab
+from app import noirlab, noirlab_transfers
 from app.executions import ReductionCancelled
 from app.lco_downloads import DownloadCache
 from app.noirlab_metadata import ACKNOWLEDGEMENT, FILTER_ERROR, GEOMETRY_ERROR, LAYOUTS
@@ -808,6 +808,81 @@ class FakeSession:
         return Response(status, body)
 
 
+class TransferTests(unittest.TestCase):
+    def test_only_anonymous_unrestricted_direct_downloads_can_be_shared(self):
+        url = noirlab.retrieve_url("a" * 32)
+        response = requests.Response()
+        response.status_code = 200
+        response.request = requests.Request("GET", url).prepare()
+        self.assertTrue(noirlab_transfers.shareable(response, url))
+        self.assertFalse(noirlab_transfers.shareable(response, url + "other"))
+        for field in ("Authorization", "Cookie", "X-Account"):
+            with patch.dict(response.request.headers, {field: "private"}):
+                self.assertFalse(noirlab_transfers.shareable(response, url))
+        for field, value in (("Cache-Control", "private"), ("Cache-Control", "no-store"), ("Pragma", "no-cache"),
+                             ("Set-Cookie", "private"), ("Vary", "*"), ("Expires", "0"), ("Age", "60")):
+            with patch.dict(response.headers, {field: value}):
+                self.assertFalse(noirlab_transfers.shareable(response, url))
+        response.status_code = 403
+        self.assertFalse(noirlab_transfers.shareable(response, url))
+
+    @patch("app.noirlab_transfers.available_memory", return_value=8 * 1024**3)
+    def test_matching_pending_files_only_and_single_use(self, memory):
+        pool = noirlab_transfers.PublicTransfers()
+        frame = {"role": "science", "id": "a", "bytes_expected": 3}
+        manifest = {"id": "run", "files": [frame]}
+        future = Future()
+        pool.offer("first", "run", frame, b"abc")
+        pool.watch("next", manifest, future)
+        for job, run, change in (("next", "run", {}), ("first", "other", {}), ("first", "run", {"role": "flat"}),
+                                 ("first", "run", {"id": "b"}), ("first", "run", {"bytes_expected": 2})):
+            pool.offer(job, run, {**frame, **change}, b"abc")
+        self.assertEqual(pool.used, 0)
+        pool.offer("first", "run", frame, b"abc")
+        self.assertIsNone(pool.take("different", "run", frame))
+        self.assertIsNone(pool.take("next", "other", frame))
+        with ThreadPoolExecutor(max_workers=2) as readers:
+            values = list(readers.map(lambda _: pool.take("next", "run", frame), range(2)))
+        self.assertCountEqual(values, [b"abc", None])
+        pool.offer("first", "run", frame, b"abc")
+        self.assertEqual(pool.used, 0)
+        future.set_result(None)
+        self.assertFalse(pool.pending)
+
+    @patch("app.noirlab_transfers.available_memory", return_value=8 * 1024**3)
+    def test_pressure_capacity_expiry_and_cancellation(self, memory):
+        pool = noirlab_transfers.PublicTransfers()
+        pool.limit = 3
+        a, b = ({"role": "science", "id": label, "bytes_expected": 3} for label in "ab")
+        manifest = {"id": "run", "files": [a, b]}
+        first, second = Future(), Future()
+        pool.watch("one", manifest, first)
+        with patch("app.noirlab_transfers.monotonic", return_value=1):
+            pool.offer("source", "run", a, b"abc")
+            pool.offer("source", "run", b, b"def")
+        self.assertEqual(pool.used, 3)
+        self.assertIsNone(pool.take("one", "run", b))
+        with patch("app.noirlab_transfers.monotonic", return_value=1801):
+            self.assertIsNone(pool.take("one", "run", a))
+        first.set_result(None)
+        pool.watch("two", manifest, second)
+        memory.return_value = 1024**3
+        pool.offer("source", "run", a, b"abc")
+        self.assertEqual(pool.used, 0)
+        memory.return_value = 8 * 1024**3
+        pool.offer("source", "run", b, b"def")
+        self.assertEqual(pool.used, 3)
+        memory.return_value = None
+        pool.offer("source", "run", a, b"abc")
+        self.assertEqual(pool.used, 0)
+        memory.return_value = 8 * 1024**3
+        pool.offer("source", "run", a, b"abc")
+        self.assertEqual(pool.used, 3)
+        second.cancel()
+        self.assertEqual(pool.used, 0)
+        self.assertFalse(pool.pending)
+
+
 class ImportTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -1064,6 +1139,41 @@ class ImportTests(unittest.TestCase):
             finally:
                 release.set()
             first_job.result(timeout=15)
+
+    def test_overlapping_imports_share_only_fresh_verified_public_frames(self):
+        future = Future()
+        pool = noirlab_transfers.PublicTransfers()
+        original = FakeSession.get
+        private = self.manifest["files"][1]["url"]
+
+        def anonymous(session, url, **kwargs):
+            response = original(session, url, **kwargs)
+            response.request = requests.Request("GET", url).prepare()
+            response.history = []
+            if url == private:
+                response.headers["Cache-Control"] = "private"
+            return response
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(FakeSession, "get", anonymous), \
+                patch.object(noirlab_transfers, "transfers", pool), \
+                patch.object(noirlab_transfers, "available_memory", return_value=8 * 1024**3):
+            other = Path(tmp)
+            (other / noirlab.MANIFEST).write_text(json.dumps(self.manifest))
+            pool.watch(other.name, self.manifest, future)
+            first = self.run_import()
+            self.assertGreater(pool.used, 0)
+            FakeSession.requested.clear()
+            with patch.object(noirlab, "verify_checksums", wraps=noirlab.verify_checksums) as checks, \
+                    self.assertLogs("uvicorn.error", level="INFO") as log:
+                noirlab.import_archive(other, lambda *_: None, threading.Event())
+            reused = sum(len(data) for url, data in self.bodies.items() if url != private)
+            self.assertEqual(log.records[-1].getMessage(), f"NOIRLab reused 13 public frames ({reused} bytes)")
+            self.assertEqual(checks.call_count, len(self.bodies))
+            self.assertEqual(FakeSession.requested, [private])
+            self.assertEqual(first.published["files"], FakeCache.last.published["files"])
+            self.assertEqual(first.written, FakeCache.last.written)
+            self.assertEqual(pool.used, 0)
+            future.set_result(None)
 
     def test_small_frame_retries_a_stalled_read_with_the_full_timeout(self):
         first = self.manifest["files"][0]

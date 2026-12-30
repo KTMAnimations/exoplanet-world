@@ -12,23 +12,29 @@ from app.executions import JobExecutions, ReductionCancelled, check_cancelled
 class JobExecutionTests(unittest.TestCase):
     def test_noirlab_jobs_leave_general_imports_free_and_keep_account_limit(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": tmp}):
-            from app import main
+            from app import main, noirlab_transfers
             from app.store import JobStore
             release = Event()
             executions = JobExecutions(main.executor)
+            pool = noirlab_transfers.PublicTransfers()
+            item = {"id": "file", "role": "science", "bytes_expected": 3}
+            manifest = {"provider": "noirlab", "id": "run", "files": [item]}
 
             def hold(started, cancelled):
                 started.set()
                 release.wait(5)
 
-            with patch.object(main, "store", JobStore()), patch.object(main, "executions", executions):
+            with patch.object(main, "store", JobStore()), patch.object(main, "executions", executions), \
+                    patch.object(noirlab_transfers, "transfers", pool), \
+                    patch.object(noirlab_transfers, "available_memory", return_value=8 * 1024**3):
                 try:
                     for job in ("one", "two", "three"):
                         folder = Path(tmp) / job
                         folder.mkdir()
                         (folder / "noirlab-source.json").write_text("{}")
                         started = Event()
-                        main.submit_job(job, hold, started, executor=main.import_executor, owner=job)
+                        main.submit_job(job, hold, started, executor=main.import_executor, owner=job,
+                                        manifest=manifest if job == "three" else None)
                         if job != "three":
                             self.assertTrue(started.wait(2))
                     self.assertFalse(started.is_set())
@@ -43,7 +49,11 @@ class JobExecutionTests(unittest.TestCase):
                     self.assertTrue(other.wait(2))
                     with self.assertRaises(main.HTTPException):
                         main.require_download_turn("four")
+                    pool.offer("one", "run", item, b"abc")
+                    self.assertEqual(pool.used, 3)
                     self.assertTrue(executions.cancel("three"))
+                    self.assertEqual(pool.used, 0)
+                    self.assertFalse(pool.pending)
                     self.assertFalse(started.is_set())
                 finally:
                     release.set()

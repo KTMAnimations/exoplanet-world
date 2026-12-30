@@ -139,13 +139,13 @@ def require_download_turn(account: str) -> None:
         raise HTTPException(status_code=409, detail="Waiting for your other download to finish.")
 
 
-def submit_job(job_id, operation, request, *, executor=None, previous=None, owner=""):
+def submit_job(job_id, operation, request, *, executor=None, previous=None, owner="", manifest=None):
     """rejected submission must not stay queued"""
     try:
         #include retries and input restores
         if executor is import_executor and (store.path.parent / job_id / raw_archives.MANIFESTS["noirlab"]).is_file():
             executor = noirlab_executor
-        executions.submit(job_id, operation, request, executor=executor, owner=owner)
+        future = executions.submit(job_id, operation, request, executor=executor, owner=owner)
     except Exception as exc:
         if previous is None:
             store.update(job_id, state=JobState.FAILED, message="Could not queue this observation",
@@ -155,6 +155,9 @@ def submit_job(job_id, operation, request, *, executor=None, previous=None, owne
                          message=previous.message, error=previous.error)
         logging.getLogger(__name__).exception("Could not enqueue observation %s", job_id)
         raise HTTPException(status_code=503, detail="The worker could not accept this observation. Retry in a moment.") from exc
+    if executor is noirlab_executor and manifest and manifest.get("provider") == "noirlab":
+        from .noirlab_transfers import transfers
+        transfers.watch(job_id, manifest, future)
 
 
 @contextmanager
@@ -1462,12 +1465,12 @@ def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
                         error=None,
                     )
                     submit_job(request.job_id, _inspect_job, request, executor=import_executor, previous=existing,
-                               owner=request.account)
+                               owner=request.account, manifest=manifest)
                     return queued
                 return existing
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         submit_job(request.job_id, _inspect_job if request.inspect_only else _run_job, request,
-                          executor=import_executor if request.inspect_only else None, owner=request.account)
+                          executor=import_executor if request.inspect_only else None, owner=request.account, manifest=manifest)
     return status
 
 
