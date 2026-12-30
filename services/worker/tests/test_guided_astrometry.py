@@ -6,7 +6,7 @@ import pytest
 from astropy.wcs import WCS
 
 from app.astrometry import project_chart
-from app.guided_astrometry import NoGuidedSolution, _soi_field, _soi_pair, solve
+from app.guided_astrometry import NoGuidedSolution, _soi_candidates, _soi_field, _soi_pair, solve
 
 
 def field(mirrored=False):
@@ -118,6 +118,24 @@ def test_sparse_detectors_require_independent_matches_and_consistent_geometry(si
     assert metrics["validation_max_pixels"] < .01
     expected = field.pixel_to_world(*((other + [53, 0]) if offset else points).T)
     np.testing.assert_allclose(np.column_stack(saved.world_to_pixel(expected)), other if offset else points, atol=.01)
+    sky = field.pixel_to_world(*np.vstack((points, other + [53, 0])).T)
+    passes = []
+
+    def detect(threshold):
+        passes.append(threshold)
+        return pixels[:-3] if threshold == 3 else pixels[:-2]
+
+    recovered, checks = _soi_candidates(pixels[4:], detect, sky, initial, 2048, 2028, Event(), lambda _: None)
+    assert passes == [3., 2.5]
+    assert recovered.wcs.name == saved.wcs.name
+    assert checks["matched_stars"] == len(pixels)
+    #duplicates cannot corroborate sparse detectors
+    with pytest.raises(NoGuidedSolution):
+        _soi_candidates(pixels[:-2] + .1, detect, sky, initial, 2048, 2028, Event(), lambda _: None)
+    event = Event()
+    event.set()
+    with pytest.raises(InterruptedError):
+        _soi_candidates(pixels, detect, sky, initial, 2048, 2028, event, lambda _: None)
     for gap in (0, -53, 300):
         with pytest.raises(NoGuidedSolution):
             paired(gap)

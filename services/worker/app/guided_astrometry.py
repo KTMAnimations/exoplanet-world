@@ -145,6 +145,23 @@ def _soi_pair(points, coordinates, initial, width, height, event, progress):
     raise NoGuidedSolution("No independently verified catalog pattern was found.")
 
 
+def _soi_candidates(bright, detect, coordinates, initial, width, height, event, progress):
+    from scipy.spatial import cKDTree
+
+    if event.is_set():
+        raise InterruptedError
+    try:
+        return _soi_pair(detect(3.), coordinates, initial, width, height, event, progress)
+    except NoGuidedSolution:
+        if event.is_set():
+            raise InterruptedError
+    #recover bright sources merged at low thresholds
+    faint = detect(2.5)
+    distinct = bright[cKDTree(faint).query(bright)[0] > 3]
+    combined = np.vstack((faint, distinct))[:120]
+    return _soi_pair(combined, coordinates, initial, width, height, event, progress)
+
+
 def match_field(points, coordinates, initial, width, height, event, progress=lambda message: None):
     import astroalign
     from scipy.spatial import cKDTree
@@ -201,14 +218,18 @@ def solve(data, header, planet_name, event=None, *, hints=None, catalog=None, pr
     background = sep.Background(pixels, mask=mask)
     noise = max(float(background.globalrms), .01)
     pixels -= background.back()
-    objects = sep.extract(pixels, 5., err=noise, mask=mask, minarea=5)
     del background
+
+    def detect(threshold):
+        objects = sep.extract(pixels, threshold, err=noise, mask=mask, minarea=5)
+        objects = objects[(objects['flag'] == 0) & (objects['x'] > 5) & (objects['x'] < width-6)
+                          & (objects['y'] > 5) & (objects['y'] < height-6)]
+        objects = objects[np.argsort(objects['flux'])[::-1]][:120 if soi else 60]
+        return np.column_stack([objects['x'], objects['y']])
+
+    points = detect(5.)
     if not soi:
         del pixels, mask
-    objects = objects[(objects['flag'] == 0) & (objects['x'] > 5) & (objects['x'] < width-6)
-                      & (objects['y'] > 5) & (objects['y'] < height-6)]
-    objects = objects[np.argsort(objects['flux'])[::-1]][:120 if soi else 60]
-    points = np.column_stack([objects['x'], objects['y']])
     if len(points) < 12:
         raise NoGuidedSolution('Too few detected stars for independently verified astrometry.')
     progress(f"Detected {len(points)} reference stars. Loading catalog…")
@@ -269,12 +290,7 @@ def solve(data, header, planet_name, event=None, *, hints=None, catalog=None, pr
         if not soi:
             raise
         #faint candidates still require independent verification
-        faint = sep.extract(pixels, 3., err=noise, mask=mask, minarea=5)
-        faint = faint[(faint['flag'] == 0) & (faint['x'] > 5) & (faint['x'] < width-6)
-                      & (faint['y'] > 5) & (faint['y'] < height-6)]
-        faint = faint[np.argsort(faint['flux'])[::-1]][:120]
-        points = np.column_stack([faint['x'], faint['y']])
-        wcs, metrics = _soi_pair(points, sky, initial, width, height, event, progress)
+        wcs, metrics = _soi_candidates(points, detect, sky, initial, width, height, event, progress)
     progress(f"Verified solution: {metrics['matched_stars']} stars; validation RMS {metrics['validation_rms_pixels']:.3f} pixels.")
     result = wcs.to_header()
     result['IMAGEW'], result['IMAGEH'] = width, height
