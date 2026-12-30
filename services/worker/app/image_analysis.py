@@ -31,7 +31,10 @@ class ImageAnalysis:
     def finite(self):
         if self.data.dtype == np.uint16:
             return self.data.ravel()
-        return self.data[np.isfinite(self.data)]
+        valid = np.isfinite(self.data)
+        if valid.all():
+            return self.data.ravel()
+        return self.data[valid]
 
     @cached_property
     def limits(self):
@@ -43,7 +46,9 @@ class ImageAnalysis:
             return _uint16_sky(self.finite)
         #keep original dtype and float64 mad
         median = float(np.median(self.finite))
-        sigma = float(1.4826 * np.median(np.abs(self.finite.astype(float, copy=False) - median)))
+        deviations = np.subtract(self.finite, median, dtype=np.float64)
+        np.abs(deviations, out=deviations)
+        sigma = float(1.4826 * np.median(deviations, overwrite_input=True))
         return median, sigma
 
     @cached_property

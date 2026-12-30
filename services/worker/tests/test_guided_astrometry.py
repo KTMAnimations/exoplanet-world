@@ -6,7 +6,7 @@ import pytest
 from astropy.wcs import WCS
 
 from app.astrometry import project_chart
-from app.guided_astrometry import NoGuidedSolution, _soi_field, solve
+from app.guided_astrometry import NoGuidedSolution, _soi_field, _soi_pair, solve
 
 
 def field(mirrored=False):
@@ -89,6 +89,41 @@ def test_soi_solves_only_the_detector_containing_the_pointing(side, offset):
     np.testing.assert_allclose(markers[0]["pixel"], [offset + 299, 1799], atol=.01)
     with pytest.raises(NoGuidedSolution):
         _soi_field(np.vstack([points[:11], opposite]), coordinates, initial, 2048, 2028, Event(), lambda _: None)
+
+
+@pytest.mark.parametrize("side,offset", [("LEFT", 0), ("RIGHT", 1024)])
+def test_sparse_detectors_require_independent_matches_and_consistent_geometry(side, offset):
+    initial = WCS(naxis=2)
+    initial.wcs.crpix = [1024.5, 1014.5]
+    initial.wcs.crval = [359.35, -41.27]
+    initial.wcs.cdelt = [-.154/3600, .154/3600]
+    initial.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    field = initial.deepcopy()
+    field.wcs.crpix = [offset + 300, 1700]
+    field.wcs.pc = [[.8, .6], [.6, -.8]]
+    points = np.array([[71, 112], [863, 1400], [370, 915], [156, 1800],
+                       [686, 572], [570, 1585], [950, 340], [255, 1121]], dtype=float)
+    other = np.array([[1091, 340], [1990, 1527], [1665, 789], [1487, 1856],
+                      [1873, 270], [1246, 785], [1999, 1945], [1171, 1314]], dtype=float)
+    pixels = np.vstack((points, other))
+
+    def paired(gap):
+        sky = field.pixel_to_world(*np.vstack((points, other + [gap, 0])).T)
+        return _soi_pair(pixels, sky, initial, 2048, 2028, Event(), lambda _: None)
+
+    wcs, metrics = paired(53)
+    saved = WCS(wcs.to_header()).celestial
+    assert saved.wcs.name == "SOI-" + side
+    assert metrics["matched_stars"] == 16 and metrics["validation_stars"] == 4
+    assert metrics["validation_max_pixels"] < .01
+    expected = field.pixel_to_world(*((other + [53, 0]) if offset else points).T)
+    np.testing.assert_allclose(np.column_stack(saved.world_to_pixel(expected)), other if offset else points, atol=.01)
+    for gap in (0, -53, 300):
+        with pytest.raises(NoGuidedSolution):
+            paired(gap)
+    other[2] += [1.4, 0]
+    with pytest.raises(NoGuidedSolution):
+        paired(53)
 
 
 def test_microobservatory_timezone_timestamps_do_not_prevent_guided_solving():

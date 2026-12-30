@@ -321,6 +321,34 @@ class ObservationSelectionTests(unittest.TestCase):
         self.assertIsNone(initialization["user_info"]["Directory of Flats"])
         self.assertIsNone(initialization["user_info"]["Directory of Darks"])
 
+    def test_browser_stages_identical_fits_without_copying_calibrated_pixels(self):
+        from app.inspector import _stage_browser_calibration
+        cache = self.root / "preview-calibration" / ("a" * 64)
+        cache.mkdir(parents=True)
+        source = cache / "reference.fits"
+        staged = self.root / "science-input" / "000000.fits"
+        staged.parent.mkdir()
+        data = np.arange(12000, dtype=np.float64).reshape(100, 120)
+        data[50, 10] = np.nan
+        fits.writeto(source, data, fits.Header({"BIASSUB": True}))
+        report = {"applied": ["bias"], "cache_key": cache.name}
+        header = fits.getheader(source)
+        header["DATE-OBS"] = "2026-08-11T20:00:00"
+        header.add_history("Calibrated")
+        expected = self.root / "expected.fits"
+        fits.writeto(expected, data, header)
+        original = source.read_bytes()
+        self.assertFalse(_stage_browser_calibration(source, staged, report, header, data.shape))
+        with patch("app.inspector.sys.platform", "emscripten"):
+            longer = header.copy()
+            for _ in range(45):
+                longer.add_history("Extra header")
+            self.assertFalse(_stage_browser_calibration(source, staged, report, longer, data.shape))
+            self.assertFalse(_stage_browser_calibration(expected, staged, report, header, data.shape))
+            self.assertEqual(source.read_bytes(), original)
+            self.assertTrue(_stage_browser_calibration(source, staged, report, header, data.shape))
+        self.assertEqual(staged.read_bytes(), expected.read_bytes())
+
     def test_compatible_calibrations_are_applied_before_exotic_without_changing_originals(self):
         flat = self.add_calibration("flats/matching.fits", fits.Header({"FILTER": "CLEAR", "TELESCOP": "cecilia",
                                                                       "CCDXBIN": 2., "CCDYBIN": 2.}))

@@ -5,6 +5,7 @@ import os
 import re
 import stat
 import shutil
+import sys
 import zipfile
 import hashlib
 from time import monotonic
@@ -150,6 +151,37 @@ def _header_value(header: fits.Header, names: tuple[str, ...], default: object =
         if name in header and header[name] not in (None, ""):
             return header[name]
     return default
+
+
+def _stage_browser_calibration(prepared, destination, report, header, shape):
+    """reuse private browser pixels before cache eviction"""
+    if sys.platform != "emscripten" or not report.get("applied") or report.get("unchanged_pixels"):
+        return False
+    cache = destination.parent.parent / "preview-calibration"
+    key = report.get("cache_key", "")
+    if (not re.fullmatch("[a-f0-9]{64}", key) or prepared != cache / key / "reference.fits"
+            or cache.is_symlink() or prepared.parent.is_symlink() or prepared.is_symlink()
+            or prepared.stat().st_nlink != 1):
+        return False
+    #accept only unscaled primary images
+    with fits.open(prepared, memmap=False) as hdus:
+        product = hdus[0]
+        if (len(hdus) != 1 or product.shape != shape or product.header.get("BITPIX") != -64
+                or any(k in product.header for k in ("BSCALE", "BZERO", "CHECKSUM", "DATASUM", "BLANK"))):
+            return False
+        info = product.fileinfo()
+        if prepared.stat().st_size != info["datLoc"] + info["datSpan"]:
+            return False
+    #preserve byte offset of first pixel
+    staged = fits.PrimaryHDU(np.broadcast_to(np.float64(0), shape), header)
+    encoded = staged.header.tostring().encode("ascii")
+    if len(encoded) != info["datLoc"]:
+        return False
+    prepared.replace(destination)
+    with destination.open("r+b") as target:
+        if target.write(encoded) != len(encoded):
+            raise OSError("Could not finish preparing the EXOTIC image.")
+    return True
 
 
 def _image_header(path: Path) -> fits.Header:
@@ -307,7 +339,9 @@ def prepare_observation(
     def verified(completed, total):
         if inspection_progress and report_count(completed, total):
             inspection_progress(.4 * (completed / total), f"Verifying imported FITS {completed} of {total}")
-    if not lco_members(archive, dataset, cancelled, progress=verified) and not directory_members(archive, dataset, cancelled, progress=verified):
+    verified_warnings = {}
+    if not lco_members(archive, dataset, cancelled, progress=verified) and not directory_members(
+            archive, dataset, cancelled, progress=verified, verified_warnings=verified_warnings):
         _safe_extract(archive, dataset, cancelled, progress=lambda completed, total:
                       inspection_progress(.4 * completed / total, f"Extracting files {completed} of {total}")
                       if inspection_progress else None)
@@ -350,6 +384,8 @@ def prepare_observation(
             if not calibrated and not is_banzai(header):
                 if checked:
                     warning = checked[1]
+                elif relative in verified_warnings:
+                    warning = verified_warnings[relative]
                 else:
                     warning = inspected[saved] if saved in inspected else frame_warning(image)
             frames.append({"path": relative, "name": image.name, "width": header["NAXIS1"],
@@ -490,7 +526,8 @@ def prepare_observation(
                 lazy_inputs[name] = {"source": prepared.relative_to(output.parent).as_posix(),
                                     "sha256": report["source_sha256"], "bytes": prepared.stat().st_size,
                                     "header": header.tostring()}
-            else:
+            elif not _stage_browser_calibration(prepared, staged / name, report, staged_header,
+                                                (frame["height"], frame["width"])):
                 pixels, _ = read_image(prepared)
                 require_space(staged, pixels.nbytes + 16384)
                 fits.writeto(staged / name, pixels, staged_header, overwrite=True)

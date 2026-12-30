@@ -40,7 +40,9 @@ export type AutoQueueItem = {
   //solve timeout sent round after index added
   reindexed?: boolean;
   //reviewed with updated noirlab processing
-  noirlabRetried?: boolean;
+  noirlabRetryVersion?: number;
+  //isolate recovery after memory pressure
+  memoryRetry?: boolean;
   //count of restarts from non person stops
   stops?: number;
 };
@@ -69,8 +71,8 @@ export function autoWeight(job: { sourceName?: string; sourceSize?: number | nul
   return megapixels <= 1.5 ? 0.6 : megapixels <= 6 ? 1.2 : 2.5;
 }
 //last try runs alone for memory
-export const autoAlone = (item: Pick<AutoQueueItem, "execution" | "attempts" | "interruptions">) =>
-  item.execution === "browser" && ((item.attempts ?? 0) > 1 || (item.interruptions ?? 0) > 1);
+export const autoAlone = (item: Pick<AutoQueueItem, "execution" | "attempts" | "interruptions" | "memoryRetry">) =>
+  item.execution === "browser" && (item.memoryRetry === true || (item.attempts ?? 0) > 1 || (item.interruptions ?? 0) > 1);
 
 //pick observations that fit lanes and memory
 export function currentAutoItems(items: AutoQueueItem[], ready: (item: AutoQueueItem) => boolean = () => true, capacity: AutoCapacity = SERIAL,
@@ -230,6 +232,8 @@ export function autoQueueSummary(items: AutoQueueItem[], imports: AutoImport[], 
 
 //retries before giving up
 export const AUTO_RETRIES = 2;
+export const NOIRLAB_RETRY_VERSION = 2;
+export const AUTO_MEMORY_STOP = "Not enough memory to finish this operation.";
 //max restores after reload
 export const AUTO_INTERRUPTIONS = 8;
 const STORAGE_HICCUP = /^(Could not (save|read) browser data|Browser storage (is busy|did not respond))/;
@@ -398,11 +402,12 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
     //person started it so queue lets go
     if (reducing(job) && (item.state === "waiting" || known.local || !known.stored)) { changed = true; return []; }
     //retry earlier local noirlab failures once
-    if (item.execution === "browser" && item.state === "failed" && !item.bad && !item.noirlabRetried
+    if (item.execution === "browser" && item.state === "failed" && !item.bad && (item.noirlabRetryVersion ?? 0) < NOIRLAB_RETRY_VERSION
         && job.state === "ready" && archiveProviderOf(job.sourceName ?? known.account?.sourceName) === "noirlab"
-        && (item.note === "Not enough memory to finish this operation." || item.note?.startsWith("Plate solving did not finish.") || SOLVE_TIMEOUT.test(item.note ?? ""))) {
+        && (item.note === AUTO_MEMORY_STOP || item.note?.startsWith("Plate solving did not finish.") || SOLVE_TIMEOUT.test(item.note ?? ""))) {
       changed = true;
-      return [{ ...item, state: "waiting", note: undefined, noirlabRetried: true, reindexed: true }];
+      return [{ ...item, state: "waiting", note: undefined, noirlabRetryVersion: NOIRLAB_RETRY_VERSION, reindexed: true,
+        memoryRetry: item.note === AUTO_MEMORY_STOP }];
     }
     //older held stops wait now
     if (item.state === "review" && item.note === AUTO_HELD_NOTE) return settle("waiting", known.local || known.stored || takeBack(known.account, device, now) ? undefined : AUTO_ELSEWHERE_NOTE);

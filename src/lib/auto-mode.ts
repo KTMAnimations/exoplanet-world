@@ -2,7 +2,7 @@
 
 import { reportClientProblem } from "@/lib/client-log";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
-import { AUTO_LANES_LIMIT, addAutoImport, autoCapacity, autoImportKey, autoReviewStop, autoStopPaused, parseAutoImports, parseAutoQueue, removeAutoImport, updateAutoItem, type AutoCapacity, type AutoImport, type AutoImportProvider, type AutoQueueItem } from "./auto-queue";
+import { AUTO_LANES_LIMIT, AUTO_MEMORY_STOP, NOIRLAB_RETRY_VERSION, addAutoImport, autoCapacity, autoImportKey, autoReviewStop, autoStopPaused, parseAutoImports, parseAutoQueue, removeAutoImport, updateAutoItem, type AutoCapacity, type AutoImport, type AutoImportProvider, type AutoQueueItem } from "./auto-queue";
 
 //auto mode and queue stay in browser
 const ENABLED = "exoplanet-world:auto-mode";
@@ -235,7 +235,8 @@ export function reportAutoReview(userId: string, id: string, status: { state: "w
     //repeat is not a new stop
     if (autoStopPaused(item)) return;
     const stop = autoReviewStop(status, item);
-    next = updateAutoItem(current, id, { ...stop, noirlabRetried: true });
+    next = updateAutoItem(current, id, { ...stop, noirlabRetryVersion: NOIRLAB_RETRY_VERSION,
+      memoryRetry: item.memoryRetry || status.message === AUTO_MEMORY_STOP });
     //log every stop with its reason
     reportClientProblem({ kind: "auto-stop", jobId: id, message: status.message.slice(0, 300), detail: `${stop.state}${stop.bad ? `: ${stop.bad}` : ""}` });
   }

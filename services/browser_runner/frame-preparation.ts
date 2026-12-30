@@ -87,6 +87,11 @@ export class BrowserFramePreparation {
     };
     const secondary = async () => {
       const memory = (navigator as Navigator & {deviceMemory?:number}).deviceMemory ?? 8;
+      //avoid duplicating full detector masters
+      if (plan.calibrations.length && queue.some(index => {
+        const frame = plan.review.frames[index];
+        return (frame.width ?? 0) * (frame.height ?? 0) >= 12 * 1024 ** 2;
+      })) return;
       const pixels = queue.reduce((sum, index) => sum + (plan.review.frames[index].width ?? 0) * (plan.review.frames[index].height ?? 0), 0);
       if (queue.length < 12 || (this.options.cores?.() ?? navigator.hardwareConcurrency) < 4 || memory < 4
           || pixels < 16 * 1024 ** 2

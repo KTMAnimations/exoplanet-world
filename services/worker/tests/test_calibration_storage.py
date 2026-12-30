@@ -46,6 +46,26 @@ def regression(root, bias):
 
 
 class CalibrationStorageTests(unittest.TestCase):
+    def test_decoded_frame_matches_saved_product_and_releases_masters(self):
+        from app.calibration import read_image
+        with tempfile.TemporaryDirectory() as temporary:
+            dataset = calibration_fixture(Path(temporary))
+            session = CalibrationSession(dataset)
+            decoded = []
+            path, report = session.prepare({'reference_file': 'science/0.fits', 'revision': 'fixture'}, decoded=decoded)
+            self.assertTrue(report["applied"])
+            pixels, header = decoded.pop()
+            stored, saved_header = read_image(path, calibrated=True)
+            np.testing.assert_array_equal(pixels, stored)
+            self.assertEqual(header, saved_header)
+            master = weakref.ref(session._masters[1]["bias"])
+            session.release_images()
+            self.assertIsNone(master())
+            self.assertEqual(session.read.cache_info().currsize, 0)
+            instance = weakref.ref(session)
+            del session
+            self.assertIsNone(instance())
+
     def test_flats_that_share_darks_build_their_dark_master_once(self):
         averaged = []
         original = CalibrationImages.average

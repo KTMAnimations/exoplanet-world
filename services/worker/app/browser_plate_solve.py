@@ -183,6 +183,31 @@ def _confirmed_archive_pointing(request: BrowserSolveRequest) -> bool:
     return target is not None and separation((ra, dec), target) <= HOST_RADIUS
 
 
+def _soi_context(path, request, width, height):
+    if request.solver != "auto" or (width, height) != (2048, 2028):
+        return None
+    from .noirlab import MANIFEST, NAME, check_manifest
+    from .noirlab_metadata import PROFILES
+    name = request.reference_file.removeprefix("science/")
+    if not request.reference_file.startswith("science/") or not NAME.fullmatch(name):
+        return None
+    try:
+        job = UUID(path.parent.name.removeprefix("browser-solve-"))
+        source = path.parent.parent / str(job) / MANIFEST
+        if source.is_symlink() or source.parent.is_symlink() or not source.is_file() or source.stat().st_size > 16 * 1024**2:
+            return None
+        manifest = json.loads(source.read_text())
+        if manifest["layout"] not in ("soi-563", "soi-568"):
+            return None
+        for frame in check_manifest(manifest):
+            if frame["role"] == "science" and frame["filename"] == name:
+                return fits.Header({"NLLAYOUT": manifest["layout"], "DATE-OBS": frame["observed_at"],
+                                    "PIXSCALE": PROFILES["soar", "soi"]["pixel_scale"] * 2})
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return None
+
+
 def _run(path, payload, content, request, event):
     def update(**changes):
         with plate_solver.lock:
@@ -206,6 +231,23 @@ def _run(path, payload, content, request, event):
                 hints.update(center_ra=target["ra"], center_dec=target["dec"], radius=hints.get("radius", 2.))
         def progress(log):
             update(solver_log=log)
+        context = _soi_context(path, request, payload["width"], payload["height"])
+        if context is not None:
+            from .guided_astrometry import solve
+            try:
+                with fits.open(io.BytesIO(content), memmap=False) as image:
+                    solution, metrics = solve(image[0].data, context, request.planet_name, event,
+                                              hints=hints, progress=progress)
+            except InterruptedError:
+                raise
+            except (OSError, ValueError, RuntimeError, np.linalg.LinAlgError):
+                pass
+            else:
+                header = solution.tostring()
+                update(state="succeeded", solver="gaia-pattern", wcs_header=header, **metrics,
+                       wcs_sha256=hashlib.sha256(header.encode()).hexdigest(),
+                       message="Plate solved on the server. Applying the WCS in your browser.")
+                return
         if payload["solver"] == "astap":
             try:
                 result = astap.solve(content, path.parent, payload["width"], payload["height"], hints,

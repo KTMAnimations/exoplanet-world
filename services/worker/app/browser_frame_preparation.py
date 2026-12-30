@@ -243,7 +243,7 @@ class Preparation:
                                  for frame in self.review["frames"]}
             payload.pop("_measurements", None)
             payload.update(state="succeeded", message="Frame calibration and background checks complete.")
-            self.session.read.cache_clear()
+            self.session.release_images()
         FramePreparation.write(FramePreparation.path(self.dataset), payload)
         if warmed := self.warmed.pop(frame["path"], None):
             try:
@@ -255,7 +255,7 @@ class Preparation:
 
 def start(root, revision, runtime=None):
     for context in contexts.values():
-        context.session.read.cache_clear()
+        context.session.release_images()
     contexts.clear()
     context = Preparation(root, revision, runtime)
     contexts[str(root)] = context

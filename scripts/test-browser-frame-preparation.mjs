@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import ts from 'typescript';
 
 const delay = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
-function harness({memory=8, remoteFailure=false, startupDelay=0, size=1024, playback} = {}) {
+function harness({memory=8, remoteFailure=false, startupDelay=0, size=1024, playback, calibrations=[]} = {}) {
   const frames = Array.from({length:20}, (_, index) => ({path:`science/${index}.fits`,error:null,width:size,height:size}));
   const completed = new Set(), owners = [], remote = [], progress = [], requests = [];
   let active = 0, peak = 0, cancelled = false, terminated = 0;
@@ -39,7 +39,8 @@ function harness({memory=8, remoteFailure=false, startupDelay=0, size=1024, play
   const runner = new exports.BrowserFramePreparation({jobId:'job',workerURL:'/worker.js',current:()=>!cancelled,progress:value=>progress.push(value),playback,
     rpc:async (command, body) => {
       if (command === 'preparation-local') requests.push(body);
-      if (command === 'preparation-plan') return {token:'token',revision:'revision',identity:'identity',review:{frames},remaining:frames.map((_,index)=>index),calibrations:[],status:status()};
+      if (command === 'preparation-plan') return {token:'token',revision:'revision',identity:'identity',review:{frames},remaining:frames.map((_,index)=>index),calibrations,status:status()};
+      if (command === 'file') return new Uint8Array(4);
       if (command === 'preparation-source') return new Uint8Array([body.index]);
       if (command === 'preparation-local') await measure(body.index,owners);
       if (command === 'preparation-commit' || command === 'preparation-local') {completed.add(body.index);return status();}
@@ -47,6 +48,14 @@ function harness({memory=8, remoteFailure=false, startupDelay=0, size=1024, play
     }});
   return {runner,completed,owners,remote,progress,requests,get peak(){return peak;},get terminated(){return terminated;},cancel(){cancelled=true;runner.cancel();}};
 }
+
+test('full detector calibrations keep one copy of the masters', async () => {
+  const run = harness({size:4064, calibrations:[{path:'bias/offset.fits',bytes:16000000}]});
+  await run.runner.run('revision');
+  assert.equal(run.peak,1);
+  assert.equal(run.remote.length,0);
+  assert.equal(run.completed.size,20);
+});
 
 test('two processing lanes overlap, stay bounded, and collect every original frame once', async () => {
   const run = harness(); await run.runner.run('revision');

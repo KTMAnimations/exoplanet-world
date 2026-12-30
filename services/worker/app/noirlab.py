@@ -886,6 +886,7 @@ def import_archive(root: Path, progress, cancelled):
                     if keep:
                         remaining_cards -= len(header)
                 provenance.append({**{k: v for k, v in item.items() if k != "url"},
+                                   **({"warning": warning} if item["role"] == "science" else {}),
                                    "path": f"{FOLDERS[item['role']]}/{item['filename']}", "bytes": len(stored),
                                    "sha256": digest, "source_sha256": source_sha, "transform": transform_note(layout)})
                 report("Checking saved" if saved_digest else "Downloading")
@@ -912,7 +913,9 @@ def import_archive(root: Path, progress, cancelled):
             temporary = root / (MANIFEST + ".tmp")
             temporary.write_text(json.dumps(manifest))
             temporary.replace(root / MANIFEST)
+        from .frame_checks import FRAME_CHECKS_VERSION
         cache.publish({**{k: v for k, v in manifest.items() if k != "files"}, "files": provenance,
+                       "frame_checks_version": FRAME_CHECKS_VERSION,
                        "acknowledgement": ACKNOWLEDGEMENT, "imported_at": datetime.now(timezone.utc).isoformat()})
         return checks
     except ArchiveUnavailable as error:

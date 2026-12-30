@@ -744,6 +744,40 @@ class ImportTests(unittest.TestCase):
             with fits.open(io.BytesIO(cache.written[item["filename"]])) as hdus:
                 self.assertEqual(hdus[1].header.get("NLHOST"), "WASP-19" if item["role"] == "science" else None)
 
+    def test_browser_reuses_only_current_verified_science_checks(self):
+        from app import inspector, file_integrity
+        with patch("app.lco_downloads.DownloadCache", DownloadCache):
+            self.run_import()
+        dataset = self.root / "dataset"
+        source = dataset / noirlab.PROVENANCE
+        options = dict(archive=source, dataset=dataset, output=self.root / "output",
+                       observer_code="TEST", build_initialization=False)
+        inspector.prepare_observation(**options)
+        review = self.root / "observation-review.json"
+        original = review.read_bytes()
+        provenance = json.loads(source.read_text())
+        science = [f for f in provenance["files"] if f["role"] == "science"]
+        self.assertEqual(len(science), 12)
+        verified = {str((dataset / f["path"]).resolve()): (f["bytes"], f["sha256"]) for f in science}
+        with patch.dict(file_integrity.browser_verified, verified, clear=True), \
+                patch.object(inspector, "frame_warning", wraps=inspector.frame_warning) as pixels:
+            inspector.prepare_observation(**options)
+            self.assertEqual(review.read_bytes(), original)
+            pixels.assert_not_called()
+            file_integrity.browser_verified.pop(str((dataset / science[0]["path"]).resolve()))
+            science[1].pop("warning")
+            science[2]["warning"] = False
+            source.write_text(json.dumps(provenance))
+            inspector.prepare_observation(**options)
+            self.assertEqual(pixels.call_count, 3)
+            self.assertEqual(review.read_bytes(), original)
+            pixels.reset_mock()
+            provenance["frame_checks_version"] -= 1
+            source.write_text(json.dumps(provenance))
+            inspector.prepare_observation(**options)
+            self.assertEqual(pixels.call_count, 12)
+            self.assertEqual(review.read_bytes(), original)
+
     def test_review_reuses_checked_pixels_and_headers_only_for_unchanged_files(self):
         from app import inspector, raw_archives
         with patch("app.lco_downloads.DownloadCache", DownloadCache), \

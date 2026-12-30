@@ -132,6 +132,37 @@ class BrowserPlateSolveTests(unittest.TestCase):
         self.assertEqual(result["message"], "No matching star field")
         self.assertEqual(solver.status(self.job, request.model_copy(update={"attempt": uuid4()}))["state"], "idle")
 
+    def test_soi_fallback_uses_only_matching_server_science_metadata(self):
+        from app import noirlab
+        files = [{"id": f"{i:032x}", "role": role, "observed_at": "2010-10-10T03:52:24.400Z",
+                  "filename": noirlab.filename(f"{i:032x}"), "url": noirlab.retrieve_url(f"{i:032x}")}
+                 for i, role in enumerate(["science"] * 10 + ["bias", "flat"])]
+        archive = {"provider": "noirlab", "layout": "soi-568", "files": files,
+                   "id": noirlab.run_id(item["id"] for item in files[:10])}
+        request = solver.BrowserSolveRequest(**{**self.context, "reference_file": "science/" + files[0]["filename"]})
+        path = solver.solve_path(self.job, request)
+        source = self.root / str(self.job) / noirlab.MANIFEST
+        source.parent.mkdir()
+        source.write_text(json.dumps(archive))
+        context = solver._soi_context(path, request, 2048, 2028)
+        self.assertEqual(context["NLLAYOUT"], "soi-568")
+        self.assertEqual(context["DATE-OBS"], files[0]["observed_at"])
+        self.assertEqual(context["PIXSCALE"], .154)
+        self.assertIsNone(solver._soi_context(path, request, 1024, 1024))
+        for change in ({"solver": "astap"}, {"reference_file": "science/" + files[-1]["filename"]},
+                       {"reference_file": "science/../" + files[0]["filename"]}):
+            self.assertIsNone(solver._soi_context(path, request.model_copy(update=change), 2048, 2028))
+        with patch("app.guided_astrometry.solve", return_value=(fits.Header({"WCSNAME": "SOI-LEFT"}), {"matched_stars": 16})), \
+                patch.object(solver.local_astrometry, "solve") as native:
+            from threading import Event
+            path.parent.mkdir()
+            solver._run(path, {"width": 2048, "height": 2028, "solver": "local-astrometry.net"},
+                        image_bytes(), request, Event())
+            saved = json.loads(path.read_text())
+            self.assertEqual(saved["solver"], "gaia-pattern")
+            self.assertEqual(saved["state"], "succeeded")
+            native.assert_not_called()
+
     def test_only_automatic_noirlab_solves_with_confirmed_pointing_avoid_blind_search(self):
         reference = "science/noirlab-" + "a" * 32 + ".fits.fz"
         request = solver.BrowserSolveRequest(**{**self.context, "reference_file": reference})

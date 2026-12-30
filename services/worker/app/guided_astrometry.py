@@ -34,7 +34,7 @@ def _verify(pixels, sky, initial, width, height, progress):
                     'validation_max_pixels': float(np.max(residuals))}
 
 
-def _soi_field(points, coordinates, initial, width, height, event, progress):
+def _soi_patterns(points, coordinates, initial, width, height, event, progress, minimum):
     """match one detector without crossing the gap"""
     from itertools import combinations
     from scipy.spatial import cKDTree
@@ -47,7 +47,7 @@ def _soi_field(points, coordinates, initial, width, height, event, progress):
     #seed transformations with bright star pairs
     for side, offset in (("LEFT", 0), ("RIGHT", width // 2)):
         chip = points[(points[:, 0] >= offset) & (points[:, 0] < offset + width // 2)]
-        if len(chip) < 12:
+        if len(chip) < minimum:
             continue
         progress(f"Matching stars on the {side.lower()} detector…")
         pixels = chip[:, 0] + 1j * chip[:, 1]
@@ -62,23 +62,86 @@ def _soi_field(points, coordinates, initial, width, height, event, progress):
                 a, b = np.where(np.abs(np.abs(ratios) - 1) < .03)
                 predicted = ratios[a, b, None] * (source - source[i]) + catalog[a, None]
                 distances, indices = tree.query(np.stack((predicted.real, predicted.imag), axis=-1))
-                for k in np.flatnonzero((distances < 3).sum(axis=1) >= 12):
+                for k in np.flatnonzero((distances < 3).sum(axis=1) >= minimum):
                     keep = distances[k] < 3
                     matched = indices[k, keep]
                     key = (tuple(np.flatnonzero(keep)), tuple(matched))
                     if key in seen or len(set(matched)) != len(matched):
                         continue
                     seen.add(key)
-                    try:
-                        solution = _verify(chip[keep], coordinates[matched], initial, width // 2, height, progress)
-                    except (ValueError, RuntimeError, np.linalg.LinAlgError):
-                        continue
-                    if solution:
-                        wcs, metrics = solution
-                        x, y = wcs.all_world2pix([initial.wcs.crval], 0)[0]
-                        if offset <= x < offset + width // 2 and 0 <= y < height:
-                            wcs.wcs.name = "SOI-" + side
-                            return wcs, metrics
+                    yield side, offset, chip[keep], coordinates[matched], matched
+
+
+def _soi_field(points, coordinates, initial, width, height, event, progress):
+    for side, offset, chip, sky, _ in _soi_patterns(points, coordinates, initial, width, height, event, progress, 12):
+        try:
+            solution = _verify(chip, sky, initial, width // 2, height, progress)
+        except (ValueError, RuntimeError, np.linalg.LinAlgError):
+            continue
+        if solution:
+            wcs, metrics = solution
+            x, y = wcs.all_world2pix([initial.wcs.crval], 0)[0]
+            if offset <= x < offset + width // 2 and 0 <= y < height:
+                wcs.wcs.name = "SOI-" + side
+                return wcs, metrics
+    raise NoGuidedSolution("No independently verified catalog pattern was found.")
+
+
+def _soi_similarity(chip, sky, initial, width, height):
+    """fit rotation and scale per detector"""
+    if np.ptp(chip[:, 0]) < width*.35 or np.ptp(chip[:, 1]) < height*.35:
+        return None
+    projected = np.column_stack(initial.world_to_pixel(sky)) - (initial.wcs.crpix - 1)
+    catalog = projected[:, 0] + 1j * projected[:, 1]
+    observed = chip[:, 0] + 1j * chip[:, 1]
+    train = np.arange(len(chip)) % 3 != 2
+    for parity, pixels in ((1, observed), (-1, observed.conjugate())):
+        basis = np.column_stack((pixels, np.ones(len(chip))))
+        a, b = np.linalg.lstsq(basis[train], catalog[train], rcond=None)[0]
+        if not .97 < abs(a) < 1.03:
+            continue
+        errors = np.abs((catalog - b) / a - pixels)
+        held = errors[~train]
+        if not (np.max(errors) <= 1 and np.mean(errors**2) <= .25 and np.mean(held**2) <= .25):
+            continue
+        a, b = np.linalg.lstsq(basis, catalog, rcond=None)[0]
+        matrix = np.array([[a.real, -parity*a.imag], [a.imag, parity*a.real]])
+        result = initial.deepcopy()
+        result.wcs.crpix = 1 - np.linalg.solve(matrix, [b.real, b.imag])
+        result.wcs.pc = matrix
+        result.wcs.set()
+        residuals = np.linalg.norm(np.column_stack(result.world_to_pixel(sky)) - chip, axis=1)
+        if np.max(residuals) <= 1 and np.mean(residuals**2) <= .25:
+            return result, held
+    return None
+
+
+def _soi_pair(points, coordinates, initial, width, height, event, progress):
+    """require two corroborating detector solutions"""
+    sides = {}
+    for side, offset, chip, sky, ids in _soi_patterns(points, coordinates, initial, width, height, event, progress, 7):
+        if side in sides and len(ids) <= len(sides[side][2]):
+            continue
+        solution = _soi_similarity(chip, sky, initial, width // 2, height)
+        if solution:
+            sides[side] = (*solution, set(ids))
+    if len(sides) == 2:
+        left, left_errors, left_ids = sides["LEFT"]
+        right, right_errors, right_ids = sides["RIGHT"]
+        #confirm common orientation and detector gap
+        center = np.array([[width / 2, height / 2]])
+        seam = left.all_world2pix(right.all_pix2world(center, 0), 0)[0] - center[0]
+        if (left_ids.isdisjoint(right_ids) and 30 < seam[0] < 80 and abs(seam[1]) < 12
+                and np.max(np.abs(left.wcs.pc - right.wcs.pc)) < .01):
+            for side, offset in (("LEFT", 0), ("RIGHT", width // 2)):
+                wcs = sides[side][0]
+                x, y = wcs.all_world2pix([initial.wcs.crval], 0)[0]
+                if offset <= x < offset + width // 2 and 0 <= y < height:
+                    wcs.wcs.name = "SOI-" + side
+                    errors = np.concatenate((left_errors, right_errors))
+                    return wcs, {"matched_stars": len(left_ids) + len(right_ids), "validation_stars": len(errors),
+                                 "validation_rms_pixels": float(np.sqrt(np.mean(errors**2))),
+                                 "validation_max_pixels": float(errors.max())}
     raise NoGuidedSolution("No independently verified catalog pattern was found.")
 
 
@@ -133,11 +196,15 @@ def solve(data, header, planet_name, event=None, *, hints=None, catalog=None, pr
     mask = ~np.isfinite(pixels)
     if mask.all():
         raise NoGuidedSolution('No finite reference image pixels.')
-    pixels[mask] = np.median(pixels[~mask])
+    if mask.any():
+        pixels[mask] = np.median(pixels[~mask], overwrite_input=True)
     background = sep.Background(pixels, mask=mask)
     noise = max(float(background.globalrms), .01)
-    objects = sep.extract(pixels-background.back(), 5., err=noise, mask=mask, minarea=5)
-    del background, pixels, mask
+    pixels -= background.back()
+    objects = sep.extract(pixels, 5., err=noise, mask=mask, minarea=5)
+    del background
+    if not soi:
+        del pixels, mask
     objects = objects[(objects['flag'] == 0) & (objects['x'] > 5) & (objects['x'] < width-6)
                       & (objects['y'] > 5) & (objects['y'] < height-6)]
     objects = objects[np.argsort(objects['flux'])[::-1]][:120 if soi else 60]
@@ -196,7 +263,18 @@ def solve(data, header, planet_name, event=None, *, hints=None, catalog=None, pr
         raise InterruptedError
     progress(f"Matching {len(points)} image stars to {len(rows)} catalog stars…")
     matcher = _soi_field if soi else match_field
-    wcs, metrics = matcher(points, sky, initial, width, height, event, progress)
+    try:
+        wcs, metrics = matcher(points, sky, initial, width, height, event, progress)
+    except NoGuidedSolution:
+        if not soi:
+            raise
+        #faint candidates still require independent verification
+        faint = sep.extract(pixels, 3., err=noise, mask=mask, minarea=5)
+        faint = faint[(faint['flag'] == 0) & (faint['x'] > 5) & (faint['x'] < width-6)
+                      & (faint['y'] > 5) & (faint['y'] < height-6)]
+        faint = faint[np.argsort(faint['flux'])[::-1]][:120]
+        points = np.column_stack([faint['x'], faint['y']])
+        wcs, metrics = _soi_pair(points, sky, initial, width, height, event, progress)
     progress(f"Verified solution: {metrics['matched_stars']} stars; validation RMS {metrics['validation_rms_pixels']:.3f} pixels.")
     result = wcs.to_header()
     result['IMAGEW'], result['IMAGEH'] = width, height

@@ -6,6 +6,14 @@ const item = (id, changes = {}) => ({ id, name: `${id}.zip`, addedAt: 1, state: 
 const ids = items => items.map(entry => entry.id);
 const MB = 1048576;
 
+test("a memory retry waits for running work and runs alone", () => {
+  const retry = item("ctio", {memoryRetry: true});
+  const capacity = autoCapacity(12, 16);
+  const running = item("other", {state: "working"});
+  assert.deepEqual(ids(currentAutoItems([running, retry], undefined, capacity)), ["other"]);
+  assert.deepEqual(ids(currentAutoItems([retry, item("next")], undefined, capacity)), ["ctio"]);
+});
+
 test("a browser works on one observation for each core it can spare, and fewer when it reports little memory", () => {
   assert.deepEqual(autoCapacity(8, 8), { lanes: 6, memory: 4 }, "Eight cores leave two for the page");
   assert.equal(autoCapacity(4, 8).lanes, 2);

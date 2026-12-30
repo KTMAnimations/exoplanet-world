@@ -477,9 +477,11 @@ test("earlier local NOIRLab memory and solve stops retry once when ready", () =>
     const old = item("night", { state: "failed", note, stops: 1 });
     const [retry] = reconcileAuto([old], ready);
     assert.equal(retry.state, "waiting");
+    assert.equal(retry.memoryRetry, note.startsWith("Not enough memory"));
     const failed = parseAutoQueue(JSON.stringify([{ ...retry, ...autoReviewStop({ message: note }, retry) }]));
     assert.equal(reconcileAuto(failed, ready)[0].state, "failed");
-    for (const change of [{bad:"bad data"}, {execution:"server"}, {note:"Stopped."}, {noirlabRetried:true}])
+    assert.equal(reconcileAuto([{ ...old, noirlabRetried: true }], ready)[0].state, "waiting");
+    for (const change of [{bad:"bad data"}, {execution:"server"}, {note:"Stopped."}, {noirlabRetryVersion:2}])
       assert.equal(reconcileAuto([{ ...old, ...change }], ready)[0].state, "failed");
     assert.equal(reconcileAuto([old], () => ({...ready(), local:{state:"ready", sourceName:"Liverpool-night"}}))[0].state, "failed");
   }
