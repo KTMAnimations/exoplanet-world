@@ -178,6 +178,15 @@ def read_header(run):
                       headers={"Range": f"bytes=0-{HEADER_BYTES - 1}"}) as response:
         if response.status_code not in (200, 206):
             raise ValueError("Liverpool header unavailable.")
+        headers = getattr(response, "headers", {})
+        length = None
+        if headers.get("Content-Encoding", "identity").lower() == "identity":
+            if response.status_code == 206:
+                span = re.fullmatch(r"bytes 0-(\d{1,9})/(\d{1,9})", headers.get("Content-Range", ""))
+                if span and int(span[1]) < int(span[2]):
+                    length = int(span[2])
+            elif re.fullmatch(r"\d{1,9}", headers.get("Content-Length", "")):
+                length = int(headers["Content-Length"])
         data = b""
         for chunk in response.raw.stream(64 * 1024, decode_content=False):
             data += chunk
@@ -185,7 +194,10 @@ def read_header(run):
                 break
     if frame["filename"].endswith(".gz"):
         data = zlib.decompressobj(zlib.MAX_WBITS | 16).decompress(data, 64 * 2880)
-    return fits.Header.fromstring(data.decode("ascii", "replace"))
+    header = fits.Header.fromstring(data.decode("ascii", "replace"))
+    if run.get("id") and length and length <= MAX_FILE:
+        archive.remember_dimensions(run["id"], length, header.get("NAXIS1"), header.get("NAXIS2"))
+    return header
 
 
 def header_error(run, read=read_header):
@@ -207,7 +219,22 @@ def header_error(run, read=read_header):
 class Archive:
     def __init__(self):
         self.cache, self.lock = OrderedDict(), Lock()
+        self.dimensions = OrderedDict()
         self.on_listing = None  #saved index keeps live read results
+
+    def remember_dimensions(self, run_id, length, width, height):
+        if not all(type(value) is int and 0 < value <= 65536 for value in (width, height)):
+            return
+        with self.lock:
+            self.dimensions[run_id] = (time.monotonic(), length, width, height)
+            self.dimensions.move_to_end(run_id)
+            if len(self.dimensions) > 128:
+                self.dimensions.popitem(last=False)
+
+    def first_image(self, run_id):
+        with self.lock:
+            saved = self.dimensions.get(run_id)
+        return saved[1:] if saved and time.monotonic() - saved[0] < 120 else None
 
     def listing(self, target, night, instrument, *, fresh=False, selected=""):
         search = query(target, night, instrument)

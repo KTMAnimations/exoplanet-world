@@ -86,11 +86,29 @@ def overlap_downloads(workers: int) -> bool:
     return 1 < workers <= 4 and available is not None and available >= (workers + 1) * GIB
 
 
-def check_import_space(root: Path, frames: int, width: int, height: int, *,
-                       downloaded: int, total_bytes: int, written_bytes: int) -> dict:
+def import_bytes(frames, width, height, downloaded, total_bytes):
     #estimate bytes from actual and average sizes
     estimated_bytes = total_bytes + math.ceil(total_bytes / downloaded * 1.2) * (frames - downloaded)
     working_bytes = 512 * 1024**2 + width * height * 16 + frames * 65536
+    return estimated_bytes, working_bytes
+
+
+def initial_import_bytes(manifest, first=None):
+    files = manifest.get("files") or []
+    if not files:
+        return 0
+    if first is not None:
+        length, width, height = first
+        return sum(import_bytes(len(files), width, height, 1, length))
+    #use published sizes where available
+    known = sum(frame["bytes_expected"] for frame in files if isinstance(frame, dict)
+                and type(frame.get("bytes_expected")) is int and frame["bytes_expected"] > 0)
+    return sum(import_bytes(len(files), 0, 0, len(files), known))
+
+
+def check_import_space(root: Path, frames: int, width: int, height: int, *,
+                       downloaded: int, total_bytes: int, written_bytes: int) -> dict:
+    estimated_bytes, working_bytes = import_bytes(frames, width, height, downloaded, total_bytes)
     additional = estimated_bytes - written_bytes + working_bytes
     reserve = int(os.environ.get("EXOPLANET_WORLD_MIN_FREE_BYTES", GIB))
     free = shutil.disk_usage(root).free

@@ -426,12 +426,19 @@ class LiverpoolTests(unittest.TestCase):
         class Reply:
             status_code = 206
             raw = SimpleNamespace(stream=lambda size, decode_content: iter([packed[:900], packed[900:]]))
+            headers = {"Content-Range": "bytes 0-262143/6017000"}
             def __enter__(self): return self
             def __exit__(self, *a): return None
         run = {"files": [{"filename": "h_e_20190125_1_1_1_1.fits.gz", "url": "https://telescope.livjm.ac.uk/archive/scratch/1234/h_e/Pub/h_e_20190125_1_1_1_1.fits.gz"}]}
         with patch("app.liverpool.public_url", return_value=("https://example.invalid/frame", "", "")), \
                 patch("app.liverpool.requests.get", return_value=Reply()) as get:
-            header = liverpool.read_header(run)
+            run["id"] = "b" * 64
+            with patch.object(liverpool, "archive", liverpool.Archive()), patch("app.liverpool.time.monotonic", return_value=100.) as now:
+                header = liverpool.read_header(run)
+                self.assertEqual(liverpool.archive.first_image(run["id"]), (6_017_000, 64, 64))
+                self.assertIsNone(liverpool.archive.first_image("a" * 64))
+                now.return_value = 221.
+                self.assertIsNone(liverpool.archive.first_image(run["id"]))
         self.assertEqual(get.call_args.kwargs["headers"], {"Range": f"bytes=0-{liverpool.HEADER_BYTES - 1}"})
         self.assertEqual(header["L1STATZE"], HEADER["L1STATZE"])
 

@@ -47,9 +47,9 @@ async function workerFetch(path: string, init: RequestInit, attempts = !init.met
         ...init,
         signal: init.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
       });
-      //archive lookup refused before job creation
+      //archive refused before job creation
       if (attempt === 0 && path === "/jobs" && init.method === "POST" && response.status === 503
-          && response.headers.get("x-archive-retry") === "lookup") {
+          && ["lookup", "capacity"].includes(response.headers.get("x-archive-retry") ?? "")) {
         //reuse unstarted import cleanup and backoff
         return new Response(response.body, { status: 409, headers: response.headers });
       }

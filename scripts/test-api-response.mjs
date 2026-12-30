@@ -144,6 +144,9 @@ test('only confirmed unstarted archive imports take the busy retry path', async 
   const first = worker(async () => { calls++; return lookup(); });
   await assert.rejects(first.createWorkerJob(request), error => error instanceof Response && error.status === 409);
   assert.equal(calls, 1);
+  const storage = worker(async () => Response.json({ detail: "Storage is low. Try again when space is available." },
+    { status: 503, headers: { "X-Archive-Retry": "capacity" } }));
+  await assert.rejects(storage.createWorkerJob(request), error => error instanceof Response && error.status === 409);
   const uncertain = worker(async () => {
     if (++calls === 2) throw new TypeError("Connection closed");
     return lookup();

@@ -301,7 +301,6 @@ export const AUTO_RUNNING_SILENT_MS = 30 * 60_000;
 export const autoReclaims = (item: Pick<AutoQueueItem, "reclaims" | "reclaimed">) => item.reclaims ?? (item.reclaimed ? 1 : 0);
 const RETRY_PAUSE = 60_000;
 //leave time for server storage cleanup
-const SPACE_PAUSES = [5, 10, 10, 10, 10, 10].map(minutes => minutes * 60_000);
 const needsRoom = (job: JobFacts) => !job.execution && job.state === "failed" && (job.progress ?? 0) < 19
   && /^(This complete sequence needs about [\d.]+ GB free for import, review and reduction|Storage is low\. Try again when space is available\.)/.test(job.error ?? "");
 
@@ -389,7 +388,7 @@ export function parseAutoQueue(text: string | null): AutoQueueItem[] {
 }
 
 //set while a browser holds the observation
-export type JobFacts = { state: string; progress?: number; message?: string | null; error?: string | null; synced?: boolean; syncError?: string; accountResults?: boolean; sourceName?: string; telescope?: string | null;
+export type JobFacts = { state: string; progress?: number; updatedAt?: string; message?: string | null; error?: string | null; synced?: boolean; syncError?: string; accountResults?: boolean; sourceName?: string; telescope?: string | null;
   attempt?: string; adoptReceipt?: string; sourceUnavailable?: boolean;
   execution?: { runtime?: string; deviceId?: string; attempt?: string; lastSeenAt?: string } | null;
   //whether account holds frames and restore path
@@ -432,9 +431,14 @@ export function autoReady(item: AutoQueueItem, facts: AutoFacts | undefined, dev
   if (expired(facts.account)) return !item.retriedAt || now - item.retriedAt >= RETRY_PAUSE;
   //failed import retries after a pause
   if (facts.account?.state === "failed" && !facts.account.execution) {
-    const pause = deliveryDelayed(facts.account) ? Math.min(600_000, stopPause(Math.max(1, item.deliveryAttempts ?? 0)))
-      : needsRoom(facts.account) ? SPACE_PAUSES[Math.max(0, (item.attempts ?? 0) - 1)] : RETRY_PAUSE;
-    return !item.retriedAt || now - item.retriedAt >= (pause ?? RETRY_PAUSE);
+    const room = needsRoom(facts.account);
+    const deliveries = item.deliveryAttempts ?? item.attempts ?? 0;
+    const pause = room ? (deliveries > 1 ? 600_000 : 300_000)
+      : deliveryDelayed(facts.account) ? Math.min(600_000, stopPause(Math.max(1, deliveries))) : RETRY_PAUSE;
+    //avoid repeating the same refusal immediately
+    const reported = room && facts.account.updatedAt ? Date.parse(facts.account.updatedAt) : 0;
+    if (reported > 0 && reported <= now && now - reported < RETRY_PAUSE) return false;
+    return !item.retriedAt || now - item.retriedAt >= pause;
   }
   //run left by a closed browser
   if (item.execution === "browser" && ["queued", "running"].includes(facts.account?.state ?? "")) {
@@ -492,10 +496,9 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
       changed = true;
       return [{ ...item, state: "waiting", note: undefined, openAttempts: 0 }];
     }
-    if (item.state === "failed" && !item.bad && needsRoom(job) && item.attempts === AUTO_RETRIES
-        && item.note === `${job.error} Tried ${AUTO_RETRIES + 1} times.`) return settle("waiting");
-    if (item.state === "failed" && !item.bad && deliveryDelayed(job) && item.attempts === AUTO_RETRIES
-        && item.note === `${job.error} Tried ${AUTO_RETRIES + 1} times.`) {
+    if (item.state === "failed" && !item.bad && !known.local && (needsRoom(job) || deliveryDelayed(job))
+        && (item.attempts === AUTO_RETRIES || needsRoom(job) && item.attempts === 6)
+        && item.note === `${job.error} Tried ${item.attempts + 1} times.`) {
       changed = true;
       return [{ ...item, state: "waiting", note: undefined, deliveryAttempts: item.attempts, attempts: undefined }];
     }
@@ -578,12 +581,11 @@ function failedStep(item: AutoQueueItem, job: JobFacts, where: "local" | "accoun
   if (failure.kind === "data") return { kind: "settle", state: "failed", note, bad: failure.reason };
   if (failure.kind === "person") return { kind: "settle", state: "review", note };
   if (failure.kind === "reload") return { kind: "wait", message: "Reload this page to continue" };
-  if (where === "account" && deliveryDelayed(job)) return { kind: "again", delivery: true };
+  if (where === "account" && (needsRoom(job) || deliveryDelayed(job))) return { kind: "again", delivery: true };
   if (failure.kind === "interrupted" && where === "local") {
     return (item.interruptions ?? 0) < AUTO_INTERRUPTIONS ? { kind: "restore", count: "interruptions" } : { kind: "settle", state: "failed", note };
   }
-  const retries = where === "account" && needsRoom(job) ? SPACE_PAUSES.length : AUTO_RETRIES;
-  if ((item.attempts ?? 0) >= retries) return { kind: "settle", state: "failed", note: `${note} Tried ${retries + 1} times.` };
+  if ((item.attempts ?? 0) >= AUTO_RETRIES) return { kind: "settle", state: "failed", note: `${note} Tried ${AUTO_RETRIES + 1} times.` };
   return where === "local" ? { kind: "restore", count: "attempts" } : { kind: "again" };
 }
 
@@ -754,6 +756,9 @@ export function autoImportOutcome<Job extends { id: string }>(status: number, bo
   if (status === 409 && fields?.storageLimit) return { kind: "later", hold: true, message: message || "Waiting for room in your account." };
   //wait for deployment without using tries
   if (fields?.updating) return { kind: "later", hold: true, message: "Waiting for a site update." };
+  //let smaller archive nights proceed
+  if (status === 409 && fields?.busy && message === "Storage is low. Try again when space is available.")
+    return { kind: "later", message, outage: true };
   //wait while server downloads other nights
   if (status === 409 && fields?.busy) return { kind: "later", hold: true, message: message || "The server has no room for another import yet." };
   //keep place and retry later

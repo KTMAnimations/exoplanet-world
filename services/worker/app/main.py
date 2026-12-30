@@ -1379,7 +1379,14 @@ def start_filter_refit(job_id: UUID, request: FilterRefitRequest, _: Auth):
 @app.post("/jobs", response_model=ReductionStatus, status_code=202)
 def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
     require_open()
-    require_capacity(128 * 1024**2)
+    selected = (request.microobservatory_run is not None or request.lco_run is not None or request.liverpool_run is not None
+                or request.archive_run is not None)
+    try:
+        require_capacity(128 * 1024**2)
+    except HTTPException as exc:
+        if exc.status_code == 507 and selected and store.get(request.job_id) is None:
+            raise HTTPException(status_code=503, detail=exc.detail, headers={"X-Archive-Retry": "capacity"}) from exc
+        raise
     if input_retention.status(store.path.parent / request.job_id)["expired"]:
         return queue_input_restore(request.job_id, request.observer_code, account=request.account)
     status = ReductionStatus(
@@ -1391,8 +1398,6 @@ def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
     manifest = None
     manifest_name = (raw_archives.MANIFESTS[request.archive_provider] if request.archive_run else LIVERPOOL_MANIFEST if request.liverpool_run
                      else LCO_MANIFEST if request.lco_run else MANIFEST)
-    selected = (request.microobservatory_run is not None or request.lco_run is not None or request.liverpool_run is not None
-                or request.archive_run is not None)
     known = store.get(request.job_id)
     #supply manifest for failed unstarted job
     unstarted = (selected and known is not None and known.state == JobState.FAILED
@@ -1414,6 +1419,14 @@ def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
             #only new selections have no job
             headers = {"X-Archive-Retry": "lookup"} if temporary and known is None else None
             raise HTTPException(status_code=503 if temporary else 422, detail=str(exc), headers=headers) from exc
+        if known is None and request.microobservatory_run is None:
+            from .lco_resources import initial_import_bytes
+            first = liverpool.first_image(request.liverpool_run) if request.liverpool_run else None
+            try:
+                #check before writing any import state
+                require_space(store.path.parent, initial_import_bytes(manifest, first))
+            except StorageFullError as exc:
+                raise HTTPException(status_code=503, detail=str(exc), headers={"X-Archive-Retry": "capacity"}) from exc
     with job_lock:
         root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", "/work")).resolve(), request.job_id)
         importing = request.microobservatory_run is not None or request.lco_run is not None or request.liverpool_run is not None or request.archive_run is not None or any((root / name).is_file() for name in input_retention.MANIFESTS)

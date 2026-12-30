@@ -23,6 +23,53 @@ from test_lco import raw_frame, image_data
 
 
 class ResourceTests(unittest.TestCase):
+    def test_manifest_estimate_matches_first_frame_check(self):
+        from app.lco_resources import initial_import_bytes
+        files = [{} for _ in range(274)]
+        with patch('app.lco_resources.shutil.disk_usage') as usage:
+            usage.return_value.free = 8 * GIB
+            measured = check_import_space(Path("/unused"), 274, 2048, 2056,
+                                          downloaded=1, total_bytes=6_000_000, written_bytes=0)
+        self.assertEqual(initial_import_bytes({"files": files}, (6_000_000, 2048, 2056)), measured["additional_disk_bytes"])
+        first = [{"bytes_expected": 100}, {"bytes_expected": 300}, {}, {"bytes_expected": -20}]
+        self.assertEqual(initial_import_bytes({"files": first}), 512 * 1024**2 + 4 * 65536 + 400)
+        self.assertEqual(initial_import_bytes({"files": []}), 0)
+
+    def test_insufficient_space_precedes_new_job_and_preserves_existing_rows(self):
+        from fastapi.testclient import TestClient
+        from app.models import JobState
+        with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {
+            "EXOPLANET_WORLD_WORKER_TOKEN": "test-capacity", "EXOPLANET_WORLD_WORK_ROOT": temporary + "/work",
+            "EXOPLANET_WORLD_DATA_ROOT": temporary + "/data", "EXOPLANET_WORLD_MIN_FREE_BYTES": str(GIB)}):
+            from app import main
+            request = {"job_id": "night-1", "archive_path": "night-1/input.zip", "inspect_only": True,
+                       "liverpool_run": "e" * 64, "liverpool_query": {"target": "TRAPPIST-1", "night": "2018-08-18", "instrument": "IO:O"}}
+            headers = {"Authorization": "Bearer test-capacity"}
+            with patch.object(main, "store", main.JobStore()), patch.object(main, "cleanup_storage"), \
+                    patch.object(main.liverpool, "select", return_value={"files": [{}] * 274}), \
+                    patch.object(main.liverpool, "first_image", return_value=(6_000_000, 2048, 2056)), \
+                    patch("app.storage.shutil.disk_usage") as usage, patch.object(main, "submit_job") as submit:
+                client = TestClient(main.app)
+                for free in (GIB, 2 * GIB):
+                    usage.return_value.free = free
+                    response = client.post("/jobs", headers=headers, json=request)
+                    self.assertEqual(response.status_code, 503)
+                    self.assertEqual(response.headers.get("X-Archive-Retry"), "capacity")
+                    self.assertIsNone(main.store.get("night-1"))
+                    self.assertFalse((main.store.path.parent / "night-1").exists())
+                    submit.assert_not_called()
+                usage.return_value.free = 6 * GIB
+                self.assertTrue(client.post("/jobs", headers=headers, json=request).is_success)
+                submit.assert_called_once()
+                self.assertEqual(main.store.get("night-1").state, JobState.QUEUED)
+                usage.return_value.free = GIB
+                response = client.post("/jobs", headers=headers, json=request)
+                self.assertEqual(response.status_code, 507)
+                self.assertNotIn("X-Archive-Retry", response.headers)
+                self.assertEqual(main.store.get("night-1").state, JobState.QUEUED)
+                self.assertTrue(client.post("/jobs", headers=headers, json={
+                    "job_id": "file-1", "archive_path": "file-1/input.zip", "inspect_only": True}).status_code == 507)
+
     def test_download_overlap_requires_an_extra_buffer_budget(self):
         for available, workers, expected in [(None, 4, False), (4*GIB, 4, False),
                 (5*GIB-1, 4, False), (5*GIB, 4, True), (3*GIB, 2, True),

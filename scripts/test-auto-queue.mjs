@@ -351,7 +351,7 @@ test("Try again puts failed observations and refused imports back in the queue, 
   assert.deepEqual(again.slice(1), items.slice(1));
   assert.equal(retryFailedAuto(again), again);
   //failed import retried with tries cleared
-  assert.deepEqual(autoStep(again[0], undefined, { state: "failed", progress: 3, error: "This complete sequence needs about 1.5 GB free for import, review and reduction; 1.4 GB is available." }), { kind: "again" });
+  assert.deepEqual(autoStep(again[0], undefined, { state: "failed", progress: 3, error: "This complete sequence needs about 1.5 GB free for import, review and reduction; 1.4 GB is available." }), { kind: "again", delivery: true });
   const picks = [
     { key: "liverpool:x", provider: "liverpool", runId: "x", name: "X", addedAt: 1, state: "failed", note: "The archive did not answer.", refusals: 120 },
     { key: "liverpool:y", provider: "liverpool", runId: "y", name: "Y", addedAt: 2, state: "waiting", refusals: 4, query: { target: "Y" } },
@@ -1037,6 +1037,7 @@ test("overnight connection losses resume on a bounded schedule and allow another
 test("archive outages can recover after a whole night without weakening refusals or duplicate checks", () => {
   const [first] = addAutoImport([], { provider: "lco", runId: "a", name: "A" });
   for (const outcome of [autoImportOutcome(503, "Temporarily unavailable"), autoImportOutcome(429, ""),
+    autoImportOutcome(409, { busy: true, error: "Storage is low. Try again when space is available." }),
     { kind: "later", message: "Could not reach the server to start this import." }]) {
     const [held] = settleAutoImport([{ ...first, refusals: 119 }], first.key, outcome, 1000);
     assert.equal(held.state, "waiting");
@@ -1082,10 +1083,26 @@ test("storage shortages allow time for cleanup and leave later observations runn
   assert.equal(next.state, "waiting");
   assert.equal(autoReady(next, known, null, 600_999), false);
   assert.equal(autoReady(next, known, null, 601_000), true);
-  assert.equal(autoStep(next, undefined, account).kind, "again");
-  assert.equal(autoStep({ ...next, attempts: 6 }, undefined, account).state, "failed");
-  assert.equal(autoStep(next, undefined, { ...account, progress: 80 }).state, "failed");
-  assert.equal(autoStep(next, account, undefined).state, "failed");
+  assert.deepEqual(autoStep(next, undefined, account), { kind: "again", delivery: true });
+  const [spent] = reconcileAuto([{ ...earlier, attempts: 6, note: error + " Tried 7 times." }], () => known);
+  assert.equal(spent.state, "waiting");
+  assert.equal(spent.attempts, undefined);
+  assert.equal(spent.deliveryAttempts, 6);
+  const recent = { ...known, account: { ...account, updatedAt: new Date(1000).toISOString() } };
+  assert.equal(autoReady(item("first"), recent, null, 60_999), false);
+  assert.equal(autoReady(item("first"), recent, null, 61_000), true);
+  for (const deliveries of [6, 7, 55, 150]) {
+    const waiting = { ...spent, deliveryAttempts: deliveries };
+    assert.equal(autoReady(waiting, known, null, 600_999), false);
+    assert.equal(autoReady(waiting, known, null, 601_000), true);
+    assert.equal(autoReady(waiting, { ...known, account: { state: "ready" } }, null, 2000), true);
+    assert.deepEqual(autoStep(waiting, undefined, account), { kind: "again", delivery: true });
+    assert.deepEqual(autoStep(waiting, undefined, { state: "ready" }), { kind: "open" });
+  }
+  const exhausted = { ...next, attempts: 2 };
+  assert.equal(autoStep(exhausted, undefined, { ...account, progress: 80 }).state, "failed");
+  assert.equal(autoStep(exhausted, account, undefined).state, "failed");
+  assert.equal(reconcileAuto([earlier], () => ({ ...known, local: account }))[0].state, "failed");
   assert.equal(reconcileAuto([{ ...earlier, note: "Stopped." }], () => known)[0].state, "failed");
 });
 
