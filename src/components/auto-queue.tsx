@@ -16,7 +16,7 @@ import { reductionProgress } from "@/lib/reduction-progress";
 import { saveExecutionChoice } from "@/lib/reduction-execution";
 import { navigateInPlace } from "@/lib/in-place-navigation";
 import { AUTO_IMPORT_AHEAD, AUTO_IMPORT_ENDPOINT, autoOpenFailure, autoRetryLater, autoDiskBudget, autoDiskNeed, fitAutoDisk, autoDownloadAhead, appendAutoNote, autoOpeningMessage, withoutStallNote, autoQueueProgress, autoProgressTasks, autoCandidate, autoReclaims, autoImportOutcome, autoReady, autoStep, autoWeight, currentAutoItems, enqueueAuto, retryFailedAuto, retryFailedImports, reconcileAuto, removeAutoImport, retryStoppedAuto,
-  catalogRetryAt, recheckImports, settleAutoImport, updateAutoItem, type AutoFacts, type AutoImportProvider, type AutoQueueItem } from "@/lib/auto-queue";
+  activeAutoDownload, autoImportPause, remainingImportPause, catalogRetryAt, recheckImports, settleAutoImport, updateAutoItem, type AutoFacts, type AutoImportProvider, type AutoQueueItem } from "@/lib/auto-queue";
 import { backgroundTimeout } from "@/lib/background-timer";
 import { noteAutoImported, reportAutoReview, useBrowserDevice, setAutoHost, setAutoImportStage, setAutoLaneStage, setAutoQueueStage, useAutoCapacity, useAutoHost, useAutoImports, useAutoLane, useAutoMode, useAutoQueue, useAutoMoving, useAutoReviewMessage, useAutoStage, useSiteUpdating } from "@/lib/auto-mode";
 import { setConcurrentObservations } from "@/lib/local-compute-budget";
@@ -139,7 +139,8 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   const ahead = items.filter(item => item.state === "waiting").length;
   const [importTick, setImportTick] = useState(0);
   const importing = useRef(false);
-  const importAfter = useRef(0);
+  const importAfter = useRef<ReturnType<typeof autoImportPause> | null>(null);
+  const activeDownload = activeAutoDownload(jobs);
   const importKey = nextImport?.key;
   const changeImports = imports.change;
   const checkAt = Math.min(...imports.items.map(item => item.state === "review" ? item.checkAt ?? Infinity : Infinity));
@@ -149,8 +150,9 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   }, [enabled, loaded, checkAt, changeImports]);
   useEffect(() => {
     if (!owner || !enabled || !loaded || !nextImport || importing.current || ahead >= AUTO_IMPORT_AHEAD) return;
-    const wait = importAfter.current - Date.now();
+    const wait = remainingImportPause(importAfter.current, activeDownload);
     if (wait > 0) return backgroundTimeout(() => setImportTick(tick => tick + 1), wait);
+    importAfter.current = null;
     importing.current = true;
     const item = nextImport;
     setAutoImportStage({ importing: { name: item.name, ...(item.night ? { night: item.night } : {}) } });
@@ -169,19 +171,19 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
         if (outcome.kind === "confirm") outcome = await ask(true);
         if (outcome.kind === "confirm") outcome = { kind: "later", message: "The server asked twice to confirm this import." };
         if (outcome.kind === "imported") { if (userId) noteAutoImported(userId, item.key, outcome.job.id); onImported(outcome.job); }
-        else if (outcome.kind === "later") importAfter.current = Date.now() + 30_000;
+        else if (outcome.kind === "later") importAfter.current = autoImportPause(outcome.message, activeDownload);
         setAutoImportStage({ note: outcome.kind === "later" ? outcome.message : null });
         changeImports(list => settleAutoImport(list, item.key, outcome));
       } catch {
         //connection dropped so dataset keeps place
-        importAfter.current = Date.now() + 30_000;
+        importAfter.current = autoImportPause("");
         setAutoImportStage({ note: "Could not reach the server to start this import." });
         changeImports(list => settleAutoImport(list, item.key, { kind: "later", message: "Could not reach the server to start this import." }));
       } finally { importing.current = false; setAutoImportStage({ importing: null }); setImportTick(tick => tick + 1); }
     })();
     //nextImport followed through its key
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [owner, enabled, loaded, importKey, ahead, importTick, changeImports]);
+  }, [owner, enabled, loaded, importKey, ahead, activeDownload, importTick, changeImports]);
 
   //take as many lanes as cores allow
   const updating = useSiteUpdating(), moving = useAutoMoving();
@@ -266,7 +268,7 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
         }).then(response => readApiResponse<{ job: JobRecord }>(response, "Could not release archive inputs")).then(result => result.job);
         void operation.then(updated => {
           onChanged(updated);
-          importAfter.current = 0;
+          importAfter.current = null;
           setImportTick(tick => tick + 1);
         }).catch(() => { offloading.current.set(item.id, Date.now() + 30_000); });
         continue;

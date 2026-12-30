@@ -294,6 +294,29 @@ test("any number of archive datasets can be picked, each once, without asking th
   assert.equal(full.length, AUTO_IMPORT_LIMIT);
 });
 
+test("the account download finishing wakes a waiting import without bypassing other limits", async () => {
+  const { activeAutoDownload, autoImportPause, remainingImportPause } = await import("../src/lib/auto-queue.ts");
+  const job = { id: "first", sourceName: "NOIRLab-WASP-4.zip", progress: 3, state: "running" };
+  const active = activeAutoDownload([job]);
+  assert.equal(active, job.id);
+  assert.equal(activeAutoDownload([{ ...job, id: "next", state: "queued" }, job]), job.id);
+  const message = "Waiting for your other download to finish.";
+  const busy = autoImportPause(message, active, 1000);
+  assert.equal(remainingImportPause(busy, active, 2000), 59_000);
+  assert.equal(remainingImportPause(busy, active, 61_000), 0);
+  for (const change of [{ state: "failed" }, { state: "ready" }, { state: "cancelled" }, { progress: 19 },
+    { execution: { kind: "local", runtime: "browser" } }, { sourceName: "upload.zip" }]) {
+    const next = activeAutoDownload([{ ...job, ...change }]);
+    assert.equal(next, undefined);
+    assert.equal(remainingImportPause(busy, next, 2000), 0);
+  }
+  for (const other of ["The worker queue is full.", "Storage is low.", "The site is updating.", ""]) {
+    const pause = autoImportPause(other, active, 1000);
+    assert.equal(remainingImportPause(pause, undefined, 2000), 29_000);
+  }
+  assert.equal(remainingImportPause(autoImportPause(message, undefined, 1000), undefined, 2000), 29_000);
+});
+
 test("a refused import keeps its place, and only a real refusal fails it", () => {
   const job = { id: "job-1" };
   assert.deepEqual(autoImportOutcome(202, { job }), { kind: "imported", job });

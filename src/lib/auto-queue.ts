@@ -547,6 +547,23 @@ export type AutoImport = {
 };
 //start imports only this far ahead
 export const AUTO_IMPORT_AHEAD = 3;
+
+//watch the account download occupying the slot
+export function activeAutoDownload(jobs: readonly Pick<JobRecord, "state" | "progress" | "execution" | "id" | "sourceName">[]) {
+  const downloads = jobs.filter(job => !job.execution && (job.state === "running" || job.state === "queued")
+    && job.progress < 19 && isArchiveSource(job.sourceName));
+  return (downloads.find(job => job.state === "running") ?? downloads[0])?.id;
+}
+
+export function autoImportPause(message: string, download?: string, now = Date.now()) {
+  if (download && message.startsWith("Waiting for your other download to finish")) return { until: now + 60_000, download };
+  return { until: now + 30_000, download: undefined };
+}
+
+export function remainingImportPause(pause: ReturnType<typeof autoImportPause> | null, download?: string, now = Date.now()) {
+  if (!pause || pause.download && pause.download !== download) return 0;
+  return Math.max(0, pause.until - now);
+}
 export const AUTO_IMPORT_ENDPOINT: Record<AutoImportProvider, string> = { microobservatory: "/api/microobservatory", lco: "/api/lco", liverpool: "/api/liverpool",
   eso: "/api/eso", noirlab: "/api/noirlab" };
 export const AUTO_IMPORT_LIMIT = 2000;
