@@ -17,6 +17,7 @@ import { readArchive } from "../src/lib/aavso-archive.ts";
 import { archivedFrameCount } from "../src/lib/archived-frame-counts.ts";
 import { zipStream, ZIP_LIMITS } from "../src/lib/zip.ts";
 import { reductionFailure } from "../src/lib/reduction-failure.ts";
+import { autoSavePending, badDataReason } from "../src/lib/auto-queue.ts";
 
 const require = createRequire(import.meta.url), views = {}, noop = () => null;
 const source = ts.transpileModule(readFileSync(new URL("../src/components/transit-dashboard.tsx", import.meta.url), "utf8"), {
@@ -31,9 +32,15 @@ vm.runInNewContext(source + "\nexports.card = ContributionCard; exports.gallery 
     if (name === "@/lib/observation-inputs") return { inputExpiryLabel };
     if (name === "@/lib/gallery") return gallery;
     if (name === "@/lib/reduction-failure") return { reductionFailure };
-    //no observation in auto queue here
-    if (name === "@/components/auto-queue") return new Proxy({}, { get: (_, key) => key === "useAutoRetrying" || key === "useAutoOpening" ? () => new Set() : key === "useAutoBad" ? () => new Map() : noop });
-    if (name === "@/lib/auto-mode") return new Proxy({}, { get: (_, key) => key === "useAutoQueue" ? () => ({ items: globalThis.autoQueueItems ?? [], change() {} }) : noop });
+    if (name === "@/lib/auto-queue") return { autoSavePending, badDataReason };
+    if (name === "@/components/auto-queue") return new Proxy({
+      useAutoRetrying: () => new Set(globalThis.autoRetrying ?? []), useAutoOpening: () => new Set(),
+      useAutoBad: () => new Map(), useAutoPickCount: () => 0,
+    }, { get: (hooks, key) => hooks[key] ?? noop });
+    if (name === "@/lib/auto-mode") return new Proxy({
+      useAutoMode: () => ({ enabled: Boolean(globalThis.autoQueueItems) }),
+      useAutoQueue: () => ({ items: globalThis.autoQueueItems ?? [], change() {} }),
+    }, { get: (hooks, key) => hooks[key] ?? noop });
     return new Proxy({}, { get: () => noop });
   },
 });
@@ -173,6 +180,30 @@ test("reductions stay oldest-upload-first, as the queue runs them, with runs in 
   //auto mode runs above, then its queue order
   globalThis.autoQueueItems = [{ id: "job-3", state: "waiting" }, { id: "job-1", state: "waiting" }, { id: "job-2", state: "working" }];
   try { assert.deepEqual(order(jobs), ["job-2", "job-3", "job-1"]); } finally { delete globalThis.autoQueueItems; }
+});
+
+test('Auto lists only saved reports as completed and only confirmed bad data in its separate section', () => {
+  const report = { state: 'succeeded', artifacts: [{ kind: 'report' }] };
+  const rejected = { state: 'failed', error: 'A NOIRLab flat frame is saturated or underexposed. Choose another night.' };
+  const jobs = [{ id: 'complete', ...report }, { id: 'unsaved', ...report, synced: false }, { id: 'missing', state: 'succeeded' },
+    { id: 'unusable', ...rejected }, { id: 'retry', ...rejected }, { id: 'busy', state: 'failed', error: 'Service unavailable' }]
+    .map(job => ({ ...job, sourceName: job.id + '.zip', createdAt: '2026-10-23T00:00:00Z' }));
+  globalThis.autoQueueItems = [];
+  globalThis.autoRetrying = ['retry'];
+  try {
+    const html = renderToStaticMarkup(React.createElement(views.observations, { loading: false, user: { id: 'owner' }, jobs }));
+    const sections = html.split(/<h2 class="observation-outcome"/);
+    const ids = section => [...section.matchAll(/href="\/observations\/(\w+)"/g)].map(match => match[1]);
+    assert.equal(sections.length, 3);
+    assert.match(sections[1], /Completed \(1\)/);
+    assert.match(sections[2], /Bad data \(1\)/);
+    assert.deepEqual(ids(sections[1]), ['complete']);
+    assert.deepEqual(ids(sections[2]), ['unusable']);
+    assert.deepEqual(ids(sections[0]).sort(), ['busy', 'missing', 'retry', 'unsaved']);
+  } finally {
+    delete globalThis.autoQueueItems;
+    delete globalThis.autoRetrying;
+  }
 });
 
 test('ready and failed server rows show expiry beneath the telescope while successful and local rows keep their status', () => {
