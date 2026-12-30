@@ -25,23 +25,12 @@ from .reference_context import reference_context
 from .inspector import FITS_SUFFIXES, _header_value, _frame_kind, _image_header, _liverpool_gzip, calibration_mismatch
 
 
-MAX_LIVERPOOL_FRAME_BYTES = 96 * 1024**2
-
-
 def _fits_source(path):
     if not _liverpool_gzip(path):
         return path
-    #inflate once within the archive limit
-    import gzip
-    import io
-    decoded = io.BytesIO()
-    with gzip.open(path, "rb") as source:
-        while chunk := source.read(4 * 1024**2):
-            if decoded.tell() + len(chunk) > MAX_LIVERPOOL_FRAME_BYTES:
-                raise ValueError("Liverpool image exceeds the supported size.")
-            decoded.write(chunk)
-    decoded.seek(0)
-    return decoded
+    from .lco_inputs import inflate_liverpool
+    with path.open("rb") as file:
+        return inflate_liverpool(file)
 
 
 def read_image(path: Path, *, calibrated: bool = False, keep_uint16: bool = False, original=None) -> tuple[np.ndarray, fits.Header]:
@@ -201,14 +190,15 @@ def _ccd(data: np.ndarray) -> CCDData:
 
 class CalibrationSession:
     """bounded per job source cache"""
-    def __init__(self, dataset: Path):
+    def __init__(self, dataset: Path, *, science_headers=None):
         self.dataset = dataset
         from .archive_providers import calibration_files
         #skip scanning headers for darks and flats
         archived = calibration_files(dataset)
         self.files = [file for file in (sorted(dataset.rglob("*")) if archived is None else archived) if file.is_file()
                       and file.name.lower().endswith((*FITS_SUFFIXES, ".fits.fz")) and _kind(file, dataset)[0]]
-        self.header = lru_cache(maxsize=1024)(_image_header)
+        known = {dataset / name: header for name, header in (science_headers or {}).items()}
+        self.header = lru_cache(maxsize=1024)(lambda file: known[file] if file in known else _image_header(file))
         self.read = lru_cache(maxsize=4)(read_image)
         from .file_integrity_receipts import VerifiedInputs
         receipts = VerifiedInputs(dataset.parent)

@@ -29,6 +29,7 @@ from .image_scale import image_scale
 
 
 FITS_SUFFIXES = (".fits", ".fit", ".fts", ".fits.gz", ".fit.gz", ".fts.gz", ".fits.fz")
+_EMPTY_PRIMARY = fits.PrimaryHDU().header.tostring().encode("ascii")
 CALIBRATION_FOLDERS = {"darks": {"dark", "darks", "cal"}, "flats": {"flat", "flats"}, "biases": {"bias", "biases"}}
 
 
@@ -151,6 +152,34 @@ def _header_value(header: fits.Header, names: tuple[str, ...], default: object =
         if name in header and header[name] not in (None, ""):
             return header[name]
     return default
+
+
+def _stage_archive_input(prepared, destination, report, header, shape, inputs, liverpool_budget):
+    """stage one verified original without copying pixels"""
+    root = destination.parent.parent
+    liverpool = (liverpool_budget and prepared.parent == root / "dataset" / "science"
+                 and report.get("existing_calibration") and report.get("unchanged_pixels")
+                 and not report.get("applied") and not report.get("on_demand"))
+    if liverpool:
+        from .liverpool_metadata import is_liverpool
+        liverpool = is_liverpool(header)
+    if not liverpool and not report.get("on_demand"):
+        return False
+    staged = fits.PrimaryHDU(np.broadcast_to(np.float64(0), shape), header).header
+    entry = {"source": prepared.relative_to(root).as_posix(), "sha256": report["source_sha256"],
+             "bytes": prepared.stat().st_size, "header": staged.tostring()}
+    if liverpool:
+        entry["provider"] = "liverpool"
+        if len(json.dumps({destination.name: entry})) > liverpool_budget:
+            return False
+    #empty placeholders require the verified reader
+    from .storage import require_space
+    require_space(destination.parent, 32768)
+    with destination.open("xb") as target:
+        if target.write(_EMPTY_PRIMARY) != len(_EMPTY_PRIMARY):
+            raise OSError("Could not prepare the EXOTIC image.")
+    inputs[destination.name] = entry
+    return True
 
 
 def _stage_browser_calibration(prepared, destination, report, header, shape):
@@ -539,7 +568,13 @@ def prepare_observation(
             frozen_airmass = frozen_airmass_keys([headers[frame["path"]] for frame in included],
                                                  [frame["jd"] for frame in included])
             airmass_note = frozen_airmass_note(frozen_airmass)
-        calibrator = CalibrationSession(dataset)
+        #browser mounts immutable verified source files
+        known = headers if sys.platform == "emscripten" and provider else None
+        calibrator = CalibrationSession(dataset, science_headers=known)
+        liverpool_budget = 0
+        if known and provider == "liverpool" and 0 < len(included) <= 10000:
+            #bound manifest within existing reader limits
+            liverpool_budget = (256 * 1024**2 - 4096) // len(included)
         staged = output.parent / "science-input"
         if staged.exists():
             shutil.rmtree(staged)
@@ -553,21 +588,14 @@ def prepare_observation(
             name = f"{index:06d}.fits"
             from .calibration import read_image
             prepared, report = calibrator.prepare({"reference_file": frame["path"], "revision": "reduction"})
-            source_header = _image_header(prepared)
+            source_header = (known[frame["path"]] if known and prepared == dataset / frame["path"]
+                             else _image_header(prepared))
             timing = exposure_midpoint(source_header)
             staged_header = without_keys(midpoint_header(calibration_header(source_header, report), timing), frozen_airmass)
             from .storage import require_space
-            if report.get("on_demand"):
-                #empty placeholders fail without child adapter
-                require_space(staged, 32768)
-                fits.PrimaryHDU().writeto(staged / name)
-                shape = (frame["height"], frame["width"])
-                header = fits.PrimaryHDU(np.broadcast_to(np.float64(0), shape), staged_header).header
-                lazy_inputs[name] = {"source": prepared.relative_to(output.parent).as_posix(),
-                                    "sha256": report["source_sha256"], "bytes": prepared.stat().st_size,
-                                    "header": header.tostring()}
-            elif not _stage_browser_calibration(prepared, staged / name, report, staged_header,
-                                                (frame["height"], frame["width"])):
+            shape = (frame["height"], frame["width"])
+            linked = _stage_archive_input(prepared, staged / name, report, staged_header, shape, lazy_inputs, liverpool_budget)
+            if not linked and not _stage_browser_calibration(prepared, staged / name, report, staged_header, shape):
                 pixels, _ = read_image(prepared)
                 require_space(staged, pixels.nbytes + 16384)
                 fits.writeto(staged / name, pixels, staged_header, overwrite=True)

@@ -18,7 +18,9 @@ def saturated_target_frames(root: Path) -> tuple[int, int] | None:
         files = json.loads((root / "science-input" / "lco-inputs.json").read_text())["files"]
         target = json.loads((root / "inits.json").read_text())["user_info"]["Target Star X & Y Pixel"]
         x, y = (int(round(float(value))) for value in target)
-        names = sorted(files)
+        names = sorted(name for name, item in files.items() if item.get("provider") != "liverpool")
+        if not names:
+            return None
         picked = [names[index] for index in sorted(set(np.linspace(0, len(names) - 1, min(len(names), SAMPLED_FRAMES)).astype(int)))]
         flagged = checked = 0
         for name in picked:

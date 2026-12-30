@@ -45,8 +45,101 @@ def listing(count=12, *, token="1234", band="clear,sdss-i"):
 
 
 class LiverpoolTests(unittest.TestCase):
+    def test_browser_staging_matches_real_fits_and_rechecks_changed_rise_sources(self):
+        import weakref
+        from app.inspector import prepare_observation
+        from app.lco_inputs import native_lco_inputs
+        from app.models import ReductionSelection
+        from app.target_saturation import saturated_target_frames
+        fixture = json.loads((Path(__file__).parent / "fixtures/rise-2013-header.json").read_text())
+        header = fits.Header({k: v for k, v in fixture["header"].items() if not k.startswith("NAXIS")})
+        settings = settings_from_header(header)[0]
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            dataset = root / "dataset"
+            (dataset / "science").mkdir(parents=True)
+            selected, received = [], []
+            for index in range(3):
+                name = f"q_e_20130830_1_{5060+index}_1_1.fits" + (".gz" if index else "")
+                source = dataset / "science" / name
+                values = np.arange(513 * 513, dtype=np.int16).reshape(513, 513)
+                product = fits.PrimaryHDU(values, header)
+                product.header["BSCALE"] = .125
+                product.header["BZERO"] = 5000.
+                product.header["DATE-OBS"] = f"2013-08-31T02:04:{32+index*4}.170"
+                product.writeto(source)
+                selected.append({"id": index, "filename": name})
+                received.append({"id": index, "path": "science/" + name, "bytes": source.stat().st_size,
+                                 "sha256": hashlib.sha256(source.read_bytes()).hexdigest()})
+            archive = dataset / "liverpool-provenance.json"
+            archive.write_text(json.dumps({"id": "a" * 64, "files": received}))
+            (root / "liverpool-source.json").write_text(json.dumps({"id": "a" * 64, "provider": "liverpool", "files": selected}))
+            selection = ReductionSelection(reference_frame=received[0]["path"], target=(25, 30),
+                comparisons=[(45, 42)], planet_name="WASP-3 b", **{key: settings[key] for key in
+                ("pixel_binning", "filter_name", "filter_min_nm", "filter_max_nm", "latitude", "longitude", "elevation")})
+            args = dict(archive=archive, dataset=dataset, output=root / "output", observer_code="TEST", selection=selection)
+            prepare_observation(**args)
+            staged = sorted((root / "science-input").glob("*.fits"))
+            expected = [fits.getdata(path, header=True) for path in staged]
+            with patch("app.inspector.sys", SimpleNamespace(platform="emscripten")), \
+                    patch("app.calibration._image_header", side_effect=AssertionError("repeated science header")):
+                prepare_observation(**args)
+            self.assertEqual(len(staged), 3)
+            empty = io.BytesIO()
+            fits.PrimaryHDU().writeto(empty)
+            self.assertTrue(all(path.read_bytes() == empty.getvalue() for path in staged))
+            with patch("astropy.io.fits.open", side_effect=AssertionError("checked non-lco mask")):
+                self.assertIsNone(saturated_target_frames(root))
+            original_api = fits.open, fits.getdata, fits.getheader
+            with native_lco_inputs(root):
+                for path, (pixels, hdr) in zip(staged, expected):
+                    with patch("app.lco_inputs._liverpool_pixels", side_effect=AssertionError("early pixel read")):
+                        self.assertEqual(fits.getheader(path), hdr)
+                        with fits.open(path) as hdus:
+                            self.assertEqual(hdus[0].shape, pixels.shape)
+                            self.assertEqual(hdus[0].header, hdr)
+                    data, actual = fits.getdata(path, header=True)
+                    self.assertEqual(data.tobytes(), pixels.tobytes())
+                    self.assertEqual(actual, hdr)
+                    data[:] = 1.
+                    released = weakref.ref(data)
+                    del data
+                    self.assertIsNone(released())
+                    with fits.open(path, memmap=False) as hdus:
+                        self.assertEqual(hdus[0].data.tobytes(), pixels.tobytes())
+                with fits.open(staged[-1]) as hdus:
+                    raw = source.read_bytes()
+                    source.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
+                    with self.assertRaisesRegex(ValueError, "integrity check"):
+                        _ = hdus[0].data
+                    self.assertNotIn("data", hdus[0].__dict__)
+                    source.write_bytes(raw)
+                    self.assertEqual(hdus[0].data.tobytes(), expected[-1][0].tobytes())
+            self.assertEqual((fits.open, fits.getdata, fits.getheader), original_api)
+            with native_lco_inputs(root):
+                self.assertEqual(fits.getdata(staged[-1]).tobytes(), expected[-1][0].tobytes())
+
+    def test_liverpool_staging_falls_back_outside_unchanged_archive_budget(self):
+        from app.inspector import _stage_archive_input
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "dataset/science/h_e_20190125_44_286_1_1.fits.gz"
+            source.parent.mkdir(parents=True)
+            source.write_bytes(b"original")
+            destination = root / "science-input/000000.fits"
+            destination.parent.mkdir()
+            report = {"existing_calibration": True, "unchanged_pixels": True, "source_sha256": "a" * 64}
+            entries = {}
+            for changed, budget in (({}, 0), ({}, 2048), ({"applied": ["bias"]}, 65536),
+                                    ({"unchanged_pixels": False}, 65536), ({"existing_calibration": False}, 65536)):
+                self.assertFalse(_stage_archive_input(source, destination, {**report, **changed}, fits.Header(HEADER),
+                                                       (2056, 2048), entries, budget))
+                self.assertFalse(destination.exists())
+                self.assertFalse(entries)
+
     def test_gzip_headers_do_not_read_pixels_and_decoding_stays_bounded(self):
-        from app.calibration import MAX_LIVERPOOL_FRAME_BYTES, read_image
+        from app.calibration import read_image
+        from app.lco_inputs import MAX_LIVERPOOL_FRAME_BYTES
         from app.inspector import _image_header
         self.assertEqual(MAX_LIVERPOOL_FRAME_BYTES, liverpool.MAX_FILE)
         with tempfile.TemporaryDirectory() as temporary:
@@ -68,7 +161,7 @@ class LiverpoolTests(unittest.TestCase):
             decoded, header = read_image(path)
             self.assertEqual(decoded.tobytes(), original[0].tobytes())
             self.assertEqual(header, original[1])
-            with patch("app.calibration.MAX_LIVERPOOL_FRAME_BYTES", 1000), self.assertRaisesRegex(ValueError, "supported size"):
+            with patch("app.lco_inputs.MAX_LIVERPOOL_FRAME_BYTES", 1000), self.assertRaisesRegex(ValueError, "supported size"):
                 read_image(path)
 
     def test_gzip_multi_extension_keeps_banzai_science_and_bad_pixel_mask(self):
