@@ -26,7 +26,7 @@ if args.prefixes:
 elif args.trust:
     source = root / "services/worker/kernels/least-squares.c"
     destination = root / "services/worker/app/exotic_trust_data.py"
-    name, extra, label = "Trust region", ["--export=trust"], "#compiled trust region arithmetic"
+    name, extra, label = "Trust region", ["--export=trust", "--export=choose"], "#compiled trust region arithmetic"
 elif args.centroid:
     source = root / "services/worker/kernels/centroid-psf.c"
     destination = root / "services/worker/app/exotic_centroid_data.py"
