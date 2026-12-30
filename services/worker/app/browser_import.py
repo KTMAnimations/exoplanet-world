@@ -1,18 +1,25 @@
 """read only archive input delivery during import"""
 import asyncio
+from contextlib import ExitStack, contextmanager
+import errno
 import json
 from functools import lru_cache
+import os
 from pathlib import Path
 import re
+import stat
 import time
 from uuid import uuid4
 
-from .archive_providers import PROVIDERS, filename_pattern, frame_path
+from .archive_providers import PROVIDERS, filename_pattern, frame_path, role_folders
 from .browser_lco_inputs import frame_index, metadata_version
 from .lco_downloads import checksum_name
 
 PROGRESS = ".browser-import-zip.json"
 SHA = re.compile(r"[a-f0-9]{64}")
+DIRECTORY_FDS = (os.open in os.supports_dir_fd and os.stat in os.supports_dir_fd
+                 and os.stat in os.supports_follow_symlinks and hasattr(os, "O_DIRECTORY")
+                 and hasattr(os, "O_NOFOLLOW") and hasattr(os, "O_NONBLOCK"))
 
 
 def zip_progress(root, token, size, *, complete=False):
@@ -55,21 +62,87 @@ def _regular(path, parent):
             and path.is_file() and path.resolve().is_relative_to(parent.resolve()))
 
 
-def _record(root, provider, selected, index, selection):
+@contextmanager
+def _staged_lookup(root, provider, selection):
+    """Hold validated directory handles for one poll."""
+    if not DIRECTORY_FDS:
+        yield None
+        return
+    with ExitStack() as stack:
+        directories = []
+
+        def directory(name, parent=None):
+            descriptor = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+            stack.callback(os.close, descriptor)
+            directories.append((name, parent, descriptor))
+            return descriptor
+
+        try:
+            job = directory(root)
+            checksums = directory(f".{provider}-checksums-{selection}", job)
+            staging = directory(f".{provider}-downloading-{selection}", job)
+        except OSError as error:
+            if error.errno not in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):
+                raise
+            yield lambda _: None
+            return
+        folders = {}
+        for folder in role_folders(provider):
+            try:
+                folders[folder] = directory(folder, staging)
+            except OSError as error:
+                if error.errno not in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):
+                    raise
+
+        def lookup(relative):
+            folder, name = relative.split("/")
+            if folder not in folders:
+                return None
+            image = os.stat(name, dir_fd=folders[folder], follow_symlinks=False)
+            if not stat.S_ISREG(image.st_mode):
+                return None
+            sidecar = checksum_name(relative) + ".sha256"
+            info = os.stat(sidecar, dir_fd=checksums, follow_symlinks=False)
+            if not stat.S_ISREG(info.st_mode) or info.st_size != 64:
+                return None
+            fd = os.open(sidecar, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=checksums)
+            try:
+                if not os.path.samestat(info, os.fstat(fd)):
+                    return None
+                return image.st_size, os.read(fd, 65).decode("ascii", errors="replace")
+            finally:
+                os.close(fd)
+
+        yield lookup
+        #discard detached directories after publication
+        for name, parent, descriptor in directories:
+            if not os.path.samestat(os.stat(name, dir_fd=parent, follow_symlinks=False), os.fstat(descriptor)):
+                raise FileNotFoundError
+
+
+def _record(root, provider, selected, index, selection, lookup=None):
     name = selected["filename"]
     if not isinstance(name, str) or not filename_pattern(provider).fullmatch(name):
         raise ValueError("Invalid archive original filename.")
     relative = frame_path(provider, selected)
     staging = root / f".{provider}-downloading-{selection}"
-    checksum = root / f".{provider}-checksums-{selection}" / (checksum_name(relative) + ".sha256")
     original = staging / relative
-    if not _regular(checksum, root) or checksum.stat().st_size != 64 or not _regular(original, staging):
-        return None
-    digest = checksum.read_text(encoding="ascii")
-    if not SHA.fullmatch(digest) or original.stat().st_size <= 0:
+    if lookup:
+        saved = lookup(relative)
+        if not saved:
+            return None
+        size, digest = saved
+    else:
+        checksum = root / f".{provider}-checksums-{selection}" / (checksum_name(relative) + ".sha256")
+        if not _regular(checksum, root) or checksum.stat().st_size != 64 or not _regular(original, staging):
+            return None
+        with checksum.open("rb") as source:
+            digest = source.read(65).decode("ascii", errors="replace")
+        size = original.stat().st_size
+    if not SHA.fullmatch(digest) or size <= 0:
         return None
     role = {"role": selected.get("role", "science")} if len(PROVIDERS[provider]["roles"]) > 1 else {}
-    return original, {"index": index, "path": relative, "bytes": original.stat().st_size, "sha256": digest, **role}
+    return original, {"index": index, "path": relative, "bytes": size, "sha256": digest, **role}
 
 
 def status(root, state):
@@ -92,13 +165,17 @@ def status(root, state):
             raise ValueError("The archive sequence changed during transfer.")
         result.update(files=files, complete=True)
     else:
-        for index, frame in enumerate(selected["files"]):
-            try:
-                record = _record(root, provider, frame, index, selected["id"])
-            except FileNotFoundError:
-                record = None  #cache could be published already
-            if record:
-                result["files"].append(record[1])
+        try:
+            with _staged_lookup(root, provider, selected["id"]) as lookup:
+                for index, frame in enumerate(selected["files"]):
+                    try:
+                        record = _record(root, provider, frame, index, selected["id"], lookup)
+                    except FileNotFoundError:
+                        continue  #frame is not staged yet
+                    if record:
+                        result["files"].append(record[1])
+        except FileNotFoundError:
+            result["files"].clear()
     return result
 
 

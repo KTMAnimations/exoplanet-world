@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
 from threading import Event, Thread
@@ -12,7 +13,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 from astropy.io import fits
 
-from app.browser_import import original, status, start_zip, zip_chunks, zip_progress
+from app.browser_import import DIRECTORY_FDS, original, status, start_zip, zip_chunks, zip_progress
 from app.lco_downloads import DownloadCache
 from app.microobservatory import FILE_ROOT, MANIFEST, Image, group_runs, import_archive
 
@@ -27,6 +28,84 @@ def fixture(root, provider="lco"):
 
 
 class DirectoryPrefetchTests(unittest.TestCase):
+    def test_mixed_roles_and_sparse_updates_match_portable_lookup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            files = [{"id": index, "filename": f"noirlab-{index:032x}.fits.fz", "role": role}
+                     for index, role in enumerate(["science", "flat", "bias", "science"])]
+            selected = {"id": "b" * 64, "provider": "noirlab", "files": files}
+            manifest = root / "noirlab-source.json"
+            manifest.write_text(json.dumps(selected))
+            self.assertEqual(status(root, "running")["files"], [])
+            cache = DownloadCache(root, selected, provider="noirlab")
+
+            def visible():
+                current = status(root, "running")
+                with patch("app.browser_import.DIRECTORY_FDS", False):
+                    self.assertEqual(current, status(root, "running"))
+                for frame in current["files"]:
+                    self.assertEqual(original(root, frame["index"], selected["id"])[1], frame)
+                return current["files"]
+
+            for index in (2, 3, 1):
+                data = bytes([index])
+                cache.write(files[index], data, hashlib.sha256(data).hexdigest())
+            self.assertEqual([(f["index"], f["role"]) for f in visible()], [(1, "flat"), (2, "bias"), (3, "science")])
+            image, sidecar = cache.paths(files[2])
+            sidecar.write_bytes(b"\xff" * 64)
+            self.assertEqual([f["index"] for f in visible()], [1, 3])
+            data = b"updated"
+            digest = hashlib.sha256(data).hexdigest()
+            cache.write(files[2], data, digest)
+            self.assertEqual(visible()[1]["sha256"], digest)
+            image.write_bytes(b"")
+            self.assertEqual([f["index"] for f in visible()], [1, 3])
+            files[2]["filename"] = "../" + files[2]["filename"]
+            manifest.write_text(json.dumps(selected))
+            with self.assertRaisesRegex(ValueError, "filename"):
+                status(root, "running")
+
+    @unittest.skipUnless(DIRECTORY_FDS, "requires no-follow directory descriptors")
+    def test_directory_poll_never_follows_staging_or_sidecar_links(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            selected, cache = fixture(root)
+            frame = selected["files"][0]
+            cache.write(frame, b"data", hashlib.sha256(b"data").hexdigest())
+            image, sidecar = cache.paths(frame)
+            for path in (cache.staging, cache.science, cache.checksums, image, sidecar):
+                with self.subTest(path=path.name):
+                    saved = path.rename(root / "saved")
+                    path.symlink_to(saved, target_is_directory=saved.is_dir())
+                    self.assertEqual(status(root, "running")["files"], [])
+                    with self.assertRaises(ValueError):
+                        original(root, 0, selected["id"])
+                    path.unlink()
+                    saved.rename(path)
+                    self.assertEqual(len(status(root, "running")["files"]), 1)
+
+    @unittest.skipUnless(DIRECTORY_FDS, "requires no-follow directory descriptors")
+    def test_detached_directory_is_discarded_and_descriptors_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            selected, cache = fixture(root)
+            cache.write(selected["files"][0], b"data", hashlib.sha256(b"data").hexdigest())
+            read = os.read
+
+            def replace_role(fd, size):
+                data = read(fd, size)
+                cache.science.rename(root / "previous")
+                cache.science.mkdir()
+                return data
+
+            with patch("app.browser_import.os.read", side_effect=replace_role), \
+                    patch("app.browser_import.os.open", wraps=os.open) as opened, \
+                    patch("app.browser_import.os.close", wraps=os.close) as closed:
+                self.assertEqual(status(root, "running")["files"], [])
+                self.assertEqual(opened.call_count, closed.call_count)
+                self.assertGreater(opened.call_count, 0)
+            self.assertEqual(status(root, "running")["files"], [])
+
     def test_validated_originals_can_transfer_before_publication_and_after_its_atomic_rename(self):
         for provider in ("lco", "liverpool"):
             with self.subTest(provider=provider), tempfile.TemporaryDirectory() as directory:
