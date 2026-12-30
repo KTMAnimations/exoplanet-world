@@ -15,15 +15,40 @@ def test_native_launcher_delegates_without_importing_unused_scientific_libraries
     import subprocess
     import sys
     script = Path(__file__).parents[1] / 'app/exotic_process.py'
-    (tmp_path / script.name).write_bytes(script.read_bytes())
-    (tmp_path / 'exotic_reduction.py').write_text(
+    package = tmp_path / 'app'
+    package.mkdir()
+    (package / '__init__.py').touch()
+    (package / script.name).write_bytes(script.read_bytes())
+    (package / 'exotic_reduction.py').write_text(
         "import sys\ndef reduce():\n"
+        "    assert __package__ == 'app'\n"
         "    assert not {'pandas', 'scipy', 'astropy', 'exotic'}.intersection(sys.modules)\n"
         "    assert sys.argv[1:] == ['-red', 'inits.json', '-ov']\n"
         "    return 7\n")
-    result = subprocess.run([sys.executable, str(tmp_path / script.name), '-red', 'inits.json', '-ov'],
+    result = subprocess.run([sys.executable, str(package / script.name), '-red', 'inits.json', '-ov'],
                             capture_output=True, text=True)
     assert result.returncode == 7, result.stderr
+
+
+def test_real_launcher_loads_manifest_and_calls_node_from_observation(tmp_path):
+    import os
+    import subprocess
+    import sys
+    from app.local_results import worker_digest
+    script = Path(__file__).parents[1] / 'app/exotic_process.py'
+    (tmp_path / 'runtime.json').write_text(json.dumps({'workerSha256': worker_digest()}))
+    (tmp_path / 'python.zip').touch()
+    node = tmp_path / 'node'
+    node.write_text(f'#!{sys.executable}\nimport json,sys\nfrom pathlib import Path\n'
+                    'assert Path(sys.argv[1]).name == "exotic_reduction.mjs"\n'
+                    'request = json.loads(Path(sys.argv[4]).read_text())\n'
+                    'assert request == dict(operation="reduce", root=str(Path.cwd()), argv=["-red","inits.json","-ov"])\n')
+    node.chmod(0o700)
+    env = dict(os.environ, EXOPLANET_WORLD_NODE_EXECUTABLE=str(node), EXOPLANET_WORLD_FIT_RUNTIME=str(tmp_path),
+               EXOPLANET_WORLD_JOB_ROOT=str(tmp_path), EXOPLANET_WORLD_WORK_ROOT=str(tmp_path))
+    result = subprocess.run([sys.executable, '-I', str(script), '-red', 'inits.json', '-ov'], cwd=tmp_path,
+                            env=env, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
 
 
 def test_reductions_use_astroalign_unchanged():

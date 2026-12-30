@@ -235,6 +235,12 @@ class TargetCheckTests(unittest.TestCase):
                                       "revision": self.revision, "target": [16, 16]})
             self.assertEqual(result, self.check())
             #advisory failures never block normal preparation
+            from app.exotic_fit_validation import MINIMUM_FIT_FRAMES
+            for index in range(1, MINIMUM_FIT_FRAMES):
+                file = self.dataset / f"frame-{index}.fits.fz"
+                file.write_bytes(self.path.read_bytes())
+                self.review["frames"].append({**self.review["frames"][0], "path": file.name})
+            (self.root / "observation-review.json").write_text(json.dumps(self.review))
             selection = self.selection()
             class PreparationReached(Exception):
                 pass

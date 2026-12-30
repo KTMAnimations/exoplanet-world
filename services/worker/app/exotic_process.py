@@ -3,7 +3,10 @@ import sys
 
 #delegate before importing heavy dependencies
 if __name__ == "__main__" and sys.platform != "emscripten":
-    from exotic_reduction import reduce
+    from pathlib import Path
+    #launch from the installed worker package
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from app.exotic_reduction import reduce
     sys.exit(reduce())
 
 from io import StringIO
