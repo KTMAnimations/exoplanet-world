@@ -860,12 +860,16 @@ def import_archive(root: Path, progress, cancelled):
             with progress_lock:
                 progress(3 + 12 * len(provenance) // len(files), f"{action} NOIRLab FITS {len(provenance)} of {len(files)}")
 
-        def download(item, session, stopped):
+        def download(item, session, stopped, *, recheck=False):
             attempt = 0
+            size = item.get("bytes_expected")
+            small = type(size) is int and 0 < size <= 2 * 1024**2
             while True:
                 try:
+                    #retry stalled small frames sooner
+                    read_timeout = 12 if small and not attempt and not recheck else 60
                     with _slot(TRANSFERS, stopped), session.get(
-                            item["url"], stream=True, timeout=(10, 60), allow_redirects=False) as response:
+                            item["url"], stream=True, timeout=(10, read_timeout), allow_redirects=False) as response:
                         if response.status_code == 403:
                             raise ValueError(NOT_PUBLIC)
                         if response.status_code in (404, 410):
@@ -912,7 +916,7 @@ def import_archive(root: Path, progress, cancelled):
             try:
                 return convert(data, item, stopped)
             except DamagedImage:
-                again = download(item, session, stopped)
+                again = download(item, session, stopped, recheck=True)
                 if hashlib.sha256(again).digest() != hashlib.sha256(data).digest():
                     #transfer fault so archive copy fine
                     return convert(again, item, stopped)
