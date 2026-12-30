@@ -36,7 +36,7 @@ try:
     from .nasa_snapshot import MAX_AGE_SECONDS as SAVED_CATALOG_AGE, SAVED_URL, valid_table
     from .lco_inputs import native_lco_inputs
     from .exotic_centroids import NonFiniteReferenceStar, guarded_centroid, initial_target_measurement, target_measurement_available
-    from .exotic_catalog_cache import cached_catalog_scrape
+    from .exotic_catalog_cache import cached_catalog_scrape, complete_atmosphere
     from .exotic_alignment import accelerated_alignment
     from .exotic_photometry import parallel_photometry
     from .exotic_startup import startup_progress, report as report_startup
@@ -52,7 +52,7 @@ except ImportError:  #production runner invokes this as child script
     from nasa_snapshot import MAX_AGE_SECONDS as SAVED_CATALOG_AGE, SAVED_URL, valid_table
     from lco_inputs import native_lco_inputs
     from exotic_centroids import NonFiniteReferenceStar, guarded_centroid, initial_target_measurement, target_measurement_available
-    from exotic_catalog_cache import cached_catalog_scrape
+    from exotic_catalog_cache import cached_catalog_scrape, complete_atmosphere
     from exotic_alignment import accelerated_alignment
     from exotic_photometry import parallel_photometry
     from exotic_startup import startup_progress, report as report_startup
@@ -248,6 +248,15 @@ def saved_planet_identity(name):
 
 
 def catalog_query(self, base_url, query, dataframe=True):
+    table = _catalog_query(self, base_url, query, dataframe)
+    #wait for all published planet rows
+    if (dataframe and getattr(self, "planet", None) and query.get("from") == "ps"
+            and re.fullmatch(r"tran_flag\s*=\s*1\s+and\s+pl_name\s*=\s*'(?:[^']|'')+'", query.get("where", ""))):
+        return complete_atmosphere(self, table, NasaCatalogError)
+    return table
+
+
+def _catalog_query(self, base_url, query, dataframe):
     if getattr(self, "planet", None) and re.search(r"\band\s+pl_name\s*=", query.get("where", "")):
         original = self.planet
         if getattr(self, "_verified_catalog_name", None) != original:

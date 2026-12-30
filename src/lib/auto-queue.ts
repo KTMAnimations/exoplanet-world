@@ -704,6 +704,8 @@ export type AutoImport = {
   bad?: string;
   //times server had no room
   refusals?: number;
+  //checked supplementary stellar measurements
+  stellarChecked?: boolean;
 };
 //start imports only this far ahead
 export const AUTO_IMPORT_AHEAD = 3;
@@ -784,7 +786,9 @@ export function parseAutoImports(text: string | null): AutoImport[] {
       && item.provider in AUTO_IMPORT_ENDPOINT && item.key === autoImportKey(item.provider, item.runId) && (item.state === "waiting" || item.state === "failed" || item.state === "review" && Number.isFinite(item.checkAt))
       //older version kept workspace picks as failures
       && !(item.state === "failed" && item.note === "Already in your workspace.")).slice(0, AUTO_IMPORT_LIMIT)
-      .map(item => item.state === "review" && item.note === "Catalog lookup unavailable. Auto mode will retry."
+      .map(item => item.state === "review" && !item.stellarChecked && item.note === "Published transit timing or fit parameters are missing."
+        ? { ...item, state: "waiting" as const, note: undefined, checkAt: undefined, stellarChecked: true }
+        : item.state === "review" && item.note === "Catalog lookup unavailable. Auto mode will retry."
         ? { ...item, state: "waiting" as const }
         : item.state === "waiting" && !Number.isFinite(item.checkAt) && item.checkAt !== undefined
           ? { ...item, checkAt: undefined } : classifyImport(item));
@@ -853,7 +857,8 @@ export function settleAutoImport(items: AutoImport[], key: string, outcome: Cata
   if (outcome.kind === "later" && outcome.hold) return items;
   return items.map(item => {
     if (item.key !== key) return item;
-    if (outcome.kind === "review") return classifyImport({ ...item, state: outcome.temporary ? "waiting" : "review", note: outcome.message, checkAt: catalogRetryAt(outcome.temporary, now), refusals: undefined });
+    if (outcome.kind === "review") return classifyImport({ ...item, state: outcome.temporary ? "waiting" : "review", note: outcome.message,
+      checkAt: catalogRetryAt(outcome.temporary, now), refusals: undefined, stellarChecked: true });
     const refusals = Math.min(IMPORT_REFUSALS, (item.refusals ?? 0) + 1);
     if (outcome.kind === "later" && (outcome.outage || SERVICE_OUTAGE.test(outcome.message) || refusals < IMPORT_REFUSALS)) {
       //let other archives proceed between retries

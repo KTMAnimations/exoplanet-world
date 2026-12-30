@@ -1,7 +1,7 @@
 import { candidateCatalogParameters } from "@/lib/candidate-catalog";
 import { planetIdentities, UnresolvedPlanet } from "@/lib/planet-identity";
 import { candidateParametersRequired, isCandidate, validatePlanetParameters } from "@/lib/planet-parameters";
-import { transitEphemerides } from "@/lib/transit-ephemerides";
+import { compositeAtmospheres, transitEphemerides } from "@/lib/transit-ephemerides";
 import { archiveTransitCoverage, exoticEphemeris, type TransitRow } from "@/lib/transit-window";
 
 type Run = { target: string; host?: string | null; start?: string; end?: string };
@@ -10,14 +10,26 @@ const review = (error: string, temporary = false) => Response.json({ review: tru
 const unavailable = () => review("Catalog lookup unavailable. Auto mode will retry.", true);
 let pendingFits = 0;
 
-function confirmedFit(rows: TransitRow[], name: string) {
+function fitRequirements(rows: TransitRow[], name: string) {
   const measurements = rows.filter(row => row.pl_name === name && row.tran_flag === 1);
   const has = (key: string) => measurements.some(row => typeof row[key] === "number" && Number.isFinite(row[key])
     && !row[`${key}lim`] && (row[key] > 0 || key === "st_logg"));
   //exotic can derive both ratios
-  return has("st_teff") && has("st_logg")
-    && (has("pl_trandep") || has("pl_ratror") || has("pl_radj") && has("st_rad"))
-    && (has("pl_ratdor") || has("st_mass") && has("st_rad"));
+  if (!(has("pl_trandep") || has("pl_ratror") || has("pl_radj") && has("st_rad"))
+      || !(has("pl_ratdor") || has("st_mass") && has("st_rad"))) return;
+  const missing = ["st_teff", "st_logg"].filter(key => !has(key));
+  const host = measurements[0]?.hostname;
+  if (missing.length && (typeof host !== "string" || !host.trim() || measurements.some(row =>
+    row.hostname !== host || missing.some(key => row[key] != null || row[`${key}lim`])))) return;
+  return { name, host, missing };
+}
+
+function measured(row: TransitRow, key: string) {
+  const value = row[key], upper = row[`${key}err1`], lower = row[`${key}err2`];
+  return row[`${key}lim`] === 0 && typeof value === "number" && Number.isFinite(value)
+    && (key === "st_teff" ? value > 0 : value >= -1 && value <= 6)
+    && typeof upper === "number" && Number.isFinite(upper) && upper > 0
+    && typeof lower === "number" && Number.isFinite(lower) && lower < 0;
 }
 
 async function confirmedNames(query: string) {
@@ -66,7 +78,13 @@ export async function autoImportCheck(run: Run) {
     });
     //prefer matches without rejecting uncertain forecasts
     const matching = timed.filter(({ coverage }) => coverage && !["none", "duration-unknown"].includes(coverage.kind));
-    if ((matching.length ? matching : timed).some(({ name }) => confirmedFit(rows, name))) return;
+    const fits = (matching.length ? matching : timed).map(({ name }) => fitRequirements(rows, name)).filter(fit => fit !== undefined);
+    if (fits.some(fit => !fit.missing.length)) return;
+    if (fits.length) {
+      const stars = await compositeAtmospheres(fits.map(fit => fit.name));
+      if (fits.some(fit => stars.some(row => row.tran_flag === 1 && row.pl_name === fit.name
+        && row.hostname === fit.host && fit.missing.every(key => measured(row, key))))) return;
+    }
     return incomplete ?? review("Published transit timing or fit parameters are missing.");
   } catch (error) {
     return error instanceof UnresolvedPlanet ? incomplete ?? review("Planet not identified. Review the target name.") : unavailable();

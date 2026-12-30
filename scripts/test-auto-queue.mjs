@@ -1295,6 +1295,20 @@ test("a night refused while the server prepared it rejoins the queue once the se
   assert.equal(reconcileAuto([{ ...stopped, note: "Plate solving did not finish." }], facts({ state: "ready", execution: null }), 9_000)[0].state, "failed");
 });
 
+test("older missing stellar measurements get one immediate catalog check", () => {
+  const [pick] = addAutoImport([], { provider: "noirlab", runId: "night", name: "k2-303b", query: { target: "k2-303b" } });
+  const note = "Published transit timing or fit parameters are missing.";
+  const [restored] = parseAutoImports(JSON.stringify([{ ...pick, state: "review", note, checkAt: 999999 }]));
+  assert.equal(restored.state, "waiting");
+  assert.equal(restored.checkAt, undefined);
+  assert.deepEqual(restored.query, pick.query);
+  const checked = settleAutoImport([restored], pick.key, { kind: "review", message: note, temporary: false }, 120);
+  const [again] = parseAutoImports(JSON.stringify(checked));
+  assert.equal(again.state, "review");
+  assert.equal(again.checkAt, catalogRetryAt(false, 120));
+  assert.equal(parseAutoImports(JSON.stringify([{ ...pick, state: "review", note: "Stopped.", checkAt: 200 }]))[0].state, "review");
+});
+
 test("catalog checks survive reload and go behind new picks without blocking the queue", async () => {
   const { settleCatalogCheck, autoImportReady } = await import("../src/lib/auto-queue.ts");
   const pick = { provider: "lco", runId: "night", name: "TOI-900001.01", query: { start: "2026-06-01" } };

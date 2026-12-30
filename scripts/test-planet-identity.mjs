@@ -429,6 +429,49 @@ test('concurrent preflight overlaps the fresh snapshot with authoritative identi
   assert.deepEqual(api.queries.toSorted(), ['System b', 'System c', 'alias']);
 });
 
+test('Auto accepts only measured stellar supplements for the same confirmed planet and host', async () => {
+  const name = 'EPIC 206317286 b', host = 'EPIC 206317286';
+  const orbit = { pl_name: name, hostname: host, tran_flag: 1, pl_orbper: 1.58316, pl_tranmid: 2456978.0822,
+    pl_ratdor: 6.1, pl_ratror: 0.0168, st_teff: null, st_logg: null };
+  const star = { pl_name: name, hostname: host, tran_flag: 1, st_teff: 4752, st_tefferr1: 138, st_tefferr2: -138,
+    st_tefflim: 0, st_logg: 4.596, st_loggerr1: 0.15, st_loggerr2: -0.15, st_logglim: 0 };
+  const check = async (stars, planet = orbit) => {
+    const queries = [];
+    const transit = load('../src/lib/transit-ephemerides.ts', {}, { URL, AbortSignal, fetch: async url => {
+      const query = url.searchParams.get('query');
+      queries.push(query);
+      if (query.includes('from pscomppars')) {
+        if (!stars) throw Error('offline');
+        return { ok: true, json: async () => stars };
+      }
+      return { ok: true, json: async () => [planet] };
+    } });
+    const checker = load('../src/lib/auto-import-check.ts', {
+      '@/lib/candidate-catalog': {}, '@/lib/planet-parameters': { isCandidate: () => false },
+      '@/lib/transit-window': { exoticEphemeris, archiveTransitCoverage },
+      '@/lib/planet-identity': { UnresolvedPlanet: class extends Error {}, planetIdentities: async () => [{ name }] },
+      '@/lib/transit-ephemerides': transit,
+    }, { Response });
+    const result = await checker.autoImportCheck({ target: 'k2-303b' });
+    return { queries, body: result && await result.json() };
+  };
+  const good = await check([star]);
+  assert.equal(good.body, undefined);
+  assert.equal(good.queries.length, 2);
+  assert.match(good.queries[1], /from pscomppars where pl_name in \('EPIC 206317286 b'\)/);
+  assert.doesNotMatch(good.queries[1], /pl_orbper|pl_tranmid|pl_ratdor/);
+  assert.equal((await check([star], { ...orbit, ...star })).queries.length, 1);
+  for (const changes of [{ pl_tranmid: null }, { pl_ratror: null }, { pl_ratdor: null }, { st_tefflim: 1 }, { hostname: null }]) {
+    const missing = await check([star], { ...orbit, ...changes });
+    assert.equal(missing.queries.length, 1);
+    assert.equal(missing.body.review, true);
+  }
+  for (const changes of [{ hostname: 'Other' }, { tran_flag: 0 }, { st_logglim: 1 }, { st_tefferr1: null }, { st_loggerr2: 0 }])
+    assert.equal((await check([{ ...star, ...changes }])).body.review, true);
+  for (const rows of [null, [star, star], [{ ...star, pl_name: 'EPIC 206317286 c' }]])
+    assert.equal((await check(rows)).body.temporary, true);
+});
+
 test('a slower early fit is shared while new verified planets load separately', async () => {
   let finish;
   const firstFit = new Promise(resolve => { finish = resolve; });

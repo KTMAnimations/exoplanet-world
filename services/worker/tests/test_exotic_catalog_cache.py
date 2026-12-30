@@ -9,12 +9,83 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
+import pandas
+import requests
 from exotic.api.nea import NASAExoplanetArchive
 
 from app.exotic_catalog_cache import (
-    COLUMNS, FRESH_SECONDS, MAX_AGE_SECONDS, SELECTION, SOURCE, cached_catalog_scrape,
+    COLUMNS, FRESH_SECONDS, MAX_AGE_SECONDS, SELECTION, SOURCE, cached_catalog_scrape, complete_atmosphere,
 )
-from app.exotic_process import NasaCatalogError
+from app.exotic_process import ArchiveDownload, NasaCatalogError, catalog_query, saved_planet_identity
+
+
+class CompositeAtmosphereTests(unittest.TestCase):
+    def setUp(self):
+        self.name = "EPIC 206317286 b"
+        self.host = "EPIC 206317286"
+        self.star = dict(pl_name=self.name, hostname=self.host, tran_flag=1, st_teff=4752, st_tefferr1=138,
+                         st_tefferr2=-138, st_tefflim=0, st_logg=4.596, st_loggerr1=.15, st_loggerr2=-.15, st_logglim=0,
+                         st_met=.019, st_meterr1=.235, st_meterr2=-.235, st_metlim=0, st_metratio="[Fe/H]",
+                         pl_orbper=1.58252, pl_tranmid=2457011.3327)
+        planet = dict.fromkeys(COLUMNS, float("nan"))
+        planet.update(pl_name=self.name, hostname=self.host, tran_flag=1, default_flag=0, pl_pubdate="2019-09",
+                      pl_orbper=1.58316, pl_tranmid=2456978.0822, pl_ratdor=6.1, pl_ratror=.0168, pl_trandep=.03,
+                      pl_radj=.109, st_rad=.669, st_mass=.711, ra=337.6178427, dec=-7.972456)
+        self.table = pandas.DataFrame([planet, {**planet, "default_flag": 1, "pl_pubdate": "2019-07",
+                                                "pl_orbper": 1.58252, "pl_tranmid": 2457011.3327}])
+        self.client = NASAExoplanetArchive(planet=self.name)
+        self.client._archive_download = ArchiveDownload()
+        self.client._archive_download.table = self.table
+        self.get = self.enterContext(patch("app.exotic_catalog_cache.requests.get"))
+        self.get.return_value.json.return_value = [self.star]
+
+    def test_exotic_supplies_only_missing_stellar_measurements_and_keeps_them_for_retries(self):
+        with tempfile.TemporaryDirectory() as directory, chdir(directory), \
+                patch.dict(os.environ, {"EXOPLANET_WORLD_JOB_ROOT": directory}), \
+                patch.object(NASAExoplanetArchive, "_tap_query", catalog_query), \
+                patch.object(NASAExoplanetArchive, "_new_scrape", cached_catalog_scrape(
+                    NASAExoplanetArchive._new_scrape, NasaCatalogError, saved_planet_identity)):
+            self.client.planet = "K2-303 b"
+            Path("planet-identity.json").write_text(json.dumps({"version": 1, "source": SOURCE,
+                "planet_name": self.name, "host_name": self.host, "requested_name": self.client.planet}))
+            result = self.client.planet_info()
+            self.assertEqual(result[0], self.name)
+            self.assertFalse(result[1])
+            fit = result[2]
+            self.assertEqual((fit["pPer"], fit["midT"], fit["aRs"]), (1.58316, 2456978.0822, 6.1))
+            self.assertEqual((fit["teff"], fit["logg"], fit["met"]), (4752, 4.596, .019))
+            self.assertEqual((fit["teffUncNeg"], fit["loggUncPos"]), (-138, .15))
+            self.assertTrue(self.table.st_teff.isna().all())
+            source = json.loads(Path("nasa-parameters.json").read_text())["stellar_composite"]
+            self.assertEqual(source["fields"], ["st_teff", "st_logg", "st_met"])
+            self.assertEqual(source["table"], "pscomppars")
+            self.assertEqual(NASAExoplanetArchive(planet="K2-303 b").planet_info(), result)
+            self.get.assert_called_once()
+            self.assertIn("from pscomppars where pl_name = 'EPIC 206317286 b'", self.get.call_args.kwargs["params"]["query"])
+
+    def test_complete_planets_and_other_published_rows_are_unchanged(self):
+        self.table.loc[1, ["st_teff", "st_logg", "st_met"]] = [6000, 4.3, -.4]
+        self.assertIs(complete_atmosphere(self.client, self.table, NasaCatalogError), self.table)
+        self.get.assert_not_called()
+        self.table.loc[1, "st_logg"] = float("nan")
+        result = complete_atmosphere(self.client, self.table, NasaCatalogError)
+        self.assertEqual(result.loc[1, "st_teff"], 6000)
+        self.assertEqual(result.loc[1, "st_met"], -.4)
+        self.assertTrue(pandas.isna(result.loc[0, "st_teff"]))
+        self.assertEqual(result.loc[0, "st_logg"], 4.596)
+
+    def test_composite_lookup_refuses_limits_alias_mixups_and_ambiguous_rows(self):
+        cases = [[], [self.star, self.star], [{}]]
+        for change in ({"hostname": "Other"}, {"pl_name": "EPIC 206317286 c"}, {"tran_flag": 0},
+                       {"st_teff": float("nan")}, {"st_logg": None}, {"st_logglim": 1}, {"st_tefferr2": 0}):
+            cases.append([{**self.star, **change}])
+        for rows in cases:
+            with self.subTest(rows=rows), self.assertRaises(NasaCatalogError):
+                self.get.return_value.json.return_value = rows
+                complete_atmosphere(self.client, self.table, NasaCatalogError)
+        self.get.side_effect = requests.Timeout()
+        with self.assertRaisesRegex(NasaCatalogError, "temporarily unavailable"):
+            complete_atmosphere(self.client, self.table, NasaCatalogError)
 
 
 class CatalogSnapshotTests(unittest.TestCase):

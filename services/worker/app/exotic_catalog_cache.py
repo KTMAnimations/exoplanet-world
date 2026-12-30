@@ -8,6 +8,8 @@ from pathlib import Path
 import tempfile
 import time
 
+import requests
+
 
 FRESH_SECONDS = 24 * 60 * 60
 MAX_AGE_SECONDS = 30 * FRESH_SECONDS
@@ -23,6 +25,58 @@ COLUMNS = set((
     "st_met,st_meterr1,st_meterr2,sy_pmra,sy_pmdec,sy_dist,st_logg,st_loggerr1,"
     "st_loggerr2,st_mass,st_rad,st_raderr1,st_raderr2,ra,dec,pl_pubdate"
 ).split(","))
+
+
+def _measured(row, field):
+    values = [row.get(field + suffix) for suffix in ("", "err1", "err2")]
+    if row.get(field + "lim") != 0 or not all(type(v) in (float, int) and math.isfinite(v) for v in values):
+        return False
+    value, upper, lower = values
+    if upper <= 0 or lower >= 0:
+        return False
+    if field == "st_met":
+        return -5 <= value <= 2 and row.get("st_metratio") == "[Fe/H]"
+    return value > 0 if field == "st_teff" else -1 <= value <= 6
+
+
+def complete_atmosphere(client, table, catalog_error):
+    """fill missing stellar measurements only"""
+    if table.empty or not COLUMNS.issubset(table.columns):
+        return table
+    missing = [field for field in ("st_teff", "st_logg") if table[field].isna().all()]
+    if not missing:
+        return table
+    name, host = client.planet, table.hostname.iloc[0]
+    if (not isinstance(host, str) or not host.strip() or not (table.hostname == host).all()
+            or not (table.pl_name == name).all() or not (table.tran_flag == 1).all()):
+        raise catalog_error("The stellar measurements do not identify a single transiting planet.")
+    fields = ["pl_name", "hostname", "tran_flag", "st_metratio"]
+    fields.extend(key + suffix for key in ("st_teff", "st_logg", "st_met") for suffix in ("", "err1", "err2", "lim"))
+    quoted = name.replace("'", "''")
+    query = f"select top 2 {','.join(fields)} from pscomppars where pl_name = '{quoted}'"
+    try:
+        response = requests.get("https://exoplanetarchive.ipac.caltech.edu/TAP/sync",
+                                params={"query": query, "format": "json"}, timeout=(5, 15))
+        response.raise_for_status()
+        rows = response.json()
+    except (requests.RequestException, ValueError) as error:
+        raise catalog_error("NASA's stellar catalog is temporarily unavailable. Retry this observation later.") from error
+    if (not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict)
+            or rows[0].get("pl_name") != name or rows[0].get("hostname") != host or rows[0].get("tran_flag") != 1
+            or not all(_measured(rows[0], field) for field in missing)):
+        raise catalog_error("NASA could not verify the missing stellar measurements for this planet.")
+    row = rows[0]
+    if table.st_met.isna().all() and _measured(row, "st_met"):
+        missing.append("st_met")
+    #keep published orbital measurements untouched
+    result = table.copy()
+    for field in missing:
+        for suffix in ("", "err1", "err2"):
+            result[field + suffix] = row[field + suffix]
+    client._stellar_composite = {"table": "pscomppars", "fields": missing, "planet": name, "host": host,
+                                 "retrieved_at": time.time()}
+    print(f"NASA pscomppars supplied {', '.join(missing)} and uncertainties for {name}.", flush=True)
+    return result
 
 
 def read_json(path):
@@ -140,7 +194,8 @@ def cached_catalog_scrape(original, catalog_error, saved_identity):
                     retrieved = getattr(getattr(self, "_archive_download", None), "retrieved_at", None) or time.time()
                     atomic_json(root / "nasa-parameters.json", {
                         "version": 1, "source": SOURCE, "selection": SELECTION,
-                        "retrieved_at": retrieved, "rows": rows})
+                        "retrieved_at": retrieved, "rows": rows,
+                        **({"stellar_composite": self._stellar_composite} if getattr(self, "_stellar_composite", None) else {})})
             except (OSError, ValueError, TypeError, KeyError):
                 pass  #cache failure cannot fail lookup
         return result
