@@ -323,6 +323,27 @@ test("concurrent public Gaia cones share bytes after account and origin checks, 
   assert.equal(relay.calls[0].options.cache, "no-store");
 });
 
+test("IRSA accepts only exact worker DR3 cones and shares validated fields across mirrors", async () => {
+  const irsa = "https://irsa.ipac.caltech.edu/TAP/sync";
+  const body = gaiaBody().replace("gaiadr3.gaia_source", "gaia_dr3_source");
+  const relay = catalogRelay();
+  for (const invalid of [gaiaBody(), body.replace("gaia_dr3_source", "other"), body.replace("359.99000000", "360.00000000")])
+    assert.equal((await relay.post(invalid, irsa)).status, 400);
+  assert.equal((await relay.post(body, irsa + "?extra=1")).status, 400);
+  assert.equal((await relay.get([irsa])).status, 400);
+  assert.equal(relay.calls.length, 0);
+  assert.equal(await (await relay.post(body, irsa)).text(), gaiaCSV);
+  assert.equal(await (await relay.post()).text(), gaiaCSV);
+  assert.equal(relay.calls.length, 1);
+  assert.equal(relay.calls[0].url, irsa);
+  assert.equal(relay.calls[0].options.body, body);
+  assert.deepEqual(relay.deadlines, [20_000]);
+  const bad = catalogRelay(url => new Response(url.href === irsa ? gaiaCSV.replace("0.01", "180") : gaiaCSV));
+  assert.equal((await bad.post(body, irsa)).status, 502);
+  assert.equal(await (await bad.post()).text(), gaiaCSV);
+  assert.equal(bad.calls.length, 2);
+});
+
 test("the Gaia relay never serves or stores partial, empty, unrelated, malformed or failed fields", async () => {
   let current;
   const relay = catalogRelay(() => current());

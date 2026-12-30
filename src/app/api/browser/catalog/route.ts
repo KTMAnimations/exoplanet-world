@@ -51,6 +51,7 @@ async function relay(request: Request) {
       const field = await browserGaiaField(url, body);
       if (field) return new Response(field, { headers: { "Content-Type": "application/octet-stream",
         "Content-Disposition": 'attachment; filename="public-science-data"', "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" } });
+      if (url.hostname === "irsa.ipac.caltech.edu") return new Response("Invalid Gaia field", { status: 400 });
     }
     const upstream = await fetch(url, { method: request.method, body, redirect: "error", signal: AbortSignal.timeout(60_000),
       headers: { Accept: "*/*", ...(body ? { "Content-Type": "application/x-www-form-urlencoded" } : {}) } });

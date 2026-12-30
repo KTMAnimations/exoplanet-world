@@ -171,6 +171,31 @@ class BrowserPlateSolveTests(unittest.TestCase):
             self.assertEqual(saved["state"], "succeeded")
             native.assert_not_called()
 
+    def test_catalog_outage_does_not_turn_an_unmatched_soi_field_into_bad_data(self):
+        from threading import Event
+        from app.comparison_stars import GaiaUnavailable
+        from app.guided_astrometry import NoGuidedSolution
+
+        request = solver.BrowserSolveRequest(**self.context)
+        path = solver.solve_path(self.job, request)
+        path.parent.mkdir()
+        mismatch = "Local Astrometry.net could not match this star field."
+        for issue, fallback, expected in (
+            (GaiaUnavailable(), None, "Gaia catalog lookup is unavailable. Try again shortly."),
+            (NoGuidedSolution(), None, mismatch),
+            (GaiaUnavailable(), solution_bytes(), None),
+        ):
+            with patch.object(solver, "_soi_context", return_value={}), \
+                    patch("app.guided_astrometry.solve", side_effect=issue), \
+                    patch.object(solver.local_astrometry, "solve", return_value=fallback,
+                                 side_effect=None if fallback else solver.local_astrometry.LocalAstrometryError(mismatch)):
+                solver._run(path, {"width": 2048, "height": 2028, "solver": "local-astrometry.net"},
+                            image_bytes(), request, Event())
+                saved = json.loads(path.read_text())
+                self.assertEqual(saved["state"], "failed" if expected else "succeeded")
+                if expected:
+                    self.assertEqual(saved["message"], expected)
+
     def test_only_automatic_noirlab_solves_with_confirmed_pointing_avoid_blind_search(self):
         reference = "science/noirlab-" + "a" * 32 + ".fits.fz"
         request = solver.BrowserSolveRequest(**{**self.context, "reference_file": reference})

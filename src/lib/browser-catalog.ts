@@ -17,6 +17,7 @@ export function allowedBrowserCatalog(address: string, method: string): URL | nu
   if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.port || address.length > 16000) return null;
   const host = url.hostname, path = url.pathname;
   url.protocol = "https:";
+  if (method === "POST" && address === "https://irsa.ipac.caltech.edu/TAP/sync") return url;
   if (method === "POST") return ["gaia.ari.uni-heidelberg.de", "gea.esac.esa.int"].includes(host) && /\/(?:tap|tap-server\/tap)\/sync$/.test(path) ? url : null;
   if (method !== "GET") return null;
   const allowed = host === "exoplanetarchive.ipac.caltech.edu" && /^\/(TAP\/sync|cgi-bin\/nstedAPI\/nph-nstedAPI|cgi-bin\/I\/DataDownload\/nph-download)$/.test(path)

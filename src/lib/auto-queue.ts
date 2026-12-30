@@ -235,7 +235,7 @@ const dataStop = (message: string) => DATA_STOPS.find(([pattern]) => pattern.tes
 //passing site errors keep retrying longer
 const SERVICE_OUTAGE = /Service unavailable|Request timed out|Too many requests|The site is updating|Failed to fetch|NetworkError|Load failed|network error|Check your connection|Could not synchronize browser results\. Your files remain in this browser\.|Could not reach the server to start this import\./i;
 const PASSING_STOP = /Try again shortly|Wait for the current calculation to finish/i;
-const CATALOG_OUTAGE = /^(Target catalog unavailable\.|Comparison-star check failed\. (?:Gaia lookup failed|Gaia catalog lookup is unavailable|AAVSO comparison-star lookup is unavailable|VSX lookup failed))/i;
+const CATALOG_OUTAGE = /^(Target catalog unavailable\.|Plate solving failed\. Gaia catalog lookup is unavailable\.|Comparison-star check failed\. (?:Gaia lookup failed|Gaia catalog lookup is unavailable|AAVSO comparison-star lookup is unavailable|VSX lookup failed))/i;
 const CATALOG_TIMEOUT = /^(?:The catalog lookup did not finish|Comparison-star checks did not finish\. Try again shortly|The target check did not finish|Could not check published transit times|Could not check for other planets’ transits in these frames)\.$/;
 const catalogDelayed = (note: string) => CATALOG_OUTAGE.test(note) || CATALOG_TIMEOUT.test(note);
 //cap waits at thirty minutes

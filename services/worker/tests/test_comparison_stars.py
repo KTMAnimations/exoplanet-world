@@ -1,4 +1,3 @@
-import io
 import json
 import tempfile
 import unittest
@@ -442,7 +441,7 @@ class GaiaMirrorTests(unittest.TestCase):
         import astropy.units as u
         import requests
         from app import comparison_stars
-        first, second = comparison_stars.GAIA
+        first, second, third = comparison_stars.GAIA
         asked = []
         def download(endpoint, **_):
             asked.append(endpoint)
@@ -454,7 +453,28 @@ class GaiaMirrorTests(unittest.TestCase):
             comparison_stars.query_gaia(SkyCoord(10.5, 20.5, unit=u.deg), .2, Event())
         self.assertEqual(asked, [first, second, second])
         later = comparison_stars.time.monotonic() + comparison_stars.GAIA_FAILURE_PAUSE + 1
-        self.assertEqual(comparison_stars.gaia_endpoints(later), [first, second])
+        self.assertEqual(comparison_stars.gaia_endpoints(later), [first, second, third])
+
+    def test_irsa_uses_same_dr3_field_and_shares_verified_results(self):
+        import requests
+        from app import comparison_stars as stars
+        with patch.object(stars, "download", side_effect=[requests.Timeout(), self.table]) as ask:
+            rows = stars.query_gaia(self.center, .1, Event(), deep=True)
+            self.assertEqual(stars.query_gaia(self.center, .1, Event(), deep=True), rows)
+        primary, mirror = ask.call_args_list
+        self.assertEqual(mirror.args[0], "https://irsa.ipac.caltech.edu/TAP/sync")
+        original = primary.kwargs["data"]
+        self.assertIn("phot_g_mean_mag<21", original["QUERY"])
+        self.assertEqual(mirror.kwargs["data"], {**original, "QUERY": original["QUERY"].replace(
+            "gaiadr3.gaia_source", "gaia_dr3_source")})
+
+    def test_bad_irsa_reply_preserves_last_mirror_and_original_query(self):
+        from app import comparison_stars as stars
+        with patch.object(stars, "download", side_effect=[ValueError(), "offline", self.table]) as ask:
+            rows = stars.query_gaia(self.center, .1, Event())
+        self.assertEqual([call.args[0] for call in ask.call_args_list], list(stars.GAIA))
+        self.assertEqual(ask.call_args_list[-1].kwargs["data"], ask.call_args_list[0].kwargs["data"])
+        self.assertEqual(rows[0]["pmra"], "-3.5")
 
     def test_a_mirror_reply_that_is_not_csv_falls_through_to_the_next_mirror(self):
         from astropy.coordinates import SkyCoord
@@ -478,7 +498,7 @@ class GaiaMirrorTests(unittest.TestCase):
             with self.subTest(result=result[:128]), patch.object(stars, "download", return_value=result) as ask:
                 with self.assertRaisesRegex(ValueError, "lookup is unavailable"):
                     stars.query_gaia(self.center, .1, Event())
-                self.assertEqual(ask.call_count, 2)
+                self.assertEqual(ask.call_count, len(stars.GAIA))
                 self.assertFalse(stars._gaia_queries)
 
     def test_header_only_is_a_valid_empty_field_but_not_cached(self):

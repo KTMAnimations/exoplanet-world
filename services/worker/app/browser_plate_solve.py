@@ -215,6 +215,8 @@ def _soi_context(path, request, width, height):
 
 
 def _run(path, payload, content, request, event):
+    catalog_unavailable = False
+
     def update(**changes):
         with plate_solver.lock:
             if event.is_set():
@@ -239,6 +241,7 @@ def _run(path, payload, content, request, event):
             update(solver_log=log)
         context = _soi_context(path, request, payload["width"], payload["height"])
         if context is not None:
+            from .comparison_stars import GaiaUnavailable
             from .guided_astrometry import solve
             update(soi_attempted=SOI_MATCH_REVISION)
             try:
@@ -247,6 +250,8 @@ def _run(path, payload, content, request, event):
                                               hints=hints, progress=progress)
             except InterruptedError:
                 raise
+            except GaiaUnavailable:
+                catalog_unavailable = True
             except (OSError, ValueError, RuntimeError, np.linalg.LinAlgError):
                 pass
             else:
@@ -280,7 +285,9 @@ def _run(path, payload, content, request, event):
         pass
     except (astap.AstapError, local_astrometry.LocalAstrometryError) as exc:
         if not event.is_set():
-            update(state="failed", message=str(exc))
+            #keep catalog outages eligible for retry
+            update(state="failed", message="Gaia catalog lookup is unavailable. Try again shortly."
+                   if catalog_unavailable else str(exc))
     except Exception:
         if not event.is_set():
             update(state="failed", message="The server plate solve failed. Try another reference frame or select the target manually.")

@@ -25,7 +25,8 @@ from .astrometry import PlateSolver, plate_solver, solved_columns
 from .calibration import calibrate_reference, read_image
 from .color_camera import read_identification_image
 
-GAIA = ("https://gea.esac.esa.int/tap-server/tap/sync", "https://gaia.ari.uni-heidelberg.de/tap/sync")
+IRSA_GAIA = "https://irsa.ipac.caltech.edu/TAP/sync"
+GAIA = ("https://gea.esac.esa.int/tap-server/tap/sync", IRSA_GAIA, "https://gaia.ari.uni-heidelberg.de/tap/sync")
 #ask down gaia archive last
 GAIA_FAILURE_PAUSE = 600
 GAIA_COLUMNS = {"source_id", "ra", "dec", "phot_g_mean_mag", "bp_rp", "ruwe", "phot_g_mean_flux_over_error",
@@ -121,6 +122,10 @@ def _gaia_rows(result: str, event: Event) -> list[dict]:
     return rows
 
 
+class GaiaUnavailable(ValueError):
+    """all catalog mirrors failed"""
+
+
 def query_gaia(center: SkyCoord, radius: float, event: Event, *, deep=False) -> list[dict]:
     if event.is_set():
         raise InterruptedError
@@ -139,9 +144,13 @@ def query_gaia(center: SkyCoord, radius: float, event: Event, *, deep=False) -> 
         #each caller gets independent rows
         return _gaia_rows(saved[1], event)
     for endpoint in gaia_endpoints():
+        if event.is_set():
+            raise InterruptedError
+        #same release with different table naming
+        statement = query.replace("gaiadr3.gaia_source", "gaia_dr3_source") if endpoint == IRSA_GAIA else query
         try:
             result = download(endpoint, data={"REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": "csv",
-                                             "MAXREC": "2000", "QUERY": query}, event=event)
+                                             "MAXREC": "2000", "QUERY": statement}, event=event)
             rows = _gaia_rows(result, event)
             with _gaia_lock:
                 _gaia_failures.pop(endpoint, None)
@@ -156,7 +165,7 @@ def query_gaia(center: SkyCoord, radius: float, event: Event, *, deep=False) -> 
                 raise InterruptedError from None
             with _gaia_lock:
                 _gaia_failures[endpoint] = time.monotonic()
-    raise ValueError("Gaia catalog lookup is unavailable.")
+    raise GaiaUnavailable("Gaia catalog lookup is unavailable.")
 
 
 def query_vsp(center: SkyCoord, radius: float, band: str | None, event: Event) -> list[dict]:

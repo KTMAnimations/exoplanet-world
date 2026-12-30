@@ -1,7 +1,9 @@
-const mirrors = new Set(["https://gea.esac.esa.int/tap-server/tap/sync", "https://gaia.ari.uni-heidelberg.de/tap/sync"]);
+const irsa = "https://irsa.ipac.caltech.edu/TAP/sync";
+const mirrors = new Set(["https://gea.esac.esa.int/tap-server/tap/sync", "https://gaia.ari.uni-heidelberg.de/tap/sync", irsa]);
 const columns = ["source_id", "ra", "dec", "phot_g_mean_mag", "bp_rp", "ruwe", "phot_g_mean_flux_over_error",
   "phot_variable_flag", "pmra", "pmdec", "ref_epoch"];
 const select = `SELECT TOP 2000 ${columns.join(",")} FROM gaiadr3.gaia_source WHERE CONTAINS(POINT('ICRS',ra,dec),CIRCLE('ICRS',`;
+const irsaSelect = select.replace("gaiadr3.gaia_source", "gaia_dr3_source");
 const cache = new Map<string, { saved: number; bytes: Buffer<ArrayBuffer> }>();
 const pending = new Map<string, Promise<Buffer<ArrayBuffer>>>();
 const maxBytes = 5_000_000;
@@ -13,12 +15,14 @@ function gaiaField(url: URL, body: string) {
   if (form.size !== 5 || form.get("REQUEST") !== "doQuery" || form.get("LANG") !== "ADQL"
     || form.get("FORMAT") !== "csv" || form.get("MAXREC") !== "2000") return;
   const query = form.get("QUERY")?.trim().replace(/\s+/g, " ").replace(/, /g, ",");
-  if (!query?.startsWith(select)) return;
-  const cone = /^(\d{1,3}\.\d{8}),(-?\d{1,2}\.\d{8}),(\d{1,3}\.\d{8})\)\)=1 AND phot_g_mean_mag<(17|21) ORDER BY phot_g_mean_mag ASC$/.exec(query.slice(select.length));
+  const prefix = url.href === irsa ? irsaSelect : select;
+  if (!query?.startsWith(prefix)) return;
+  const suffix = query.slice(prefix.length);
+  const cone = /^(\d{1,3}\.\d{8}),(-?\d{1,2}\.\d{8}),(\d{1,3}\.\d{8})\)\)=1 AND phot_g_mean_mag<(17|21) ORDER BY phot_g_mean_mag ASC$/.exec(suffix);
   if (!cone) return;
   const [ra, dec, radius, limit] = cone.slice(1).map(Number);
   if (ra >= 360 || Math.abs(dec) > 90 || radius <= 0 || radius > 180) return;
-  return { query, ra, dec, radius, limit };
+  return { query: select + suffix, ra, dec, radius, limit };
 }
 
 type Field = NonNullable<ReturnType<typeof gaiaField>>;
@@ -54,7 +58,7 @@ function complete(bytes: Buffer, field: Field) {
 
 async function readField(url: URL, body: string, field: Field) {
   //python owns failover to the other mirror
-  const reply = await fetch(url, { method: "POST", body, redirect: "error", cache: "no-store", signal: AbortSignal.timeout(15_000),
+  const reply = await fetch(url, { method: "POST", body, redirect: "error", cache: "no-store", signal: AbortSignal.timeout(url.href === irsa ? 20_000 : 15_000),
     headers: { Accept: "text/csv", "Content-Type": "application/x-www-form-urlencoded" } });
   const length = reply.headers.get("content-length");
   const encoding = reply.headers.get("content-encoding")?.toLowerCase();

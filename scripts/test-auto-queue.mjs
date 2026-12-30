@@ -53,6 +53,7 @@ test("outages retry at increasing intervals without occupying the worker or mark
     "Comparison-star check failed. AAVSO comparison-star lookup is unavailable.",
     "Comparison-star check failed. VSX lookup failed. Known-variable screening is incomplete.",
     "Comparison-star check failed. Gaia catalog lookup is unavailable.",
+    "Plate solving failed. Gaia catalog lookup is unavailable. Try again shortly.",
     "The catalog lookup did not finish.", "Comparison-star checks did not finish. Try again shortly.",
     "The target check did not finish.", "Could not check published transit times.",
     "Could not check for other planets’ transits in these frames.",
