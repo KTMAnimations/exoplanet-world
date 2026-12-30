@@ -233,7 +233,9 @@ const dataStop = (message: string) => DATA_STOPS.find(([pattern]) => pattern.tes
 //passing site errors keep retrying longer
 const SERVICE_OUTAGE = /Service unavailable|Request timed out|Too many requests|The site is updating|Failed to fetch|NetworkError|Load failed|network error|Check your connection|Could not synchronize browser results\. Your files remain in this browser\.|Could not reach the server to start this import\./i;
 const PASSING_STOP = /Try again shortly|Wait for the current calculation to finish/i;
-const CATALOG_OUTAGE = /^(Target catalog unavailable\.|Comparison-star check failed\. (?:Gaia lookup failed|AAVSO comparison-star lookup is unavailable|VSX lookup failed))/i;
+const CATALOG_OUTAGE = /^(Target catalog unavailable\.|Comparison-star check failed\. (?:Gaia lookup failed|Gaia catalog lookup is unavailable|AAVSO comparison-star lookup is unavailable|VSX lookup failed))/i;
+const CATALOG_TIMEOUT = /^(?:The catalog lookup did not finish|Comparison-star checks did not finish\. Try again shortly|The target check did not finish|Could not check published transit times|Could not check for other planets’ transits in these frames)\.$/;
+const catalogDelayed = (note: string) => CATALOG_OUTAGE.test(note) || CATALOG_TIMEOUT.test(note);
 //cap waits at thirty minutes
 const PASSING_PAUSES = [60_000, 180_000, 600_000, 1_800_000];
 const stopPause = (stops: number) => PASSING_PAUSES[Math.min(stops, PASSING_PAUSES.length) - 1];
@@ -250,7 +252,7 @@ export function autoReviewStop(status: { message: string; bad?: string; candidat
   if (PERSON_STOPS.test(status.message)) return { state: "review", note: status.message, rechecked: true,
     ...(CANDIDATE_STOP.test(status.message) ? { catalogChecked: true } : {}) };
   //keep unrelated observations moving during outages
-  if (CATALOG_OUTAGE.test(status.message) || SERVICE_OUTAGE.test(status.message)) return { state: "waiting", note: status.message,
+  if (catalogDelayed(status.message) || SERVICE_OUTAGE.test(status.message)) return { state: "waiting", note: status.message,
     stops: Math.min((item?.stops ?? 0) + 1, PASSING_PAUSES.length), retriedAt: now };
   const stops = item?.stops ?? 0, runs = PASSING_STOP.test(status.message) ? PASSING_PAUSES.length : 1;
   return stops >= runs ? { state: "failed", note: status.message } : { state: "waiting", note: status.message, stops: stops + 1, retriedAt: now };
@@ -387,11 +389,14 @@ export function parseAutoQueue(text: string | null): AutoQueueItem[] {
         : item.state === "failed" && !item.bad && !item.reindexed && !item.reviewRecovery && SOLVE_TIMEOUT.test(item.note ?? "")
           ? { id: item.id, name: item.name, addedAt: item.addedAt, execution: item.execution, state: "waiting" as const, rechecked: item.rechecked, resynced: item.resynced,
             presolved: true, refetched: item.refetched, reindexed: true }
+        //older timeouts resume after outages
+        : item.state === "review" && !item.candidate && !item.bad && catalogDelayed(item.note ?? "")
+          ? { ...item, state: "waiting" as const, checkAt: undefined, stops: item.stops ?? 1, retriedAt: item.retriedAt ?? 0 }
         //only person stops wait for a person
         : item.state === "review" && !item.candidate && !PERSON_STOPS.test(item.note ?? "")
           ? { ...item, state: "failed" as const, ...(dataStop(item.note ?? "") ? { bad: dataStop(item.note ?? "") } : {}) }
         //passing stops resume trying
-        : item.state === "failed" && !item.bad && (CATALOG_OUTAGE.test(item.note ?? "")
+        : item.state === "failed" && !item.bad && (catalogDelayed(item.note ?? "")
           || SERVICE_OUTAGE.test(item.note ?? "") && (item.attempts ?? 0) < AUTO_RETRIES
           || PASSING_STOP.test(item.note ?? "") && (item.stops ?? 1) < PASSING_PAUSES.length)
           ? { ...item, state: "waiting" as const, stops: item.stops ?? 1, retriedAt: item.retriedAt ?? 0 } : item);

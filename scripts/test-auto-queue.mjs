@@ -52,6 +52,10 @@ test("outages retry at increasing intervals without occupying the worker or mark
   for (const message of ["Comparison-star check failed. Gaia lookup failed; Gaia color and quality checks are unavailable.",
     "Comparison-star check failed. AAVSO comparison-star lookup is unavailable.",
     "Comparison-star check failed. VSX lookup failed. Known-variable screening is incomplete.",
+    "Comparison-star check failed. Gaia catalog lookup is unavailable.",
+    "The catalog lookup did not finish.", "Comparison-star checks did not finish. Try again shortly.",
+    "The target check did not finish.", "Could not check published transit times.",
+    "Could not check for other planets’ transits in these frames.",
     "Target catalog unavailable. Try again shortly."]) {
     let run = item("blocked", { state: "failed", note: message, stops: 4, retriedAt: 100 });
     [run] = parseAutoQueue(JSON.stringify([run]));
@@ -809,7 +813,7 @@ test("a review that stops ends as bad data or as a failure, and waits for a pers
   //old waiting rows get sorted on read
   const saved = [item("a", { state: "review", rechecked: true, presolved: true, note: "No comparison stars were suggested. Select them yourself." }),
     item("b", { state: "review", rechecked: true, note: "The catalog lookup did not finish." }), item("c", { state: "review", rechecked: true, note: "Choose the observation filter." })];
-  assert.deepEqual(parseAutoQueue(JSON.stringify(saved)).map(entry => [entry.id, entry.state, entry.bad]), [["a", "failed", "No comparison stars"], ["b", "failed", undefined], ["c", "review", undefined]]);
+  assert.deepEqual(parseAutoQueue(JSON.stringify(saved)).map(entry => [entry.id, entry.state, entry.bad]), [["a", "failed", "No comparison stars"], ["b", "waiting", undefined], ["c", "review", undefined]]);
 });
 
 test("a run is labelled by who made its review choices, and nothing else is accepted as a label", async () => {
