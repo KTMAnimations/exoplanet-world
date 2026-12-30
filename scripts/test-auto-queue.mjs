@@ -664,6 +664,15 @@ test("the next archive night is copied ahead only once every observation in hand
   assert.equal(autoDownloadAhead(items, [items[0]], [job("a", "running"), job("b", "succeeded", undefined, 100)], new Set(["a"]), none), null);
   //nothing in hand so take next night
   assert.equal(autoDownloadAhead(items, [], jobs, none, none), null);
+  const first = { ...job("b", "running", "NOIRLab-WASP-29.zip", 4), sourceSize: 0 };
+  const idle = (...entries) => autoDownloadAhead([items[1]], [], entries, none, none);
+  assert.deepEqual(idle(first), {id: "b", ready: false});
+  assert.equal(autoDownloadAhead(items, [], [first], none, none), null);
+  assert.equal(autoDownloadAhead([items[1]], [], [first], none, new Set(["b"])), null);
+  assert.equal(autoDownloadAhead([item("b", "waiting", "server")], [], [first], none, none), null);
+  for (const change of [{progress: 19}, {sourceSize: 42}, {execution: {runtime: "browser"}}, {state: "ready"}, {sourceName: "night.zip"}]) {
+    assert.equal(idle({...first, ...change}), null);
+  }
 });
 
 test("Clear queue beside the switch is a link that turns red on the first press and empties every unimported pick on the second", async () => {

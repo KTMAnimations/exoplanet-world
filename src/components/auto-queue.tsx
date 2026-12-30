@@ -198,7 +198,7 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   useEffect(() => { setConcurrentObservations(local); return () => setConcurrentObservations(1); }, [local]);
 
   //copy next night's frames while others run
-  const nightAhead = updating || moving ? null : autoDownloadAhead(items, lanes, jobs,
+  const nightAhead = !owner || !enabled || !loaded || updating || moving ? null : autoDownloadAhead(items, lanes, jobs,
     new Set(browserJobs.filter(job => job.controlledHere).map(job => job.id)), stored);
   //copy ahead only with disk to spare
   const reserved = lanes.filter(item => item.execution === "browser").slice(1).reduce((sum, item) => sum + diskNeed(item), 0);

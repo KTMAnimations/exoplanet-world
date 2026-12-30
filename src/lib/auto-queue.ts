@@ -4,6 +4,7 @@ import { archiveProviderOf, isArchiveSource, type ArchiveProvider } from "./arch
 import type { AutoStage } from "./auto-mode";
 import type { JobRecord } from "./jobs.ts";
 import { reductionProgress } from "./reduction-progress.ts";
+import { canPrefetchArchive } from "./reduction-execution.ts";
 
 //queue entry states
 export type AutoQueueState = "waiting" | "working" | "done" | "review" | "failed";
@@ -133,10 +134,12 @@ export function fitAutoDisk(chosen: AutoQueueItem[], used: number, budget: numbe
 //next night to copy while others reduce
 export function autoDownloadAhead(items: AutoQueueItem[], lanes: AutoQueueItem[], jobs: readonly JobRecord[],
   openHere: ReadonlySet<string>, savedHere: ReadonlySet<string>): { id: string; ready: boolean } | null {
-  if (!lanes.length || lanes.some(item => item.execution === "browser" && !openHere.has(item.id))) return null;
+  if (lanes.some(item => item.execution === "browser" && !openHere.has(item.id))) return null;
   const taken = new Set(lanes.map(item => item.id));
   const next = items.find(item => item.state === "waiting" && item.execution === "browser" && !taken.has(item.id) && !savedHere.has(item.id));
   const job = next && jobs.find(record => record.id === next.id);
+  //overlap first import with browser transfer
+  if (!lanes.length && (items.some(item => item.state === "working") || !canPrefetchArchive(job, "browser"))) return null;
   if (!job || !isArchiveSource(job.sourceName) || job.progress >= 19 || !["queued", "running", "ready"].includes(job.state)) return null;
   return { id: job.id, ready: job.state === "ready" };
 }
