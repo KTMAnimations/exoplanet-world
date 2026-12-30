@@ -94,13 +94,14 @@ def completed_downloads(count, fetch, session_factory, cancelled, pool=None, *, 
                         check_cancelled(stopped)
                         yield index, fetch(index, first, stopped)
                     return
-            elif pipeline and overlap_downloads(slots):
-                #overlap conversion with transfers
+            overlap = (check_first or pipeline) and overlap_downloads(slots)
+            if pipeline and overlap:
+                #reserve the spare buffer for conversion
                 slots += 1
-            slots = min(count, slots)
+            slots = min(count - int(check_first), slots)
             if not slots:
                 return
-            early = check_first and overlap_downloads(slots)
+            early = check_first and not pipeline and overlap
             if pool is None:
                 pool = stack.enter_context(ThreadPoolExecutor(max_workers=slots, thread_name_prefix="archive-download"))
             for pos in range(slots):

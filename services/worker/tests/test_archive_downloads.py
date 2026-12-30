@@ -146,6 +146,39 @@ class DownloadTests(unittest.TestCase):
         self.assertCountEqual(opened, closed)
         self.assertNotEqual(finished, list(range(9)))
 
+    def test_conversion_pipeline_uses_only_one_spare_buffer_after_admission(self):
+        for count, overlap, slots in [(1, True, 1), (2, True, 1), (4, True, 3), (11, False, 4), (11, True, 5)]:
+            opened, started, closed = [], [], []
+            gate = Barrier(slots)
+
+            @contextmanager
+            def session():
+                token = object()
+                opened.append(token)
+                try:
+                    yield token
+                finally:
+                    closed.append(token)
+
+            def fetch(index, token, stopped):
+                started.append(index)
+                if 1 <= index <= slots:
+                    gate.wait(5)
+                return index
+
+            with self.subTest(count=count, overlap=overlap), patch("app.archive_downloads.download_workers", return_value=4), \
+                    patch("app.archive_downloads.overlap_downloads", return_value=overlap), \
+                    completed_downloads(count, fetch, session, Event(), check_first=True, pipeline=True) as images:
+                self.assertEqual(next(images), (0, 0))
+                self.assertEqual(started, [0])
+                self.assertEqual(len(opened), 1)
+                if count > 1:
+                    result = next(images)
+                    self.assertCountEqual(started, range(slots + 1))
+                    self.assertCountEqual([result, *images], [(i, i) for i in range(1, count)])
+            self.assertEqual(len(opened), slots)
+            self.assertCountEqual(opened, closed)
+
     def test_admitted_downloads_bound_sessions_and_held_frames_behind_a_slow_second_file(self):
         import weakref
         for overlap in (False, True):

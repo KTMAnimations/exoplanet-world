@@ -706,7 +706,8 @@ def _import_archive(root, progress, cancelled):
                 attempt += 1
 
         report("Downloading")
-        with completed_downloads(len(files), fetch, requests.Session, cancelled, _frame_pool, check_first=True) as downloads:
+        with completed_downloads(len(files), fetch, requests.Session, cancelled, _frame_pool,
+                                 check_first=True, pipeline=True) as downloads:
             for index, (data, saved_digest, source_digest, header, warning) in downloads:
                 check_cancelled(cancelled)
                 frame = files[index]
