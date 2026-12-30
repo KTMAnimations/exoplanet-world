@@ -2426,7 +2426,7 @@ function progressChannels() {
   };
 }
 
-function progressWindowHarness({ active = true, supported = true, deferred = false, denied = false, blocked = false, channels, dark, clock = false } = {}) {
+function progressWindowHarness({ active = true, supported = true, deferred = false, denied = false, blocked = false, channels, dark, clock = false, wakeLock } = {}) {
   const pendingEffects=[],slots=[],windows=[];let cursor=0,requests=0,release;
   //manual clock makes idle close deterministic
   const timers=[];let now=0;
@@ -2444,14 +2444,15 @@ function progressWindowHarness({ active = true, supported = true, deferred = fal
   const makeWindow=()=>{
     const head=new Element(),body=new Element(),listeners=new Map();
     const find=(node,id)=>node.id===id?node:node.children.map(child=>find(child,id)).find(Boolean);
-    const win={closed:false,focused:0,document:{head,body,documentElement:new Element(),addEventListener(){},createElement:()=>new Element(),getElementById:id=>find(body,id)},
+    const win={closed:false,focused:0,navigator:{wakeLock},document:{head,body,documentElement:new Element(),visibilityState:'visible',addEventListener(){},removeEventListener(){},createElement:()=>new Element(),getElementById:id=>find(body,id)},
       addEventListener:(name,callback)=>listeners.set(name,callback),focus(){this.focused++;},close(){this.closed=true;listeners.get('pagehide')?.();}};
     windows.push(win);return win;
   };
   const picture={requestWindow(options){this.options=options;requests++;if(denied)return Promise.reject(new Error('User activation required'));if(deferred)return new Promise(resolve=>{release=()=>resolve(makeWindow());});return Promise.resolve(makeWindow());}};
   const parentListeners=new Map();let popups=0;
   const scheme={matches:dark,listeners:new Set(),addEventListener(_name,callback){this.listeners.add(callback);},removeEventListener(_name,callback){this.listeners.delete(callback);}};
-  const parent={...(supported?{documentPictureInPicture:picture}:{}),...(dark===undefined?{}:{matchMedia:()=>scheme}),open(){popups++;return blocked?null:makeWindow();},
+  const parent={navigator:{wakeLock},document:{visibilityState:'visible',addEventListener(){},removeEventListener(){}},
+    ...(supported?{documentPictureInPicture:picture}:{}),...(dark===undefined?{}:{matchMedia:()=>scheme}),open(){popups++;return blocked?null:makeWindow();},
     addEventListener:(name,callback)=>parentListeners.set(name,[...(parentListeners.get(name)??[]),callback]),
     removeEventListener:(name,callback)=>parentListeners.set(name,(parentListeners.get(name)??[]).filter(other=>other!==callback))};
   const exports={};
@@ -2467,6 +2468,27 @@ function progressWindowHarness({ active = true, supported = true, deferred = fal
     async render(activity){cursor=0;const result=exports.useKeepRunning(activity);pendingEffects.splice(0).forEach(effect=>effect());await new Promise(resolve=>setImmediate(resolve));return result;}};
 }
 const pipActivity=percent=>({title:'Local reduction',message:'Measuring frames',percent});
+
+test('the visible local queue and progress window keep awake only during work',async()=>{
+  const locks = new Set();
+  const h = progressWindowHarness({wakeLock:{async request(type){
+    assert.equal(type, 'screen');
+    const lock = {async release(){locks.delete(lock);}};
+    locks.add(lock);
+    return lock;
+  }}});
+  await h.renderTasks([{id:'auto-queue', ...pipActivity(10)}]);
+  assert.equal(locks.size, 2);
+  await h.renderTasks([{id:'auto-queue', ...pipActivity(20)}]);
+  assert.equal(locks.size, 2);
+  h.windows[0].close();
+  assert.equal(locks.size, 1);
+  await h.renderTasks([]);
+  assert.equal(locks.size, 0);
+  await h.renderTasks([{id:'other', runtime:'helper', ...pipActivity(50)}]);
+  assert.equal(locks.size, 0);
+  h.unmount();
+});
 
 test('Local activity automatically opens PiP once when a user gesture permits it',async()=>{
   const h=progressWindowHarness();await h.render(pipActivity(0));assert.equal(h.requests(),1);

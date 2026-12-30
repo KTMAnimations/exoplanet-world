@@ -471,6 +471,20 @@ test("a row stopped because the account no longer listed it as this browser's ru
   assert.deepEqual(parseAutoQueue(JSON.stringify([last])), [{ ...last, state: "failed" }]);
 });
 
+test("earlier local NOIRLab memory and solve stops retry once when ready", () => {
+  const ready = () => ({stored: true, local: {state: "ready", sourceName: "NOIRLab-night"}});
+  for (const note of ["Not enough memory to finish this operation.", "Plate solving did not finish. Select the target and comparison stars yourself."]) {
+    const old = item("night", { state: "failed", note, stops: 1 });
+    const [retry] = reconcileAuto([old], ready);
+    assert.equal(retry.state, "waiting");
+    const failed = parseAutoQueue(JSON.stringify([{ ...retry, ...autoReviewStop({ message: note }, retry) }]));
+    assert.equal(reconcileAuto(failed, ready)[0].state, "failed");
+    for (const change of [{bad:"bad data"}, {execution:"server"}, {note:"Stopped."}, {noirlabRetried:true}])
+      assert.equal(reconcileAuto([{ ...old, ...change }], ready)[0].state, "failed");
+    assert.equal(reconcileAuto([old], () => ({...ready(), local:{state:"ready", sourceName:"Liverpool-night"}}))[0].state, "failed");
+  }
+});
+
 test("a night whose plate solve timed out runs once more after the small field indexes", () => {
   const note = "Plate solving failed. Local Astrometry.net did not finish within its time limit.";
   const stopped = item("night", { state: "failed", rechecked: true, presolved: true, note });
@@ -712,11 +726,18 @@ test("extra browser nights wait while browser storage is over its cap", async ()
   assert.equal(autoDiskBudget(55e9), 15e9);
   assert.equal(autoDiskBudget(200e9), 30e9);
   assert.equal(autoDiskBudget(297e9), 40e9);
+  assert.equal(autoDiskBudget(23.7e9, 13e9), 19.42e9);
+  assert.equal(autoDiskBudget(12e9, 10e9), 10e9);
+  assert.equal(autoDiskBudget(200e9, 39e9), 40e9);
   assert.equal(autoDiskNeed({ sourceSize: 2e9 }), 8e9);
   assert.equal(autoDiskNeed({ sourceSize: 2e9 }, true), 6e9);
   assert.equal(autoDiskNeed(undefined), 5e9);
   const item = (id, state, execution = "browser") => ({ id, name: id, execution, state, addedAt: 0 });
   const need = () => 8e9;
+  const active = [item("a", "working"), item("b", "waiting"), item("c", "waiting")];
+  assert.deepEqual(fitAutoDisk(active, 13e9, autoDiskBudget(23.7e9, 13e9), () => autoDiskNeed()).map(x => x.id), ["a", "b"]);
+  active[1].state = "working";
+  assert.deepEqual(fitAutoDisk(active, 13e9, autoDiskBudget(23.7e9, 13e9), () => autoDiskNeed()).map(x => x.id), ["a", "b"]);
   //first night always runs
   assert.deepEqual(fitAutoDisk([item("a", "waiting"), item("b", "waiting")], 30e9, 15e9, need).map(x => x.id), ["a"]);
   //running night blocks more when full

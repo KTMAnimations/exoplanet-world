@@ -20,7 +20,7 @@ from astropy.io import fits
 from astropy.time import Time
 from astropy.wcs import WCS
 
-from .astrometry import PlateSolver, plate_solver
+from .astrometry import PlateSolver, plate_solver, solved_columns
 from .calibration import calibrate_reference, read_image
 from .color_camera import read_identification_image
 
@@ -75,12 +75,12 @@ def download(url: str, *, params=None, data=None, event: Event) -> str:
         return b"".join(chunks).decode("utf-8")
 
 
-def query_gaia(center: SkyCoord, radius: float, event: Event) -> list[dict]:
+def query_gaia(center: SkyCoord, radius: float, event: Event, *, deep=False) -> list[dict]:
     query = f"""SELECT TOP 2000 source_id,ra,dec,phot_g_mean_mag,bp_rp,ruwe,
         phot_g_mean_flux_over_error,phot_variable_flag,pmra,pmdec,ref_epoch
         FROM gaiadr3.gaia_source WHERE CONTAINS(POINT('ICRS',ra,dec),
         CIRCLE('ICRS',{center.ra.deg:.8f},{center.dec.deg:.8f},{radius:.8f}))=1
-        AND phot_g_mean_mag<17 ORDER BY phot_g_mean_mag ASC"""
+        AND phot_g_mean_mag<{21 if deep else 17} ORDER BY phot_g_mean_mag ASC"""
     for endpoint in gaia_endpoints():
         try:
             result = download(endpoint, data={"REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": "csv",
@@ -226,6 +226,9 @@ def image_candidates(data, wcs, known, event):
     """back up incomplete catalogs with image peaks"""
     from scipy.ndimage import maximum_filter
     finite = np.isfinite(data)
+    left, right = solved_columns(wcs, data.shape[1])
+    finite[:, :left] = False
+    finite[:, right:] = False
     values = data[finite]
     if not values.size:
         return []
@@ -239,7 +242,7 @@ def image_candidates(data, wcs, known, event):
     for y, x in order:
         if event.is_set():
             raise InterruptedError
-        if not (22 <= x < data.shape[1] - 22 and 22 <= y < data.shape[0] - 22):
+        if not (left + 22 <= x < right - 22 and 22 <= y < data.shape[0] - 22):
             continue
         sky_position = wcs.pixel_to_world(int(x), int(y)).icrs
         #keep catalog identity and notes
@@ -254,8 +257,11 @@ def image_candidates(data, wcs, known, event):
 
 def recommend(data, raw, header, wcs, target, filter_name, method, event, progress) -> dict:
     height, width = data.shape
-    center = wcs.pixel_to_world((width - 1) / 2, (height - 1) / 2).icrs
-    corners = wcs.pixel_to_world([0, width - 1, 0, width - 1], [0, 0, height - 1, height - 1]).icrs
+    left, right = solved_columns(wcs, width)
+    if not left <= target[0] < right:
+        return {"stars": [], "warnings": [], "rejected": [], "message": "Target is outside the solved detector. Select comparison stars manually."}
+    center = wcs.pixel_to_world((left + right - 1) / 2, (height - 1) / 2).icrs
+    corners = wcs.pixel_to_world([left, right - 1, left, right - 1], [0, 0, height - 1, height - 1]).icrs
     radius = float(center.separation(corners).deg.max()) * 1.1
     if not math.isfinite(radius) or not 0 < radius <= 5:
         raise ValueError("This field is too large for comparison-star suggestions. Select stars manually.")
@@ -345,7 +351,7 @@ def recommend(data, raw, header, wcs, target, filter_name, method, event, progre
             rejected.append({"label": entry["label"], "reason": "outside the solved image"})
             continue
         pixel = [int(round(float(x))), int(round(float(y)))]
-        if not (0 <= pixel[0] < width and 0 <= pixel[1] < height):
+        if not (left <= pixel[0] < right and 0 <= pixel[1] < height):
             rejected.append({"label": entry["label"], "reason": "outside the solved image"})
             continue
         if np.linalg.norm(np.subtract(pixel, target)) < 6:
@@ -380,6 +386,8 @@ def recommend(data, raw, header, wcs, target, filter_name, method, event, progre
                 continue
             psf = {"pixel": pixel, "fwhm": None, "snr": None, "flux": None, "peak": None}
             notes.append(f"Preview measurement unavailable: {exc}")
+        if not left <= psf["pixel"][0] < right:
+            continue
         if np.linalg.norm(np.subtract(psf["pixel"], target)) < 6:
             rejected.append({"label": entry["label"], "reason": "target position"})
             continue

@@ -5,7 +5,8 @@ import numpy as np
 import pytest
 from astropy.wcs import WCS
 
-from app.guided_astrometry import NoGuidedSolution, solve
+from app.astrometry import project_chart
+from app.guided_astrometry import NoGuidedSolution, _soi_field, solve
 
 
 def field(mirrored=False):
@@ -60,6 +61,34 @@ def test_rejects_wrong_field_without_trusting_pointing_or_scale():
         row['ra'], row['dec'] = 82.1+rng.uniform(-.1, .1), 24.3+rng.uniform(-.1, .1)
     with pytest.raises(NoGuidedSolution):
         solve(image, header, '', hints=hints, catalog=catalog)
+
+
+@pytest.mark.parametrize("side,offset", [("LEFT", 0), ("RIGHT", 1024)])
+def test_soi_solves_only_the_detector_containing_the_pointing(side, offset):
+    initial = WCS(naxis=2)
+    initial.wcs.crpix = [1024.5, 1014.5]
+    initial.wcs.crval = [359.35, -41.27]
+    initial.wcs.cdelt = [-.154/3600, .154/3600]
+    initial.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    field = initial.deepcopy()
+    field.wcs.crpix = [offset + 300, 1800]
+    field.wcs.cdelt[0] *= -1
+    rng = np.random.default_rng(230)
+    points = rng.uniform([50, 50], [970, 1970], (16, 2)) + [offset, 0]
+    opposite = rng.uniform([50, 50], [970, 1970], (15, 2)) + [1024-offset, 0]
+    #sky positions include the physical gap
+    coordinates = field.pixel_to_world(*np.vstack([points, opposite + [50 if not offset else -50, 0]]).T)
+    wcs, metrics = _soi_field(np.vstack([points, opposite]), coordinates, initial, 2048, 2028, Event(), lambda _: None)
+    saved = WCS(wcs.to_header()).celestial
+    assert saved.wcs.name == "SOI-" + side
+    assert metrics["matched_stars"] == len(points)
+    assert metrics["validation_rms_pixels"] < .01
+    markers = project_chart(saved, dict(ra=359.35, dec=-41.27, photometry=[
+        dict(ra=coordinates[-1].ra.deg, dec=coordinates[-1].dec.deg, label="other")]), 2048, 2028)
+    assert [marker["label"] for marker in markers] == ["Target"]
+    np.testing.assert_allclose(markers[0]["pixel"], [offset + 299, 1799], atol=.01)
+    with pytest.raises(NoGuidedSolution):
+        _soi_field(np.vstack([points[:11], opposite]), coordinates, initial, 2048, 2028, Event(), lambda _: None)
 
 
 def test_microobservatory_timezone_timestamps_do_not_prevent_guided_solving():

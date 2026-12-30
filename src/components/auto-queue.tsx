@@ -188,7 +188,7 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   const capacity = useAutoCapacity();
   const weight = (item: AutoQueueItem) => autoWeight(jobs.find(job => job.id === item.id) ?? browserJobs.find(job => job.id === item.id));
   const disk = useBrowserStorageUse();
-  const diskBudget = autoDiskBudget(disk?.quota);
+  const diskBudget = autoDiskBudget(disk?.quota, disk?.used);
   const diskNeed = (item: AutoQueueItem) => autoDiskNeed(jobs.find(job => job.id === item.id) ?? browserJobs.find(job => job.id === item.id), stored.has(item.id));
   const picked = owner ? currentAutoItems(items, item => autoReady(item, facts(item.id), device, now), capacity, weight) : [];
   const chosen = disk ? fitAutoDisk(picked, disk.used, diskBudget, diskNeed) : picked;
@@ -201,7 +201,8 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   const nightAhead = updating || moving ? null : autoDownloadAhead(items, lanes, jobs,
     new Set(browserJobs.filter(job => job.controlledHere).map(job => job.id)), stored);
   //copy ahead only with disk to spare
-  const nextNight = nightAhead && disk && disk.used + autoDiskNeed(jobs.find(job => job.id === nightAhead.id)) > diskBudget ? null : nightAhead;
+  const reserved = lanes.filter(item => item.execution === "browser").slice(1).reduce((sum, item) => sum + diskNeed(item), 0);
+  const nextNight = nightAhead && disk && disk.used + reserved + autoDiskNeed(jobs.find(job => job.id === nightAhead.id)) > diskBudget ? null : nightAhead;
   const aheadId = nextNight?.id, aheadReady = nextNight?.ready ?? false;
   const copied = useRef(new Set<string>());
   useEffect(() => {

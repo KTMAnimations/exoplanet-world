@@ -37,6 +37,9 @@ class CalibrationImages:
 
     def average(self, images):
         import ccdproc
+        if isinstance(images, list) and len(images) == 1 and not isinstance(images[0], CalibrationImage):
+            return process_strips(lambda image: ccdproc.Combiner([image]).average_combine(),
+                                  images[0], average=True)
         references = [self.save(image) for image in images]
         result = ccdproc.combine([image.path for image in references], method='average', mem_limit=128 * 1024**2, memmap=False)
         #keep ccdproc metadata after serialization
@@ -44,3 +47,35 @@ class CalibrationImages:
         result.wcs = deepcopy(references[0].wcs)
         result.unit = references[0].unit
         return result
+
+
+STRIP_THRESHOLD = 4_000_000
+STRIP_ROWS = 128
+
+
+def process_strips(operation, *images, average=False, **options):
+    """bound temporary ccdproc arrays by row count"""
+    import numpy as np
+    from astropy.nddata import CCDData, StdDevUncertainty
+    first = images[0]
+    if first.data.size < STRIP_THRESHOLD and not average:
+        return operation(*images, **options)
+    shape = first.shape
+    data = np.empty(shape, dtype=np.float64)
+    mask = uncertainty = None
+    for start in range(0, shape[0], STRIP_ROWS):
+        rows = slice(start, start + STRIP_ROWS)
+        part = operation(*(image[rows] for image in images), **options)
+        if start == 0:
+            if part.mask is not None:
+                mask = np.empty(shape, dtype=bool)
+            if part.uncertainty is not None:
+                uncertainty = np.empty_like(data)
+        data[rows] = part.data
+        if mask is not None:
+            mask[rows] = part.mask
+        if uncertainty is not None:
+            uncertainty[rows] = part.uncertainty.array
+    return CCDData(data, mask=mask, unit=part.unit, wcs=deepcopy(first.wcs),
+                   meta=deepcopy(first.meta if average else part.meta),
+                   uncertainty=StdDevUncertainty(uncertainty, copy=False) if uncertainty is not None else None)

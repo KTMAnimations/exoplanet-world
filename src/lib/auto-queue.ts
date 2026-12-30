@@ -39,6 +39,8 @@ export type AutoQueueItem = {
   refetched?: boolean;
   //solve timeout sent round after index added
   reindexed?: boolean;
+  //reviewed with updated noirlab processing
+  noirlabRetried?: boolean;
   //count of restarts from non person stops
   stops?: number;
 };
@@ -96,10 +98,13 @@ export function currentAutoItems(items: AutoQueueItem[], ready: (item: AutoQueue
   return chosen;
 }
 //browser disk auto mode may fill
-export function autoDiskBudget(quota: number | null | undefined): number {
+export function autoDiskBudget(quota: number | null | undefined, used = 0): number {
   const floor = 15e9, ceiling = 40e9;
   if (typeof quota !== "number" || !Number.isFinite(quota) || quota <= 0) return floor;
-  return Math.min(ceiling, Math.max(floor, quota * 0.15));
+  //reserve headroom for running observations
+  const spare = Math.max(0, quota - used);
+  const additional = Math.min(10e9, spare * .6);
+  return Math.max(0, Math.min(ceiling, quota - 2e9, Math.max(floor, quota * .15, used + additional)));
 }
 //frames plus working files per night
 export function autoDiskNeed(job: { sourceSize?: number | null } | undefined, saved = false): number {
@@ -109,8 +114,10 @@ export function autoDiskNeed(job: { sourceSize?: number | null } | undefined, sa
 }
 //extra nights wait while disk is full
 export function fitAutoDisk(chosen: AutoQueueItem[], used: number, budget: number, need: (item: AutoQueueItem) => number): AutoQueueItem[] {
-  let local = chosen.filter(item => item.state === "working" && item.execution === "browser").length;
-  let room = budget - used;
+  const running = chosen.filter(item => item.state === "working" && item.execution === "browser");
+  let local = running.length;
+  //reserve extra lanes between storage readings
+  let room = budget - used - running.slice(1).reduce((sum, item) => sum + need(item), 0);
   return chosen.filter(item => {
     if (item.state === "working" || item.execution !== "browser") return true;
     const cost = need(item);
@@ -390,6 +397,13 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
     if (job.state === "succeeded") return settle("done", item.state === "waiting" ? undefined : item.note);
     //person started it so queue lets go
     if (reducing(job) && (item.state === "waiting" || known.local || !known.stored)) { changed = true; return []; }
+    //retry earlier local noirlab failures once
+    if (item.execution === "browser" && item.state === "failed" && !item.bad && !item.noirlabRetried
+        && job.state === "ready" && archiveProviderOf(job.sourceName ?? known.account?.sourceName) === "noirlab"
+        && (item.note === "Not enough memory to finish this operation." || item.note?.startsWith("Plate solving did not finish.") || SOLVE_TIMEOUT.test(item.note ?? ""))) {
+      changed = true;
+      return [{ ...item, state: "waiting", note: undefined, noirlabRetried: true, reindexed: true }];
+    }
     //older held stops wait now
     if (item.state === "review" && item.note === AUTO_HELD_NOTE) return settle("waiting", known.local || known.stored || takeBack(known.account, device, now) ? undefined : AUTO_ELSEWHERE_NOTE);
     //refused while server prepared it

@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 import gc
 import weakref
 
@@ -60,7 +61,27 @@ class CalibrationStorageTests(unittest.TestCase):
             finally:
                 CalibrationImages.average = original
         #dark master shared across all flats
-        self.assertEqual(len(averaged), 4)
+        self.assertEqual(averaged, [5, 6, 5])
+
+    def test_single_input_average_matches_disk_combination(self):
+        data = np.arange(259*29, dtype=float).reshape(259, 29)
+        data[128, 1] = np.nan
+        image = CCDData(data, unit="adu", mask=~np.isfinite(data) | (data < 3),
+                        uncertainty=StdDevUncertainty(np.ones_like(data)), meta={"filter": "V"})
+        with tempfile.TemporaryDirectory() as temporary, CalibrationImages(temporary) as storage:
+            actual = storage.average([image])
+            self.assertEqual(storage.count, 0)
+            expected = storage.average([storage.save(image)])
+        for field in ("data", "mask", "meta", "unit"):
+            np.testing.assert_equal(getattr(actual, field), getattr(expected, field))
+        np.testing.assert_array_equal(actual.uncertainty.array, expected.uncertainty.array)
+
+    def test_strips_preserve_full_frame_results(self):
+        for bias in (False, True):
+            with self.subTest(bias=bias), tempfile.TemporaryDirectory() as temporary:
+                expected = regression(Path(temporary) / "whole", bias)
+                with patch("app.calibration_storage.STRIP_THRESHOLD", 1), patch("app.calibration_storage.STRIP_ROWS", 5):
+                    self.assertEqual(regression(Path(temporary) / "strips", bias), expected)
 
     def test_large_groups_do_not_retain_processed_image_arrays_and_match_ccdproc_exactly(self):
         import ccdproc

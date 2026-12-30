@@ -38,9 +38,19 @@ class PlateSolveError(ValueError):
     """only credential free messages reach user"""
 
 
+def solved_columns(wcs: WCS, width: int) -> tuple[int, int]:
+    #soi detectors have separate sky projections
+    if wcs.wcs.name == "SOI-LEFT":
+        return 0, width // 2
+    if wcs.wcs.name == "SOI-RIGHT":
+        return width // 2, width
+    return 0, width
+
+
 def project_chart(wcs: WCS, chart: dict, width: int, height: int) -> list[dict]:
     """catalog positions to zero based fits pixels"""
     markers = []
+    left, right = solved_columns(wcs, width)
     entries = [{"ra": chart.get("ra"), "dec": chart.get("dec"), "label": "Target", "kind": "catalog-target"}]
     entries += [{**star, "kind": "catalog-comparison"} for star in chart.get("photometry", [])]
     for entry in entries:
@@ -48,7 +58,7 @@ def project_chart(wcs: WCS, chart: dict, width: int, height: int) -> list[dict]:
             ra_unit = u.hourangle if isinstance(entry["ra"], str) and ":" in entry["ra"] else u.deg
             coordinate = SkyCoord(entry["ra"], entry["dec"], unit=(ra_unit, u.deg), frame="icrs")
             x, y = wcs.celestial.world_to_pixel(coordinate)
-            if np.isfinite([x, y]).all() and 0 <= x < width and 0 <= y < height:
+            if np.isfinite([x, y]).all() and left <= x < right and 0 <= y < height:
                 markers.append({"pixel": [float(x), float(y)], "label": str(entry["label"])[:32],
                                 "kind": entry["kind"], "ra": float(coordinate.ra.deg), "dec": float(coordinate.dec.deg)})
         except (ValueError, TypeError, KeyError):
@@ -593,6 +603,8 @@ class PlateSolver:
                    "width": data.shape[1], "height": data.shape[0], "markers": [],
                    "upload_sha256": hashlib.sha256(content).hexdigest(), "started_at": time.time()}
         payload["solve_settings"] = solve_settings
+        if header.get("NLLAYOUT") in ("soi-563", "soi-568"):
+            payload["soi_layout"] = header["NLLAYOUT"]
         #separate from settings sent to nova
         payload["header_wcs"] = header_wcs_hints(header)
         payload["initial_solve_settings"] = solve_settings.copy()
@@ -679,6 +691,8 @@ class PlateSolver:
                 try:
                     update(state="solving", message="Matching reference stars…")
                     with fits.open(io.BytesIO(content)) as image:
+                        if payload.get("soi_layout"):
+                            image[0].header["NLLAYOUT"] = payload["soi_layout"]
                         guided_header, metrics = guided_solve(image[0].data, image[0].header, payload["planet_name"], event, hints=hints)
                     buffer = io.BytesIO()
                     fits.PrimaryHDU(header=guided_header).writeto(buffer)

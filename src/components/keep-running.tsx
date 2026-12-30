@@ -152,11 +152,38 @@ function currentActivities() {
   return { current, tabs: tabs.size };
 }
 
+//visible queue or progress window
+function keepAwake(view: Window) {
+  if (!view.navigator?.wakeLock) return;
+  let lock: WakeLockSentinel | undefined, pending = false, stopped = false;
+  const acquire = async () => {
+    if (stopped || pending || lock && !lock.released || view.document.visibilityState !== "visible") return;
+    pending = true;
+    try {
+      lock = await view.navigator.wakeLock?.request("screen");
+      if (stopped) await lock?.release();
+    } catch { /*respect browser power policy*/ }
+    finally { pending = false; }
+  };
+  const page = view.document;
+  page.addEventListener("visibilitychange", acquire);
+  void acquire();
+  return () => {
+    stopped = true;
+    page.removeEventListener("visibilitychange", acquire);
+    void lock?.release().catch(() => {});
+  };
+}
+
+let releaseProgressLock: (() => void) | undefined;
+
 function draw() {
   if (!progressWindow || progressWindow.closed || !progressView) return;
   const page = progressWindow.document;
   const view = progressView;
   const { current, tabs } = currentActivities();
+  if (tabs) releaseProgressLock ??= keepAwake(progressWindow);
+  else { releaseProgressLock?.(); releaseProgressLock = undefined; }
   for (const [key, nodes] of view.rows) if (!current.has(key)) {
     nodes.row.remove(); view.rows.delete(key);
   }
@@ -273,6 +300,8 @@ function requestProgressWindow(automatic: boolean): Promise<void> {
       window.removeEventListener("pagehide", close);
       scheme?.removeEventListener("change", theme);
       if (progressWindow !== opened) return;
+      releaseProgressLock?.();
+      releaseProgressLock = undefined;
       progressWindow = null;
       holdReloadForWindow("pop-out", false);
       progressView = null;
@@ -337,6 +366,8 @@ export function useKeepRunning(activity: KeepRunningActivity | null) {
 
 //register controller tasks for whole lifetime
 export function useKeepRunningTasks(tasks: (KeepRunningActivity & { id: string })[]) {
+  const active = tasks.some(task => task.runtime !== "helper");
+  useEffect(() => active ? keepAwake(window) : undefined, [active]);
   const keys = useRef(new Map<string, symbol>());
   const snapshot = JSON.stringify(tasks);
   useEffect(() => {
