@@ -808,6 +808,89 @@ class FakeSession:
         return Response(status, body)
 
 
+class FrameQueueTests(unittest.TestCase):
+    def test_balances_remaining_work_without_starving_either_import(self):
+        for count, expected in ((5, 2), (100, 4)):
+            admitted, started = threading.Event(), threading.Event()
+            full, ready = threading.Barrier(7), threading.Barrier(7)
+            lock, occupied = threading.Lock(), []
+            with ThreadPoolExecutor(max_workers=6) as workers:
+                class Queue(noirlab_transfers.FrameQueue):
+                    _workers = workers
+                    _waiting = {}
+
+                def hold():
+                    full.wait(10)
+                    self.assertTrue(admitted.wait(10))
+
+                def fetch(index, session, stopped):
+                    with lock:
+                        occupied.append((session, index))
+                    if not started.is_set():
+                        ready.wait(10)
+                        self.assertTrue(started.wait(10))
+                    return session, index
+
+                blockers = [workers.submit(hold) for _ in range(6)]
+                try:
+                    full.wait(10)
+                    large = Queue([{"bytes_expected": 12 * 1024**2}] * 5)
+                    small = Queue([{"bytes_expected": 1024**2}] * count)
+                    jobs = [queue.submit(fetch, i, label, None)
+                            for label, queue in (("large", large), ("small", small)) for i in range(5)]
+                    admitted.set()
+                    ready.wait(10)
+                    self.assertEqual((large.active, small.active), (expected, 6 - expected))
+                    self.assertCountEqual(occupied, [("large", i) for i in range(expected)]
+                                          + [("small", i) for i in range(6 - expected)])
+                finally:
+                    admitted.set()
+                    started.set()
+                for job in blockers:
+                    job.result(timeout=10)
+                self.assertEqual([job.result(timeout=10) for job in jobs],
+                                 [(label, i) for label in ("large", "small") for i in range(5)])
+            self.assertEqual((large.active, large.remaining, small.active), (0, 0, 0))
+            self.assertFalse(Queue._waiting)
+
+    def test_cancelled_or_failed_work_releases_workers_and_sessions(self):
+        release, entered = threading.Event(), threading.Event()
+        called = []
+
+        def fetch(index, session, stopped):
+            called.append(index)
+            if index == 0:
+                entered.set()
+                self.assertTrue(release.wait(10))
+            if index == 2:
+                raise ValueError("invalid image")
+            return index
+
+        with ThreadPoolExecutor(max_workers=1) as workers:
+            class Queue(noirlab_transfers.FrameQueue):
+                _workers = workers
+                _waiting = {}
+
+            queue = Queue([{}, {"bytes_expected": None}, {}, {}])
+            first, cancelled, failed, last = [queue.submit(fetch, i, None, None) for i in range(4)]
+            try:
+                self.assertTrue(entered.wait(10))
+                self.assertFalse(first.cancel())
+                self.assertTrue(cancelled.cancel())
+            finally:
+                release.set()
+            self.assertEqual(first.result(timeout=10), 0)
+            with self.assertRaisesRegex(ValueError, "invalid image"):
+                failed.result(timeout=10)
+            self.assertEqual(last.result(timeout=10), 3)
+        self.assertEqual(called, [0, 2, 3])
+        self.assertEqual(queue.active, 0)
+        self.assertFalse(Queue._waiting)
+        with self.assertRaises(RuntimeError):
+            queue.submit(fetch, 0, None, None)
+        self.assertFalse(Queue._waiting)
+
+
 class TransferTests(unittest.TestCase):
     def test_only_anonymous_unrestricted_direct_downloads_can_be_shared(self):
         url = noirlab.retrieve_url("a" * 32)

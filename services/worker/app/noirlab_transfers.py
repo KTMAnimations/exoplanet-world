@@ -1,4 +1,5 @@
 """Share anonymous archive transfers between overlapping selections."""
+from concurrent.futures import Future, ThreadPoolExecutor
 from threading import Lock
 from time import monotonic
 
@@ -8,6 +9,52 @@ from .lco_resources import GIB, available_memory
 
 MAX_AGE = 30 * 60
 DEFAULT_HEADERS = requests.utils.default_headers()
+
+
+class FrameQueue:
+    """balance the six existing frame workers"""
+
+    _workers = ThreadPoolExecutor(max_workers=6, thread_name_prefix="noirlab-frame")
+    _lock = Lock()
+    _waiting = {}
+
+    def __init__(self, files):
+        #include typical request latency per frame
+        self.costs = [2 * 1024**2 + (size if type(size) is int and size > 0 else 0)
+                      for size in (item.get("bytes_expected") for item in files)]
+        self.remaining = sum(self.costs)
+        self.active = 0
+
+    def _priority(self):
+        #each waiting import gets two workers
+        return self.active >= 4, self.active >= 2, self.active * self.remaining
+
+    def submit(self, fetch, index, session, stopped):
+        result = Future()
+        with self._lock:
+            self._workers.submit(self._dispatch)
+            self._waiting[result] = self, fetch, index, session, stopped
+        return result
+
+    @classmethod
+    def _dispatch(cls):
+        with cls._lock:
+            #preserve submission order on ties
+            result = min(cls._waiting, key=lambda f: cls._waiting[f][0]._priority())
+            queue, fetch, index, session, stopped = cls._waiting.pop(result)
+            if not result.set_running_or_notify_cancel():
+                return
+            queue.active += 1
+        try:
+            value = fetch(index, session, stopped)
+        except BaseException as error:
+            result.set_exception(error)
+        else:
+            result.set_result(value)
+        finally:
+            with cls._lock:
+                queue.active -= 1
+                queue.remaining -= queue.costs[index]
 
 
 def _anonymous(request, url):

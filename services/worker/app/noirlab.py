@@ -39,7 +39,6 @@ RICE_TILE_ROWS = 128
 TRANSFER_LIMIT = 4
 TRANSFERS = BoundedSemaphore(TRANSFER_LIMIT)
 CONVERSIONS = BoundedSemaphore(2)
-DOWNLOADS = ThreadPoolExecutor(max_workers=6, thread_name_prefix="noirlab-frame")
 SUPPORTED = {("ct09m", "ccd_imager"), ("ct1m", "y4kcam"), ("soar", "soi")}
 FOLDERS = {"science": "science", "bias": "bias", "dark": "darks", "flat": "flats"}
 ROLES = {"object": "science", "zero": "bias", "bias": "bias", "dark": "dark",
@@ -846,7 +845,7 @@ def import_archive(root: Path, progress, cancelled):
         return
     check_cancelled(cancelled)
     from .archive_downloads import completed_downloads, remember_retry_warnings
-    from .noirlab_transfers import public_request, shareable, transfers
+    from .noirlab_transfers import FrameQueue, public_request, shareable, transfers
     provenance, files, damaged, unusable = [], [], [], []
     checks, remaining_cards = {}, 100_000
     try:
@@ -948,7 +947,7 @@ def import_archive(root: Path, progress, cancelled):
                 return None, reason, hashlib.sha256(data).hexdigest(), None, None
 
         report("Downloading")
-        with completed_downloads(len(files), fetch, requests.Session, cancelled, DOWNLOADS, pipeline=True) as downloads:
+        with completed_downloads(len(files), fetch, requests.Session, cancelled, FrameQueue(pending), pipeline=True) as downloads:
             for index, (stored, header, source_sha, saved_digest, warning) in downloads:
                 check_cancelled(cancelled)
                 item = pending[index]
