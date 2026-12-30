@@ -205,6 +205,44 @@ class ComparisonStarTests(unittest.TestCase):
         for name in ["Sloan r", "MObs CV", "Custom", "v", "b", "r", "i"]:
             self.assertIsNone(band_for_filter(name))
 
+    def test_catalog_failure_does_not_freeze_empty_results_across_retries(self):
+        from app.comparison_stars import reference_candidates, suggestion_outcome
+        with tempfile.TemporaryDirectory() as tmp:
+            dataset = Path(tmp) / "dataset"
+            dataset.mkdir()
+            warning = "Gaia lookup failed; Gaia color and quality checks are unavailable."
+            partial = {"stars": [{"pixel": [12, 30]}], "warnings": [warning]}
+            valid = {"stars": [{"pixel": [87, 61]}], "warnings": []}
+            recovered = reference_candidates(dataset, {}, lambda: valid)
+            self.assertEqual(recovered, valid)
+            stored = next(dataset.parent.glob("plate-solve-candidates-*.json"))
+            stored.write_text(json.dumps(partial))
+            self.assertEqual(reference_candidates(dataset, {}, lambda: valid), valid)
+            self.assertEqual(reference_candidates(dataset, {}, lambda: self.fail("cache missed")), valid)
+            self.assertEqual(suggestion_outcome(partial)["state"], "succeeded")
+            self.assertEqual(suggestion_outcome({"stars": [], "warnings": [warning]})["state"], "failed")
+            self.assertEqual(suggestion_outcome({"stars": [], "warnings": []})["state"], "succeeded")
+
+    def test_unavailable_catalog_reopens_old_empty_suggestions_without_repeating_a_solve(self):
+        service = ComparisonSuggester()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                dataset = Path(tmp) / "dataset"
+                path = Path(tmp) / "suggestions.json"
+                request = ComparisonSuggestionRequest(reference_file="first.fits", revision="1" * 64,
+                    planet_name="WASP-12 b", target=self.target, filter_name="V")
+                context = {"reference_file": request.reference_file, "revision": request.revision}
+                payload = {"stars": [], "warnings": ["AAVSO comparison-star lookup is unavailable."], "state": "succeeded"}
+                path.write_text(json.dumps(payload))
+                with patch.object(service, "_identity", return_value=(path, None, {"width": 220, "height": 180})), \
+                     patch.object(service.executor, "submit") as submit:
+                    self.assertEqual(service.status(dataset, context, request)["state"], "failed")
+                    self.assertEqual(service.start(dataset, context, request)["state"], "queued")
+                    service.start(dataset, context, request)
+                    submit.assert_called_once()
+        finally:
+            service.executor.shutdown()
+
     def test_cancellation_is_observed_before_measuring_candidates(self):
         event = Event(); event.set()
         with patch("app.comparison_stars.query_vsp", return_value=[self.candidate((120, 80), "star")]), patch("app.comparison_stars.query_variables", return_value=[]):
@@ -330,6 +368,13 @@ class ComparisonStarTests(unittest.TestCase):
                 measure.assert_called_once()
                 engine.suggestions(root,{**request, "filter_name": "B"})
                 self.assertEqual(recommend.call_count, 2)
+                measure.assert_called_once()
+                outage = {"stars": [], "warnings": ["Gaia lookup failed; Gaia color and quality checks are unavailable."]}
+                recommend.side_effect = [outage, {"stars": stars, "warnings": [], "rejected": []}]
+                different = {**request, "filter_name": "I"}
+                self.assertEqual(engine.suggestions(root, different)["state"], "failed")
+                self.assertEqual(engine.suggestions(root, different)["state"], "succeeded")
+                self.assertEqual(recommend.call_count, 4)
                 measure.assert_called_once()
 
 

@@ -385,7 +385,8 @@ def match_reference(data, header, request):
 
 def suggestions(root, request):
     from scipy.ndimage import maximum_filter
-    from app.comparison_stars import candidate_identity, reference_candidates, recommend, measure_star, saturation_limit, check_recommendations
+    from app.comparison_stars import (candidate_identity, reference_candidates, recommend, measure_star,
+                                      saturation_limit, check_recommendations, suggestion_outcome)
     from app.calibration import read_image, calibrate_reference
     from app.color_camera import identification_pixels
     from app.reference_context import reference_context
@@ -444,7 +445,7 @@ def suggestions(root, request):
                                   lambda message, completed=None, total=None: emit(message=message, **(
                                       {"completed": completed, "total": total} if completed is not None else {})),
                                   spread=parsed.spread_frames)
-    return {**result, "state": "succeeded", "reference_file": parsed.reference_file, "frame_review_revision": parsed.revision,
+    return {**suggestion_outcome(result), "reference_file": parsed.reference_file, "frame_review_revision": parsed.revision,
         "planet_name": parsed.planet_name, "target": list(parsed.target), "filter_name": parsed.filter_name,
         "calibrated": parsed.calibrated, "method": parsed.method, "width": data.shape[1], "height": data.shape[0]}
 

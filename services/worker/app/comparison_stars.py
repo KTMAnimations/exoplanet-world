@@ -581,18 +581,31 @@ def candidate_identity(request, wcs_digest, image_digest=None):
             "image_sha256": image_digest, "version": 8}
 
 
+def catalog_warning(result):
+    return next((warning for warning in result.get("warnings", [])
+                 if "lookup failed" in warning or "lookup is unavailable" in warning), None)
+
+
+def suggestion_outcome(result):
+    #allow another lookup after outages
+    warning = catalog_warning(result)
+    if warning and not result.get("stars"):
+        return {**result, "state": "failed", "message": warning}
+    return {**result, "state": "succeeded"}
+
+
 def reference_candidates(dataset, identity, compute):
     """keep unscreened candidates apart from checks"""
     token = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
     path = dataset.parent / f"plate-solve-candidates-{token}.json"
     try:
         saved = json.loads(path.read_text())
-        if isinstance(saved, dict) and isinstance(saved.get("stars"), list):
+        if isinstance(saved, dict) and isinstance(saved.get("stars"), list) and not catalog_warning(saved):
             return saved
     except (OSError, ValueError):
         pass
     result = compute()
-    if result["stars"]:
+    if result["stars"] and not catalog_warning(result):
         PlateSolver._write(path, result)
     return result
 
@@ -661,6 +674,8 @@ class ComparisonSuggester:
     def status(self, dataset, context, request):
         path, _, solved = self._identity(dataset, context, request)
         payload = json.loads(path.read_text()) if path.is_file() else {"state": "idle", "message": "", "stars": []}
+        if payload.get("state") == "succeeded":
+            payload = suggestion_outcome(payload)
         with self.lock:
             if payload["state"] in {"queued", "solving"} and path not in self.tasks:
                 payload = {**payload, "state": "failed", "message": "Star suggestions were interrupted. Try again."}
@@ -712,7 +727,7 @@ class ComparisonSuggester:
                                            spread=request.spread_frames)
             with self.lock:
                 if not event.is_set():
-                    PlateSolver._write(path, {**payload, **result, "state": "succeeded"})
+                    PlateSolver._write(path, {**payload, **suggestion_outcome(result)})
         except InterruptedError:
             pass
         except Exception:

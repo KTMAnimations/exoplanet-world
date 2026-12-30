@@ -14,6 +14,42 @@ test("a review that skipped the candidate lookup gets exactly one new attempt", 
   assert.equal(parseAutoQueue(JSON.stringify([{ ...previous, ...autoReviewStop({ message }) }]))[0].state, "review");
 });
 
+test("outages retry at increasing intervals without occupying the worker or marking the data bad", () => {
+  for (const message of ["Comparison-star check failed. Gaia lookup failed; Gaia color and quality checks are unavailable.",
+    "Comparison-star check failed. AAVSO comparison-star lookup is unavailable.",
+    "Comparison-star check failed. VSX lookup failed. Known-variable screening is incomplete.",
+    "Target catalog unavailable. Try again shortly."]) {
+    let run = item("blocked", { state: "failed", note: message, stops: 4, retriedAt: 100 });
+    [run] = parseAutoQueue(JSON.stringify([run]));
+    assert.equal(run.state, "waiting");
+    const ready = { account: { state: "ready" }, stored: true };
+    run = item("blocked");
+    let now = 50_000_000;
+    for (const minutes of [1, 3, 10, 30, 30, 30]) {
+      run = { ...run, ...autoReviewStop({ message }, run, now) };
+      assert.equal(run.state, "waiting");
+      assert.equal(run.bad, undefined);
+      assert.equal(currentAutoItem([run, item("next")], entry => autoReady(entry, ready, "here", now)).id, "next");
+      now += minutes * 60_000;
+      assert.equal(autoReady(run, ready, "here", now - 1), false);
+      assert.equal(autoReady(run, ready, "here", now), true);
+    }
+  }
+});
+
+test("a second tab waits for the observation lock without consuming recovery attempts", async () => {
+  const { autoOpenFailure } = await import("../src/lib/auto-queue.ts");
+  const message = "This observation is open in another tab.";
+  const ready = { account: { state: "ready" }, stored: true };
+  const [reopened] = reconcileAuto([item("held", { state: "failed", note: message })], () => ready, 2000, "here");
+  assert.equal(reopened.state, "waiting");
+  const later = { ...reopened, ...autoOpenFailure(reopened, message, 2000) };
+  assert.equal(autoReady(later, ready, "here", 61999), false);
+  assert.equal(autoReady(later, ready, "here", 62000), true);
+  assert.equal(later.openAttempts, 0);
+  assert.equal(later.attempts, undefined);
+});
+
 test("the queue works on one observation at a time, oldest first", () => {
   let items = [];
   for (const id of ["a", "b", "c"]) items = enqueueAuto(items, { id, name: `${id}.zip`, execution: "browser" }, 5);

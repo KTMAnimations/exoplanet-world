@@ -217,6 +217,7 @@ const DATA_STOPS: [RegExp, string][] = [
 const dataStop = (message: string) => DATA_STOPS.find(([pattern]) => pattern.test(message))?.[1];
 //passing site errors keep retrying longer
 const PASSING_STOP = /Service unavailable|Request timed out|Too many requests|Try again shortly|The site is updating|Failed to fetch|NetworkError|Load failed|network error|Check your connection|Wait for the current calculation to finish/i;
+const CATALOG_OUTAGE = /^(Target catalog unavailable\.|Comparison-star check failed\. (?:Gaia lookup failed|AAVSO comparison-star lookup is unavailable|VSX lookup failed))/i;
 //pause before each retry about 45 minutes
 const PASSING_PAUSES = [60_000, 180_000, 600_000, 1_800_000];
 const stopPause = (stops: number) => PASSING_PAUSES[Math.min(stops, PASSING_PAUSES.length) - 1];
@@ -232,6 +233,9 @@ export function autoReviewStop(status: { message: string; bad?: string; candidat
   if (bad) return { state: "failed", bad, note: status.message };
   if (PERSON_STOPS.test(status.message)) return { state: "review", note: status.message, rechecked: true,
     ...(CANDIDATE_STOP.test(status.message) ? { catalogChecked: true } : {}) };
+  //keep unrelated observations moving during outages
+  if (CATALOG_OUTAGE.test(status.message)) return { state: "waiting", note: status.message,
+    stops: Math.min((item?.stops ?? 0) + 1, PASSING_PAUSES.length), retriedAt: now };
   const stops = item?.stops ?? 0, runs = PASSING_STOP.test(status.message) ? PASSING_PAUSES.length : 1;
   return stops >= runs ? { state: "failed", note: status.message } : { state: "waiting", note: status.message, stops: stops + 1, retriedAt: now };
 }
@@ -269,9 +273,11 @@ export const autoRetryLater = (status: number, message: string) => [408, 429, 50
 //server still preparing the night
 const MOVE_REFUSED = /^Only an observation waiting for review can move to this browser\./;
 const TRANSIENT_OPEN = /^(Could not open this observation\. Try again\.|Scientific runtime stopped\. Try again\.|The local filesystem encountered an I\/O error\.)/;
+const OPEN_ELSEWHERE = "This observation is open in another tab.";
 const OPEN_PAUSES = [15_000, 60_000, 180_000, 600_000];
 //retry temporary failures outside the lane
 export function autoOpenFailure(item: Pick<AutoQueueItem, "attempts" | "openAttempts">, message: string, now = Date.now()): Pick<AutoQueueItem, "state" | "note" | "attempts" | "retriedAt" | "openAttempts" | "openAfter"> {
+  if (message === OPEN_ELSEWHERE) return { state: "waiting", openAfter: now + 60_000 };
   if (TRANSIENT_OPEN.test(message) || PASSING_STOP.test(message)) {
     const opened = item.openAttempts ?? 0;
     if (opened < OPEN_PAUSES.length) return { state: "waiting", openAttempts: opened + 1, openAfter: now + OPEN_PAUSES[opened] };
@@ -369,7 +375,8 @@ export function parseAutoQueue(text: string | null): AutoQueueItem[] {
         : item.state === "review" && !item.candidate && !PERSON_STOPS.test(item.note ?? "")
           ? { ...item, state: "failed" as const, ...(dataStop(item.note ?? "") ? { bad: dataStop(item.note ?? "") } : {}) }
         //passing stops resume trying
-        : item.state === "failed" && !item.bad && PASSING_STOP.test(item.note ?? "") && (item.stops ?? 1) < PASSING_PAUSES.length
+        : item.state === "failed" && !item.bad && (CATALOG_OUTAGE.test(item.note ?? "")
+          || PASSING_STOP.test(item.note ?? "") && (item.stops ?? 1) < PASSING_PAUSES.length)
           ? { ...item, state: "waiting" as const, stops: item.stops ?? 1, retriedAt: item.retriedAt ?? 0 } : item);
   } catch { return []; }
 }
@@ -467,7 +474,7 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
     if (reducing(job) && (item.state === "waiting" || known.local || !known.stored)) { changed = true; return []; }
     //recover older interrupted opens once
     if (item.execution === "browser" && item.state === "failed" && !item.bad && item.openAttempts === undefined
-        && job.state === "ready" && TRANSIENT_OPEN.test(item.note ?? "")) {
+        && job.state === "ready" && (item.note === OPEN_ELSEWHERE || TRANSIENT_OPEN.test(item.note ?? ""))) {
       changed = true;
       return [{ ...item, state: "waiting", note: undefined, openAttempts: 0 }];
     }
