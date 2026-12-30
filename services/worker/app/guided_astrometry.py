@@ -145,7 +145,37 @@ def _soi_pair(points, coordinates, initial, width, height, event, progress):
     raise NoGuidedSolution("No independently verified catalog pattern was found.")
 
 
-def _soi_candidates(bright, detect, coordinates, initial, width, height, event, progress):
+def _soi_centroids(pixels, mask, noise, event, width, height):
+    """resolve close pairs in sparse fields"""
+    import sep
+    from scipy.ndimage import gaussian_filter
+
+    for sigma, threshold, window in ((1.5, 6., 2.4), (1.25, 8., 3.)):
+        if event.is_set():
+            raise InterruptedError
+        #filter only for initial detection
+        smoothed = gaussian_filter(pixels, sigma, output=np.float32)
+        error = noise / (2 * np.sqrt(np.pi) * sigma)
+        if np.count_nonzero(smoothed > threshold * error) >= sep.get_extract_pixstack():
+            del smoothed
+            continue
+        objects = sep.extract(smoothed, threshold, err=error,
+                              mask=mask, minarea=5, filter_kernel=None, deblend_cont=.001)
+        del smoothed
+        objects = objects[((objects['flag'] & ~int(sep.OBJ_MERGED)) == 0) & (objects['x'] > 5) & (objects['x'] < width-6)
+                          & (objects['y'] > 5) & (objects['y'] < height-6)
+                          & (objects['b'] > .8) & (objects['a'] < 2.5 * objects['b'])]
+        objects = objects[np.argsort(objects['flux'])[::-1]][:120]
+        if len(objects) < 14:
+            continue
+        #measure centroids on original pixels
+        x, y, flags = sep.winpos(pixels, objects['x'], objects['y'], window, mask=mask)
+        good = (flags == 0) & (np.hypot(x - objects['x'], y - objects['y']) < 3)
+        if np.count_nonzero(good) >= 14:
+            yield np.column_stack((x[good], y[good]))
+
+
+def _soi_candidates(bright, detect, coordinates, initial, width, height, event, progress, refined=()):
     from scipy.spatial import cKDTree
 
     if event.is_set():
@@ -159,7 +189,16 @@ def _soi_candidates(bright, detect, coordinates, initial, width, height, event, 
     faint = detect(2.5)
     distinct = bright[cKDTree(faint).query(bright)[0] > 3]
     combined = np.vstack((faint, distinct))[:120]
-    return _soi_pair(combined, coordinates, initial, width, height, event, progress)
+    try:
+        return _soi_pair(combined, coordinates, initial, width, height, event, progress)
+    except NoGuidedSolution:
+        #require both detectors for deblended sources
+        for centroids in refined:
+            try:
+                return _soi_pair(centroids, coordinates, initial, width, height, event, progress)
+            except NoGuidedSolution:
+                continue
+        raise
 
 
 def match_field(points, coordinates, initial, width, height, event, progress=lambda message: None):
@@ -228,6 +267,10 @@ def solve(data, header, planet_name, event=None, *, hints=None, catalog=None, pr
         return np.column_stack([objects['x'], objects['y']])
 
     points = detect(5.)
+    refined = _soi_centroids(pixels, mask, noise, event, width, height) if soi else iter(())
+    sparse = soi and len(points) < 12
+    if sparse:
+        points = next(refined, points)
     if not soi:
         del pixels, mask
     if len(points) < 12:
@@ -283,14 +326,13 @@ def solve(data, header, planet_name, event=None, *, hints=None, catalog=None, pr
     if event.is_set():
         raise InterruptedError
     progress(f"Matching {len(points)} image stars to {len(rows)} catalog stars…")
-    matcher = _soi_field if soi else match_field
+    matcher = _soi_pair if sparse else _soi_field if soi else match_field
     try:
         wcs, metrics = matcher(points, sky, initial, width, height, event, progress)
     except NoGuidedSolution:
         if not soi:
             raise
-        #faint candidates still require independent verification
-        wcs, metrics = _soi_candidates(points, detect, sky, initial, width, height, event, progress)
+        wcs, metrics = _soi_candidates(points, detect, sky, initial, width, height, event, progress, refined)
     progress(f"Verified solution: {metrics['matched_stars']} stars; validation RMS {metrics['validation_rms_pixels']:.3f} pixels.")
     result = wcs.to_header()
     result['IMAGEW'], result['IMAGEH'] = width, height

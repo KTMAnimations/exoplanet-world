@@ -495,9 +495,25 @@ test("earlier local NOIRLab memory and solve stops retry once when ready", () =>
     assert.equal(reconcileAuto(failed, ready)[0].state, "failed");
     assert.equal(reconcileAuto([{ ...old, noirlabRetried: true }], ready)[0].state, "waiting");
     assert.equal(reconcileAuto([{...old, noirlabRetryVersion:2}], ready)[0].state, retry.memoryRetry ? "failed" : "waiting");
-    for (const change of [{bad:"bad data"}, {execution:"server"}, {note:"Stopped."}, {noirlabRetryVersion:3}])
+    for (const change of [{bad:"bad data"}, {execution:"server"}, {note:"Stopped."}, {noirlabRetryVersion:4}])
       assert.equal(reconcileAuto([{ ...old, ...change }], ready)[0].state, "failed");
     assert.equal(reconcileAuto([old], () => ({...ready(), local:{state:"ready", sourceName:"Liverpool-night"}}))[0].state, "failed");
+  }
+});
+
+test("the revised SOI match retries only obsolete field and stall decisions once", async () => {
+  const { AUTO_STALL_NOTE, NOIRLAB_RETRY_VERSION } = await import("../src/lib/auto-queue.ts");
+  const ready = () => ({ stored: true, account: { state: "ready", sourceName: "NOIRLab-night" } });
+  const note = "Plate solving failed. Local Astrometry.net could not match this star field.";
+  for (const failure of [{ note, bad: "Star field not recognised" }, { note: AUTO_STALL_NOTE }]) {
+    const old = item("night", { state: "failed", noirlabRetryVersion: 3, ...failure });
+    const [again] = reconcileAuto([old], ready);
+    assert.equal(again.state, "waiting");
+    assert.equal(again.bad, undefined);
+    assert.equal(again.noirlabRetryVersion, NOIRLAB_RETRY_VERSION);
+    assert.equal(reconcileAuto([{ ...again, ...failure, state: "failed" }], ready)[0].state, "failed");
+    assert.equal(reconcileAuto([{ ...old, bad: "Target lost" }], ready)[0].state, "failed");
+    assert.equal(reconcileAuto([old], () => ({ account: { state: "cancelled", sourceName: "NOIRLab-night" } }))[0].state, "failed");
   }
 });
 

@@ -144,6 +144,50 @@ def test_sparse_detectors_require_independent_matches_and_consistent_geometry(si
         paired(53)
 
 
+def _sparse_pair():
+    initial = WCS(naxis=2)
+    initial.wcs.crpix = [1024.5, 1014.5]
+    initial.wcs.crval = [359.35, -41.27]
+    initial.wcs.cdelt = [-.154 / 3600, .154 / 3600]
+    initial.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    field = initial.deepcopy()
+    field.wcs.crpix = [300., 1700.]
+    left = np.array([[71, 112], [863, 1400], [370, 915], [156, 1800], [686, 572],
+                     [570, 1585], [950, 340], [255, 1121], [265, 1132]], dtype=float)
+    right = np.array([[1091, 340], [1990, 1527], [1665, 789], [1487, 1856],
+                      [1873, 270], [1246, 785], [1999, 1945], [1171, 1314]], dtype=float)
+    image = np.random.default_rng(405).normal(0, 1, (2028, 2048))
+    yy, xx = np.mgrid[-15:16, -15:16]
+    for i, (x, y) in enumerate(np.vstack((left, right)).astype(int)):
+        flux = 40 - i if i % 9 < 4 else 2.4
+        image[y - 15:y + 16, x - 15:x + 16] += flux * np.exp(-(xx**2 + yy**2) / 14.)
+    sky = field.pixel_to_world(*np.vstack((left, right + [53., 0])).T)
+    return image, initial, sky
+
+
+def test_sparse_soi_uses_unfiltered_centroids_and_rejects_wrong_fields():
+    image, initial, sky = _sparse_pair()
+    original = image.copy()
+    header = {"NLLAYOUT": "soi-563", "PIXSCALE": .154}
+    hints = dict(center_ra=initial.wcs.crval[0], center_dec=initial.wcs.crval[1])
+    catalog = [dict(ra=star.ra.deg, dec=star.dec.deg, phot_g_mean_mag=12 + i / 4) for i, star in enumerate(sky)]
+    result, metrics = solve(image, header, "", hints=hints, catalog=catalog)
+    assert result["WCSNAME"] == "SOI-LEFT"
+    assert metrics["matched_stars"] >= 14 and metrics["validation_stars"] >= 4
+    assert metrics["validation_rms_pixels"] <= .5 and metrics["validation_max_pixels"] <= 1.
+    np.testing.assert_allclose(WCS(result).wcs.crpix, [300., 1700.], atol=1.)
+    np.testing.assert_array_equal(image, original)
+    shuffled = [dict(row, dec=other["dec"]) for row, other in zip(catalog, reversed(catalog))]
+    with pytest.raises(NoGuidedSolution):
+        solve(image, header, "", hints=hints, catalog=shuffled)
+    with pytest.raises(NoGuidedSolution):
+        solve(image, header, "", hints=hints, catalog=[catalog[0]] * len(catalog))
+    event = Event()
+    event.set()
+    with pytest.raises(InterruptedError):
+        solve(image, header, "", event, hints=hints, catalog=catalog)
+
+
 def test_microobservatory_timezone_timestamps_do_not_prevent_guided_solving():
     image, header, hints, catalog, points, coordinates = field()
     header.update({'DATE-OBS': '2026-10-22T00:48:32.511-0700',

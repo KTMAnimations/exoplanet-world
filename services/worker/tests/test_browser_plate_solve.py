@@ -150,11 +150,11 @@ class BrowserPlateSolveTests(unittest.TestCase):
         self.assertEqual(context["PIXSCALE"], .154)
         path.parent.mkdir()
         previous = {"state": "failed", "requested_solver": "auto", "width": 2048, "height": 2028}
-        for change in ({}, {"state": "cancelled"}, {"state": "succeeded"}, {"requested_solver": "astap"},
-                       {"soi_attempted": True}, {"width": 1000}):
+        for change in ({}, {"soi_attempted": True}, {"state": "cancelled"}, {"state": "succeeded"},
+                       {"requested_solver": "astap"}, {"soi_attempted": solver.SOI_MATCH_REVISION}, {"width": 1000}):
             saved = {**previous, **change}
             path.write_text(json.dumps(saved))
-            self.assertEqual(solver.status(self.job, request).get("superseded", False), not change)
+            self.assertEqual(solver.status(self.job, request).get("superseded", False), not change or change == {"soi_attempted": True})
             self.assertEqual(json.loads(path.read_text()), saved)
         self.assertIsNone(solver._soi_context(path, request, 1024, 1024))
         for change in ({"solver": "astap"}, {"reference_file": "science/" + files[-1]["filename"]},
@@ -167,7 +167,7 @@ class BrowserPlateSolveTests(unittest.TestCase):
                         image_bytes(), request, Event())
             saved = json.loads(path.read_text())
             self.assertEqual(saved["solver"], "gaia-pattern")
-            self.assertTrue(saved["soi_attempted"])
+            self.assertEqual(saved["soi_attempted"], solver.SOI_MATCH_REVISION)
             self.assertEqual(saved["state"], "succeeded")
             native.assert_not_called()
 

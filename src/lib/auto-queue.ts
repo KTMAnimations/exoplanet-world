@@ -236,7 +236,7 @@ export function autoQueueSummary(items: AutoQueueItem[], imports: AutoImport[], 
 //retries before giving up
 export const AUTO_RETRIES = 2;
 const NOIRLAB_MEMORY_VERSION = 2;
-export const NOIRLAB_RETRY_VERSION = 3;
+export const NOIRLAB_RETRY_VERSION = 4;
 export const AUTO_MEMORY_STOP = "Not enough memory to finish this operation.";
 //max restores after reload
 export const AUTO_INTERRUPTIONS = 8;
@@ -410,12 +410,14 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
     if (reducing(job) && (item.state === "waiting" || known.local || !known.stored)) { changed = true; return []; }
     //retry earlier local noirlab failures once
     const memoryStop = item.note === AUTO_MEMORY_STOP;
-    if (item.execution === "browser" && item.state === "failed" && !item.bad
+    const unmatched = SOLVE_UNMATCHED.test(item.note ?? "");
+    if (item.execution === "browser" && item.state === "failed"
+        && (!item.bad || (unmatched && item.bad === "Star field not recognised"))
         && (item.noirlabRetryVersion ?? 0) < (memoryStop ? NOIRLAB_MEMORY_VERSION : NOIRLAB_RETRY_VERSION)
         && job.state === "ready" && archiveProviderOf(job.sourceName ?? known.account?.sourceName) === "noirlab"
-        && (memoryStop || item.note?.startsWith("Plate solving did not finish.") || SOLVE_TIMEOUT.test(item.note ?? "") || SOLVE_UNMATCHED.test(item.note ?? ""))) {
+        && (memoryStop || item.note === AUTO_STALL_NOTE || item.note?.startsWith("Plate solving did not finish.") || SOLVE_TIMEOUT.test(item.note ?? "") || unmatched)) {
       changed = true;
-      return [{ ...item, state: "waiting", note: undefined, noirlabRetryVersion: NOIRLAB_RETRY_VERSION, reindexed: true,
+      return [{ ...item, state: "waiting", note: undefined, bad: undefined, noirlabRetryVersion: NOIRLAB_RETRY_VERSION, reindexed: true,
         memoryRetry: item.memoryRetry || memoryStop }];
     }
     //older held stops wait now
