@@ -28,8 +28,10 @@ class SelectionStartTests(unittest.TestCase):
         self.root.mkdir()
         self.dataset = self.root / "dataset"
         self.dataset.mkdir()
-        fits.writeto(self.dataset / "frame.fits", np.ones((100, 120)), fits.Header({"FILTER": "V"}))
-        self.frames = [{"path": "frame.fits", "width": 120, "height": 100, "error": None}]
+        self.frames = []
+        for name in ("frame.fits", "healthy.fits", "three.fits", "four.fits", "five.fits"):
+            fits.writeto(self.dataset / name, np.ones((100, 120)), fits.Header({"FILTER": "V"}))
+            self.frames.append({"path": name, "width": 120, "height": 100, "error": None})
         (self.root / "observation-review.json").write_text(json.dumps({"frames": self.frames}))
         self.store.create(ReductionStatus(job_id=self.job, state=JobState.READY, progress=18, message="Ready"))
         self.store_patch = patch.object(main, "store", self.store)
@@ -45,7 +47,8 @@ class SelectionStartTests(unittest.TestCase):
         self.temporary.cleanup()
 
     def test_color_camera_requires_explicit_confirmation_before_queueing(self):
-        fits.writeto(self.dataset / "frame.fits", np.ones((100, 120)), fits.Header({"FILTER": "V", "BAYERPAT": "RGGB"}), overwrite=True)
+        for frame in self.frames:
+            fits.writeto(self.dataset / frame["path"], np.ones((100, 120)), fits.Header({"FILTER": "V", "BAYERPAT": "RGGB"}), overwrite=True)
         request = StartReductionRequest(observer_code="TEST", selection=self.selection)
         with patch.object(self.main.executions, "active", return_value=False), patch.object(self.main.executions, "submit") as submit:
             with self.assertRaises(HTTPException) as error:
@@ -80,10 +83,9 @@ class SelectionStartTests(unittest.TestCase):
         header = fits.Header({"ORIGIN": "LCOGT", "RLEVEL": 91, "L1IDBIAS": "bias.fits", "L1IDFLAT": "flat.fits"})
         fits.HDUList([fits.PrimaryHDU(), fits.CompImageHDU(np.ones((100, 120)), header, name="SCI"),
                       fits.CompImageHDU(mask, name="BPM")]).writeto(self.dataset / "frame.fits", overwrite=True)
-        fits.HDUList([fits.PrimaryHDU(), fits.CompImageHDU(np.ones((100, 120)), header, name="SCI"),
-                      fits.CompImageHDU(np.zeros_like(mask), name="BPM")]).writeto(self.dataset / "healthy.fits")
-        self.frames.append({"path": "healthy.fits", "width": 120, "height": 100, "error": None})
-        (self.root / "observation-review.json").write_text(json.dumps({"frames": self.frames}))
+        for frame in self.frames[1:]:
+            fits.HDUList([fits.PrimaryHDU(), fits.CompImageHDU(np.ones((100, 120)), header, name="SCI"),
+                          fits.CompImageHDU(np.zeros_like(mask), name="BPM")]).writeto(self.dataset / frame["path"], overwrite=True)
         request = StartReductionRequest(observer_code="TEST", selection=self.selection)
         with patch.object(self.main.executions, "active", return_value=False), patch.object(self.main.executions, "submit") as submit, \
              patch.object(self.main, "standard_filters", return_value=["MObs CV"]), \
@@ -111,6 +113,15 @@ class SelectionStartTests(unittest.TestCase):
             with self.assertRaises(HTTPException) as error:
                 self.main.start_job(self.job, request, None)
             self.assertEqual(error.exception.status_code, 400)
+            submit.assert_not_called()
+        self.assertEqual(self.store.get(self.job).state, JobState.READY)
+
+    def test_too_few_retained_frames_stay_ready(self):
+        request = StartReductionRequest(observer_code="TEST", selection={**self.selection, "excluded_frames": ["five.fits"]})
+        with patch.object(self.main.executions, "submit") as submit:
+            with self.assertRaises(HTTPException) as error:
+                self.main.start_job(self.job, request, None)
+            self.assertIn("at least 5 retained science frames", error.exception.detail)
             submit.assert_not_called()
         self.assertEqual(self.store.get(self.job).state, JobState.READY)
 

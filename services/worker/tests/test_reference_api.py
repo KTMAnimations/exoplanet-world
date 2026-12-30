@@ -336,7 +336,7 @@ class ReferenceApiTests(unittest.TestCase):
         self.assertEqual(status["state"], "succeeded")
         self.assertNotIn("calibration_error", status["frames"]["earlier.fits"])
         self.assertIn("unavailable", status["frames"]["earlier.fits"]["screening"])
-        with patch("app.calibration.CalibrationSession._digest", side_effect=AssertionError("Playback must not hash calibration files again")):
+        with patch("app.file_integrity_receipts.file_sha256", side_effect=AssertionError("Playback must not hash calibration files again")):
             response = self.client.get(f"/jobs/{self.job}/frames/0?view=calibrated", headers=self.headers)
         self.assertEqual(response.status_code, 200)
         payload = response.json()
