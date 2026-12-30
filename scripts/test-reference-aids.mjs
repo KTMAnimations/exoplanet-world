@@ -403,6 +403,20 @@ test('browser and server plate solving share automatic start and neutral action 
   harness.cleanup();
 });
 
+test('only superseded browser failures trigger a fresh automatic solve on restore', async () => {
+  for (const superseded of [true, false]) {
+    let posts = 0;
+    const harness = hookHarness('../src/components/reference-aids.tsx', aidProps, async (url, options) => {
+      if (options.method === 'POST') posts++;
+      return Response.json({ ...solution('failed'), solver:'local-astrometry.net', superseded:superseded && !posts });
+    }, { '@/lib/execution-context': { ExecutionContext:{value:'browser'} } });
+    await harness.settle();
+    await harness.settle();
+    assert.equal(posts, Number(superseded));
+    harness.cleanup();
+  }
+});
+
 test('star selection reuses a verified review solve and promotes an unsuccessful attempt to foreground solving once', async () => {
   for (const earlyMatch of [true, false]) {
     const posts = [], gets = [];

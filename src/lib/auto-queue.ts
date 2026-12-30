@@ -235,7 +235,8 @@ export function autoQueueSummary(items: AutoQueueItem[], imports: AutoImport[], 
 
 //retries before giving up
 export const AUTO_RETRIES = 2;
-export const NOIRLAB_RETRY_VERSION = 2;
+const NOIRLAB_MEMORY_VERSION = 2;
+export const NOIRLAB_RETRY_VERSION = 3;
 export const AUTO_MEMORY_STOP = "Not enough memory to finish this operation.";
 //max restores after reload
 export const AUTO_INTERRUPTIONS = 8;
@@ -295,6 +296,7 @@ const UNASSIGNED_STOP = /Local observation not found\./;
 const SOLVE_STOP = /^(Plate solving failed\.|Plate solving did not finish\.|The target star was not located on the solved image\.)/;
 const EXPIRED_STOP = /^Restore this observation's inputs/;
 const SOLVE_TIMEOUT = /^Plate solving failed\. Local Astrometry\.net did not finish within its time limit\./;
+const SOLVE_UNMATCHED = /^Plate solving failed\. Local Astrometry\.net could not match this star field\./;
 //read saved queue, drop bad entries
 export function parseAutoQueue(text: string | null): AutoQueueItem[] {
   if (!text) return [];
@@ -407,12 +409,14 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
     //person started it so queue lets go
     if (reducing(job) && (item.state === "waiting" || known.local || !known.stored)) { changed = true; return []; }
     //retry earlier local noirlab failures once
-    if (item.execution === "browser" && item.state === "failed" && !item.bad && (item.noirlabRetryVersion ?? 0) < NOIRLAB_RETRY_VERSION
+    const memoryStop = item.note === AUTO_MEMORY_STOP;
+    if (item.execution === "browser" && item.state === "failed" && !item.bad
+        && (item.noirlabRetryVersion ?? 0) < (memoryStop ? NOIRLAB_MEMORY_VERSION : NOIRLAB_RETRY_VERSION)
         && job.state === "ready" && archiveProviderOf(job.sourceName ?? known.account?.sourceName) === "noirlab"
-        && (item.note === AUTO_MEMORY_STOP || item.note?.startsWith("Plate solving did not finish.") || SOLVE_TIMEOUT.test(item.note ?? ""))) {
+        && (memoryStop || item.note?.startsWith("Plate solving did not finish.") || SOLVE_TIMEOUT.test(item.note ?? "") || SOLVE_UNMATCHED.test(item.note ?? ""))) {
       changed = true;
       return [{ ...item, state: "waiting", note: undefined, noirlabRetryVersion: NOIRLAB_RETRY_VERSION, reindexed: true,
-        memoryRetry: item.note === AUTO_MEMORY_STOP }];
+        memoryRetry: item.memoryRetry || memoryStop }];
     }
     //older held stops wait now
     if (item.state === "review" && item.note === AUTO_HELD_NOTE) return settle("waiting", known.local || known.stored || takeBack(known.account, device, now) ? undefined : AUTO_ELSEWHERE_NOTE);

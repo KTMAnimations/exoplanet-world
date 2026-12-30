@@ -68,6 +68,11 @@ def status(job_id: UUID, request: BrowserSolveRequest) -> dict:
         if payload["state"] in ACTIVE and path not in plate_solver.tasks:
             payload.update(state="failed", message="The server plate solve was interrupted. Try again.")
             plate_solver._write(path, payload)
+    #retry failures predating paired detector matching
+    if (payload["state"] == "failed" and payload.get("requested_solver") == "auto"
+            and not payload.get("soi_attempted")
+            and _soi_context(path, request, payload.get("width"), payload.get("height")) is not None):
+        payload["superseded"] = True
     return {**payload, **capabilities()}
 
 
@@ -234,6 +239,7 @@ def _run(path, payload, content, request, event):
         context = _soi_context(path, request, payload["width"], payload["height"])
         if context is not None:
             from .guided_astrometry import solve
+            update(soi_attempted=True)
             try:
                 with fits.open(io.BytesIO(content), memmap=False) as image:
                     solution, metrics = solve(image[0].data, context, request.planet_name, event,

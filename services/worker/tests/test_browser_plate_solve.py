@@ -148,6 +148,14 @@ class BrowserPlateSolveTests(unittest.TestCase):
         self.assertEqual(context["NLLAYOUT"], "soi-568")
         self.assertEqual(context["DATE-OBS"], files[0]["observed_at"])
         self.assertEqual(context["PIXSCALE"], .154)
+        path.parent.mkdir()
+        previous = {"state": "failed", "requested_solver": "auto", "width": 2048, "height": 2028}
+        for change in ({}, {"state": "cancelled"}, {"state": "succeeded"}, {"requested_solver": "astap"},
+                       {"soi_attempted": True}, {"width": 1000}):
+            saved = {**previous, **change}
+            path.write_text(json.dumps(saved))
+            self.assertEqual(solver.status(self.job, request).get("superseded", False), not change)
+            self.assertEqual(json.loads(path.read_text()), saved)
         self.assertIsNone(solver._soi_context(path, request, 1024, 1024))
         for change in ({"solver": "astap"}, {"reference_file": "science/" + files[-1]["filename"]},
                        {"reference_file": "science/../" + files[0]["filename"]}):
@@ -155,11 +163,11 @@ class BrowserPlateSolveTests(unittest.TestCase):
         with patch("app.guided_astrometry.solve", return_value=(fits.Header({"WCSNAME": "SOI-LEFT"}), {"matched_stars": 16})), \
                 patch.object(solver.local_astrometry, "solve") as native:
             from threading import Event
-            path.parent.mkdir()
             solver._run(path, {"width": 2048, "height": 2028, "solver": "local-astrometry.net"},
                         image_bytes(), request, Event())
             saved = json.loads(path.read_text())
             self.assertEqual(saved["solver"], "gaia-pattern")
+            self.assertTrue(saved["soi_attempted"])
             self.assertEqual(saved["state"], "succeeded")
             native.assert_not_called()
 
