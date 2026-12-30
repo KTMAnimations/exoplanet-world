@@ -575,6 +575,16 @@ def recommend(data, raw, header, wcs, target, filter_name, method, event, progre
                 "No distinct in-frame candidates found. Choose comparison stars manually.", "target_color": target_color}
 
 
+def tracking_identity(dataset, reference_file, width, height):
+    if (width, height) == (513, 513):
+        from .inspector import _image_header
+        from .liverpool_metadata import is_rise
+        from .rise_registration import METHOD
+        if is_rise(_image_header(dataset / reference_file)):
+            return {"rise_tracking": METHOD}
+    return {}
+
+
 def candidate_identity(request, wcs_digest, image_digest=None):
     #candidates come from reference frame alone
     return {**request.model_dump(exclude={"api_key", "spread_frames"}), "wcs_sha256": wcs_digest,
@@ -666,6 +676,7 @@ class ComparisonSuggester:
         context["candidate_identity"] = candidate_identity(request, hashlib.sha256(wcs_path.read_bytes()).hexdigest(),
                                                            solved.get("upload_sha256"))
         identity = {**context["candidate_identity"], "excluded_frames": sorted(context["suggestion_excluded_frames"]),
+                    **tracking_identity(dataset, request.reference_file, width, height),
                     **({"spread_frames": True} if request.spread_frames else {})}
         token = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
         #idle checks already know this prefix

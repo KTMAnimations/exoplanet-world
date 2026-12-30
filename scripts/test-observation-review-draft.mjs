@@ -575,6 +575,47 @@ test('Liverpool retries a timed out first reference once only during unattended 
   }
 });
 
+test('fresh Liverpool Auto chooses the retained time midpoint only after failed RISE profiles', async () => {
+  const frames = ['a', 'b', 'c', 'd', 'e', 'f'].map((path, i) => ({
+    ...selectionReview.frames[0], path, name: path, width: 513, height: 513,
+    observed_at: new Date(Date.UTC(2010, 5, 19, 20, [0, 1, 2, 3, 55, 101][i])).toISOString(),
+    screening: { rise_screening: 1, ...(i === 0 ? { rise_warning: 'No stellar profiles', star_warning: 'No stellar profiles' } : {}) },
+  }));
+  const review = { ...selectionReview, telescope: 'Liverpool Telescope', frames };
+  const jobSourceName = 'Liverpool-GJ436.zip';
+  for (const [options, expected] of [
+    [{}, 'e'],
+    [{ jobSourceName: 'other.zip' }, 'b'],
+    [{ review: { ...review, frames: [{ ...frames[0], screening: { star_warning: 'Clouds' } }, ...frames.slice(1)] } }, 'b'],
+    [{ review: { ...review, frames: frames.map(item => item.path === 'e' ? { ...item, observed_at: null } : item) } }, 'b'],
+    [{ review: { ...review, frames: frames.map(item => item.path === 'e' ? { ...item, observed_at: frames[2].observed_at } : item) } }, 'b'],
+    [{ review: { ...review, frames: frames.map(item => ({ ...item, width: 512 })) } }, 'b'],
+  ]) {
+    const harness = selectionHarness(new Map(), { auto: true, execution: 'browser', jobSourceName, review, ...options });
+    await harness.settle();
+    harness.node('AutoReview').props.onStep('exclude');
+    await harness.settle();
+    assert.equal(harness.draft().reference, expected);
+    harness.cleanup();
+  }
+  const manual = selectionHarness(new Map(), { jobSourceName, review });
+  await manual.settle();
+  manual.node('FrameReviewList').props.onExclusions(['a']);
+  await manual.settle();
+  assert.equal(manual.draft().reference, 'b');
+  manual.cleanup();
+  const saved = { ...selectionDraft, step: 'frames', index: 3, reference: 'd' };
+  const draft = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(saved)]]);
+  const restored = selectionHarness(draft, { auto: true, execution: 'browser', jobSourceName, review });
+  await restored.settle();
+  restored.node('AutoReview').props.onStep('exclude');
+  await restored.settle();
+  assert.equal(restored.draft().reference, 'd');
+  assert.deepEqual(restored.draft().targetInputs, saved.targetInputs);
+  assert.deepEqual(restored.draft().comparisons, saved.comparisons);
+  restored.cleanup();
+});
+
 test('background comparison checks leave image selection, removal and form controls usable', async () => {
   const harness = selectionHarness();
   await harness.settle();

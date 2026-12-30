@@ -9,7 +9,7 @@ from threading import Event, RLock
 import numpy as np
 
 from .color_camera import read_identification_image, color_review
-from .comparison_stars import measure_star, saturation_limit
+from .comparison_stars import measure_star, saturation_limit, tracking_identity
 from .executions import check_cancelled, ReductionCancelled
 from .image_analysis import image_too_large
 from .star_reference import inside_image
@@ -34,8 +34,8 @@ def subset_result(saved, identity, frames):
     original = saved.get("request", {})
     if not isinstance(original, dict):
         return None
-    #each frame tracked against same reference
-    variable = {"comparisons", "target", "excluded_frames"}
+    #rise tracking verifies the selected stars
+    variable = {"excluded_frames"} if identity.get("rise_tracking") else {"comparisons", "target", "excluded_frames"}
     if {key: value for key, value in original.items() if key not in variable} != {
         key: value for key, value in identity.items() if key not in variable
     } or not set(original["excluded_frames"]).issubset(identity["excluded_frames"]):
@@ -158,6 +158,8 @@ def spread_frames(frames, limit=SPREAD_FRAMES):
 
 def diagnose(dataset, request, frames, event, progress):
     from .alignment_reference import ReferenceAlignment
+    from .liverpool_metadata import is_rise
+    from .rise_registration import registration
     reference, reference_header = read_identification_image(dataset / request.reference_file)
     if reference.ndim != 2 or image_too_large(reference.shape[1], reference.shape[0], header=reference_header):
         raise ValueError("Comparison diagnostics support images up to 16.8 million pixels")
@@ -170,9 +172,11 @@ def diagnose(dataset, request, frames, event, progress):
     points = []
     alignment_failures = 0
     alignment = ReferenceAlignment(reference)
+    rise_reference = None
     for frame in frames:
         check_cancelled(event)
         measurements = []
+        recovery = None
         try:
             if frame["path"] == request.reference_file:
                 data, header = reference, reference_header
@@ -183,7 +187,21 @@ def diagnose(dataset, request, frames, event, progress):
             if frame["path"] == request.reference_file:
                 coordinates = np.asarray(request.comparisons, dtype=float)
             else:
-                transform, _ = alignment.find(data)
+                try:
+                    transform, _ = alignment.find(data)
+                except Exception:
+                    check_cancelled(event)
+                    if reference.shape != (513, 513) or not is_rise(reference_header) or not is_rise(header):
+                        raise
+                    if rise_reference is None:
+                        #cache detections only on private pixels
+                        rise_reference = np.array(reference, dtype=float, order="C", copy=True)
+                        rise_reference.flags.writeable = False
+                    recovered = registration(rise_reference, data, reference_header, header,
+                                             request.target, request.comparisons)
+                    if recovered is None:
+                        raise
+                    transform, recovery = recovered
                 coordinates = transform(np.asarray(request.comparisons, dtype=float))
             limit = saturation_limit(header)
             for pixel, radius in zip(coordinates, radii):
@@ -198,7 +216,8 @@ def diagnose(dataset, request, frames, event, progress):
             check_cancelled(event)
             alignment_failures += 1
             measurements = [{"error": f"Field tracking unavailable: {type(exc).__name__}"} for _ in radii]
-        points.append({"file": frame["path"], "observed_at": frame.get("observed_at"), "stars": measurements})
+        points.append({"file": frame["path"], "observed_at": frame.get("observed_at"), "stars": measurements,
+                       **({"registration": recovery} if recovery is not None else {})})
         progress(len(points), len(frames))
     return {"stars": summarize(points, len(radii)), "points": points, "aperture_radii": radii,
             "screening": selection_screening(points, request.comparisons),
@@ -217,7 +236,7 @@ class DiagnosticsManager:
     def context(self, dataset, request):
         review = color_review(dataset, json.loads((dataset.parent / "observation-review.json").read_text()))
         from .reference_context import reference_context
-        context = reference_context(dataset, request.reference_file, request.revision)
+        context = reference_context(dataset, request.reference_file, request.revision, review=review)
         excluded = set(request.excluded_frames)
         if not excluded.issubset(context["files"]) or request.reference_file in excluded:
             raise ValueError("Choose a retained reference and valid exclusions")
@@ -230,6 +249,7 @@ class DiagnosticsManager:
         if request.spread_frames:
             frames = spread_frames(frames)
         identity = request.model_dump(mode="json")
+        identity.update(tracking_identity(dataset, request.reference_file, reference["width"], reference["height"]))
         identity["excluded_frames"] = sorted(excluded)
         #keep keys from saved measurements
         if not request.spread_frames:

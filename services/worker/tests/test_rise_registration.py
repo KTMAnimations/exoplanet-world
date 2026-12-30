@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -193,3 +194,65 @@ def test_only_private_recovered_images_enable_exotic_translation():
     assert register(native, images, "name", marked, {**RISE, "WROTSKY": 10}, *args) == "ordinary"
     empty = registration_pair((render(), source))
     assert register(native, empty, "name", marked, RISE, *args) == "ordinary"
+
+
+def test_comparison_tracking_recovers_only_verified_failures(tmp_path):
+    from app.comparison_diagnostics import diagnose, aperture_measurement
+    from app.rise_registration import _stars
+
+    request = SimpleNamespace(reference_file="ref", target=FIELD[0], comparisons=FIELD[1:])
+    source, destination = render(FIELD), render(FIELD + OFFSET)
+    images = {"ref": (source, RISE), "ordinary": (destination, RISE), "tracked": (destination, RISE),
+              "clipped": (destination, {**RISE, "SATURATE": 61000}),
+              "mismatch": (destination, {**RISE, "GROUPID": "other"}),
+              "missing": (render(FIELD[1:] + OFFSET), RISE), "other": (destination, {**RISE, "INSTRUME": "IO:O"})}
+    frames = [{"path": name} for name in images]
+    outcomes = [(lambda points: points + OFFSET, None)] + [ValueError("no triangles")] * 5
+    with patch("app.comparison_diagnostics.read_identification_image", side_effect=lambda path: images[path.name]), patch(
+            "app.alignment_reference.ReferenceAlignment.find", side_effect=outcomes), patch(
+            "app.rise_registration._stars", wraps=_stars) as detect:
+        result = diagnose(tmp_path, request, frames, Event(), lambda *_: None)
+    assert detect.call_count == 4
+    assert source.flags.writeable
+    assert result["alignment_failures"] == 3
+    ref, ordinary, tracked, clipped, *missing = result["points"]
+    assert "registration" not in ref and "registration" not in ordinary
+    assert ordinary["stars"] == [aperture_measurement(destination, point, radius)
+                                 for point, radius in zip(FIELD[1:] + OFFSET, result["aperture_radii"])]
+    for entry in (tracked, clipped):
+        assert entry["registration"]["method"] == METHOD
+        assert entry["registration"]["matched_anchors"] == 3
+        np.testing.assert_allclose(entry["registration"]["translation_pixels"], OFFSET, atol=.1)
+    assert all(star["saturated"] is True for star in clipped["stars"])
+    assert all(star["saturated"] is None for star in tracked["stars"])
+    assert all("registration" not in entry and entry["stars"][0]["error"] == "Field tracking unavailable: ValueError"
+               for entry in missing)
+    json.dumps(result, allow_nan=False)
+
+
+def test_comparison_cache_requires_matching_tracking_stars(tmp_path):
+    from app.comparison_diagnostics import cache_key, diagnostics, subset_result
+    from app.comparison_stars import tracking_identity
+    from app.models import ComparisonDiagnosticsRequest
+    from app.reference_context import review_revision
+
+    dataset = tmp_path / "dataset"
+    dataset.mkdir()
+    header = fits.Header({key: value for key, value in RISE.items() if not key.startswith("NAXIS")})
+    fits.writeto(dataset / "ref.fits", render(FIELD), header)
+    fits.writeto(dataset / "other.fits", render(FIELD))
+    review = {"frames": [{"path": name, "width": 513, "height": 513, "error": None}
+                         for name in ("ref.fits", "other.fits")], "color_review_version": 1}
+    (tmp_path / "observation-review.json").write_text(json.dumps(review))
+    request = ComparisonDiagnosticsRequest(reference_file="ref.fits", revision=review_revision(review),
+                                           target=(169, 225), comparisons=[(265, 419), (346, 350), (419, 223)])
+    path, frames, identity = diagnostics.context(dataset, request)
+    assert tracking_identity(dataset, "other.fits", 513, 513) == {}
+    assert identity["rise_tracking"] == METHOD
+    legacy = {key: value for key, value in identity.items() if key != "rise_tracking"}
+    assert path.name != f"plate-solve-diagnostics-{cache_key(legacy)}.json"
+    saved = {"state": "solving", "request": identity}
+    assert subset_result(saved, legacy, frames) is None
+    assert subset_result(saved, {**identity, "target": [170, 225]}, frames) is None
+    assert subset_result(saved, {**identity, "comparisons": identity["comparisons"][1:]}, frames) is None
+    assert subset_result(saved, {**identity, "excluded_frames": ["other.fits"]}, frames[:1]) is not None

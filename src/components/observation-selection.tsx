@@ -79,6 +79,18 @@ function preferredCentralReference(frames: ObservationReview["frames"], excluded
   return retained[best].path;
 }
 
+function riseReferenceAfterTwilight(frames: ObservationReview["frames"], timed: { path: string; time: string }[], excluded: string[]) {
+  const skipped = new Set(excluded);
+  if (!frames[0]?.screening?.rise_warning || !skipped.has(frames[0].path)) return null;
+  const retained = frames.filter(frame => !skipped.has(frame.path));
+  if (retained.length < 3 || frames.some(frame => !frame.screening?.rise_screening || frame.width !== 513 || frame.height !== 513)) return null;
+  const times = timed.filter(frame => !skipped.has(frame.path)).map(frame => ({ path: frame.path, ms: Date.parse(frame.time) }));
+  if (times.length !== retained.length || times.some((frame, i) => !Number.isFinite(frame.ms) || i > 0 && frame.ms <= times[i - 1].ms)) return null;
+  //irregular sampling can bias frame counts
+  const middle = (times[0].ms + times[times.length - 1].ms) / 2;
+  return times.reduce((best, item) => Math.abs(item.ms - middle) < Math.abs(best.ms - middle) ? item : best).path;
+}
+
 export function ObservationSelection({ job, connected, disabled, onConnect, onStart, localHelper = false, auto = false, headless = false, onAuto }: Props) {
   const fetch = useObservationFetch();
   const execution = useContext(ExecutionContext);
@@ -718,11 +730,11 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   }, [review, disabled, step, excluded, index, frameError, job.id, loadAttempt, effectiveFrameView]);
 
 
-  const changeExclusions = (paths: string[]) => {
+  const changeExclusions = (paths: string[], preferred: string | null = null) => {
     if (!review) return;
     setPlaybackPauseKey(value => value + 1);
     const next = review.frames.filter((item) => paths.includes(item.path)).map((item) => item.path);
-    const nextReference = review.frames.find((item) => item.path === referencePath && !next.includes(item.path))
+    const nextReference = review.frames.find((item) => item.path === (preferred ?? referencePath) && !next.includes(item.path))
       ?? review.frames.find((item) => !next.includes(item.path));
     if (!nextReference) { setError("Keep at least one science frame."); return; }
     writeExclusionDraft(`frame-exclusions:${job.id}:${review.revision}`, next);
@@ -1131,7 +1143,12 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   //each step matches a button press
   const takeAutoStep = (name: AutoStepName) => {
     if (name === "siblings") setAutoSiblings(`${review.revision}\n${planetName}`);
-    else if (name === "exclude") changeExclusions([...excluded, ...retainedWarnings.map(item => item.path)]);
+    else if (name === "exclude") {
+      const next = [...excluded, ...retainedWarnings.map(item => item.path)];
+      const fresh = auto && job.sourceName?.startsWith("Liverpool-") && !selectedReference && !excluded.length
+        && !targetInputs.some(Boolean) && !comparisonInputs.some(Boolean) && !comparisons.length;
+      changeExclusions(next, fresh ? riseReferenceAfterTwilight(reviewedFrames, timedFrames, next) : null);
+    }
     else if (name === "stars") proceedToStars();
     else if (name === "frames") returnToFrames();
     else if (name === "reference") moveToFrame(referenceIndex);
