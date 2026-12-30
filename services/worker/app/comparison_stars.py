@@ -76,9 +76,10 @@ def download(url: str, *, params=None, data=None, event: Event) -> str:
     with requests.request("POST" if data else "GET", url, params=params, data=data,
                           timeout=(5, 20), stream=True) as response:
         response.raise_for_status()
-        if response.status_code != 200:
+        if response.status_code != 200 or "Content-Range" in response.headers:
             raise ValueError("Incomplete catalog response.")
-        if int(response.headers.get("Content-Length") or 0) > CATALOG_LIMIT:
+        length = response.headers.get("Content-Length")
+        if int(length or 0) > CATALOG_LIMIT:
             raise ValueError("Catalog response exceeds the field limit.")
         chunks, size = [], 0
         for chunk in response.iter_content(8192):
@@ -90,6 +91,9 @@ def download(url: str, *, params=None, data=None, event: Event) -> str:
             chunks.append(chunk)
         if event.is_set():
             raise InterruptedError
+        encoding = response.headers.get("Content-Encoding", "").lower()
+        if length is not None and encoding in {"", "identity"} and size != int(length):
+            raise ValueError("Incomplete catalog response.")
         return b"".join(chunks).decode("utf-8-sig")
 
 

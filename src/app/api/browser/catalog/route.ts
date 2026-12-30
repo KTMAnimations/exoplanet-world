@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { assertSameOrigin, requireUser } from "@/lib/session";
 import { allowedBrowserCatalog, browserCatalogCacheControl, validBrowserCatalogQuery } from "@/lib/browser-catalog";
+import { browserGaiaField } from "@/lib/browser-gaia";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 const limits = new Map<string, { at: number; count: number; active: number }>();
@@ -35,6 +36,9 @@ async function relay(request: Request) {
       }
       body = Buffer.concat(chunks).toString("utf8");
       if (!validBrowserCatalogQuery(body)) return new Response("Invalid public catalogue query", { status: 400 });
+      const field = await browserGaiaField(url, body);
+      if (field) return new Response(field, { headers: { "Content-Type": "application/octet-stream",
+        "Content-Disposition": 'attachment; filename="public-science-data"', "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" } });
     }
     const upstream = await fetch(url, { method: request.method, body, redirect: "error", signal: AbortSignal.timeout(60_000),
       headers: { Accept: "*/*", ...(body ? { "Content-Type": "application/x-www-form-urlencoded" } : {}) } });

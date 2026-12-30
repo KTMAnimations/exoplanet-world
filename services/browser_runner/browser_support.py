@@ -72,9 +72,11 @@ def install_transport(origin):
         data = options.get("data")
         if isinstance(data, dict):
             data = urllib.parse.urlencode(data)
-        deadline = time.monotonic() + 65
-        attempts = 2 if method == "GET" else 1
         host = urllib.parse.urlsplit(url).hostname
+        #leave time for the second mirror
+        gaia = method == "POST" and host in {"gea.esac.esa.int", "gaia.ari.uni-heidelberg.de"}
+        deadline = time.monotonic() + (25 if gaia else 65)
+        attempts = 2 if method == "GET" else 1
         attempt = refusals = 0
         while True:
             remaining = deadline - time.monotonic()

@@ -507,5 +507,13 @@ class GaiaMirrorTests(unittest.TestCase):
             response.headers = {}
             response.iter_content.return_value = [b"\xef\xbb\xbf", b"example"]
             self.assertEqual(stars.download(stars.GAIA[0], event=Event()), "example")
+            for headers in ({"Content-Length": "20"}, {"Content-Length": "20", "Content-Encoding": "identity"},
+                            {"Content-Range": "bytes 0-9/20"}):
+                response.headers = headers
+                with self.assertRaisesRegex(ValueError, "Incomplete"):
+                    stars.download(stars.GAIA[0], event=Event())
+            response.headers = {"Content-Encoding": "gzip", "Content-Length": "20"}
+            self.assertEqual(stars.download(stars.GAIA[0], event=Event()), "example")
+            response.headers = {}
             with patch.object(stars, "CATALOG_LIMIT", 8), self.assertRaisesRegex(ValueError, "exceeds"):
                 stars.download(stars.GAIA[0], event=Event())

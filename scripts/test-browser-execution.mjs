@@ -200,6 +200,121 @@ test("catalogue POST accepts bounded read-only Gaia forms and rejects file uploa
   assert.equal(validBrowserCatalogQuery("SIMPLE  =                    T"), false);
 });
 
+const gaiaMirrors = ["https://gea.esac.esa.int/tap-server/tap/sync", "https://gaia.ari.uni-heidelberg.de/tap/sync"];
+const gaiaColumns = "source_id,ra,dec,phot_g_mean_mag,bp_rp,ruwe,phot_g_mean_flux_over_error,phot_variable_flag,pmra,pmdec,ref_epoch";
+const gaiaStar = "2801541166419139840,0.01,20.5,12.3,,,65,NOT_AVAILABLE,-3.5,1.25,2016.0";
+const gaiaCSV = gaiaColumns + "\n" + gaiaStar + "\n";
+function gaiaBody(radius = .1, depth = 17, ra = 359.99) {
+  const query = `SELECT TOP 2000 source_id,ra,dec,phot_g_mean_mag,bp_rp,ruwe,
+        phot_g_mean_flux_over_error,phot_variable_flag,pmra,pmdec,ref_epoch
+        FROM gaiadr3.gaia_source WHERE CONTAINS(POINT('ICRS',ra,dec),
+        CIRCLE('ICRS',${ra.toFixed(8)},20.50000000,${radius.toFixed(8)}))=1
+        AND phot_g_mean_mag<${depth} ORDER BY phot_g_mean_mag ASC`;
+  return new URLSearchParams({ REQUEST: "doQuery", LANG: "ADQL", FORMAT: "csv", MAXREC: "2000", QUERY: query }).toString();
+}
+
+function gaiaRelay(reply = () => new Response(gaiaCSV)) {
+  const calls = [], deadlines = [];
+  let now = 100, user = "one", sameOrigin = true;
+  const mocks = {
+    "next/server": { NextResponse: Response },
+    "@/lib/session": {
+      requireUser: async () => { if (!user) throw new Response("", { status: 401 }); return { id: user }; },
+      assertSameOrigin: () => { if (!sameOrigin) throw new Response("", { status: 403 }); },
+    },
+    "@/lib/browser-catalog": { allowedBrowserCatalog, browserCatalogCacheControl, validBrowserCatalogQuery },
+  };
+  function load(name) {
+    const exports = {};
+    vm.runInNewContext(ts.transpileModule(readFileSync(new URL(name, import.meta.url), "utf8"),
+      { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
+      exports, require: key => mocks[key], Buffer, URL, URLSearchParams, ReadableStream, Response, TextDecoder, Date: { now: () => now },
+      AbortSignal: { timeout: ms => { deadlines.push(ms); return AbortSignal.timeout(ms); } },
+      fetch: async (url, options) => { calls.push({ url: url.href, options }); return reply(url, options); },
+    });
+    return exports;
+  }
+  mocks["@/lib/browser-gaia"] = load("../src/lib/browser-gaia.ts");
+  const route = load("../src/app/api/browser/catalog/route.ts");
+  return { calls, deadlines, advance: ms => { now += ms; }, account: (id, origin = true) => { user = id; sameOrigin = origin; },
+    post: (body = gaiaBody(), address = gaiaMirrors[0]) => route.POST(new Request("https://example.test/api/browser/catalog?url=" + encodeURIComponent(address),
+      { method: "POST", body, headers: { "Content-Type": "application/x-www-form-urlencoded" } })) };
+}
+
+test("concurrent public Gaia cones share bytes after account and origin checks, including across RA zero", async () => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const relay = gaiaRelay(async () => { await gate; return new Response(gaiaCSV); });
+  const pending = Promise.all(Array.from({ length: 12 }, () => relay.post()));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal((await relay.post()).status, 429);
+  assert.equal(relay.calls.length, 1);
+  release();
+  for (const response of await pending) {
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
+    assert.equal(await response.text(), gaiaCSV);
+  }
+  relay.account(null);
+  assert.equal((await relay.post()).status, 401);
+  relay.account("two", false);
+  assert.equal((await relay.post()).status, 403);
+  relay.account("two");
+  assert.equal(await (await relay.post(gaiaBody(), gaiaMirrors[1])).text(), gaiaCSV);
+  assert.deepEqual(relay.deadlines, [15_000]);
+  assert.equal(relay.calls[0].options.body, gaiaBody());
+  assert.equal(relay.calls[0].options.redirect, "error");
+  assert.equal(relay.calls[0].options.cache, "no-store");
+});
+
+test("the Gaia relay never serves or stores partial, empty, unrelated, malformed or failed fields", async () => {
+  let current;
+  const relay = gaiaRelay(() => current());
+  for (const failure of [
+    () => { throw Error("offline"); },
+    () => new Response(gaiaCSV, { status: 206 }),
+    () => new Response(gaiaCSV, { headers: { "Content-Range": "bytes 0-127/256" } }),
+    () => new Response(gaiaCSV, { headers: { "Content-Length": String(gaiaCSV.length + 1) } }),
+    () => new Response(gaiaCSV, { headers: { "Content-Length": "5", "Content-Encoding": "identity" } }),
+    () => new Response(gaiaCSV, { headers: { "Content-Type": "text/html" } }),
+    () => new Response(gaiaCSV, { headers: { "Content-Length": "5000001" } }),
+    () => new Response(new Uint8Array(5_000_001)),
+    ...["", "<html>Maintenance</html>", gaiaColumns + "\n", gaiaCSV.slice(0, -1), gaiaCSV + "truncated\n",
+      gaiaCSV.replace("pmra", "pmdec"), gaiaCSV.replace("0.01", "NaN"), gaiaCSV.replace("0.01", "170"),
+      gaiaCSV.replace("12.3", "Infinity"), gaiaCSV.replace("2801541166419139840", "bad"), gaiaCSV + gaiaStar + "\n",
+      gaiaColumns + "\n" + (gaiaStar + "\n").repeat(2001)].map(data => () => new Response(data)),
+  ]) {
+    current = failure;
+    const before = relay.calls.length;
+    const both = await Promise.all([relay.post(), relay.post()]);
+    assert.deepEqual(both.map(result => result.status), [502, 502]);
+    assert.equal(relay.calls.length, before + 1);
+  }
+  current = () => new Response(gaiaCSV);
+  assert.equal(await (await relay.post(gaiaBody(), gaiaMirrors[1])).text(), gaiaCSV);
+  assert.equal(relay.calls.at(-1).url, gaiaMirrors[1]);
+  assert.equal(await (await relay.post()).text(), gaiaCSV);
+  assert.equal(relay.calls.at(-1).url, gaiaMirrors[1]);
+});
+
+test("only identical worker cones share recent DR3 data and the cache is bounded", async () => {
+  const relay = gaiaRelay();
+  for (const body of [gaiaBody(), gaiaBody(.2), gaiaBody(.2, 21), gaiaBody(.2, 21, .01), gaiaBody()])
+    assert.equal(await (await relay.post(body)).text(), gaiaCSV);
+  assert.equal(relay.calls.length, 4);
+  relay.advance(600_000);
+  await relay.post();
+  assert.equal(relay.calls.length, 5);
+  for (let i = 0; i < 24; i++) await relay.post(gaiaBody(.3 + i * .01));
+  await relay.post();
+  assert.equal(relay.calls.length, 30);
+  for (let i = 0; i < 2; i++) {
+    await (await relay.post(gaiaBody().replace("gaiadr3", "gaiadr2"))).text();
+    await (await relay.post(gaiaBody(), gaiaMirrors[0] + "?other=1")).text();
+  }
+  assert.deepEqual(relay.deadlines.slice(30), [60_000, 60_000, 60_000, 60_000]);
+});
+
 test('a pinned science manifest stays available after its deployment files are retired', async () => {
   const records = new Map(), requests = [];
   let retired = false;

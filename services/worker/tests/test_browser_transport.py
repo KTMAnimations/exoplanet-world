@@ -57,6 +57,19 @@ def test_browser_reference_post_never_replays_and_get_stops_at_deadline():
         assert len(calls) == count
 
 
+def test_browser_gaia_queries_leave_room_for_failover_without_replaying_posts():
+    from app import comparison_stars
+    calls, js = transport([502, 200])
+    with patch.dict('sys.modules', {'js': js}), patch.object(requests.sessions.Session, 'request'), \
+         patch('urllib.request.urlopen'), patch.object(support.time, 'monotonic', return_value=100):
+        support.install_transport('https://example.test')
+        for url, status in zip(comparison_stars.GAIA, [502, 200]):
+            result = requests.post(url, data={'REQUEST': 'doQuery'})
+            assert result.status_code == status
+    assert [call.timeout for call in calls] == [25000, 25000]
+    assert all(call.method == 'POST' and call.data == 'REQUEST=doQuery' for call in calls)
+
+
 def refused(method, replies, clock):
     calls, js = transport(replies)
     with patch.dict('sys.modules', {'js': js}), patch.object(requests.sessions.Session, 'request'), \
