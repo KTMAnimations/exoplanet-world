@@ -362,9 +362,9 @@ def import_archive(root: Path, progress, cancelled):
         from .lco_downloads import DownloadCache
         from .lco_resources import check_import_space
         cache = DownloadCache(root, manifest, provider="liverpool")
-        provenance, total, shape, setup = [], 0, None, None
+        provenance, total, shape, setup = {}, 0, None, None
         checks, remaining_cards = {}, MAX_HEADER_CARDS
-        from .archive_downloads import ordered_downloads
+        from .archive_downloads import completed_downloads
         progress_lock = Lock()
 
         def report(action):
@@ -417,8 +417,8 @@ def import_archive(root: Path, progress, cancelled):
                 attempt += 1
 
         report("Downloading")
-        with ordered_downloads(len(files), fetch, requests.Session, cancelled) as downloads:
-            for index, (data, saved_digest) in enumerate(downloads):
+        with completed_downloads(len(files), fetch, requests.Session, cancelled, check_first=True) as downloads:
+            for index, (data, saved_digest) in downloads:
                 check_cancelled(cancelled)
                 frame = files[index]
                 digest = saved_digest or hashlib.sha256(data).hexdigest()
@@ -430,7 +430,7 @@ def import_archive(root: Path, progress, cancelled):
                 shape, setup = dimensions, signature
                 total += len(data)
                 #browser reductions only budget the download
-                check_import_space(root, len(files), *shape, downloaded=index + 1,
+                check_import_space(root, len(files), *shape, downloaded=len(provenance) + 1,
                                    total_bytes=total, written_bytes=cache.written_bytes)
                 if saved_digest is None:
                     cache.write(frame, data, digest)
@@ -439,12 +439,14 @@ def import_archive(root: Path, progress, cancelled):
                 if header.get("SIMPLE") is True and len(header) <= remaining_cards:
                     checks[cache.verified[name][0]] = (header, None)
                     remaining_cards -= len(header)
-                provenance.append({**{k: v for k, v in frame.items() if k != "url"},
-                                   "path": name, "bytes": len(data), "sha256": digest})
+                provenance[index] = {**{k: v for k, v in frame.items() if k != "url"},
+                                     "path": name, "bytes": len(data), "sha256": digest}
                 del data
                 report("Checking saved" if saved_digest else "Downloading")
         check_cancelled(cancelled)
-        cache.publish({**{k: v for k, v in manifest.items() if k != "files"}, "files": provenance,
+        #keep the original observation order
+        cache.publish({**{k: v for k, v in manifest.items() if k != "files"},
+                       "files": [provenance[i] for i in range(len(files))],
                        "imported_at": datetime.now(timezone.utc).isoformat()})
         return checks
     except ArchiveUnavailable as error:

@@ -33,7 +33,7 @@ def import_progress(report, cancelled):
 
 
 @contextmanager
-def completed_downloads(count, fetch, session_factory, cancelled, pool, *, pipeline=False):
+def completed_downloads(count, fetch, session_factory, cancelled, pool=None, *, pipeline=False, check_first=False):
     """Yield indexed results as their sessions become available."""
     stopped = _Cancellation(cancelled if cancelled is not None else Event())
     pending = {}
@@ -44,14 +44,35 @@ def completed_downloads(count, fetch, session_factory, cancelled, pool, *, pipel
             pending[future] = (index, session)
 
         def items():
+            nonlocal pool
             check_cancelled(stopped)
             indices = iter(range(count))
+            if check_first:
+                if not count:
+                    return
+                first = stack.enter_context(session_factory())
+                index = next(indices)
+                yield index, fetch(index, first, stopped)
+                check_cancelled(stopped)
             slots = download_workers()
-            if pipeline and overlap_downloads(slots):
+            if check_first:
+                slots = min(count - 1, slots)
+                if slots <= 1:
+                    for index in indices:
+                        check_cancelled(stopped)
+                        yield index, fetch(index, first, stopped)
+                    return
+            elif pipeline and overlap_downloads(slots):
                 #overlap conversion with transfers
                 slots += 1
-            for _ in range(min(count, slots)):
-                submit(next(indices), stack.enter_context(session_factory()))
+            slots = min(count, slots)
+            if not slots:
+                return
+            early = check_first and overlap_downloads(slots)
+            if pool is None:
+                pool = stack.enter_context(ThreadPoolExecutor(max_workers=slots, thread_name_prefix="archive-download"))
+            for pos in range(slots):
+                submit(next(indices), first if check_first and pos == 0 else stack.enter_context(session_factory()))
             while pending:
                 check_cancelled(stopped)
                 done, _ = wait(pending, timeout=.2, return_when=FIRST_COMPLETED)
@@ -59,10 +80,14 @@ def completed_downloads(count, fetch, session_factory, cancelled, pool, *, pipel
                     check_cancelled(stopped)
                     future = done.pop()
                     index, session = pending.pop(future)
-                    yield index, future.result()
+                    result = future.result()
                     del future
                     next_index = next(indices, None)
-                    if next_index is not None:
+                    if early and next_index is not None:
+                        submit(next_index, session)
+                    yield index, result
+                    del result
+                    if not early and next_index is not None:
                         submit(next_index, session)
 
         iterator = items()

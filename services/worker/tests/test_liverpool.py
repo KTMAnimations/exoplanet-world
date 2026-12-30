@@ -573,6 +573,7 @@ class LiverpoolTests(unittest.TestCase):
             request = ReductionRequest(job_id=job, archive_path=f"{job}/input.zip", inspect_only=True)
             cards = len(liverpool.validate_image(data, frame))
             with patch.object(main, "store", store), patch.object(liverpool, "MAX_HEADER_CARDS", 11 * cards), \
+                    patch("app.archive_downloads.download_workers", return_value=1), \
                     patch.object(liverpool.requests.Session, "get", side_effect=AssertionError("already saved")), \
                     patch.object(main, "inspect_observation", wraps=main.inspect_observation) as inspect, \
                     patch.object(inspector, "_image_header", wraps=inspector._image_header) as reread:
@@ -626,6 +627,52 @@ class LiverpoolTests(unittest.TestCase):
                 liverpool.import_archive(root, lambda *_: None, Event())
                 self.assertEqual(len(fetched), 13)  #twelve originals plus one failed request
                 self.assertTrue(directory_members(root / "dataset/liverpool-provenance.json", root / "dataset"))
+
+    def test_slow_second_frame_keeps_prefetch_indices_and_publishes_in_source_order(self):
+        from app import browser_import
+        from contextlib import nullcontext
+        run = liverpool.group_runs(liverpool.parse_listing(listing(), SEARCH)[0], SEARCH)[0]
+        files = run["files"]
+        release = Event()
+        admission = []
+
+        def get(url, **_):
+            if url == files[1]["url"]:
+                self.assertTrue(release.wait(5))
+            return nullcontext(url.rsplit("/", 1)[1].encode())
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / liverpool.MANIFEST).write_text(json.dumps(run))
+
+            def progress(_percent, message):
+                if message != "Downloading Liverpool FITS 11 of 12":
+                    return
+                self.assertFalse((root / "dataset").exists())
+                status = browser_import.status(root, "running")
+                self.assertFalse(status["complete"])
+                self.assertEqual([row["index"] for row in status["files"]], [0, *range(2, 12)])
+                path, row = browser_import.original(root, 2, run["id"])
+                self.assertEqual(path.read_bytes(), files[2]["filename"].encode())
+                self.assertEqual(row["sha256"], hashlib.sha256(path.read_bytes()).hexdigest())
+                with self.assertRaisesRegex(ValueError, "not ready"):
+                    browser_import.original(root, 1, run["id"])
+                release.set()
+
+            with patch.object(liverpool.requests.Session, "get", side_effect=get), \
+                    patch.object(liverpool, "read_response", side_effect=lambda data, *_: data), \
+                    patch.object(liverpool, "validate_image", return_value=HEADER), \
+                    patch("app.archive_downloads.download_workers", return_value=4), \
+                    patch("app.lco_resources.check_import_space", side_effect=lambda *_, **kw: admission.append(kw)):
+                liverpool.import_archive(root, progress, Event())
+            self.assertTrue(release.is_set())
+            self.assertEqual([i["downloaded"] for i in admission], list(range(1, 13)))
+            for before, after in zip(admission, admission[1:]):
+                self.assertEqual(before["total_bytes"], after["written_bytes"])
+            ready = browser_import.status(root, "ready")
+            self.assertTrue(ready["complete"])
+            self.assertEqual([row["path"] for row in ready["files"]], ["science/" + f["filename"] for f in files])
+            self.assertTrue(directory_members(root / "dataset/liverpool-provenance.json", root / "dataset"))
 
     def test_expired_links_are_renewed_once_for_parallel_downloads(self):
         from threading import Barrier

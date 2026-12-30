@@ -134,6 +134,73 @@ class DownloadTests(unittest.TestCase):
         self.assertCountEqual(opened, closed)
         self.assertNotEqual(finished, list(range(9)))
 
+    def test_admitted_downloads_bound_sessions_and_held_frames_behind_a_slow_second_file(self):
+        import weakref
+        for overlap in (False, True):
+            active, opened, closed, live = set(), [], [], weakref.WeakSet()
+            lock, gate = Lock(), Barrier(4)
+            release, refill = Event(), Event()
+
+            class Frame:
+                pass
+
+            @contextmanager
+            def session():
+                token = object()
+                opened.append(token)
+                try:
+                    yield token
+                finally:
+                    self.assertNotIn(token, active)
+                    closed.append(token)
+
+            def fetch(index, token, stopped):
+                with lock:
+                    self.assertNotIn(token, active)
+                    active.add(token)
+                    frame = Frame()
+                    live.add(frame)
+                    self.assertLessEqual(len(live), 4 + int(overlap))
+                try:
+                    if 1 <= index <= 4:
+                        gate.wait(3)
+                    if index == 1:
+                        self.assertTrue(release.wait(5))
+                    if index == 5:
+                        refill.set()
+                    return frame
+                finally:
+                    with lock:
+                        active.remove(token)
+
+            with patch("app.archive_downloads.download_workers", return_value=4), \
+                    patch("app.archive_downloads.overlap_downloads", return_value=overlap):
+                with completed_downloads(12, fetch, session, Event(), check_first=True) as images:
+                    self.assertEqual(next(images)[0], 0)
+                    self.assertEqual(len(opened), 1)
+                    seen = [next(images)[0]]
+                    self.assertEqual(refill.wait(.2), overlap)
+                    seen.extend(next(images)[0] for _ in range(9))
+                    release.set()
+                    self.assertCountEqual(seen, range(2, 12))
+                    self.assertEqual(next(images)[0], 1)
+                    self.assertEqual(list(images), [])
+            self.assertEqual(len(opened), 4)
+            self.assertCountEqual(opened, closed)
+            self.assertFalse(live)
+
+    def test_admission_or_cancellation_never_launches_additional_transfers(self):
+        for cancel in (False, True):
+            calls, cancelled = [], Event()
+            with self.assertRaisesRegex(ReductionCancelled if cancel else ValueError, "cancelled|invalid"):
+                with completed_downloads(10, lambda i, *_: calls.append(i), nullcontext, cancelled, check_first=True) as images:
+                    self.assertEqual(next(images)[0], 0)
+                    if not cancel:
+                        raise ValueError("invalid first frame")
+                    cancelled.set()
+                    next(images)
+            self.assertEqual(calls, [0])
+
     def test_validation_error_aborts_and_drains_before_sessions_close(self):
         stopped_tasks = []
         ready = Barrier(4)
