@@ -520,7 +520,49 @@ test("earlier local NOIRLab memory and solve stops retry once when ready", () =>
     assert.equal(reconcileAuto([{...old, noirlabRetryVersion:2}], ready)[0].state, retry.memoryRetry ? "failed" : "waiting");
     for (const change of [{bad:"bad data"}, {execution:"server"}, {note:"Stopped."}, {noirlabRetryVersion:4}])
       assert.equal(reconcileAuto([{ ...old, ...change }], ready)[0].state, "failed");
-    assert.equal(reconcileAuto([old], () => ({...ready(), local:{state:"ready", sourceName:"Liverpool-night"}}))[0].state, "failed");
+    assert.equal(reconcileAuto([old], () => ({...ready(), local:{state:"ready", sourceName:"MicroObservatory-night"}}))[0].state, "failed");
+  }
+});
+
+test("older Liverpool stops get a single retry with restored reference recovery", () => {
+  const ready = () => ({ stored: true, account: { state: "ready", sourceName: "Liverpool-night" } });
+  for (const note of [AUTO_STALL_NOTE, "Plate solving did not finish. Select the target and comparison stars yourself.",
+    "Plate solving failed. Local Astrometry.net could not match this star field.",
+    "Plate solving failed. The observation changed or its browser transfer expired. Open it again from Observations.",
+    "Plate solving failed. Local Astrometry.net did not finish within its time limit."]) {
+    const failure = { state: "failed", note, stops: 1, reindexed: true,
+      ...(note.includes("match this") ? { bad: "Star field not recognised" } : {}) };
+    const old = item("night", failure);
+    const [again] = reconcileAuto(parseAutoQueue(JSON.stringify([old])), ready);
+    assert.equal(again.state, "waiting");
+    assert.equal(again.bad, undefined);
+    assert.equal(again.stops, undefined);
+    const second = parseAutoQueue(JSON.stringify([{ ...again, ...failure, reindexed: false }]));
+    assert.equal(reconcileAuto(second, ready)[0].state, "failed");
+    for (const change of [{ bad: "Target lost" }, { execution: "server" }, { note: "Stopped." }, { reviewRecovery: true }])
+      assert.equal(reconcileAuto([{ ...old, ...change }], ready)[0].state, "failed");
+    const other = () => ({ account: { state: "ready", sourceName: "LCO-night" }, stored: false });
+    assert.equal(reconcileAuto([old], other)[0].state, note.includes("transfer expired") ? "waiting" : "failed");
+    assert.equal(reconcileAuto([old], () => ({ ...ready(), account: { ...ready().account, state: "cancelled" } }))[0].state, "failed");
+  }
+});
+
+test("only an earlier stored SOAR target loss restarts with rotation correction", () => {
+  const error = "EXOTIC lost the target star in 9 of 26 frames. Check the target position and image alignment.";
+  const job = { state: "failed", sourceName: "NOIRLab-night", telescope: "SOAR 4.1 m", error };
+  const old = item("night", { state: "failed", note: error, bad: "Target lost" });
+  const ready = () => ({ stored: true, account: job });
+  const [again] = reconcileAuto([old], ready);
+  assert.equal(again.state, "waiting");
+  assert.equal(again.bad, undefined);
+  assert.equal(autoStep(again, undefined, job, true).kind, "open");
+  assert.equal(autoStep(again, job, job, true).kind, "restore");
+  const tried = { ...again, rotationRecovery: "tried" };
+  assert.equal(autoStep(tried, job, job, true).bad, "Target lost");
+  assert.equal(reconcileAuto([{ ...old, rotationRecovery: "tried" }], ready)[0].state, "failed");
+  for (const facts of [{ account: job, stored: false }, { stored: true, account: { ...job, telescope: "CTIO" } },
+    { stored: true, account: { ...job, error: "Other error" } }, { stored: true, local: job, account: { state: "cancelled" } }]) {
+    assert.equal(reconcileAuto([old], () => facts)[0].state, "failed");
   }
 });
 

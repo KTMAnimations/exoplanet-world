@@ -327,7 +327,8 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
   const controlledState = controlled?.state;
   useEffect(() => {
     if (step.kind === "settle") {
-      change(list => updateAutoItem(list, id, { state: step.state, note: step.state === "done" ? appendAutoNote(withoutStallNote(itemNote), step.note) : step.note ?? itemNote, bad: step.bad }));
+      change(list => updateAutoItem(list, id, { state: step.state, note: step.state === "done" ? appendAutoNote(withoutStallNote(itemNote), step.note) : step.note ?? itemNote, bad: step.bad,
+        ...(step.bad === "Target lost" ? { rotationRecovery: "tried" } : {}) }));
       return;
     }
     if (step.kind === "again") {
@@ -368,7 +369,10 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
     const restored = restoring.current;
     if (restored && controlledState && controlledState !== "failed") {
       restoring.current = null;
-      change(list => updateAutoItem(list, id, { [restored]: (list.find(item => item.id === id)?.[restored] ?? 0) + 1 }));
+      change(list => updateAutoItem(list, id, { [restored]: (list.find(item => item.id === id)?.[restored] ?? 0) + 1,
+        ...(current.rotationRecovery === "pending" ? { rotationRecovery: "tried" } : {}) }));
+    } else if (step.kind === "review" && current.rotationRecovery === "pending") {
+      change(list => updateAutoItem(list, id, { rotationRecovery: "tried" }));
     }
     if (execution !== "browser") return;
     if (step.kind === "reclaim") {
@@ -411,6 +415,11 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
         .catch(reason => {
           //busy browser means ask again shortly
           if (reason instanceof ApiResponseError && reason.status === 409) {
+            if (restoreTry >= 2) {
+              restoring.current = null;
+              change(list => updateAutoItem(list, id, { state: "waiting", openAfter: Date.now() + 60_000 }));
+              return;
+            }
             backgroundTimeout(() => { restoring.current = null; setRestoreTry(count => count + 1); }, 20_000);
             return;
           }
@@ -419,7 +428,7 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
     }
     //step compared by value through stepKey
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, userId, stepKey, itemState, itemNote, execution, controlledState, held, acquire, change, restoreTry]);
+  }, [id, userId, stepKey, itemState, itemNote, execution, controlledState, held, acquire, change, restoreTry, current.rotationRecovery]);
 
   const reviewJob = step.kind === "review" ? current.execution === "server" ? account : held ? controlled : undefined : undefined;
   const report = reviewJob?.sourceName.toLowerCase().endsWith(".txt");

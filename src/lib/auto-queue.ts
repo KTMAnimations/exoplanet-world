@@ -45,6 +45,10 @@ export type AutoQueueItem = {
   reindexed?: boolean;
   //reviewed with updated noirlab processing
   noirlabRetryVersion?: number;
+  //retried after browser recovery fixes
+  reviewRecovery?: boolean;
+  //recheck older rotated soar fields
+  rotationRecovery?: "pending" | "tried";
   //isolate recovery after memory pressure
   memoryRetry?: boolean;
   //count of restarts from non person stops
@@ -312,6 +316,7 @@ const SOLVE_STOP = /^(Plate solving failed\.|Plate solving did not finish\.|The 
 const EXPIRED_STOP = /^Restore this observation's inputs/;
 const SOLVE_TIMEOUT = /^Plate solving failed\. Local Astrometry\.net did not finish within its time limit\./;
 const SOLVE_UNMATCHED = /^Plate solving failed\. Local Astrometry\.net could not match this star field\./;
+const SOLVE_TRANSFER = /^Plate solving failed\. The observation changed or its browser transfer expired\./;
 //read saved queue, drop bad entries
 export function parseAutoQueue(text: string | null): AutoQueueItem[] {
   if (!text) return [];
@@ -339,7 +344,7 @@ export function parseAutoQueue(text: string | null): AutoQueueItem[] {
           ? { id: item.id, name: item.name, addedAt: item.addedAt, execution: item.execution, state: "waiting" as const, rechecked: item.rechecked, resynced: item.resynced,
             presolved: item.presolved, refetched: true }
         //small field solves timed out once
-        : item.state === "failed" && !item.bad && !item.reindexed && SOLVE_TIMEOUT.test(item.note ?? "")
+        : item.state === "failed" && !item.bad && !item.reindexed && !item.reviewRecovery && SOLVE_TIMEOUT.test(item.note ?? "")
           ? { id: item.id, name: item.name, addedAt: item.addedAt, execution: item.execution, state: "waiting" as const, rechecked: item.rechecked, resynced: item.resynced,
             presolved: true, refetched: item.refetched, reindexed: true }
         //only person stops wait for a person
@@ -352,7 +357,7 @@ export function parseAutoQueue(text: string | null): AutoQueueItem[] {
 }
 
 //set while a browser holds the observation
-export type JobFacts = { state: string; progress?: number; message?: string | null; error?: string | null; synced?: boolean; syncError?: string; sourceName?: string;
+export type JobFacts = { state: string; progress?: number; message?: string | null; error?: string | null; synced?: boolean; syncError?: string; sourceName?: string; telescope?: string | null;
   execution?: { runtime?: string; deviceId?: string; attempt?: string; lastSeenAt?: string } | null;
   //whether account holds frames and restore path
   inputs?: { expired?: boolean; restore?: string } | null };
@@ -437,10 +442,27 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
     //retry earlier local noirlab failures once
     const memoryStop = item.note === AUTO_MEMORY_STOP;
     const unmatched = SOLVE_UNMATCHED.test(item.note ?? "");
+    const provider = archiveProviderOf(job.sourceName ?? known.account?.sourceName);
+    const browserFailure = item.execution === "browser" && item.state === "failed"
+      && !["succeeded", "cancelled"].includes(known.account?.state ?? "");
+    if (browserFailure && !item.reviewRecovery && provider && job.state === "ready"
+        && (!item.bad || (unmatched && item.bad === "Star field not recognised"))
+        && (SOLVE_TRANSFER.test(item.note ?? "") || provider === "liverpool" && (item.note === AUTO_STALL_NOTE
+          || item.note?.startsWith("Plate solving did not finish.") || SOLVE_TIMEOUT.test(item.note ?? "") || unmatched))) {
+      changed = true;
+      return [{ ...item, state: "waiting", note: undefined, bad: undefined, stops: undefined, retriedAt: undefined,
+        reviewRecovery: true, reindexed: true }];
+    }
+    if (browserFailure && !item.rotationRecovery && item.bad === "Target lost" && (known.stored || known.local)
+        && provider === "noirlab" && (job.telescope ?? known.account?.telescope)?.startsWith("SOAR ")
+        && badDataReason(job) === "Target lost") {
+      changed = true;
+      return [{ ...item, state: "waiting", note: undefined, bad: undefined, rotationRecovery: "pending" }];
+    }
     if (item.execution === "browser" && item.state === "failed"
         && (!item.bad || (unmatched && item.bad === "Star field not recognised"))
         && (item.noirlabRetryVersion ?? 0) < (memoryStop ? NOIRLAB_MEMORY_VERSION : NOIRLAB_RETRY_VERSION)
-        && job.state === "ready" && archiveProviderOf(job.sourceName ?? known.account?.sourceName) === "noirlab"
+        && job.state === "ready" && provider === "noirlab"
         && (memoryStop || item.note === AUTO_STALL_NOTE || item.note?.startsWith("Plate solving did not finish.") || SOLVE_TIMEOUT.test(item.note ?? "") || unmatched)) {
       changed = true;
       return [{ ...item, state: "waiting", note: undefined, bad: undefined, noirlabRetryVersion: NOIRLAB_RETRY_VERSION, reindexed: true,
@@ -482,6 +504,8 @@ function expiredStep(item: AutoQueueItem, job: JobFacts): AutoStep {
 //retry unless data or person needed
 function failedStep(item: AutoQueueItem, job: JobFacts, where: "local" | "account"): AutoStep {
   const failure = autoFailure(job, item.note), note = job.error || job.message || (where === "account" && (job.progress ?? 0) < 19 ? "Import failed." : "The run failed.");
+  if (where === "local" && item.rotationRecovery === "pending" && failure.kind === "data" && failure.reason === "Target lost")
+    return { kind: "restore", count: "attempts" };
   if (failure.kind === "data") return { kind: "settle", state: "failed", note, bad: failure.reason };
   if (failure.kind === "person") return { kind: "settle", state: "review", note };
   if (failure.kind === "reload") return { kind: "wait", message: "Reload this page to continue" };

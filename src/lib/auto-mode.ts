@@ -235,7 +235,7 @@ export function reportAutoReview(userId: string, id: string, status: { state: "w
     //repeat is not a new stop
     if (autoStopPaused(item)) return;
     const stop = autoReviewStop(status, item);
-    next = updateAutoItem(current, id, { ...stop, noirlabRetryVersion: NOIRLAB_RETRY_VERSION,
+    next = updateAutoItem(current, id, { ...stop, noirlabRetryVersion: NOIRLAB_RETRY_VERSION, reviewRecovery: true,
       memoryRetry: item.memoryRetry || status.message === AUTO_MEMORY_STOP });
     //log every stop with its reason
     reportClientProblem({ kind: "auto-stop", jobId: id, message: status.message.slice(0, 300), detail: `${stop.state}${stop.bad ? `: ${stop.bad}` : ""}` });
