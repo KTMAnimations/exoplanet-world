@@ -80,6 +80,28 @@ def test_a_comparison_seed_repeats_registration_and_recovers_known_geometry():
         astroalign._ransac = original
 
 
+def test_comparison_controls_python_without_resetting_numpy(monkeypatch):
+    import astroalign
+    import random
+    from app import science_protocol
+    monkeypatch.setattr(astroalign, "_ransac", astroalign._ransac)
+    monkeypatch.setattr(science_protocol, "_comparison_seed", None)
+    previous = random.getstate()
+    before = np.random.get_state()
+    try:
+        science_protocol.configure_comparison()
+        first = random.random()
+        random.random()
+        science_protocol.configure_comparison()
+        assert first == random.random()
+        assert science_protocol._comparison_seed == 20261021
+        after = np.random.get_state()
+        np.testing.assert_array_equal(before[1], after[1])
+        assert before[0] == after[0] and before[2:] == after[2:]
+    finally:
+        random.setstate(previous)
+
+
 def test_native_and_wasm_calibration_caches_cannot_collide():
     native = calibration_runtime()
     with patch("app.science_protocol.sys.platform", "emscripten"):

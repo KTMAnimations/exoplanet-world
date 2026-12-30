@@ -8,6 +8,7 @@ from pathlib import Path
 
 
 PROTOCOL = "exotic-4.3.1-full-wasm-v2"
+_comparison_seed = None
 
 
 @lru_cache(maxsize=1)
@@ -66,6 +67,15 @@ def seeded_registration(seed):
     return original
 
 
+def configure_comparison():
+    """control independent streams during parity checks"""
+    global _comparison_seed
+    import random
+    _comparison_seed = 20261021
+    seeded_registration(_comparison_seed)
+    random.seed(_comparison_seed)
+
+
 def record(root, source_sha256=None):
     from .exotic_sampling import package_version
     libraries = {name: package_version(name) for name in
@@ -76,6 +86,6 @@ def record(root, source_sha256=None):
         if path.is_file():
             inputs[name] = hashlib.sha256(path.read_bytes()).hexdigest()
     result = {"version": 1, "protocol": PROTOCOL, "runtime": "Pyodide 0.26.4", "source_sha256": source_sha256,
-              "registration_seed": None, "libraries": libraries, "configuration_sha256": inputs}
+              "registration_seed": _comparison_seed, "libraries": libraries, "configuration_sha256": inputs}
     (Path(root) / "science-protocol.json").write_text(json.dumps(result, indent=2, allow_nan=False))
     return result

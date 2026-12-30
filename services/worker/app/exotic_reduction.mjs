@@ -48,6 +48,8 @@ try {
   await mountLimbDarkeningCache(python, references);
   python.globals.set("_request_json", JSON.stringify(request));
   python.globals.set("_runtime_digest", manifest.pythonSha256);
+  //only the isolated comparison workspace
+  python.globals.set("_compare_science", process.env.EXOPLANET_WORLD_TEST_PARITY_ROOT === request.root);
   python.globals.set("_reference_request", hostReference);
   progress("Initializing EXOTIC and observation adapters");
   const result = python.runPython(`
@@ -77,6 +79,9 @@ elif request['operation'] == 'prepare':
     result_json = result.model_dump_json()
 else:
     from app.exotic_process import main
+    if _compare_science:
+        from app.science_protocol import configure_comparison
+        configure_comparison()
     record(request['root'], str(_runtime_digest))
     sys.argv = ['exotic', *request['argv']]
     import builtins

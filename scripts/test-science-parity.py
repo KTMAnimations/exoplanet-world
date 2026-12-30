@@ -102,6 +102,7 @@ async def run(directory, browser_name, archive=None, selection_file=None, prepar
     stage_input(directory / "fixture.zip", source / "input.zip", link_inputs=link_inputs)
     os.environ.update(EXOPLANET_WORLD_DATA_ROOT=str(source.parent), EXOPLANET_WORLD_WORK_ROOT=str(native_root.parent),
         EXOPLANET_WORLD_FIT_RUNTIME=str(ROOT / "public/browser"), EXOPLANET_WORLD_MIN_FREE_BYTES="0",
+        EXOPLANET_WORLD_TEST_PARITY_ROOT=str(native_root),
         LDTK_ROOT=str(native_root.parent / "science-runtime/reference-files/ldtk"),
         EXOPLANET_WORLD_SCIENCE_REFERENCE_PROXY=origin + "/api/browser/catalog")
     selection = dict(reference_frame="science/0000.fits", target=[42, 42], comparisons=[[90, 42], [42, 90]],
@@ -220,7 +221,10 @@ json.dumps(dict(pixels=prepared_pixels,measurements=measurements(root)))
                 print(f'PASS: {len(native_pixels)} calibrated images and {len(native_science)} PSF/aperture measurements match exactly ({browser_name}/server).',flush=True)
                 await browser.close()
                 return
-            task = asyncio.create_task(page.evaluate("selection=>scienceRPC('reduce',{observerCode:'TEST',selection})", selection))
+            await page.evaluate("code=>scienceRPC('evaluate',{code})",
+                "from app.science_protocol import configure_comparison; configure_comparison()")
+            task = asyncio.create_task(page.evaluate(
+                "selection=>scienceRPC('reduce',{observerCode:'TEST',selection,fitCores:navigator.hardwareConcurrency})", selection))
             try:
                 while not task.done():
                     done, _ = await asyncio.wait({task}, timeout=20)
