@@ -39,6 +39,13 @@ def rows(objects=("CH_WASP-163",)):
     return [dict(row) for row in SCIENCE_ROWS if row["object"] in objects]
 
 
+def selection_rows(science=None, calibration=None):
+    science = rows() if science is None else science
+    calibration = CALIBRATION_ROWS if calibration is None else calibration
+    return ([{**r, "dp_cat": "SCIENCE"} for r in science] +
+            [{**r, "dp_cat": "CALIB"} for r in calibration])
+
+
 def wasp163():
     return next(run for run in eso.group_runs(SCIENCE_ROWS, now=NOW) if run["host"] == "WASP-163")
 
@@ -50,7 +57,7 @@ def frame(dp_id, role, exposure, band="", estsize=3000):
 
 def selected():
     run = wasp163()
-    with patch.object(eso, "tap", side_effect=[rows(), CALIBRATION_ROWS]):
+    with patch.object(eso, "tap", return_value=selection_rows()):
         return eso.archive.select(run["id"], SEARCH, now=NOW)
 
 
@@ -271,10 +278,15 @@ class CalibrationTests(unittest.TestCase):
 
     def test_select_requeries_the_night_and_attaches_calibration(self):
         run = wasp163()
-        with patch.object(eso, "tap", side_effect=[rows(), CALIBRATION_ROWS]) as tap:
+        with patch.object(eso, "tap", return_value=selection_rows()) as tap:
             chosen = eso.archive.select(run["id"], SEARCH, now=NOW)
-        night_query = tap.call_args_list[0].args[0]
-        self.assertIn("instrument = 'SPECULOOS3' AND dp_cat = 'SCIENCE' AND mjd_obs >= 59401.656", night_query)
+        tap.assert_called_once()
+        night_query, limit = tap.call_args.args
+        self.assertEqual(limit, 2 * eso.NIGHT_ROWS)
+        self.assertIn("instrument = 'SPECULOOS3' AND mjd_obs >= 59400.666667 AND mjd_obs < 59403.666667", night_query)
+        self.assertIn("(dp_cat = 'CALIB' OR (dp_cat = 'SCIENCE' AND mjd_obs >= 59401.656667 AND mjd_obs < 59402.676667))", night_query)
+        with patch.object(eso, "tap", return_value=CALIBRATION_ROWS):
+            self.assertEqual(chosen["files"], run["files"] + eso.calibration_for(run, now=NOW))
         self.assertEqual(chosen["id"], run["id"])
         self.assertEqual(chosen["science_files"], run["science_files"])
         self.assertEqual(len(chosen["files"]), 14 + 21)
@@ -285,11 +297,11 @@ class CalibrationTests(unittest.TestCase):
         for night_rows, message in ((rows()[1:], eso.CHANGED),
                                     ([{**r, "release_date": "2027-01-01T00:00:00Z"} if i == 0 else r for i, r in enumerate(rows())], eso.CHANGED),
                                     ([{**r, "filter_path": "Exo"} for r in rows()], eso.CHANGED)):
-            with self.subTest(message=message), patch.object(eso, "tap", side_effect=[night_rows, CALIBRATION_ROWS]), \
+            with self.subTest(message=message), patch.object(eso, "tap", return_value=selection_rows(night_rows)), \
                     self.assertRaisesRegex(ValueError, message):
                 eso.archive.select(run["id"], SEARCH, now=NOW)
         unverified = eso.group_runs([{**r, "filter_path": "Exo"} for r in rows()], now=NOW)[0]
-        with patch.object(eso, "tap", side_effect=[[{**r, "filter_path": "Exo"} for r in rows()]]), \
+        with patch.object(eso, "tap", return_value=selection_rows([{**r, "filter_path": "Exo"} for r in rows()])), \
                 self.assertRaisesRegex(ValueError, FILTER_ERROR):
             eso.archive.select(unverified["id"], SEARCH, now=NOW)
         for run_id, search in (("x" * 64, SEARCH), (run["id"], {**SEARCH, "instrument": "SPECULOOS5"}),
@@ -297,6 +309,22 @@ class CalibrationTests(unittest.TestCase):
             with self.subTest(search=search), patch.object(eso, "tap", side_effect=AssertionError("no search")), \
                     self.assertRaises(ValueError):
                 eso.archive.select(run_id, search, now=NOW)
+
+    def test_combined_search_retains_both_limits_and_checks_every_selection(self):
+        run = wasp163()
+        mixed, expected = selection_rows(), selected()
+        with patch.object(eso, "tap", side_effect=[mixed[::2] + mixed[1::2], selection_rows(calibration=[])]) as tap:
+            self.assertEqual(eso.archive.select(run["id"], SEARCH, now=NOW), expected)
+            with self.assertRaisesRegex(ValueError, "missing for this night"):
+                eso.archive.select(run["id"], SEARCH, now=NOW)
+            self.assertEqual(tap.call_count, 2)
+        for row in (mixed[0], mixed[-1]):
+            with patch.object(eso, "NIGHT_ROWS", 2), patch.object(eso, "tap", return_value=[row, row]), \
+                    self.assertRaisesRegex(ValueError, "more rows"):
+                eso.archive.select(run["id"], SEARCH, now=NOW)
+        for row in (rows()[0], {**mixed[0], "dp_cat": "UNKNOWN"}, {**mixed[-1], "instrument": "SPECULOOS2"}):
+            with patch.object(eso, "tap", return_value=mixed + [row]), self.assertRaises(eso.ArchiveUnavailable):
+                eso.archive.select(run["id"], SEARCH, now=NOW)
 
 
 class DatasumTests(unittest.TestCase):

@@ -342,26 +342,44 @@ def index_runs(*, now=None):
     return records, scanned
 
 
-def night_rows(instrument, night):
+def _selection_rows(instrument, night):
     if instrument not in TELESCOPES:
         raise ValueError("Choose a SPECULOOS-South telescope.")
     start = night_start(night)
     #pad window, dp_id time decides membership
     low, high = mjd(start) - .01, mjd(start + timedelta(days=1)) + .01
-    return tap(f"SELECT {SCIENCE_COLUMNS} FROM dbo.raw WHERE instrument = '{instrument}' AND dp_cat = 'SCIENCE' "
-               f"AND mjd_obs >= {low:.6f} AND mjd_obs < {high:.6f}", NIGHT_ROWS)
+    before, after = mjd(start - timedelta(days=1)), mjd(start + timedelta(days=2))
+    rows = tap(f"SELECT {SCIENCE_COLUMNS}, dp_type, dp_cat FROM dbo.raw "
+               f"WHERE instrument = '{instrument}' AND mjd_obs >= {before:.6f} AND mjd_obs < {after:.6f} "
+               f"AND (dp_cat = 'CALIB' OR (dp_cat = 'SCIENCE' AND mjd_obs >= {low:.6f} AND mjd_obs < {high:.6f}))",
+               2 * NIGHT_ROWS)
+    groups = {"SCIENCE": [], "CALIB": []}
+    for row in rows:
+        group = groups.get(row.get("dp_cat", "").strip())
+        if group is None or row.get("instrument", "").strip() != instrument:
+            raise ArchiveUnavailable("ESO returned an incomplete search result. Try again later.")
+        group.append(row)
+        #preserve each original query limit
+        if len(group) >= NIGHT_ROWS:
+            raise ValueError("ESO returned more rows than one search can list.")
+    return groups["SCIENCE"], groups["CALIB"]
 
 
 def calibration_for(run, *, now=None):
     """bias, dark and flat frames per sequence"""
     now = now or datetime.now(timezone.utc)
-    instrument, night, band, exposure = run["camera"], run["night"], run["filter"], float(run["exposure"])
+    instrument, night = run["camera"], run["night"]
     if instrument not in TELESCOPES or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(night)):
         raise ValueError("Invalid ESO sequence.")
     start = night_start(night)
     low, high = mjd(start - timedelta(days=1)), mjd(start + timedelta(days=2))
     rows = tap(f"SELECT {CALIBRATION_COLUMNS} FROM dbo.raw WHERE instrument = '{instrument}' AND dp_cat = 'CALIB' "
                f"AND mjd_obs >= {low:.6f} AND mjd_obs < {high:.6f}", NIGHT_ROWS)
+    return _choose_calibration(run, rows, now)
+
+
+def _choose_calibration(run, rows, now):
+    night, band, exposure = run["night"], run["filter"], float(run["exposure"])
     middle = parse_time(run["start"]) + (parse_time(run["end"]) - parse_time(run["start"])) / 2
     pools = {"bias": [], "dark": [], "flat": []}
     for row in rows:
@@ -401,13 +419,13 @@ class Archive:
             raise ValueError("Choose an ESO sequence from the results.")
         search = query(**search)
         now = now or datetime.now(timezone.utc)
-        run = next((r for r in group_runs(night_rows(search["instrument"], search["night"]), now=now)
-                    if r["id"] == run_id), None)
+        science, calibration_rows = _selection_rows(search["instrument"], search["night"])
+        run = next((r for r in group_runs(science, now=now) if r["id"] == run_id), None)
         if run is None or (run["night"], run["camera"]) != (search["night"], search["instrument"]):
             raise ValueError(CHANGED)
         if run["import_error"]:
             raise ValueError(run["import_error"])
-        calibration = calibration_for(run, now=now)
+        calibration = _choose_calibration(run, calibration_rows, now)
         return {**run, "darks": sum(entry["role"] == "dark" for entry in calibration),
                 "files": run["files"] + calibration, "rice_tile_rows": RICE_TILE_ROWS}
 
