@@ -10,21 +10,27 @@ import urllib.parse
 
 
 @contextmanager
-def browser_progress(root):
+def browser_progress(root, on_trial=None):
     """watch native work without altering it"""
     from app import exotic_fitting
     import engine
     original_reporting = exotic_fitting.reporting_candidates
 
+    def trial(done, total):
+        if on_trial is not None:
+            on_trial(done < total)
+        engine.emit(progress=75 + round(8 * done / total), message=f"Testing photometry · {done} of {total} combinations")
+
     def reporting(original):
-        return original_reporting(original, observer=lambda done, total:
-            engine.emit(progress=75 + round(8 * done / total), message=f"Testing photometry · {done} of {total} combinations"))
+        return original_reporting(original, observer=trial)
 
     exotic_fitting.reporting_candidates = reporting
     try:
         yield
     finally:
         exotic_fitting.reporting_candidates = original_reporting
+        if on_trial is not None:
+            on_trial(False)
 
 
 def njit(function=None, **_options):

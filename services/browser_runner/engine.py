@@ -643,6 +643,9 @@ def diagnostics(root, request):
 
 
 class Log(io.TextIOBase):
+    IMMEDIATE = ("EXOPLANET_WORLD_", "Traceback", "Error:", "Warning:", "ERROR", "WARNING",
+                 "Fitting a Light Curve Model", "FINAL PLANETARY PARAMETERS")
+
     def __init__(self, path):
         self.file = path.open("w", buffering=1)
         self.quick_look_path = path.parent / "quick-look.json"
@@ -652,11 +655,34 @@ class Log(io.TextIOBase):
         #final fit prints its own percentage
         self.sampling = False
         self.sampled = None
+        self.trials = False
+        self.pending = []
+        self.pending_size = 0
+        self.next_update = 0
+
+    def trial_progress(self, active):
+        #send logs before progress changes
+        if self.pending:
+            lines = self.pending
+            self.pending, self.pending_size = [], 0
+            emit(log="\n".join(lines))
+        self.trials = active
 
     def write(self, text):
         self.file.write(text)
         if text.strip():
-            emit(log=text[-8000:])
+            line = text[-8000:]
+            if self.trials:
+                #batch frequent trial logs only
+                now = monotonic()
+                if (now < self.next_update and self.pending_size + len(line) < 8000
+                        and not any(token in text for token in self.IMMEDIATE)):
+                    self.pending.append(line)
+                    self.pending_size += len(line) + 1
+                    return len(text)
+                self.trial_progress(True)
+                self.next_update = now + 0.08
+            emit(log=line)
             for match in re.finditer(r"EXOPLANET_WORLD_STAGE: (\d+)\t([^\r\n]+)", text):
                 emit(progress=int(match[1]), message=match[2])
             if "Fitting a Light Curve Model to Your Data" in text:
@@ -748,7 +774,7 @@ def reduce(root, request):
         os.chdir(root)
         from app.planet_parameters import catalog_mode
         sys.argv = ["exotic", "-pre" if refit else "-red", metadata.initialization_path, catalog_mode(metadata.initialization_path, refit=refit)]
-        with redirect_stdout(log), redirect_stderr(log), captured_logging(), browser_progress(root):
+        with redirect_stdout(log), redirect_stderr(log), captured_logging(), browser_progress(root, log.trial_progress):
             result = reduction_main()
         if result:
             log.flush()
