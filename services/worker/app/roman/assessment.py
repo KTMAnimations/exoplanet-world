@@ -122,6 +122,19 @@ def assess(signal: dict | None, context: dict | None = None) -> dict | None:
                 "Verify the timing and compare dilution and noise between the two series.",
             )
     if lens:
+        ratio = (signal.get("binary_lens") or {}).get("mass_ratio_check")
+        if ratio:
+            checks.append("Binary mass ratio")
+            if ratio.get("status") == "unconstrained":
+                # Retain the priority of a time-sensitive rise or anomaly.
+                reasons.append("The binary fit does not establish a mass ratio.")
+                steps.append(
+                    "Review the binary residuals, influential epochs and competing geometries."
+                )
+            else:
+                steps.append(
+                    "Test additional binary geometries and motion before adopting the local mass ratio."
+                )
         if variation and variation.get("status") == "consistent":
             note(
                 "inconclusive",

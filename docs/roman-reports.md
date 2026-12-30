@@ -39,6 +39,8 @@ The plots use Matplotlib with a noninteractive canvas. Phase bins use inverse-va
 
 Absolute times and predictions remain in the stated input system. The time-axis offset is subtracted for display only. Check that the exposure midpoint, observer position and barycentric correction are appropriate before scheduling new observations. Treat predictions with missing uncertainty, unresolved timing, ambiguous periods or few events as provisional. The pipeline tests previously frozen ephemerides on later measurements separately from fitting a revised ephemeris.
 
+For a targeted [binary-lens fit](roman-lensing.md#how-much-support-does-the-mass-ratio-have), check the competing solutions and BIC improvements, residual windows, sensitivity to the most influential epoch and alternate mass ratios. A positive ΔBIC favors the binary in these comparisons. For a trial mass ratio a negative Δχ² means the trial improved the fit. A trial value remains in the report for reproducibility. Missing parallax evidence, a failed numerical check or residual structure can prevent its interpretation even when the binary improved the overall fit.
+
 ## Review earlier variability
 
 If an earlier catalog query supplied a VIRAC2 epoch snapshot, use the history plot to inspect the possible counterpart. This command reads the existing result without repeating a catalog request.

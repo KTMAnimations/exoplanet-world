@@ -271,6 +271,93 @@ def _unconstrained(signal):
     )
 
 
+def _binary_checks(binary):
+    """Keep numerical solutions visible even when they fail a review check."""
+    if not binary.get("best"):
+        return []
+    check = binary.get("mass_ratio_check") or {}
+    peak = check.get("largest_residual") or {}
+    strongest = check.get("strongest_point") or {}
+    trials = check.get("trials") or {}
+    heading = (
+        "Local solution only. These checks cannot rule out other mass ratios."
+        if check.get("status") == "local_fit"
+        else "Treat the mass ratio as a trial value. Some checks failed or are incomplete."
+        if check
+        else "Only a local solution is available. Refit to check the mass ratio."
+    )
+    return [
+        f"**{heading}**",
+        _bullets(check.get("reasons")),
+        _table(
+            (
+                "Geometry",
+                "Mass ratio q",
+                "Separation s",
+                "Δχ² from best",
+                "Converged",
+                "At bound",
+            ),
+            [
+                (
+                    solution.get("configuration"),
+                    solution.get("q"),
+                    solution.get("s"),
+                    solution.get("delta_chi2_from_best", 0),
+                    solution.get("converged"),
+                    solution.get("at_bound"),
+                )
+                for solution in [binary["best"], *(binary.get("alternatives") or [])]
+            ],
+        ),
+        _table(
+            ("Trial q", "Status", "Δχ² at fixed geometry"),
+            [
+                (
+                    v.get("q"),
+                    str(v.get("status", "")).replace("_", " "),
+                    v.get("delta_chi2"),
+                )
+                for v in trials.values()
+            ],
+        ),
+        "Only the source and baseline fluxes were refitted at altered q. "
+        "An alternative within one χ² unit or better shows ambiguity. This is not a confidence interval."
+        if trials
+        else "",
+        _table(
+            ("Band", "Start", "End", "Points", "Largest signed residual sum / √N"),
+            [
+                (
+                    peak.get("band"),
+                    _time(peak.get("start")),
+                    _time(peak.get("end")),
+                    peak.get("points"),
+                    peak.get("score"),
+                )
+            ]
+            if peak
+            else [],
+        ),
+        _table(
+            ("Band", "Influential epoch", "Point Δχ²", "Remaining ΔBIC vs single lens"),
+            [
+                (
+                    strongest.get("band"),
+                    _time(strongest.get("epoch")),
+                    strongest.get("delta_chi2"),
+                    strongest.get("remaining_delta_bic"),
+                )
+            ]
+            if strongest
+            else [],
+        ),
+        "The last comparison excludes the point most favorable to the binary, keeping parameters and the original penalty fixed."
+        if strongest
+        else "",
+    ]
+
+
 def _lensing(s):
     binary = s.get("binary_lens") or {}
     best = binary.get("best") or {}
@@ -371,6 +458,7 @@ def _lensing(s):
         or "No residual features reported.",
         f"Binary-lens fit **{_text(binary.get('status', 'unavailable'))}**.",
         _text(binary["reason"]) if binary.get("reason") else "",
+        *_binary_checks(binary),
         _key_values(
             best,
             [
@@ -379,7 +467,11 @@ def _lensing(s):
                 ("alpha_rad", "Trajectory angle (rad)"),
                 ("rho", "Normalized source radius"),
                 ("chi2", "χ²"),
+                ("reduced_chi2", "Reduced χ²"),
                 ("delta_chi2", "Δχ² for binary model"),
+                ("delta_bic", "ΔBIC vs single lens"),
+                ("delta_bic_vs_parallax", "ΔBIC vs single lens with parallax"),
+                ("delta_bic_vs_two_source", "ΔBIC vs two sources"),
             ],
         )
         if best

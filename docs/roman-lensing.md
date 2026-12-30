@@ -29,7 +29,10 @@ if result["signals"]:
     binary = signal["binary_lens"]
     if binary["status"] == "fitted":
         best = binary["best"]
-        print(best["q"], best["s"], best["delta_bic_vs_two_source"])
+        check = binary["mass_ratio_check"]
+        print(check["status"], best["q"], best["s"], best["delta_bic_vs_two_source"])
+        for reason in check["reasons"]:
+            print(reason)
 else:
     print(result["diagnostics"]["reason"])
 PY
@@ -51,6 +54,7 @@ For an existing run, inspect the source and residual images before running `pyth
 | `single_lens` | Model used for residuals. Local errors are conditional on the lens model and weights. They can underestimate uncertainty with correlated noise, anomalies or incomplete coverage. |
 | `anomalies` | Signed residual windows in individual bands. The epoch is the positive-weight centroid of the signed, clipped residuals. `peak_epoch` gives the most extreme sample. `support_start` and `support_end` include adjacent detections. |
 | `binary_lens.best` | Local binary solution with the lowest full-data χ² among evaluated fits. A successful solver run alone provides no evidence for an extra lens. |
+| `binary_lens.mass_ratio_check` | [Limits on the fitted mass ratio](#how-much-support-does-the-mass-ratio-have), including residuals and alternative ratios. Missing on older results and when the binary fit did not run or failed. |
 | `binary_lens.alternatives` | Other local fits including possible duplicates, opposite separation branches and poorly constrained mass ratios. |
 | `achromaticity` | Compares shared geometry to separately fitted trajectories in well-sampled filters. Uneven coverage of a sharp anomaly can mimic a color effect. |
 
@@ -122,6 +126,24 @@ For a measured anomaly the optimizer tries both single-lens image locations with
 The default targeted search ranks seeds on a weighted subset sampling the anomaly, peak and baseline. It starts up to four local optimizations with a budget of 60 evaluations each. A promising winner receives denser refinement when available. The optimizer evaluates exposure midpoints. Final comparisons rescore every retained epoch with exposure integration, using five quadrature nodes or fifteen when an exposure spans a source-radius crossing. Review `optimization_points`, `refinement_points`, `comparison_points`, `converged`, `at_bound`, `solver_failures` and `competing_geometries`. For a deeper check increase `LensConfig(binary_starts=8, binary_max_nfev=150, binary_grid_points=512, binary_refine_points=3000)`. Recheck sensitivity to the integration grid for unresolved caustic crossings.
 
 When sky coordinates, BJD_TDB and measured BCRS observer coordinates in km are present, follow-up also tests single-lens parallax after at least 30 observations spanning a week. The three exposure columns are `observer_x_km`, `observer_y_km` and `observer_z_km`. The Earth state defines a reference tangent. Only actual observer positions supply the trajectory. Following the [geocentric formalism](https://arxiv.org/abs/astro-ph/0311548), the code projects the tangent minus the observer position onto north and east and fits both signs of the impact parameter. Compare `opposite_sign` and `sign_delta_chi2`. The search omits joint binary parallax, lens orbital motion, source orbital acceleration and astrometric fitting. No physical masses are inferred.
+
+### How much support does the mass ratio have?
+
+Choose **Run detailed fit** and open **Binary solutions and residuals**. The [evidence download](roman-reports.md#review-a-result) preserves the local fits, checks and model comparisons. The initial screen does not run a binary fit. Older saved fits without checks need a new fit to populate this section. Save the earlier evidence first.
+
+`binary_lens.best.q` is a local numerical result. The **Trial mass ratio** label means one or more checks failed or remain incomplete. **Local mass ratio** means all checks below passed. Neither result establishes uniqueness, a confidence interval, a lens mass or planetary origin. A time-sensitive brightening or anomaly retains its review priority even if its mass ratio remains uncertain.
+
+| Check | When to withhold interpretation |
+| --- | --- |
+| Optimization | No convergence, an active boundary or competing geometries among the retained solutions |
+| Competing explanations | A missing comparison or a BIC improvement of ten or less against one lens, a binary source or single-lens parallax. Missing observer positions leave parallax untested. |
+| Overall residuals | No residual degrees of freedom, or reduced χ² above the larger of 1.2 and `1 + 5 sqrt(2/dof)` |
+| Residual windows | Absolute sum of residuals in units of the scaled uncertainties divided by √N above eight. Check windows of 1, 5, 20 and 100 same-band points without gaps over ten median sample spacings. |
+| Individual measurement | Removing the most favorable point leaves at most ten ΔBIC units over the ordinary preferred single lens. Both fits and the original BIC penalty stay fixed. |
+| Alternate ratio | Halving or doubling q within the search bounds gives Δχ² ≤ 1, including a better fit. At each trial refit the source and baseline flux in each band, holding the remaining geometry and exposure integration rule fixed. |
+| Numerical checks | The stored binary χ² cannot be reproduced or an admissible trial fails |
+
+These are conservative review criteria. They have no calibrated false-positive interpretation. Inspect the flagged times and fluxes, including adjacent observations and other bands. Check changing the sampling, weights and model starts. Test alternative trajectories and motion. Finding no equally good solution on the two restricted paths cannot rule out other mass ratios elsewhere in parameter space. The detailed numerical values, issue codes and reasons are in `binary_lens.mass_ratio_check`. Its two possible statuses are `unconstrained` and `local_fit`.
 
 ## Verification and follow-up
 

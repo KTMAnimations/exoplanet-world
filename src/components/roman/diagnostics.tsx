@@ -219,6 +219,56 @@ export function PredictionDetails({ result }: { result: RomanResultDetail }) {
   </>;
 }
 
+function BinarySolution({ binary, clock }: { binary: Row; clock: string }) {
+  const best = row(binary.best);
+  if (best.q == null) return null;
+  const check = row(binary.mass_ratio_check);
+  const peak = row(check.largest_residual);
+  const point = row(check.strongest_point);
+  const local = check.status === "local_fit";
+  const trials = Object.values(row(check.trials)).map(row);
+  const solutions = [{ ...best, delta_chi2_from_best: 0 }, ...rows(binary.alternatives)];
+  return <>
+    <Metrics items={{
+      [local ? "Local mass ratio q" : "Trial mass ratio q"]: format(best.q, 8),
+      "Separation s": format(best.s, 5), "Trajectory angle": withUnit(best.alpha_rad, "rad", 4),
+      "Binary reduced χ²": format(best.reduced_chi2, 3),
+      "Binary Δχ²": format(best.delta_chi2, 1), "ΔBIC vs single lens": format(best.delta_bic, 1),
+      "ΔBIC vs two sources": format(best.delta_bic_vs_two_source, 1),
+      "ΔBIC vs parallax": format(best.delta_bic_vs_parallax, 1),
+    }} />
+    {check.status == null ? <p>Run a detailed fit to check the mass ratio.</p> :
+      local ? <p>Other mass ratios may still fit. Check alternative geometries and motion.</p> :
+        <Notices messages={messages(check.reasons)} />}
+    <details>
+      <summary>Binary solutions and residuals</summary>
+      <Measurements title="Local fits" data={solutions} columns={{
+        Geometry: r => label(r.configuration), "Mass ratio q": r => format(r.q, 8),
+        "Separation s": r => format(r.s, 5), "Δχ² from best": r => format(r.delta_chi2_from_best, 2),
+        Converged: r => r.converged === true ? "Yes" : r.converged === false ? "No" : "—",
+        "At bound": r => r.at_bound === true ? "Yes" : r.at_bound === false ? "No" : "—",
+      }} />
+      {!!trials.length && <>
+        <Measurements title="Change in mass ratio at fixed geometry" data={trials} columns={{
+          "Trial q": r => format(r.q, 8), Status: r => label(r.status), "Δχ²": r => format(r.delta_chi2, 3),
+        }} />
+        <p>Only fluxes were refitted. A change of one χ² unit or less allows another mass ratio. Larger changes cannot establish a unique solution.</p>
+      </>}
+      {peak.score != null && <Measurements title={`Largest residual window · ${clock}`} data={[peak]} columns={{
+        Band: r => label(r.band), Start: r => epoch(r.start), End: r => epoch(r.end),
+        Points: r => format(r.points, 0), "Residual sum / √N": r => format(r.score, 2),
+      }} />}
+      {point.epoch != null && <>
+        <Measurements title={`Most influential measurement · ${clock}`} data={[point]} columns={{
+          Band: r => label(r.band), Epoch: r => epoch(r.epoch), "Point Δχ²": r => format(r.delta_chi2, 2),
+          "Remaining ΔBIC vs single lens": r => format(r.remaining_delta_bic, 2),
+        }} />
+        <p>Removing this point keeps both models and their penalty fixed.</p>
+      </>}
+    </details>
+  </>;
+}
+
 export function LensDiagnostics({ result }: { result: RomanResultDetail }) {
   const signal = row(result.signal);
   const single = row(signal.single_lens);
@@ -226,7 +276,6 @@ export function LensDiagnostics({ result }: { result: RomanResultDetail }) {
   const geometry = row(vet.geometry_test);
   const trials = Object.values(row(geometry.factor_three_trials)).map(row);
   const binary = row(signal.binary_lens);
-  const best = row(binary.best);
   const anomalies = rows(signal.anomalies);
   const original = row(result.diagnostics.original_signal);
   const targeted = row(result.diagnostics.targeted_fit);
@@ -264,10 +313,7 @@ export function LensDiagnostics({ result }: { result: RomanResultDetail }) {
         "Event Δχ²": format(original.delta_chi2, 1),
       }} />
     </details>}
-    {best.q != null && <Metrics items={{
-      "Mass ratio q": format(best.q, 8), "Separation s": format(best.s, 5), "Trajectory angle": withUnit(best.alpha_rad, "rad", 4),
-      "Binary Δχ²": format(best.delta_chi2, 1), "ΔBIC vs two sources": format(best.delta_bic_vs_two_source, 1),
-    }} />}
+    <BinarySolution binary={binary} clock={result.time_system} />
     {!!anomalies.length && <Measurements title={`Residual features · ${result.time_system}`} data={anomalies} columns={{
       Epoch: r => epoch(r.epoch), Band: r => label(r.band), Sign: r => label(r.sign),
       "Duration (h)": r => format(r.duration_hours), Points: r => format(r.n_points), "S/N": r => format(r.snr),

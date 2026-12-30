@@ -62,6 +62,8 @@ A search result is a hypothesis. S/N ranks observations within a model. It canno
 
 The default recovered-pixel policy retains a lone jump-detection bit. Verify against strict masking, calibration changes, nearby stars and detector-level evidence. Explicit partial-saturation handling is exploratory. The commissioning [known issues](https://roman-docs.stsci.edu/roman-news-hub/known-issues/known-issues-for-wfi-exposure-level-data-products) can substantially change the number of usable measurements.
 
+For a lens with a localized residual, select the feature and choose **Run detailed fit**. Open **Binary solutions and residuals** to compare the reported mass ratio with alternate geometries and see whether a single point dominates. [The mass ratio checks](roman-lensing.md#how-much-support-does-the-mass-ratio-have) distinguish a trial value from a local fit. Neither can confirm a planet.
+
 ## Before reporting a candidate
 
 1. Save the full search ledger, negative controls, injection coverage, current archive revision, independent reductions, quality policy and any later predictions before extending the fit. Record scientific choices made after seeing the data.

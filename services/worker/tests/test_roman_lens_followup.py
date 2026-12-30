@@ -67,6 +67,16 @@ class RomanLensFollowupTests(unittest.TestCase):
                 self.assertGreater(best["delta_bic"], 100)
                 self.assertGreater(best["delta_bic_vs_two_source"], 100)
                 self.assertTrue(binary["alternatives"])
+                ratio = binary["mass_ratio_check"]
+                self.assertEqual(ratio["status"], "unconstrained")
+                # The light curve contains no observer positions.
+                self.assertIn("parallax", ratio["issues"])
+                self.assertNotIn("incomplete", ratio["issues"])
+                self.assertEqual(ratio["largest_residual"]["band"], "F146")
+                self.assertIn("remaining_delta_bic", ratio["strongest_point"])
+                self.assertTrue(any("trial value" in f for f in signal["flags"]))
+                for trial in ratio["trials"].values():
+                    self.assertEqual(trial["status"], "evaluated")
                 data = lensing_series(c, signal)
                 chi2 = np.sum(((data["flux"] - data["binary"]) / data["error"]) ** 2)
                 self.assertAlmostEqual(chi2, best["chi2"], delta=0.05)

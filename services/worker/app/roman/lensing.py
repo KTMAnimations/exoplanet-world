@@ -751,6 +751,7 @@ def _search(
     binary_fit = {"status": "not_run"}
     if binary:
         from .lens_binary import fit_binary
+        from .lens_solution import check_solution
 
         binary_fit = fit_binary(data, fit, reference, selection, config)
         if binary_fit["status"] == "fitted":
@@ -780,6 +781,12 @@ def _search(
             if best["delta_bic_vs_two_source"] <= 10:
                 flags.append(
                     "The binary lens is not clearly preferred over two sources."
+                )
+            check = check_solution(data, binary_fit, preferred.residual)
+            binary_fit["mass_ratio_check"] = check
+            if check["status"] == "unconstrained":
+                flags.append(
+                    "Treat the mass ratio as a trial value. Review the binary fit checks."
                 )
         else:
             flags.append(binary_fit["reason"])
