@@ -104,10 +104,13 @@ def register(ordinary, images, filename, first_header, header, x, y, comparisons
             and first_header.get("NLLAYOUT") == header["NLLAYOUT"]):
         try:
             angle = (float(header["ROTATOR"]) - float(first_header["ROTATOR"]) + 180) % 360 - 180
-            if 60 < abs(angle) < 150:
-                turn = 1j if angle < 0 else -1j
-                solved = _quarter_turn(_stars(images[1]), _stars(images[0]), complex(x, y), turn)
-                if solved is not None:
+            if abs(angle) > 60:
+                #mechanical rotator also tracks the sky
+                source, current = _stars(images[1]), _stars(images[0])
+                solutions = [match for turn in (1j, -1j)
+                             if (match := _quarter_turn(source, current, complex(x, y), turn)) is not None]
+                if len(solutions) == 1:
+                    solved = solutions[0]
                     mapped = solved([[x, y], *comparisons])
                     if np.all((mapped >= 0) & (mapped < [2048, 2028])):
                         return solved

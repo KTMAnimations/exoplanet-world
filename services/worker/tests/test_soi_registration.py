@@ -46,6 +46,13 @@ def test_only_confirmed_rotated_mosaics_use_gap_registration():
             assert register(native, images, "current", first, bad, *args, []) == "native"
     with patch("app.soi_registration._stars", side_effect=[source, current]):
         assert register(native, images, "current", first, second, *args, [[700, 1014]]) == "native"
+    for observed in (222., 181.):
+        with patch("app.soi_registration._stars", side_effect=[source, current]):
+            match = register(native, images, "current", first, {**second, "ROTATOR": observed}, *args, [])
+            np.testing.assert_allclose(match(args)[0], [current[0].real, current[0].imag], atol=.001)
+    with patch("app.soi_registration._stars", side_effect=[source, current]), \
+            patch("app.soi_registration._quarter_turn", return_value=Mock()):
+        assert register(native, images, "current", first, second, *args, []) == "native"
 
     def render(stars):
         rng = np.random.default_rng(114)
