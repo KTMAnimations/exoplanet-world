@@ -1,11 +1,51 @@
-"""bounded downloads with ordered validation"""
+"""bounded downloads with isolated sessions"""
 from collections import deque
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import ExitStack, contextmanager
+from threading import Event
 
 from .executions import check_cancelled
 from .lco_prefetch import _Cancellation
 from .lco_resources import download_workers, overlap_downloads
+
+
+@contextmanager
+def completed_downloads(count, fetch, session_factory, cancelled, pool):
+    """Yield indexed results as their sessions become available."""
+    stopped = _Cancellation(cancelled if cancelled is not None else Event())
+    pending = {}
+    with ExitStack() as stack:
+        def submit(index, session):
+            check_cancelled(stopped)
+            future = pool.submit(fetch, index, session, stopped)
+            pending[future] = (index, session)
+
+        def items():
+            check_cancelled(stopped)
+            indices = iter(range(count))
+            for _ in range(min(count, download_workers())):
+                submit(next(indices), stack.enter_context(session_factory()))
+            while pending:
+                check_cancelled(stopped)
+                done, _ = wait(pending, timeout=.2, return_when=FIRST_COMPLETED)
+                while done:
+                    check_cancelled(stopped)
+                    future = done.pop()
+                    index, session = pending.pop(future)
+                    yield index, future.result()
+                    del future
+                    next_index = next(indices, None)
+                    if next_index is not None:
+                        submit(next_index, session)
+
+        iterator = items()
+        try:
+            yield iterator
+        finally:
+            stopped.stopped.set()
+            iterator.close()
+            #leave other imports running
+            wait([future for future in pending if not future.cancel()])
 
 
 @contextmanager

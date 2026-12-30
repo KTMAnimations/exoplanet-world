@@ -124,6 +124,8 @@ executor = ThreadPoolExecutor(
 executions = JobExecutions(executor)
 #imports must not wait for reductions
 import_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="archive-import")
+#slow sequences cannot occupy general imports
+noirlab_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="noirlab-import")
 job_lock = Lock()
 preview_lock = Lock()
 #one download per account at a time
@@ -132,13 +134,17 @@ ACCOUNT = re.compile(r"[a-fA-F0-9-]{0,64}")
 
 
 def require_download_turn(account: str) -> None:
-    if account and executions.count(executor=import_executor, owner=account) >= ACCOUNT_DOWNLOADS:
+    if account and sum(executions.count(executor=pool, owner=account)
+                       for pool in (import_executor, noirlab_executor)) >= ACCOUNT_DOWNLOADS:
         raise HTTPException(status_code=409, detail="Waiting for your other download to finish.")
 
 
 def submit_job(job_id, operation, request, *, executor=None, previous=None, owner=""):
     """rejected submission must not stay queued"""
     try:
+        #include retries and input restores
+        if executor is import_executor and (store.path.parent / job_id / raw_archives.MANIFESTS["noirlab"]).is_file():
+            executor = noirlab_executor
         executions.submit(job_id, operation, request, executor=executor, owner=owner)
     except Exception as exc:
         if previous is None:

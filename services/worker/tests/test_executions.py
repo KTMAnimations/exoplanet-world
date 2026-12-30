@@ -1,11 +1,55 @@
+import os
+import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from threading import Event
+from unittest.mock import patch
 
 from app.executions import JobExecutions, ReductionCancelled, check_cancelled
 
 
 class JobExecutionTests(unittest.TestCase):
+    def test_noirlab_jobs_leave_general_imports_free_and_keep_account_limit(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": tmp}):
+            from app import main
+            from app.store import JobStore
+            release = Event()
+            executions = JobExecutions(main.executor)
+
+            def hold(started, cancelled):
+                started.set()
+                release.wait(5)
+
+            with patch.object(main, "store", JobStore()), patch.object(main, "executions", executions):
+                try:
+                    for job in ("one", "two", "three"):
+                        folder = Path(tmp) / job
+                        folder.mkdir()
+                        (folder / "noirlab-source.json").write_text("{}")
+                        started = Event()
+                        main.submit_job(job, hold, started, executor=main.import_executor, owner=job)
+                        if job != "three":
+                            self.assertTrue(started.wait(2))
+                    self.assertFalse(started.is_set())
+                    self.assertEqual(executions.count(executor=main.noirlab_executor), 3)
+                    self.assertEqual(executions.count(executor=main.import_executor), 0)
+                    with self.assertRaises(main.HTTPException) as error:
+                        main.require_download_turn("one")
+                    self.assertEqual(error.exception.status_code, 409)
+                    main.require_download_turn("four")
+                    other = Event()
+                    main.submit_job("other", hold, other, executor=main.import_executor, owner="four")
+                    self.assertTrue(other.wait(2))
+                    with self.assertRaises(main.HTTPException):
+                        main.require_download_turn("four")
+                    self.assertTrue(executions.cancel("three"))
+                    self.assertFalse(started.is_set())
+                finally:
+                    release.set()
+                    for job in ("one", "two", "three", "other"):
+                        executions.cancel(job)
+
     def test_executor_counts_keep_imports_separate_from_server_reductions(self):
         def operation(request, cancelled):
             cancelled.wait(3)

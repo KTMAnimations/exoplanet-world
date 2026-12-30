@@ -1,14 +1,64 @@
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from threading import Barrier, Event, Lock
 import time
 import unittest
 from unittest.mock import patch
 
-from app.archive_downloads import ordered_downloads
+from app.archive_downloads import completed_downloads, ordered_downloads
 from app.executions import ReductionCancelled
 
 
 class DownloadTests(unittest.TestCase):
+    def test_completion_order_reuses_only_idle_sessions_and_closes_after_cancel(self):
+        cancelled, blocked, stopped = Event(), Event(), Event()
+        active, closed = set(), []
+
+        @contextmanager
+        def session():
+            token = object()
+            try:
+                yield token
+            finally:
+                self.assertNotIn(token, active)
+                closed.append(token)
+
+        def fetch(index, token, stop):
+            self.assertNotIn(token, active)
+            active.add(token)
+            try:
+                if index == 0:
+                    blocked.set()
+                    self.assertTrue(stop.wait(5))
+                    stopped.set()
+                else:
+                    self.assertTrue(blocked.wait(3))
+                return index
+            finally:
+                active.remove(token)
+
+        with ThreadPoolExecutor(max_workers=2) as pool, patch('app.archive_downloads.download_workers', return_value=2):
+            with self.assertRaises(ReductionCancelled):
+                with completed_downloads(10, fetch, session, cancelled, pool) as images:
+                    self.assertEqual([next(images) for _ in range(4)], [(i, i) for i in range(1, 5)])
+                    cancelled.set()
+                    next(images)
+            self.assertTrue(stopped.is_set())
+            self.assertEqual(len(set(closed)), 2)
+            self.assertTrue(pool.submit(lambda: True).result(timeout=2))
+
+    def test_failed_import_leaves_other_sessions_and_pool_available(self):
+        def failed(*args):
+            raise ValueError("invalid frame")
+
+        with ThreadPoolExecutor(max_workers=2) as pool, patch('app.archive_downloads.download_workers', return_value=2):
+            with completed_downloads(3, lambda i, *_: i, nullcontext, Event(), pool) as other:
+                first = next(other)
+                with self.assertRaisesRegex(ValueError, "invalid frame"):
+                    with completed_downloads(4, failed, nullcontext, Event(), pool) as images:
+                        next(images)
+                self.assertCountEqual([first, *other], [(i, i) for i in range(3)])
+
     def test_first_admission_order_bound_and_session_isolation(self):
         active = set()
         finished, opened, closed = [], [], []

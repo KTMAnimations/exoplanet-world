@@ -1,5 +1,6 @@
 """noirlab provider search through import"""
 import copy
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 import hashlib
 import io
@@ -736,6 +737,84 @@ class ImportTests(unittest.TestCase):
         for item in manifest["files"]:
             with fits.open(io.BytesIO(cache.written[item["filename"]])) as hdus:
                 self.assertEqual(hdus[1].header.get("NLHOST"), "WASP-19" if item["role"] == "science" else None)
+
+    def test_slow_first_frame_does_not_delay_saving_later_frames(self):
+        files = self.manifest["files"]
+        saved = threading.Event()
+        get, write = FakeSession.get, FakeCache.write
+
+        def slow_first(session, url, **kwargs):
+            if url == files[0]["url"]:
+                self.assertTrue(saved.wait(10))
+            return get(session, url, **kwargs)
+
+        def record(cache, frame, data, digest):
+            write(cache, frame, data, digest)
+            if frame == files[4]:
+                self.assertNotIn(files[0]["filename"], cache.written)
+                self.assertIsNone(cache.published)
+                saved.set()
+
+        with patch.object(FakeSession, "get", slow_first), patch.object(FakeCache, "write", record), \
+                patch("app.archive_downloads.download_workers", return_value=2), \
+                patch("app.lco_resources.check_import_space") as space:
+            cache = self.run_import()
+        self.assertEqual([call.kwargs["downloaded"] for call in space.call_args_list], list(range(1, len(files) + 1)))
+        self.assertEqual([f["id"] for f in cache.published["files"]], [f["id"] for f in files])
+        self.assertCountEqual(FakeSession.requested, [f["url"] for f in files])
+
+    def test_retry_reuses_frames_saved_beyond_a_gap(self):
+        files = self.manifest["files"]
+        first = files[0]["url"]
+        saved = threading.Event()
+        get, write = FakeSession.get, FakeCache.write
+
+        def unavailable(session, url, **kwargs):
+            if url == first:
+                self.assertTrue(saved.wait(10))
+                return Response(503, b"")
+            return get(session, url, **kwargs)
+
+        def record(cache, frame, data, digest):
+            write(cache, frame, data, digest)
+            if len(cache.written) == len(files) - 1:
+                saved.set()
+
+        with patch.object(FakeSession, "get", unavailable), patch.object(FakeCache, "write", record), \
+                patch("app.archive_downloads.download_workers", return_value=2):
+            with self.assertRaisesRegex(ValueError, "Verified 13 of 14"):
+                self.run_import()
+        self.assertIsNone(FakeCache.last.published)
+        FakeCache.saved = FakeCache.last.written
+        FakeSession.requested.clear()
+        cache = self.run_import()
+        self.assertEqual(FakeSession.requested, [first])
+        self.assertEqual([f["id"] for f in cache.published["files"]], [f["id"] for f in files])
+
+    def test_second_observation_finishes_while_first_waits_for_archive(self):
+        waiting, release = threading.Event(), threading.Event()
+        get = FakeSession.get
+
+        def delay_one_request(session, url, **kwargs):
+            if not waiting.is_set():
+                waiting.set()
+                self.assertTrue(release.wait(20))
+            return get(session, url, **kwargs)
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(FakeSession, "get", delay_one_request), \
+                ThreadPoolExecutor(max_workers=2) as imports:
+            second = Path(tmp)
+            (second / noirlab.MANIFEST).write_text(json.dumps(self.manifest))
+            first_job = imports.submit(noirlab.import_archive, self.root, lambda *_: None, threading.Event())
+            try:
+                self.assertTrue(waiting.wait(5))
+                other = imports.submit(noirlab.import_archive, second, lambda *_: None, threading.Event())
+                other.result(timeout=15)
+                self.assertTrue((second / "dataset" / noirlab.PROVENANCE).is_file())
+                self.assertFalse(first_job.done())
+            finally:
+                release.set()
+            first_job.result(timeout=15)
 
     def test_temporary_failures_are_retried(self):
         url = self.manifest["files"][3]["url"]

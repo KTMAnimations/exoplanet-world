@@ -1,5 +1,6 @@
 """public raw noirlab imaging with pinned frames"""
 from collections import Counter, OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
 import hashlib
 import io
@@ -29,7 +30,8 @@ NAME = re.compile(r"noirlab-[a-f0-9]{32}\.fits\.fz")
 MAX_FRAMES = 5000
 MAX_FILE = 64 * 1024**2          #unbinned y4kcam frames are 12 23 mb
 MAX_ROWS = 20_000                #one search response holds few thousand files
-LOCK = Lock()
+#share four requests between observations
+DOWNLOADS = ThreadPoolExecutor(max_workers=4, thread_name_prefix="noirlab-frame")
 SUPPORTED = {("ct09m", "ccd_imager"), ("ct1m", "y4kcam"), ("soar", "soi")}
 FOLDERS = {"science": "science", "bias": "bias", "dark": "darks", "flat": "flats"}
 ROLES = {"object": "science", "zero": "bias", "bias": "bias", "dark": "dark",
@@ -746,16 +748,14 @@ def check_manifest(manifest):
 def import_archive(root: Path, progress, cancelled):
     if not (root / MANIFEST).is_file() or (root / "dataset" / PROVENANCE).is_file():
         return
-    while not LOCK.acquire(timeout=.25):
-        check_cancelled(cancelled)
-        progress(3, "Waiting for another NOIRLab import")
+    check_cancelled(cancelled)
     provenance, files, damaged, unusable = [], [], [], []
     try:
         manifest = json.loads((root / MANIFEST).read_text())
         files = check_manifest(manifest)
         from .lco_downloads import DownloadCache
         from .lco_resources import check_import_space
-        from .archive_downloads import ordered_downloads
+        from .archive_downloads import completed_downloads
         cache = DownloadCache(root, manifest, provider="noirlab")
         total, signature, progress_lock = 0, None, Lock()
         target, layout, host = manifest.get("target"), manifest["layout"], manifest.get("host")
@@ -822,8 +822,8 @@ def import_archive(root: Path, progress, cancelled):
                 return None, None if item["role"] == "science" else CALIBRATION_DAMAGED, hashlib.sha256(data).hexdigest(), None
 
         report("Downloading")
-        with ordered_downloads(len(files), fetch, requests.Session, cancelled) as downloads:
-            for index, (stored, header, source_sha, saved_digest) in enumerate(downloads):
+        with completed_downloads(len(files), fetch, requests.Session, cancelled, DOWNLOADS) as downloads:
+            for index, (stored, header, source_sha, saved_digest) in downloads:
                 check_cancelled(cancelled)
                 item = files[index]
                 if stored is None and item["role"] != "science":
@@ -844,7 +844,7 @@ def import_archive(root: Path, progress, cancelled):
                 signature = current
                 digest = saved_digest or hashlib.sha256(stored).hexdigest()
                 total += len(stored)
-                check_import_space(root, len(files), header["NAXIS1"], header["NAXIS2"], downloaded=index + 1,
+                check_import_space(root, len(files), header["NAXIS1"], header["NAXIS2"], downloaded=len(provenance) + 1,
                                    total_bytes=total, written_bytes=cache.written_bytes)
                 if saved_digest is None:
                     cache.write(item, stored, digest)
@@ -853,6 +853,10 @@ def import_archive(root: Path, progress, cancelled):
                                    "sha256": digest, "source_sha256": source_sha, "transform": transform_note(layout)})
                 report("Checking saved" if saved_digest else "Downloading")
         check_cancelled(cancelled)
+        #publish in the original observation order
+        order = {item["id"]: index for index, item in enumerate(files)}
+        for records in (provenance, damaged, unusable):
+            records.sort(key=lambda record: order[record["id"]])
         for role in sorted({entry["role"] for entry in unusable}):
             left_out = [entry for entry in unusable if entry["role"] == role]
             chosen = sum(item["role"] == role for item in files)
@@ -875,5 +879,3 @@ def import_archive(root: Path, progress, cancelled):
                        "acknowledgement": ACKNOWLEDGEMENT, "imported_at": datetime.now(timezone.utc).isoformat()})
     except ArchiveUnavailable as error:
         raise ValueError(f"{error} Verified {len(provenance):,} of {len(files):,} frames. Retry; completed frames are saved.") from error
-    finally:
-        LOCK.release()
