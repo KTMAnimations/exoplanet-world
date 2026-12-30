@@ -9,10 +9,13 @@ export class DiskStore {
     this.db = db;
     this.transaction = false;
     this.failed = false;
-    db.exec("PRAGMA foreign_keys=ON; PRAGMA cache_size=-8192; PRAGMA temp_store=MEMORY; PRAGMA synchronous=FULL;");
+    db.exec("PRAGMA foreign_keys=ON; PRAGMA temp_store=MEMORY; PRAGMA synchronous=FULL;");
     const version = db.selectValue("PRAGMA user_version");
     if (version !== 0 && version !== DISK_SCHEMA_VERSION) throw new Error("This local filesystem needs a compatible application version. Its files were preserved.");
+    //larger pages for new image stores
+    if (!version) db.exec("PRAGMA page_size=32768");
     db.exec(`
+      PRAGMA cache_size=-8192;
       CREATE TABLE IF NOT EXISTS entries (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         parent INTEGER REFERENCES entries(id),
@@ -44,6 +47,10 @@ export class DiskStore {
         BEGIN DELETE FROM inspected_zip; END;
       PRAGMA user_version=${DISK_SCHEMA_VERSION};
     `);
+    //reuse statements across image blocks
+    this.findEntry = db.prepare("SELECT id,parent,name,mode,size,timestamp,target FROM entries WHERE id=?");
+    this.readBlocks = db.prepare("SELECT number,bytes FROM blocks WHERE file=? AND number BETWEEN ? AND ? ORDER BY number");
+    this.replaceBlock = db.prepare("INSERT INTO blocks(file,number,bytes) VALUES(?,?,?) ON CONFLICT(file,number) DO UPDATE SET bytes=excluded.bytes");
   }
 
   //receipt commits with dataset and review
@@ -72,6 +79,10 @@ export class DiskStore {
 
   checkpoint() {
     if (this.transaction) {
+      if (this.failed) {
+        this.rollback();
+        throw new Error("The local filesystem encountered an I/O error. Reopen this observation to recover its last saved state.");
+      }
       try {
         this.db.exec("COMMIT");
         this.transaction = false;
@@ -91,13 +102,19 @@ export class DiskStore {
 
   close() {
     try { this.rollback(); }
-    finally { this.db.close(); }
+    finally {
+      this.findEntry.finalize();
+      this.readBlocks.finalize();
+      this.replaceBlock.finalize();
+      this.db.close();
+    }
   }
 
   entry(id) {
-    const rows = this.db.selectObjects("SELECT id,parent,name,mode,size,timestamp,target FROM entries WHERE id=?", [id]);
-    if (!rows.length) throw new Error("A local filesystem entry is missing.");
-    return rows[0];
+    try {
+      if (!this.findEntry.bind([id]).step()) throw new Error("A local filesystem entry is missing.");
+      return this.findEntry.get(Object.create(null));
+    } finally { this.findEntry.reset(true); }
   }
 
   children(parent) {
@@ -136,19 +153,24 @@ export class DiskStore {
     if (![offset, length, position].every(integer) || offset + length > buffer.byteLength) throw new RangeError("Invalid local file read.");
     const entry = this.entry(id);
     const count = Math.min(length, Math.max(0, entry.size - position));
+    if (!count) return 0;
+    const first = Math.floor(position / DISK_BLOCK_BYTES);
+    const last = Math.floor((position + count - 1) / DISK_BLOCK_BYTES);
     let done = 0;
-    while (done < count) {
-      const number = Math.floor((position + done) / DISK_BLOCK_BYTES);
-      const start = (position + done) % DISK_BLOCK_BYTES;
-      const size = Math.min(count - done, DISK_BLOCK_BYTES - start);
-      const block = this.db.selectValue("SELECT bytes FROM blocks WHERE file=? AND number=?", [id, number]);
-      if (block === undefined) buffer.fill(0, offset + done, offset + done + size);
-      else {
-        if (!(block instanceof Uint8Array) || block.byteLength !== DISK_BLOCK_BYTES) throw new Error("A local file block is corrupt.");
-        buffer.set(block.subarray(start, start + size), offset + done);
+    try {
+      this.readBlocks.bind([id, first, last]);
+      while (this.readBlocks.step()) {
+        const number = this.readBlocks.get(0), block = this.readBlocks.get(1);
+        if (!integer(number) || !(block instanceof Uint8Array) || block.byteLength !== DISK_BLOCK_BYTES) throw new Error("A local file block is corrupt.");
+        const start = number * DISK_BLOCK_BYTES - position;
+        const destination = Math.max(0, start);
+        //sparse gaps read as zeros
+        if (done < destination) buffer.fill(0, offset + done, offset + destination);
+        buffer.set(block.subarray(destination - start, Math.min(DISK_BLOCK_BYTES, count - start)), offset + destination);
+        done = Math.min(start + DISK_BLOCK_BYTES, count);
       }
-      done += size;
-    }
+    } finally { this.readBlocks.reset(true); }
+    if (done < count) buffer.fill(0, offset + done, offset + count);
     return count;
   }
 
@@ -171,7 +193,7 @@ export class DiskStore {
           if (!(block instanceof Uint8Array) || block.byteLength !== DISK_BLOCK_BYTES) throw new Error("A local file block is corrupt.");
           block.set(buffer.subarray(offset + done, offset + done + size), start);
         }
-        this.db.exec({ sql: "INSERT INTO blocks(file,number,bytes) VALUES(?,?,?) ON CONFLICT(file,number) DO UPDATE SET bytes=excluded.bytes", bind: [id, number, block] });
+        this.replaceBlock.bind([id, number, block]).stepReset();
         done += size;
       }
       this.db.exec({ sql: "UPDATE entries SET size=max(size,?),timestamp=? WHERE id=?", bind: [position + length, Date.now(), id] });
@@ -179,6 +201,8 @@ export class DiskStore {
     } catch (error) {
       this.failed = true;
       throw error;
+    } finally {
+      this.replaceBlock.resetNoThrow(true);
     }
   }
 

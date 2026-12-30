@@ -102,12 +102,8 @@ test('a short or failed disk write becomes Python EIO and rolls back without poi
   fs.mount(createDiskFilesystem(fs, durable, error => failures.push(error.message)), {}, '/fault');
   fs.writeFile('/fault/science.fits', new Uint8Array([7, 8, 9]));
   durable.checkpoint();
-  const execute = db.exec.bind(db);
-  let writes = 0;
-  db.exec = function (options) {
-    if (typeof options === 'object' && options.sql.startsWith('INSERT INTO blocks') && ++writes === 2) throw new Error('Injected disk write failure');
-    return execute(options);
-  };
+  db.exec(`CREATE TEMP TRIGGER fail_second_block BEFORE INSERT ON blocks
+    WHEN NEW.number=1 BEGIN SELECT RAISE(ABORT,'Injected disk write failure'); END`);
   const result = python.runPython(`
 try:
     with open('/fault/science.fits','wb') as file: file.write(b'x' * (128 * 1024))
@@ -118,7 +114,9 @@ failed_errno
   assert.equal(result, 29);
   assert.equal(python.runPython('3 + 4'), 7);
   assert.equal(durable.failed, true);
-  assert.deepEqual(failures, ['Injected disk write failure']);
+  assert.equal(failures.length, 1);
+  assert.match(failures[0], /Injected disk write failure/);
+  assert.throws(() => durable.checkpoint(), /I\/O error/);
   durable.close();
   const restored = new DiskStore(new sqlite.oo1.DB('/fault-filesystem.sqlite', 'w'));
   const bytes = new Uint8Array(3);

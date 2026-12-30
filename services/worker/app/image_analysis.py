@@ -23,6 +23,28 @@ def _uint16_sky(values):
     return background, 1.4826 * mad
 
 
+def _median(values, *, overwrite_input=False):
+    """narrow the search, verify both exact ranks"""
+    size = values.size
+    if size >= 262144 and values.dtype == np.float64:
+        sample = values[::size // 65536]
+        ranks = [int(sample.size * p) for p in (.49, .51)]
+        low, high = np.partition(sample, ranks)[ranks]
+        left, right = (size - 1) // 2, size // 2
+        selected = values < low
+        below = np.count_nonzero(selected)
+        if below <= left:
+            np.logical_not(selected, out=selected)
+            selected &= values <= high
+            count = np.count_nonzero(selected)
+            #sample only guides the search
+            if below + count > right and count < size // 3:
+                middle = values[selected]
+                middle.partition([left - below, right - below])
+                return np.mean(middle[left - below:right - below + 1])
+    return np.median(values, overwrite_input=overwrite_input)
+
+
 class ImageAnalysis:
     def __init__(self, data):
         self.data = np.asarray(data)
@@ -45,10 +67,10 @@ class ImageAnalysis:
         if self.finite.dtype == np.uint16 and self.finite.size >= 262144:
             return _uint16_sky(self.finite)
         #keep original dtype and float64 mad
-        median = float(np.median(self.finite))
+        median = float(_median(self.finite))
         deviations = np.subtract(self.finite, median, dtype=np.float64)
         np.abs(deviations, out=deviations)
-        sigma = float(1.4826 * np.median(deviations, overwrite_input=True))
+        sigma = float(1.4826 * _median(deviations, overwrite_input=True))
         return median, sigma
 
     @cached_property

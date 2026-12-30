@@ -11,6 +11,22 @@ from app.preview import _overview_pixels, _pixel_preview
 
 
 class SharedImageAnalysisTests(unittest.TestCase):
+    def test_exact_sky_even_when_regular_sampling_misses_the_median(self):
+        rng = np.random.default_rng(1357)
+        aliased = rng.normal(400., 2., (512, 512))
+        aliased[:, ::4] = 65535.
+        masked = rng.normal(-12, 15, (641, 651))
+        masked[:10, ::7] = np.nan
+        masked[:5, 1::7] = np.inf
+        for data in (aliased, masked, rng.normal(size=(601, 601)), rng.normal(size=(512, 512)),
+                     np.repeat([1., 3.], 262144).reshape(512, 1024), np.zeros((512, 512))):
+            original = data.copy()
+            finite = data[np.isfinite(data)]
+            median = np.median(finite)
+            expected = median, 1.4826 * np.median(np.abs(finite - median))
+            self.assertEqual(ImageAnalysis(data).sky, expected)
+            np.testing.assert_array_equal(data, original)
+
     def test_large_unsigned_frames_match_exact_median_and_absolute_deviation(self):
         rng = np.random.default_rng(41)
         for data in (rng.integers(0, 65536, (513, 513), dtype=np.uint16),

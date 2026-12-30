@@ -15,6 +15,29 @@ function fixture() {
   return { path, store, id: entry.id };
 }
 
+test('new stores use large pages while existing stores keep their layout', () => {
+  const { store } = fixture();
+  try {
+    assert.equal(store.db.selectValue('PRAGMA page_size'), 32768);
+  } finally { store.close(); }
+  const path = `/legacy-store-${++sequence}.sqlite`;
+  const db = new sqlite.oo1.DB(path, 'c');
+  db.exec('PRAGMA page_size=4096; PRAGMA user_version=1');
+  const existing = new DiskStore(db);
+  const id = existing.create(1, 'saved.fits', 0o100666).id;
+  const source = randomBytes(2 * DISK_BLOCK_BYTES + 101);
+  existing.write(id, source, 0, source.length, 0);
+  existing.checkpoint();
+  existing.close();
+  const reopened = new DiskStore(new sqlite.oo1.DB(path, 'w'));
+  try {
+    assert.equal(reopened.db.selectValue('PRAGMA page_size'), 4096);
+    const result = new Uint8Array(source.length);
+    reopened.read(id, result, 0, result.length, 0);
+    assert.equal(hash(result), hash(source));
+  } finally { reopened.close(); }
+});
+
 test('reopening a verified ZIP reuses only its committed and unchanged inspection', () => {
   const {store, path} = fixture();
   const dataset = store.create(1, 'dataset', 0o40777).id;
@@ -78,6 +101,46 @@ test('positions beyond 4 GiB and sequence sizes above 15 GiB use bounded sparse 
     assert.equal(hash(actual.subarray(512)), hash(original));
     assert.equal(store.db.selectValue('SELECT count(*) FROM blocks'), 1);
     assert.ok(store.db.selectValue('PRAGMA page_count') * store.db.selectValue('PRAGMA page_size') < 1024 ** 2);
+  } finally { store.close(); }
+});
+
+test('ordered reads preserve unaligned ranges, sparse gaps and destination boundaries', () => {
+  const { store, id } = fixture();
+  const block = DISK_BLOCK_BYTES;
+  const expected = new Uint8Array(14 * block + 38);
+  try {
+    for (const [offset, length] of [[13, 3 * block], [7 * block + 5, 201], [10 * block - 5, 2 * block + 9]]) {
+      const input = randomBytes(length);
+      store.write(id, input, 0, length, offset);
+      expected.set(input, offset);
+    }
+    store.truncate(id, expected.length);
+    for (const [offset, length] of [[4, expected.length], [3 * block + 31, 2 * block],
+      [6 * block, 5 * block + 3], [11 * block + 128, 4 * block], [expected.length, 2]]) {
+      const actual = new Uint8Array(length + 18).fill(199);
+      const reference = actual.slice();
+      const bytes = expected.subarray(offset, offset + length);
+      reference.set(bytes, 9);
+      assert.equal(store.read(id, actual, 9, length, offset), bytes.length);
+      assert.equal(hash(actual), hash(reference));
+    }
+  } finally { store.close(); }
+});
+
+test('interrupted block reads reset the cursor and allow rollback', () => {
+  const { store, id } = fixture();
+  const original = randomBytes(3 * DISK_BLOCK_BYTES);
+  const actual = new Uint8Array(original.length);
+  try {
+    store.write(id, original, 0, original.length, 0);
+    store.checkpoint();
+    store.db.exec('PRAGMA ignore_check_constraints=ON');
+    store.begin();
+    store.db.exec({sql:'UPDATE blocks SET bytes=zeroblob(9) WHERE file=? AND number=1', bind:[id]});
+    assert.throws(() => store.read(id, actual, 0, actual.length, 0), /corrupt/);
+    store.rollback();
+    store.read(id, actual, 0, actual.length, 0);
+    assert.equal(hash(actual), hash(original));
   } finally { store.close(); }
 });
 
