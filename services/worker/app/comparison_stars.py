@@ -591,6 +591,9 @@ def _scaling_identity(reference_file):
 
 def tracking_identity(dataset, reference_file, width, height):
     scaling = _scaling_identity(reference_file)
+    if (width, height) == (2048, 2028) and reference_file.startswith("science/noirlab-"):
+        from .soi_registration import METHOD
+        return {**scaling, "soi_tracking": METHOD}
     if (width, height) == (2048, 2056):
         from .inspector import _image_header
         from .ioo_registration import eligible, METHOD

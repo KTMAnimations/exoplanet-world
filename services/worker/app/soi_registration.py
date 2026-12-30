@@ -1,8 +1,38 @@
-"""registration across quarter turns of soar soi"""
+"""independently verified soar soi detector registration"""
+from functools import partial
+from weakref import ref
+
 import numpy as np
 
 
+METHOD = "soi-detectors-v1"
+SHAPE = (2028, 2048)
 _CENTER = 1024 + 1014j
+_cached_reference = None
+
+
+def eligible(header):
+    return (header.get("NLLAYOUT") in ("soi-563", "soi-568") and header.get("NLROLE") == "science"
+            and header.get("TELESCOP") in ("SOAR 4.1m", "SOAR telescope") and header.get("INSTRUME") == "SOI"
+            and header.get("CCDSUM") == "2 2" and header.get("PIXSCALE") == .154)
+
+
+def _same_setup(first, current):
+    return (eligible(first) and eligible(current)
+            and all(first.get(key) not in (None, "") and first[key] == current.get(key)
+                    for key in ("NLLAYOUT", "NLHOST", "NLBAND", "EXPTIME")))
+
+
+def _reference(data, extract):
+    global _cached_reference
+    if type(data) is not np.ndarray or data.flags.writeable or not data.flags.owndata:
+        return extract(data)
+    cached = _cached_reference
+    if cached is None or cached[0]() is not data:
+        cached = _cached_reference = ref(data), {}
+    if extract not in cached[1]:
+        cached[1][extract] = extract(data)
+    return cached[1][extract]
 
 
 def _xy(values):
@@ -19,30 +49,170 @@ def _project(points, rotation, offset, gap, tilt):
     return np.where(physical.real < 1024, physical, np.where(right.real >= 1024, right, np.nan + 1j*np.nan))
 
 
-def _stars(data):
+def _stars(data, *, level=False, binning=1, threshold=None):
     import sep
 
-    pixels = np.array(data, dtype=np.float64, order="C", copy=True)
+    if binning > 1:
+        #average only for broad star detection
+        rows, cols = (size // binning for size in SHAPE)
+        pixels = np.asarray(data, dtype=np.float32, order="C").reshape(rows, binning, cols, binning).mean((1, 3))
+    else:
+        pixels = np.array(data, dtype=np.float64, order="C", copy=True)
     mask = ~np.isfinite(pixels)
     if mask.all():
         return np.empty(0, dtype=complex)
     if mask.any():
         pixels[mask] = np.median(pixels[~mask], overwrite_input=True)
+    if level:
+        #remove amplifier steps for detection only
+        width = 512 // binning
+        for start in range(0, pixels.shape[1], width):
+            block = pixels[:, start:start + width]
+            block -= np.median(block[::8, ::8])
     bg = sep.Background(pixels, mask=mask)
     pixels -= bg.back()
-    objects = sep.extract(pixels, 3., err=max(float(bg.globalrms), .01), mask=mask, minarea=10)
-    stars = objects[(objects["flag"] == 0) & (objects["x"] > 5) & (objects["x"] < 2042)
-                    & (objects["y"] > 5) & (objects["y"] < 2022) & (objects["b"] > .8)
+    noise = max(float(bg.globalrms), .01)
+    area, min_width = (6, .7) if binning > 1 else (8 if level else 10, .8)
+    threshold = threshold if threshold is not None else (2.5 if level else 3.)
+    if np.count_nonzero(pixels > threshold * noise) >= sep.get_extract_pixstack():
+        return np.empty(0, dtype=complex)
+    try:
+        objects = sep.extract(pixels, threshold, err=noise, mask=mask, minarea=area)
+    except Exception as exc:
+        if "pixel buffer full" not in str(exc).lower():
+            raise
+        return np.empty(0, dtype=complex)
+    margin = 6 if binning > 1 else 5
+    stars = objects[(objects["flag"] == 0) & (objects["x"] > margin) & (objects["x"] < pixels.shape[1] - 6)
+                    & (objects["y"] > margin) & (objects["y"] < pixels.shape[0] - 6) & (objects["b"] > min_width)
                     & (objects["a"] < 2.5 * objects["b"])]
     stars = stars[np.argsort(stars["flux"])[::-1]][:50]
     if len(stars) < 10:
         return np.empty(0, dtype=complex)
-    x, y, flags = sep.winpos(pixels, stars["x"], stars["y"], 2.5, mask=mask)
-    keep = (flags == 0) & (np.hypot(x - stars["x"], y - stars["y"]) < 3)
-    return x[keep] + 1j * y[keep]
+    window = np.clip(np.sqrt(stars["a"] * stars["b"]), 1., 7. / binning) if binning > 1 else 2.5
+    x, y, flags = sep.winpos(pixels, stars["x"], stars["y"], window, mask=mask)
+    keep = (flags == 0) & (np.hypot(x - stars["x"], y - stars["y"]) * binning < 3)
+    #convert back to original pixel centers
+    center = (binning - 1) / 2
+    return x[keep] * binning + center + 1j * (y[keep] * binning + center)
 
 
-def _quarter_turn(reference, current, target, turn):
+def _leveled(data):
+    return _stars(data, level=True)
+
+
+_binned_reference = partial(_stars, level=True, binning=2, threshold=3.)
+
+
+def _centroid(data, position, *, smooth=False):
+    import sep
+
+    x, y = round(position.real), round(position.imag)
+    #keep windows inside one amplifier
+    if not (26 <= x % 512 < 486 and 26 <= y < 2002 and 0 <= x < 2048):
+        return None
+    patch = np.array(data[y-26:y+27, x-26:x+27], dtype=float, order="C", copy=True)
+    if not np.isfinite(patch).all():
+        return None
+    patch -= np.median(patch)
+    noise = max(1.4826 * np.median(np.abs(patch)), .01)
+    if smooth:
+        from scipy.ndimage import gaussian_filter
+        #detect faint peaks in local windows
+        filtered = gaussian_filter(patch, 2.)
+        spread = 1.4826 * np.median(abs(filtered - np.median(filtered)))
+        noise = max(.01, spread, noise / (4 * np.sqrt(np.pi)))
+        objects = sep.extract(filtered, 5., err=noise, minarea=10, filter_kernel=None)
+    else:
+        objects = sep.extract(patch, 2.5, err=noise, minarea=5)
+    nearby = objects[np.hypot(objects["x"] - 26, objects["y"] - 26) < 10.]
+    if len(nearby) != 1:
+        return None
+    star = nearby[0]
+    if star["flag"] or not .8 < star["b"] <= star["a"] < min(10., 2.5 * star["b"]):
+        return None
+    px, py, flags = sep.winpos(patch, nearby["x"], nearby["y"], 3. if smooth else 2.5)
+    if flags[0] or np.hypot(px[0] - star["x"], py[0] - star["y"]) > 3.:
+        return None
+    point = complex(x + px[0] - 26, y + py[0] - 26)
+    return point if abs(point - position) <= 10. else None
+
+
+def _anchors(data):
+    points = []
+    for seed in _reference(data, _leveled):
+        point = _centroid(data, seed)
+        if point is not None and all(abs(point - other) >= 24. for other in points):
+            points.append(point)
+    return np.asarray(points, dtype=complex)
+
+
+def _rigid(source, current, target, measured):
+    """fit small rotations without using the target"""
+    if len(source) < 9 or len(source) != len(current) or np.any((source.real >= 1024) != (current.real >= 1024)):
+        return None
+    for points, host in ((source, target), (current, measured)):
+        if np.any(np.triu(np.abs(points[:, None] - points) < 24., 1)) or np.any(np.abs(points - host) < 24.):
+            return None
+    source, current = _mosaic(source, 52., 0.), _mosaic(current, 52., 0.)
+    keep = np.ones(len(source), dtype=bool)
+    for radius in (1.5, 1., 1.):
+        before, after = source[keep], current[keep]
+        dot = np.vdot(before - before.mean(), after - after.mean())
+        if not abs(dot) > 0:
+            return None
+        rotation = dot / abs(dot)
+        offset = after.mean() - rotation * before.mean()
+        keep = np.abs(source * rotation + offset - current) <= radius
+        if keep.sum() < 9 or keep.mean() < .75:
+            return None
+    if abs(rotation - 1) > .005:
+        return None
+    for points in (before, after):
+        right = points.real >= 1024
+        if (min(right.sum(), (~right).sum()) < 3 or min(np.ptp(points.real), np.ptp(points.imag)) < 700
+                or np.linalg.svd(_xy(points - points.mean()), compute_uv=False).min() < 350):
+            return None
+    errors = np.abs(before * rotation + offset - after)
+    target_error = abs(_project(target, rotation, offset, 52., 0.) - measured)
+    if not (errors.max() <= 1. and np.mean(errors**2) <= .25 and target_error <= .5):
+        return None
+
+    def transform(positions):
+        points = np.atleast_2d(positions)
+        return _xy(_project(points[:, 0] + 1j * points[:, 1], rotation, offset, 52., 0.))
+
+    return transform, {"method": METHOD, "matched_anchors": len(before),
+                       "anchor_rms_pixels": float(np.sqrt(np.mean(errors**2))),
+                       "target_residual_pixels": float(target_error), "rotation_degrees": float(np.angle(rotation, deg=True))}
+
+
+def _short_shift(source, current, target):
+    host = _centroid(source, target)
+    if host is None or abs(host - target) > 3.:
+        return None
+    measured = _centroid(current, host)
+    if measured is None:
+        return None
+    anchors = _reference(source, _anchors)
+    anchors = anchors[np.abs(anchors - host) >= 24.]
+    pairs = [(seed, point) for seed in anchors if (point := _centroid(current, seed)) is not None]
+    if len(pairs) < max(9, .5 * len(anchors)):
+        return None
+    before, after = np.asarray(pairs).T
+    return _rigid(before, after, host, measured)
+
+
+def _seed_offsets(source, current, turn):
+    from scipy.spatial import cKDTree
+
+    shifts = (_mosaic(current, 52., 0.)[:, None] - turn * _mosaic(source, 52., 0.)).ravel()
+    tree = cKDTree(_xy(shifts))
+    counts = tree.query_ball_point(tree.data, 9, return_length=True)
+    return shifts, counts
+
+
+def _quarter_turn(reference, current, target, turn, *, robust=False):
     from scipy.spatial import cKDTree
 
     if min(len(reference), len(current)) < 10:
@@ -54,19 +224,20 @@ def _quarter_turn(reference, current, target, turn):
     source = np.delete(reference, candidates[0])
     #seed shifts across both detectors
     gap, tilt, rotation = 52., 0., turn
-    shifts = (_mosaic(current, gap, tilt)[:, None] - turn * _mosaic(source, gap, tilt)).ravel()
-    tree = cKDTree(_xy(shifts))
-    counts = tree.query_ball_point(tree.data, 9, return_length=True)
+    shifts, counts = _seed_offsets(source, current, turn)
     if counts.max() < 9:
         return None
     offset = shifts[counts.argmax()]
-    for radius in (10, 3, 1.5):
+    minimum = 9
+    for radius in ((10, 3, 1.5, .85, .85) if robust else (10, 3, 1.5)):
         predicted = rotation * _mosaic(source, gap, tilt) + offset
         distance, nearest = cKDTree(_xy(_mosaic(current, gap, tilt))).query(_xy(predicted))
         good = distance < radius
         indices = nearest[good]
-        if len(indices) < 9 or len(set(indices)) != len(indices):
+        if len(indices) < minimum or len(set(indices)) != len(indices):
             return None
+        if radius == 1.5:
+            minimum = max(minimum, .75 * len(indices))
         start, end = source[good], current[indices]
         before, after = start.real >= 1024, end.real >= 1024
         if (min(before.sum(), (~before).sum(), after.sum(), (~after).sum()) < 3
@@ -90,16 +261,113 @@ def _quarter_turn(reference, current, target, turn):
     hits = np.flatnonzero(np.abs(current - expected) < .5)
     if len(hits) != 1 or hits[0] in indices:
         return None
+    if robust:
+        for points, host in ((start, check), (end, current[hits[0]])):
+            if (np.any(np.triu(abs(points[:, None] - points) < 24., 1))
+                    or np.any(abs(points - host) < 24.)
+                    or np.linalg.svd(_xy(points - points.mean()), compute_uv=False).min() < 350):
+                return None
 
     def transform(positions):
         points = np.atleast_2d(positions)
         return _xy(_project(points[:, 0] + 1j * points[:, 1], *fit))
 
+    transform._soi_metrics = {"method": METHOD, "matched_anchors": len(start),
+                              "anchor_rms_pixels": float(np.sqrt(np.mean(errors**2))),
+                              "target_residual_pixels": float(abs(current[hits[0]] - expected)),
+                              "rotation_degrees": float(np.angle(rotation, deg=True))}
     return transform
 
 
+def _windowed_turn(reference, candidates, data, target, turn):
+    """use rough offsets for detection only"""
+    hosts = reference[abs(reference - target) < 4.]
+    anchors = reference[abs(reference - target) >= 24.]
+    if len(hosts) != 1 or len(anchors) < 9 or len(candidates) < 10:
+        return None
+    shifts, counts = _seed_offsets(anchors, candidates, turn)
+    if counts.max() < 6:
+        return None
+    neighborhood = abs(shifts - shifts[counts.argmax()]) < 9.
+    rough = shifts[neighborhood].mean()
+    predicted = _project(np.r_[anchors, hosts], turn, rough, 52., 0.)
+    detected = [point for seed in predicted if np.isfinite(seed)
+                and (point := _centroid(data, seed, smooth=True)) is not None]
+    #repeat full fit from measured stars
+    return _quarter_turn(reference, np.asarray(detected, dtype=complex), target, turn, robust=True)
+
+
+def _broad_turn(source, current, target):
+    """detect broad pairs at independent resolutions"""
+    solutions = []
+    catalogs = [_reference(source, _binned_reference), _reference(source, _leveled)]
+    for size, threshold in ((4, 3.), (2, 4.), (2, 2.5)):
+        after = _stars(current, level=True, binning=size, threshold=threshold)
+        for before in catalogs:
+            for turn in (1j, -1j):
+                transform = _quarter_turn(before, after, target, turn, robust=True)
+                if transform is not None:
+                    transform._soi_metrics["detection_binning"] = size
+                    solutions.append(transform)
+    if not solutions:
+        for turn in (1j, -1j):
+            transform = _windowed_turn(catalogs[0], after, current, target, turn)
+            if transform is not None:
+                transform._soi_metrics["windowed_detection"] = True
+                solutions.append(transform)
+    if not solutions:
+        return None
+    #independent scales must agree
+    projected = np.asarray([f([target.real, target.imag])[0] for f in solutions])
+    if (np.max(np.linalg.norm(projected[:, None] - projected, axis=-1)) > 1.
+            or np.ptp([f._soi_metrics["rotation_degrees"] for f in solutions]) > .1):
+        return None
+    best = min(solutions, key=lambda f: (-f._soi_metrics["matched_anchors"], f._soi_metrics["anchor_rms_pixels"]))
+    return best, best._soi_metrics
+
+
+def mosaic_registration(source, current, first_header, header, target, comparisons, *, legacy=False):
+    if (source.shape != SHAPE or current.shape != SHAPE or header.get("NLLAYOUT") not in ("soi-563", "soi-568")
+            or first_header.get("NLLAYOUT") != header["NLLAYOUT"]):
+        return None
+    try:
+        verified = _same_setup(first_header, header)
+        if not verified and not legacy:
+            return None
+        position = complex(*target)
+        match = _short_shift(source, current, position) if verified else None
+        if match is None:
+            #mechanical rotator also tracks the sky
+            angle = (float(header["ROTATOR"]) - float(first_header["ROTATOR"]) + 180) % 360 - 180
+            if not abs(angle) > 60:
+                return None
+            for extract in ((_stars, _leveled) if verified else (_stars,)):
+                before, after = _reference(source, extract), extract(current)
+                solutions = [found for turn in (1j, -1j)
+                             if (found := _quarter_turn(before, after, position, turn)) is not None]
+                if len(solutions) > 1:
+                    return None
+                if solutions:
+                    match = solutions[0], solutions[0]._soi_metrics
+                    break
+            if verified and match is None:
+                match = _broad_turn(source, current, position)
+        if match is None:
+            return None
+        solved, metrics = match
+        mapped = solved([target, *comparisons])
+        visible = np.all((mapped >= 0) & (mapped < [2048, 2028]), axis=1)
+        if visible[0] and (len(visible) == 1 or visible[1:].any()):
+            #keep original comparison indices across frames
+            solved._soi_unavailable = frozenset(np.flatnonzero(~visible[1:]))
+            return solved, metrics
+    except (ValueError, TypeError, KeyError, RuntimeError, OverflowError, np.linalg.LinAlgError, FloatingPointError, MemoryError):
+        pass
+    return None
+
+
 def register(ordinary, images, filename, first_header, header, x, y, comparisons):
-    """use verified quarter turns for rotated mosaics"""
+    """use verified transforms before ordinary registration"""
     if images.shape == (2, 2056, 2048) and first_header.get("INSTRUME") == "IO:O":
         try:
             from .ioo_registration import registration
@@ -117,23 +385,8 @@ def register(ordinary, images, filename, first_header, header, x, y, comparisons
             recovered = registration(images[1], images[0], first_header, header, [x, y], comparisons)
             if recovered is not None:
                 return recovered[0]
-    if (images.shape == (2, 2028, 2048) and header.get("NLLAYOUT") in ("soi-563", "soi-568")
-            and first_header.get("NLLAYOUT") == header["NLLAYOUT"]):
-        try:
-            angle = (float(header["ROTATOR"]) - float(first_header["ROTATOR"]) + 180) % 360 - 180
-            if abs(angle) > 60:
-                #mechanical rotator also tracks the sky
-                source, current = _stars(images[1]), _stars(images[0])
-                solutions = [match for turn in (1j, -1j)
-                             if (match := _quarter_turn(source, current, complex(x, y), turn)) is not None]
-                if len(solutions) == 1:
-                    solved = solutions[0]
-                    mapped = solved([[x, y], *comparisons])
-                    visible = np.all((mapped >= 0) & (mapped < [2048, 2028]), axis=1)
-                    if visible[0] and (len(visible) == 1 or visible[1:].any()):
-                        #keep original comparison indices across frames
-                        solved._soi_unavailable = frozenset(np.flatnonzero(~visible[1:]))
-                        return solved
-        except (ValueError, TypeError, KeyError, RuntimeError, np.linalg.LinAlgError, FloatingPointError, MemoryError):
-            pass
+    if images.shape == (2, *SHAPE):
+        recovered = mosaic_registration(images[1], images[0], first_header, header, [x, y], comparisons, legacy=True)
+        if recovered is not None:
+            return recovered[0]
     return ordinary(images, filename)

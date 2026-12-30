@@ -1,6 +1,7 @@
 import ast
 import importlib.util
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -8,7 +9,8 @@ import numpy as np
 import pytest
 
 from app.exotic_fitting import guard_reference_comparisons
-from app.soi_registration import _quarter_turn, register
+from app import soi_registration
+from app.soi_registration import _quarter_turn, _rigid, mosaic_registration, register
 
 
 def fields(turn, gap=52):
@@ -20,6 +22,197 @@ def fields(turn, gap=52):
     keep = (np.abs(destination.real - 1050) > 60) & (np.abs(source.real - 1024) > 60)
     current = destination - (destination.real >= 1050) * gap
     return source[keep], current[keep]
+
+
+def _header():
+    return dict(NLLAYOUT="soi-563", NLROLE="science", TELESCOP="SOAR 4.1m", INSTRUME="SOI",
+                CCDSUM="2 2", PIXSCALE=.154, NLHOST="WASP-5", NLBAND="I", EXPTIME=3., ROTATOR=171.)
+
+
+def _drifting_stars():
+    source = np.array([305 + 1810j, 115 + 155j, 853 + 1410j, 370 + 915j, 156 + 1550j,
+                       686 + 572j, 570 + 1585j, 950 + 340j, 255 + 1121j, 1091 + 340j,
+                       1990 + 1527j, 1665 + 789j, 1487 + 1856j, 1873 + 270j, 1246 + 785j,
+                       1999 + 1945j, 1171 + 1314j])
+    rotation = np.exp(1j * np.radians(.09))
+    physical = source + (source.real >= 1024) * 52
+    offset = (1 - rotation) * (1050 + 1014j) + 1.3 - 1.5j
+    current = rotation * physical + offset - (source.real >= 1024) * 52
+    return source, current
+
+
+def _amplifiers(points, seed):
+    rng = np.random.default_rng(seed)
+    data = rng.standard_normal((2028, 2048), dtype=np.float32) * 3.
+    for i, bias in enumerate((1030., 923., 1144., 1233.)):
+        data[:, 512*i:512*(i+1)] += bias
+    for point in points:
+        x, y = round(point.real), round(point.imag)
+        yy, xx = np.mgrid[y-12:y+13, x-12:x+13]
+        data[y-12:y+13, x-12:x+13] += 2200 * np.exp(-((xx-point.real)**2 + (yy-point.imag)**2) / 8)
+    return data
+
+
+def test_short_shift_verifies_the_target_across_all_registration_paths(tmp_path):
+    from app.comparison_diagnostics import diagnose
+    from app.exotic_alignment import registration_pair, registration_reference
+    from app.models import ComparisonDiagnosticsRequest
+    from app.star_reference import reduction_coordinates
+
+    before, after = _drifting_stars()
+    source = registration_reference(_amplifiers(before, 1))
+    current = _amplifiers(after, 2)
+    snapshot = current.copy()
+    first, last = _header(), {**_header(), "ROTATOR": 96.}
+    target = [305, 1810]
+    comparisons = [[115, 155], [1091, 340]]
+    expected = np.column_stack((after.real, after.imag))[[0, 1, 9]]
+    ordinary = Mock(side_effect=AssertionError("Unexpected registration fallback"))
+    with patch.object(soi_registration, "_anchors", wraps=soi_registration._anchors) as reference:
+        for _ in range(2):
+            transform = register(ordinary, registration_pair([current, source]), "second", first, last,
+                                 *target, comparisons)
+            np.testing.assert_allclose(transform([target, *comparisons]), expected, atol=.05)
+        reference.assert_called_once()
+    np.testing.assert_array_equal(current, snapshot)
+    assert not source.flags.writeable
+    images = [(source, first), (current, last)]
+    request = ComparisonDiagnosticsRequest(reference_file="first", revision="a" * 64,
+                                           target=target, comparisons=comparisons)
+    frames = [{"path": "first"}, {"path": "second", "width": 2048, "height": 2028}]
+    with patch("app.comparison_diagnostics.read_identification_image", side_effect=images), \
+            patch("app.alignment_reference.ReferenceAlignment.find", ordinary):
+        measured = diagnose(tmp_path, request, frames, Event(), lambda *_: None)
+    assert measured["alignment_failures"] == 0
+    evidence = measured["points"][1]["registration"]
+    assert evidence["method"] == soi_registration.METHOD and evidence["matched_anchors"] == 16
+    assert evidence["anchor_rms_pixels"] < .05 and evidence["target_residual_pixels"] < .05
+    selection = SimpleNamespace(reference_frame="first", target=target, comparisons=comparisons)
+    with patch("app.color_camera.read_identification_image", side_effect=images), \
+            patch("astroalign.find_transform", ordinary):
+        details = {}
+        location, other = reduction_coordinates(tmp_path, selection, frames[1], registration=details)
+    assert details["method"] == soi_registration.METHOD
+    np.testing.assert_allclose([location, *other], expected, atol=.05)
+    ordinary.assert_not_called()
+
+
+def test_blurred_rotated_stars_recover_only_with_independent_native_positions():
+    source, current = fields(1j)
+    first = _header()
+    last = {**first, "ROTATOR": 334.}
+    image = _amplifiers(source, 5)
+    image.flags.writeable = False
+    broad = _amplifiers([], 277)
+    for i, point in enumerate(current):
+        x, y = round(point.real), round(point.imag)
+        yy, xx = np.mgrid[y-24:y+25, x-24:x+25]
+        broad[y-24:y+25, x-24:x+25] += (7. if i else 1000.) * np.exp(
+            -((xx-point.real)**2 + (yy-point.imag)**2) / 72.)
+    snapshot = broad.copy()
+    assert not len(soi_registration._leveled(broad))
+    target = [source[0].real, source[0].imag]
+    solution, evidence = mosaic_registration(image, broad, first, last, target, [])
+    assert evidence["detection_binning"] == 4
+    assert evidence["matched_anchors"] >= 9
+    assert evidence["target_residual_pixels"] < .5 and evidence["anchor_rms_pixels"] <= .5
+    np.testing.assert_allclose(solution(target)[0], [current[0].real, current[0].imag], atol=.5)
+    np.testing.assert_array_equal(broad, snapshot)
+    x, y = round(current[0].real), round(current[0].imag)
+    broad[y-24:y+25, x-24:x+25] = np.median(broad[y-26:y+27, x-26:x+27])
+    assert mosaic_registration(image, broad, first, last, target, []) is None
+
+
+def test_noisy_turn_rejects_multiple_targets_aliases_and_disagreeing_scales():
+    source, current = fields(1j)
+    assert _quarter_turn(source, current, source[0], 1j, robust=True)
+    duplicate = np.r_[current, current[0]]
+    assert _quarter_turn(source, duplicate, source[0], 1j, robust=True) is None
+    blended = current.copy()
+    blended[0] += 1
+    assert _quarter_turn(source, blended, source[0], 1j, robust=True) is None
+    assert _quarter_turn(source, current[:9], source[0], 1j, robust=True) is None
+    assert _quarter_turn(source, current[1:], source[0], 1j, robust=True) is None
+    contaminated = current.copy()
+    contaminated[1::2] += 1.4
+    contaminated[2::2] -= 1.4
+    assert _quarter_turn(source, contaminated, source[0], 1j, robust=True) is None
+    with patch.object(soi_registration, "_reference", return_value=source), \
+            patch.object(soi_registration, "_stars", side_effect=(current, current + 3., current)):
+        assert soi_registration._broad_turn(None, None, source[0]) is None
+
+
+def test_an_approximate_turn_still_requires_independent_measured_anchors():
+    source, current = fields(1j)
+    unrelated = np.random.default_rng(1)
+    trial = np.r_[current[1:7], unrelated.uniform(0, 2048, 8) + 1j * unrelated.uniform(0, 2028, 8)]
+    assert _quarter_turn(source, trial, source[0], 1j) is None
+    image = _amplifiers(current, 101)
+    transform = soi_registration._windowed_turn(source, trial, image, source[0], 1j)
+    assert transform._soi_metrics["matched_anchors"] >= 9
+    assert transform._soi_metrics["target_residual_pixels"] < .5
+    np.testing.assert_allclose(transform([source[0].real, source[0].imag])[0],
+                               [current[0].real, current[0].imag], atol=.05)
+    for subset in (current[:9], current[1:], []):
+        assert soi_registration._windowed_turn(source, trial, _amplifiers(subset, 101), source[0], 1j) is None
+
+
+def test_failed_sep_extraction_does_not_change_reference_pixels():
+    data = _amplifiers([], 222)
+    original = data.copy()
+    with patch("sep.extract", side_effect=Exception("internal pixel buffer full")):
+        assert not len(soi_registration._leveled(data))
+    np.testing.assert_array_equal(data, original)
+
+
+def test_rigid_matches_reject_wrong_target_sparse_repeated_and_single_chip_stars():
+    before, after = _drifting_stars()
+    assert _rigid(before[1:], after[1:], before[0], after[0])
+    assert _rigid(before[1:], after[1:], before[0], after[0] + .7) is None
+    assert _rigid(before, after, before[0], after[0]) is None
+    assert _rigid(before[1:9], after[1:9], before[0], after[0]) is None
+    assert _rigid(before[1:12], after[1:12], before[0], after[0])
+    assert _rigid(before[1:11], after[1:11], before[0], after[0]) is None
+    assert _rigid(before[1:], after[1:] * 1.02, before[0], after[0]) is None
+    duplicated = after.copy()
+    duplicated[-1] = duplicated[-2]
+    assert _rigid(before[1:], duplicated[1:], before[0], after[0]) is None
+    unrelated = after.copy()
+    unrelated[1::2] += 5j
+    assert _rigid(before[1:], unrelated[1:], before[0], after[0]) is None
+
+
+def test_different_sources_and_mutable_arrays_cannot_reuse_anchors():
+    first = _header()
+    source = np.broadcast_to(0., soi_registration.SHAPE)
+    target = [305, 1810]
+    with patch.object(soi_registration, "_short_shift", side_effect=AssertionError):
+        for change in ({"NLROLE": "flat"}, {"TELESCOP": "Liverpool Telescope"}, {"NLLAYOUT": "soi-568"},
+                       {"INSTRUME": "Y4KCam"}, {"CCDSUM": "1 1"}, {"NLHOST": "WASP-22"},
+                       {"NLBAND": "R"}, {"EXPTIME": 30}, {"PIXSCALE": .289}):
+            assert mosaic_registration(source, source, first, {**first, **change}, target, []) is None
+        assert mosaic_registration(source, source[:513, :513], first, first, target, []) is None
+    mutable = np.zeros((4, 4))
+    detect = Mock(side_effect=lambda data: data[0, 0])
+    assert soi_registration._reference(mutable, detect) == 0.
+    mutable[0, 0] = 1
+    assert soi_registration._reference(mutable, detect) == 1.
+    assert detect.call_count == 2
+
+
+def test_only_matching_targets_can_reuse_soi_diagnostics(tmp_path):
+    from app.comparison_diagnostics import subset_result
+    from app.comparison_stars import tracking_identity
+
+    name = "science/noirlab-" + "a"*32 + ".fits.fz"
+    tracking = tracking_identity(tmp_path, name, 2048, 2028)
+    assert tracking["soi_tracking"] == soi_registration.METHOD
+    assert "soi_tracking" not in tracking_identity(tmp_path, name, 2028, 2032)
+    assert "soi_tracking" not in tracking_identity(tmp_path, "other.fits", 2048, 2028)
+    original = {**tracking, "target": [305, 1810], "comparisons": [[115, 155]], "excluded_frames": []}
+    saved = {"state": "succeeded", "request": original}
+    assert subset_result(saved, {**original, "target": [305, 1800]}, []) is None
+    assert subset_result(saved, {**original, "soi_tracking": "stale"}, []) is None
 
 
 @pytest.mark.parametrize("turn", [1j, -1j])

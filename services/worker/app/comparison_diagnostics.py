@@ -36,7 +36,7 @@ def subset_result(saved, identity, frames):
         return None
     #tracking may verify the selected stars
     variable = {"excluded_frames"} if identity.get("rise_tracking") else {"comparisons", "excluded_frames"}
-    if not identity.get("rise_tracking") and not identity.get("ioo_tracking"):
+    if not any(identity.get(key) for key in ("rise_tracking", "ioo_tracking", "soi_tracking")):
         variable.add("target")
     if {key: value for key, value in original.items() if key not in variable} != {
         key: value for key, value in identity.items() if key not in variable
@@ -160,7 +160,7 @@ def spread_frames(frames, limit=SPREAD_FRAMES):
 
 def diagnose(dataset, request, frames, event, progress):
     from .alignment_reference import ReferenceAlignment
-    from . import ioo_registration
+    from . import ioo_registration, soi_registration
     from .liverpool_metadata import is_rise
     from .rise_registration import registration
     reference, reference_header = read_identification_image(dataset / request.reference_file)
@@ -175,7 +175,8 @@ def diagnose(dataset, request, frames, event, progress):
     points = []
     alignment_failures = 0
     ioo = reference.shape == ioo_registration.SHAPE and ioo_registration.eligible(reference_header)
-    if ioo:
+    soi = reference.shape == soi_registration.SHAPE and soi_registration.eligible(reference_header)
+    if ioo or soi:
         reference = np.array(reference, order="C", copy=True)
         reference.flags.writeable = False
     alignment = None
@@ -196,6 +197,9 @@ def diagnose(dataset, request, frames, event, progress):
             else:
                 try:
                     reliable = ioo_registration.registration(reference, data, reference_header, header, request.target) if ioo else None
+                    if soi:
+                        reliable = soi_registration.mosaic_registration(reference, data, reference_header, header,
+                                                                        request.target, request.comparisons)
                     if reliable is not None:
                         transform, recovery = reliable
                     else:

@@ -19,16 +19,21 @@ def reduction_coordinates(dataset: Path, selection: ReductionSelection, first: d
         import astroalign
         try:
             from .color_camera import read_identification_image
+            from .soi_registration import mosaic_registration
             source, reference_header = read_identification_image(dataset / selection.reference_frame)
             destination, first_header = read_identification_image(dataset / first["path"])
-            try:
-                transform, _ = astroalign.find_transform(source, destination)
-            except Exception:
-                from .rise_registration import registration as rise_registration
-                recovered = rise_registration(source, destination, reference_header, first_header,
-                                              selection.target, selection.comparisons)
-                if recovered is None:
-                    raise
+            recovered = mosaic_registration(source, destination, reference_header, first_header,
+                                             selection.target, selection.comparisons)
+            if recovered is None:
+                try:
+                    transform, _ = astroalign.find_transform(source, destination)
+                except Exception:
+                    from .rise_registration import registration as rise_registration
+                    recovered = rise_registration(source, destination, reference_header, first_header,
+                                                  selection.target, selection.comparisons)
+                    if recovered is None:
+                        raise
+            if recovered is not None:
                 transform, details = recovered
                 if registration is not None:
                     registration.update(details)
