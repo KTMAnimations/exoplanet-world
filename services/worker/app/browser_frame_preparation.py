@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 import uuid
+import zlib
 from tempfile import TemporaryDirectory
 
 from app.calibration import CalibrationSession
@@ -29,19 +30,22 @@ def preview_path(root, index, revision, *, review=None):
     return preview_cache_path(root / "previews" / "prepared" / identity, source, True, 512)
 
 
+def _read_cache(path):
+    with gzip.open(path, "rb") as source:
+        data = source.read(MAX_BYTES + 1)
+    return json.loads(data) if len(data) <= MAX_BYTES else None
+
+
 def cached_preview(root, index, revision):
     try:
-        with gzip.open(preview_path(root, index, revision), "rb") as source:
-            data = source.read(MAX_BYTES + 1)
-        if len(data) <= MAX_BYTES:
-            saved = json.loads(data)
-            if isinstance(saved, str) and re.fullmatch(r"[0-9a-f]{64}\.json\.gz", saved):
-                saved = read_preview(root / "preview-calibration" / "display" / saved)
-            if (isinstance(saved, dict) and saved.get("index") == index
-                    and saved.get("frame_review_revision") == revision
-                    and all(key in saved for key in ("file", "width", "height", "pixels", "calibration", "histogram", "auto_limits"))):
-                return saved
-    except (OSError, ValueError, EOFError):
+        saved = _read_cache(preview_path(root, index, revision))
+        if isinstance(saved, str) and re.fullmatch(r"[0-9a-f]{64}\.json\.gz", saved):
+            saved = read_preview(root / "preview-calibration" / "display" / saved)
+        if (isinstance(saved, dict) and saved.get("index") == index
+                and saved.get("frame_review_revision") == revision
+                and all(key in saved for key in ("file", "width", "height", "pixels", "calibration", "histogram", "auto_limits"))):
+            return saved
+    except (OSError, ValueError, EOFError, zlib.error):
         pass
     return None
 
@@ -50,9 +54,15 @@ def archive_cache(root, runtime):
     return root / "previews" / "archive" / runtime
 
 
-def read_archive_preview(file):
-    saved = read_preview(file)
-    if not saved or not isinstance(saved.get("info"), dict) or not isinstance(saved.get("measurement"), dict):
+def read_archive_preview(file, *, playback=True):
+    try:
+        #checks may omit the playback image
+        saved = read_preview(file) if playback else _read_cache(file)
+    except (OSError, ValueError, EOFError, zlib.error):
+        return None
+    if not isinstance(saved, dict) or not isinstance(saved.get("info"), dict) or not isinstance(saved.get("measurement"), dict):
+        return None
+    if saved.get("resolution") != "preview" and saved.get("checks_only") is not True:
         return None
     report = saved["info"].get("calibration")
     if (not isinstance(report, dict) or not report.get("existing_calibration") or report.get("applied")
@@ -62,7 +72,7 @@ def read_archive_preview(file):
     return saved
 
 
-def warm_archive_frame(root, runtime, path, checksum, source):
+def warm_archive_frame(root, runtime, path, checksum, source, *, playback=True):
     from app.archive_providers import PROVIDERS, filename_pattern
     from app.browser_lco_inputs import SHA256
     name = Path(path).name
@@ -72,7 +82,7 @@ def warm_archive_frame(root, runtime, path, checksum, source):
         raise ValueError("Invalid archive frame identity")
     destination = archive_cache(root, runtime) / f"{name}.gz"
     if destination.exists():
-        saved = read_archive_preview(destination)
+        saved = read_archive_preview(destination, playback=playback)
         if saved and saved["info"]["calibration"].get("source_sha256") == checksum:
             return True
     #work outside dataset until manifest admitted
@@ -85,14 +95,16 @@ def warm_archive_frame(root, runtime, path, checksum, source):
         try:
             if session.files:
                 return False
-            info, measurement = FramePreparation.measure({"path": path}, session, checksum, overview=overview)
+            info, measurement = FramePreparation.measure({"path": path}, session, checksum, overview=overview, playback=playback)
         finally:
             session.read.cache_clear()
         report = info.get("calibration", {})
-        if (not overview or not report.get("existing_calibration") or report.get("source_sha256") != checksum
+        if ((playback and not overview) or not report.get("existing_calibration") or report.get("source_sha256") != checksum
                 or not (report.get("on_demand") or report.get("unchanged_pixels"))):
             return False
         destination.parent.mkdir(parents=True, exist_ok=True)
+        if not playback:
+            overview["checks_only"] = True
         save_preview(destination, {**overview, "info": info, "measurement": measurement})
         return destination.is_file()
 
@@ -162,7 +174,8 @@ class Preparation:
     def measure(self, index, playback=True):
         frame = self.review["frames"][index]
         overview = {}
-        saved = read_archive_preview(self.warmed[frame["path"]]) if frame["path"] in self.warmed and not frame.get("error") else None
+        warmed = self.warmed.get(frame["path"])
+        saved = read_archive_preview(warmed, playback=playback) if warmed and not frame.get("error") else None
         report = saved["info"]["calibration"] if saved else {}
         #identical inputs give identical measurement
         if (saved and report.get("reference_file") == frame["path"]
@@ -171,7 +184,8 @@ class Preparation:
             info["uploaded_warning"] = frame.get("warning")
             report["frame_review_revision"] = self.revision
             measurement = saved.pop("measurement")
-            overview = saved
+            if playback:
+                overview = saved
         else:
             info, measurement = FramePreparation.measure(frame, self.session, self.revision, overview=overview, playback=playback)
         result = {"index": index, "token": self.token, "revision": self.revision,

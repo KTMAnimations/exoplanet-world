@@ -305,16 +305,16 @@ async function execute(message) {
     fs.mkdirTree(input);
     fs.mount(fs.filesystems.WORKERFS, {blobs:[{name:"original",data:message.source}]}, input);
     try {
-      python.globals.set("_archive_frame", JSON.stringify([root, message.path, message.sha256]));
+      python.globals.set("_archive_frame", JSON.stringify([root, message.path, message.sha256, message.playback !== false]));
       const prepared = python.runPython(`
 from pathlib import Path
 from app.browser_frame_preparation import warm_archive_frame
 from app.file_integrity import add_browser_frames, browser_verified
-_warm_root, _warm_path, _warm_sha = json.loads(_archive_frame)
+_warm_root, _warm_path, _warm_sha, _warm_playback = json.loads(_archive_frame)
 _warm_source = Path('/tmp/archive-frame/original')
 add_browser_frames({str(_warm_source): [_warm_source.stat().st_size, _warm_sha]})
 try:
-    _warm_result = warm_archive_frame(Path(_warm_root), _runtime_digest, _warm_path, _warm_sha, _warm_source)
+    _warm_result = warm_archive_frame(Path(_warm_root), _runtime_digest, _warm_path, _warm_sha, _warm_source, playback=_warm_playback)
 finally:
     browser_verified.pop(str(_warm_source.resolve()), None)
 _warm_result

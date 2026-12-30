@@ -217,7 +217,13 @@ def _liverpool_gzip(path: Path) -> bool:
     if not isinstance(path, Path) or not path.name.endswith(".fits.gz") or path.parent.name != "science":
         return False
     from .archive_providers import archive_dataset, filename_pattern
-    return bool(filename_pattern("liverpool").fullmatch(path.name) and archive_dataset(path.parent.parent) == "liverpool")
+    if not filename_pattern("liverpool").fullmatch(path.name):
+        return False
+    if sys.platform == "emscripten" and path.is_symlink():
+        #verified download before the archive manifest
+        from .file_integrity import browser_verified
+        return str(path.resolve()) in browser_verified
+    return archive_dataset(path.parent.parent) == "liverpool"
 
 
 def _liverpool_primary(path: Path):

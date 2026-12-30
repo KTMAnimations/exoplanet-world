@@ -208,7 +208,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
       if (cancellation.cancelled) return;
       const current = controllers.current.get(id);
       if (selected.current === id) setWorkspace(client);
-      const job = await client.importObservation(id);
+      const job = await client.importObservation(id, false, show ? true : "checks-only");
       if (controllers.current.get(id) !== current || cancellation.cancelled) return;
       client.startStaged(job);
       client.onChange();

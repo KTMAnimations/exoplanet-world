@@ -409,7 +409,7 @@ function browserAdapter({ storage, diagnosticsStatus = { state: "idle" }, timers
     '@/lib/client-log': { reportClientProblem(problem) { (globalThis.clientProblems ??= []).push(problem); }, watchUncaughtProblems() {}, reloadForUpdateOnce() { globalThis.pageReloads = (globalThis.pageReloads ?? 0) + 1; return true; } },
     '@/lib/draft-storage': { setStoredItem: (key, value) => (storage ?? { setItem() {} }).setItem(key, value) },
     '@/lib/browser-archive-limit': { checkBrowserArchive: async () => 'fits', browserArchiveSize: async file => file.size },
-    '@/lib/browser-disk-storage': { browserDiskAvailable: () => false },
+    '@/lib/browser-disk-storage': { browserDiskAvailable: () => false, readLocalSource: async source => source.file },
   })[name], fetch: network, Worker, Response, URL, Request, URLSearchParams, location: { origin: 'https://example.test' },
     BroadcastChannel: channel, ...timers, Uint8Array, ArrayBuffer, Blob, File, AbortController, AbortSignal, crypto: globalThis.crypto, structuredClone, queueMicrotask,
     navigator: { hardwareConcurrency:8, deviceMemory:8 }, indexedDB: {}, __BROWSER_WORKER_URL__: '/browser/worker-0000000000000000.js', localStorage: storage ?? { getItem: () => 'device', setItem() {} } });
@@ -3634,6 +3634,23 @@ test('choosing Server stops private preparation without registering or transferr
   h.workspace.dispose();
 });
 
+test('only hidden downloads omit playback from warmed frame checks', async () => {
+  for (const playback of [undefined, false]) {
+    const h = browserAdapter();
+    h.workspace.warmInterpreter(h.job.id);
+    const preparation = h.workspace.prepareDuringDownload(h.job.id, new AbortController().signal, playback);
+    const path = 'science/q_e_20130830_1_5060_1_1.fits.gz';
+    preparation.frameReady(path, {file:h.file, sha256:'b'.repeat(64), key:'a'.repeat(64)});
+    await h.workspace.downloadFrameWork;
+    preparation.close();
+    const warmed = h.commands.find(item => item.command === 'warm-archive-frame');
+    assert.equal(warmed.path, path);
+    assert.equal(warmed.playback, playback);
+    assert.equal(warmed.source, h.file);
+    h.workspace.dispose();
+  }
+});
+
 test('the science worker acknowledges warmup without mounting or dispatching Python work',async()=>{
   const replies=[],context=vm.createContext({postMessage:reply=>replies.push(reply)});
   const source=readFileSync(new URL('../services/browser_runner/worker.js',import.meta.url),'utf8');
@@ -3730,7 +3747,7 @@ test('private prepared jobs stay out of the visible account workspace until Loca
     async initialize(){}
     preparationStatus(id){return this.jobs.get(id)?.preparedOnly?'ready':undefined;}
     async prepareObservation(id){this.jobs.set(id,{id,preparedOnly:true,state:'ready'});this.onChange();}
-    async importObservation(id){return this.jobs.get(id);}
+    async importObservation(id,preparedOnly,warm){this.warm=warm;return this.jobs.get(id);}
     startStaged(job){job.preparedOnly=false;}
   }
   const react={useState(initial){const index=states.length;states.push(initial);return[initial,value=>{states[index]=typeof value==='function'?value(states[index]):value;}];},
@@ -3744,6 +3761,11 @@ test('private prepared jobs stay out of the visible account workspace until Loca
   assert.equal(states[0].length,0);assert.equal(states[7].job,'ready');
   await hook.open('job');
   assert.equal(states[0].length,1);assert.equal(states[0][0].preparedOnly,false);
+  assert.equal(states[2],clients.get('job'));
+  assert.equal(clients.get('job').warm,true);
+  await hook.prepare('hidden',true);
+  await hook.acquire('hidden');
+  assert.equal(clients.get('hidden').warm,'checks-only');
   assert.equal(states[2],clients.get('job'));
 });
 

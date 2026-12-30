@@ -1424,7 +1424,7 @@ export class BrowserWorkspace {
     }
   }
 
-  private prepareDuringDownload(id: string, signal: AbortSignal) {
+  private prepareDuringDownload(id: string, signal: AbortSignal, playback = true) {
     const queue: {path: string; source: LocalSource}[] = [];
     let closed = false, draining = false;
     const current = () => !closed && !signal.aborted && !this.active && this.hasControl() && this.warmedFor === id;
@@ -1441,7 +1441,8 @@ export class BrowserWorkspace {
           if (this.warmedSources.has(identity)) continue;
           const file = await readLocalSource(source);
           if (!current()) return;
-          if (await this.rpc("warm-archive-frame", {id}, {path, source:file, sha256:source.sha256, storageKey:source.key})) {
+          if (await this.rpc("warm-archive-frame", {id}, {path, source:file, sha256:source.sha256, storageKey:source.key,
+            ...(playback ? {} : {playback:false})})) {
             this.warmedSources.add(identity);
           }
         }
@@ -1518,7 +1519,7 @@ export class BrowserWorkspace {
     if (this.archivePrefetch === task) this.archivePrefetch = null;
   }
 
-  async importObservation(id: string, preparedOnly = false, warm = true) {
+  async importObservation(id: string, preparedOnly = false, warm: boolean | "checks-only" = true) {
     if (this.disposed) throw new Error("Browser workspace closed");
     if (this.observationId && id !== this.observationId) throw new Error("Open this observation in its own workspace.");
     if (!preparedOnly && this.archivePreparation) await this.archivePreparation.staged;
@@ -1537,7 +1538,7 @@ export class BrowserWorkspace {
     }
   }
 
-  private async importOriginal(id: string, signal: AbortSignal, preparedOnly = false, warm = true) {
+  private async importOriginal(id: string, signal: AbortSignal, preparedOnly = false, warm: boolean | "checks-only" = true) {
     if (!/^[a-f0-9-]{36}$/.test(id)) throw new Error("Invalid observation.");
     if (!this.jobs.has(id)) {
       const record = await stored<Saved | undefined>("readonly", store => store.get(id));
@@ -1694,7 +1695,7 @@ export class BrowserWorkspace {
       await saveTransfer();
       {
         if (!saved && warm) this.warmInterpreter(id);
-        const preparation = this.prepareDuringDownload(id, signal);
+        const preparation = this.prepareDuringDownload(id, signal, warm !== "checks-only");
         let reported = "";
         const reportTransfer = (completed: number, total: number) => {
           const message = frameTransferReport(completed, total);

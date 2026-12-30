@@ -203,7 +203,10 @@ class BrowserParallelPreparationTests(unittest.TestCase):
         self.assertEqual(self.context.payload["completed"], 0)
 
     def test_download_preparation_binds_bytes_runtime_path_and_final_review(self):
-        from app.browser_frame_preparation import warm_archive_frame
+        from app.browser_frame_preparation import archive_cache, warm_archive_frame
+        from app.file_integrity import browser_verified
+        from app.lco_inputs import inflate_liverpool
+        from types import SimpleNamespace
         from services.worker.tests.test_lco import raw_frame, image_data, frame_record, query
         from services.worker.tests.test_liverpool import HEADER
         from astropy.io import fits
@@ -225,6 +228,13 @@ class BrowserParallelPreparationTests(unittest.TestCase):
             path, runtime = "science/" + name, "a" * 64
             checksum = hashlib.sha256(original.read_bytes()).hexdigest()
             self.assertTrue(warm_archive_frame(root, runtime, path, checksum, original))
+            hidden = "c" * 64
+            with patch("app.preview._pixel_preview", side_effect=AssertionError("Unused playback")), \
+                    patch("app.inspector.sys", SimpleNamespace(platform="emscripten")), \
+                    patch.dict(browser_verified, {str(original.resolve()): (original.stat().st_size, checksum)}), \
+                    patch("app.lco_inputs.inflate_liverpool", wraps=inflate_liverpool) as inflated:
+                self.assertTrue(warm_archive_frame(root, hidden, path, checksum, original, playback=False))
+                self.assertEqual(inflated.call_count, int(provider == "liverpool"))
             self.assertFalse((root / "dataset").exists())
             self.assertFalse((root / "frame-preparation.json").exists())
             dataset = root / "dataset"
@@ -240,10 +250,23 @@ class BrowserParallelPreparationTests(unittest.TestCase):
             self.assertEqual(cold.plan()["download_prepared"], [])
             expected = cold.measure(0)
             context = Preparation(root, revision, runtime)
+            automatic = Preparation(root, revision, hidden)
+            checks_only = {k: v for k, v in expected.items() if k != "preview"}
             with patch("app.frame_preparation.FramePreparation.measure", side_effect=AssertionError("Repeated pixel checks")):
                 self.assertEqual(context.plan()["download_prepared"], [0])
                 got = context.measure(0)
+                self.assertTrue(warm_archive_frame(root, hidden, path, checksum, original, playback=False))
+                for reading in (automatic, context):
+                    result = reading.measure(0, playback=False)
+                    self.assertNotIn("preview", result)
+                    self.assertEqual({**result, "token": expected["token"]}, checks_only)
             self.assertEqual({**got, "token": expected["token"]}, expected)
+            #manual sessions can still request playback
+            manual = automatic.measure(0)
+            self.assertEqual({**manual, "token": expected["token"]}, expected)
+            checks = archive_cache(root, hidden) / f"{name}.gz"
+            checks.write_bytes(checks.read_bytes()[:-8])
+            self.assertEqual(automatic.measure(0, playback=False), checks_only | {"token": automatic.token})
             #different source takes the ordinary path
             (dataset / path).write_bytes(b"changed")
             fresh = Preparation(root, revision, runtime)
