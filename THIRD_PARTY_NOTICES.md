@@ -13,6 +13,19 @@ Copyright (c) 2020 Dani Biró.
 https://github.com/Daninet/hash-wasm
 Its full license is included at `/browser/licenses/hash-wasm-4.12.0.txt`.
 
+## Scientific calculations
+
+The paired inverse cosine in `services/worker/kernels/claret-flux.c` uses the
+positive branch of Sun's fdlibm `acos` as implemented in FreeBSD msun
+(`src/e_acos.c`) and Rust libm (`src/math/acos.rs`).
+
+Copyright (C) 1993 by Sun Microsystems, Inc. All rights reserved.
+
+Developed at SunSoft, a Sun Microsystems, Inc. business.
+Permission to use, copy, modify, and distribute this
+software is freely granted, provided that this notice
+is preserved.
+
 ## TransitLab
 
 The server-side ASTAP adapter, comparison-star suggestion algorithms, robust frame

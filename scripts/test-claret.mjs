@@ -16,7 +16,7 @@ def offline(request):
     raise AssertionError("Unexpected reference request: " + request)
 install_host_transport(offline)
 cli = runpy.run_module("exotic.exotic", run_name="exotic.exotic")["main"].__globals__
-from app import exotic_claret
+from app import exotic_claret, exotic_claret_data
 from app.exotic_candidates import candidate_fitter
 from app.exotic_fit_rows import capture_fit_rows
 from app.exotic_fitting import guarded_fitting
@@ -24,8 +24,34 @@ from app.exotic_transit_cache import cached_transit_models
 from exotic.api import elca
 from pylightcurve.models.exoplanet_lc import transit as pytransit, transit_flux_drop
 from scipy.optimize import _numdiff
+`);
+const validation = WebAssembly.validate;
+try {
+  WebAssembly.validate = () => false;
+  python.runPython("legacy = exotic_claret.claret_kernel()\nassert not legacy.simd");
+} finally {
+  WebAssembly.validate = validation;
+}
+python.runPython(`
+with patch.object(exotic_claret, "_matching_angles", return_value=False):
+    assert not exotic_claret.claret_kernel().simd
+with patch.object(exotic_claret_data, "SIMD_SHA256", "0" * 64):
+    assert not exotic_claret.claret_kernel().simd
+with patch.object(exotic_claret, "_simd_kernel", side_effect=RuntimeError("unavailable")):
+    assert not exotic_claret.claret_kernel().simd
 
-kernel = exotic_claret.claret_kernel()
+match = exotic_claret._matching_angles
+def verify_angles(exports, sample):
+    assert match(exports, sample)
+    probe = np.random.default_rng(392)
+    for _ in range(256):
+        assert match(exports, probe.uniform(.5, 1., 4096))
+    return True
+
+with patch.object(exotic_claret, "_matching_angles", verify_angles):
+    kernel = exotic_claret.claret_kernel()
+assert kernel.simd
+print("Verified 1,048,576 paired inverse cosines against scalar interpreter math and tested scalar fallback.")
 rng = np.random.default_rng(203)
 u = [.45, -.1, .35, -.08]
 for p in [.0001, .13, .49999]:
@@ -44,6 +70,7 @@ for i in range(1000):
     expected = transit_flux_drop(ld, p, z)
     actual = kernel(ld, p, z)
     assert actual is not None and actual.tobytes() == expected.tobytes(), (i, p)
+    assert legacy(ld, p, z).tobytes() == actual.tobytes()
     assert z.tobytes() == before
 
 probe = np.random.default_rng(91)
@@ -59,21 +86,27 @@ for i in range(1000):
     before = t.tobytes()
     expected = pytransit(ld, p, *orbit, t)
     actual = kernel(ld, p, t, orbit)
+    reference = legacy(ld, p, t, orbit)
+    assert (actual is None) == (reference is None)
     assert t.tobytes() == before
     if actual is not None:
-        assert actual.tobytes() == expected.tobytes(), (i, p, orbit)
+        assert actual.tobytes() == reference.tobytes() == expected.tobytes(), (i, p, orbit)
         verified += 1
 assert verified > 900
 
 names = ("rprs", "tmid", "inc", "a1", "a2")
 checked = 0
-for i in range(250):
+for i in range(350):
     n = probe.integers(6, 382)
     t = 2460717.074 + probe.uniform(-.13, .12, n)
     x0 = np.array([probe.uniform(.001, .46), 2460717.074, probe.uniform(72., 90.),
                    probe.uniform(.15, 200.), probe.uniform(-1., 1.)])
     prior = dict(per=probe.uniform(.9, 4.2), ars=probe.uniform(3., 14.), omega=probe.uniform(-360., 720.),
                  ecc=0. if i % 3 == 0 else probe.uniform(1e-8, .84), u0=.34, u1=.07, u2=-.32, u3=.29)
+    if i >= 250:
+        t = x0[1] + prior["per"] * probe.uniform(-3., 3., n)
+        if i % 3 == 0:
+            x0[2] = probe.uniform(0., 1.e-5)
     prior.update(zip(names, x0))
     sample = SimpleNamespace(prior=prior, bounds=dict.fromkeys(names), time=t, airmass=probe.uniform(1., 2., n),
                              data=probe.uniform(.8, 1.2, n), dataerr=probe.uniform(.001, .005, n))
@@ -93,12 +126,14 @@ for i in range(250):
     assert dense(*args) is None
     remember(t, sample.prior)
     actual = dense(*args)
+    reference = legacy.jacobian(packed, n)
+    assert (actual is None) == (reference is None)
     if actual is not None:
-        assert actual.tobytes() == expected.tobytes() and actual.strides == expected.strides
+        assert actual.tobytes() == reference.tobytes() == expected.tobytes() and actual.strides == expected.strides
         last = x0 + (2 if side[-1] else 1) * np.diag(h)[-1]
         assert np.array([sample.prior[k] for k in names]).tobytes() == last.tobytes()
         checked += 1
-assert checked > 230
+assert checked > 295
 print(f"Verified {verified} orbits and {checked} central and one-sided three-point Jacobians.")
 
 fitter = cli["lc_fitter"]

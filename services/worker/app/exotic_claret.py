@@ -7,6 +7,31 @@ from types import FunctionType
 import numpy as np
 
 
+def _matching_angles(exports, values):
+    import js
+    address = exports.__heap_base.value
+    js.Float64Array.new(exports.memory.buffer, address, len(values)).assign(values)
+    return bool(exports.verify_angles(address, len(values)))
+
+
+def _simd_kernel(imports):
+    import js
+    from pyodide.ffi import to_js
+    from .exotic_claret_data import SIMD, SIMD_SHA256
+
+    binary = base64.b64decode(SIMD, validate=True)
+    if hashlib.sha256(binary).hexdigest() != SIMD_SHA256:
+        return None
+    source = to_js(binary)
+    if not js.WebAssembly.validate(source):
+        return None
+    module = js.WebAssembly.Module.new(source)
+    exports = js.WebAssembly.Instance.new(module, imports).exports
+    #require exact agreement with interpreter acos
+    values = np.linspace(.5, np.nextafter(1., 0.), 1024)
+    return exports if _matching_angles(exports, values) else None
+
+
 def claret_kernel():
     """isolated instance using numpy libm table"""
     import js
@@ -27,8 +52,14 @@ def claret_kernel():
     sample = np.linspace(-2., 2., 17)
     if np.exp(sample).tobytes() != np.array([_module._exp(float(v)) for v in sample]).tobytes():
         raise ValueError("Unexpected NumPy exponential implementation")
-    module = js.WebAssembly.Module.new(to_js(binary))
-    exports = js.WebAssembly.Instance.new(module, imports).exports
+    try:
+        exports = _simd_kernel(imports)
+    except Exception:
+        exports = None
+    simd = exports is not None
+    if not simd:
+        module = js.WebAssembly.Module.new(to_js(binary))
+        exports = js.WebAssembly.Instance.new(module, imports).exports
     memory = exports.memory
     pos = exports.__heap_base.value
     table = np.ascontiguousarray(gauss_table[3], dtype=np.float64)
@@ -68,6 +99,7 @@ def claret_kernel():
         return None
 
     evaluate.jacobian = jacobian
+    evaluate.simd = simd
     return evaluate
 
 
