@@ -55,8 +55,11 @@ class LiverpoolTests(unittest.TestCase):
             path.parent.mkdir(parents=True)
             pixels = np.arange(512 * 512, dtype=np.uint16).reshape(512, 512)
             header = fits.Header({k: v for k, v in HEADER.items() if not k.startswith("NAXIS")})
-            fits.PrimaryHDU(pixels, header).writeto(path)
+            primary = fits.PrimaryHDU(pixels, header)
+            primary.header["EXTEND"] = True
+            primary.writeto(path)
             expected = _image_header(path)
+            self.assertTrue(expected["EXTEND"])
             original = read_image(path)
             (root / "liverpool-source.json").write_text("{}")
             (root / "dataset/liverpool-provenance.json").write_text("{}")
@@ -70,7 +73,7 @@ class LiverpoolTests(unittest.TestCase):
 
     def test_gzip_multi_extension_keeps_banzai_science_and_bad_pixel_mask(self):
         from app.calibration import read_image
-        from app.inspector import _image_header
+        from app.inspector import _image_header, _liverpool_primary
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             path = root / "dataset/science/h_e_20190125_44_286_1_1.fits.gz"
@@ -88,6 +91,33 @@ class LiverpoolTests(unittest.TestCase):
             self.assertEqual(header["ORIGIN"], "LCOGT")
             self.assertEqual(data[0, 0], 11.)
             self.assertTrue(np.isnan(data[4, 5]))
+            raw = gzip.decompress(path.read_bytes())
+            #last member mimics primary image size
+            size = len(primary.header.tostring()) + primary.header.data_size_padded
+            path.write_bytes(gzip.compress(raw[:-size]) + gzip.compress(raw[-size:]))
+            self.assertIsNone(_liverpool_primary(path))
+            self.assertEqual(_image_header(path)["ORIGIN"], "LCOGT")
+            np.testing.assert_array_equal(read_image(path)[0], data)
+
+    def test_gzip_large_and_invalid_headers_fall_back_to_standard_reader(self):
+        from app.inspector import _image_header, _liverpool_primary
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            path = root / "dataset/science/h_e_20190125_44_286_1_1.fits.gz"
+            path.parent.mkdir(parents=True)
+            (root / "liverpool-source.json").write_text("{}")
+            (root / "dataset/liverpool-provenance.json").write_text("{}")
+            header = fits.Header({"TELESCOP": "Liverpool Telescope", "ORIGIN": "Liverpool JMU"})
+            for index in range(360):
+                header.add_history(f"Calibration step {index}")
+            header["FILTER1"] = "SDSS-I"
+            fits.PrimaryHDU(np.zeros((16, 16)), header).writeto(path)
+            self.assertIsNone(_liverpool_primary(path))
+            self.assertEqual(_image_header(path)["HISTORY"][-1], "Calibration step 359")
+            path.write_bytes(gzip.compress(b"No header"))
+            self.assertIsNone(_liverpool_primary(path))
+            with self.assertRaises((OSError, ValueError)):
+                _image_header(path)
 
     def test_only_verified_unbinned_ioo_geometry_exceeds_regular_pixel_limit(self):
         from app.image_analysis import image_too_large

@@ -191,20 +191,37 @@ def _liverpool_gzip(path: Path) -> bool:
     return bool(filename_pattern("liverpool").fullmatch(path.name) and archive_dataset(path.parent.parent) == "liverpool")
 
 
+def _liverpool_primary(path: Path):
+    """skip inflating verified single image archives"""
+    import gzip
+    import io
+    from .liverpool_metadata import is_liverpool
+    try:
+        with path.open("rb") as raw:
+            with gzip.GzipFile(fileobj=raw) as source:
+                prefix = io.BytesIO(source.read(8 * 2880))
+            header = fits.Header.fromfile(prefix)
+            if not header.get("SIMPLE") or header.get("NAXIS") != 2 or not is_liverpool(header):
+                return None
+            raw.seek(-4, 2)
+            if prefix.tell() + header.data_size_padded != int.from_bytes(raw.read(4), "little"):
+                return None
+            #gzip size covers only the last member
+            raw.seek(1)
+            tail = b""
+            while chunk := raw.read(1024**2):
+                if re.search(rb"\x1f\x8b\x08[\x00-\x1f]", tail + chunk):
+                    return None
+                tail = chunk[-3:]
+            return header
+    except (OSError, ValueError, EOFError, TypeError, KeyError):
+        return None
+
+
 def _image_header(path: Path) -> fits.Header:
     if _liverpool_gzip(path):
-        #skip inflating verified single image archives
-        import gzip
-        import io
-        from .liverpool_metadata import is_liverpool
-        with gzip.open(path, "rb") as source:
-            prefix = source.read(32 * 2880)
-        try:
-            header = fits.Header.fromfile(io.BytesIO(prefix))
-        except (OSError, ValueError):
-            header = None
-        if (header is not None and header.get("SIMPLE") and not header.get("EXTEND")
-                and header.get("NAXIS") == 2 and is_liverpool(header)):
+        header = _liverpool_primary(path)
+        if header is not None:
             from .color_camera import bayer_pattern
             bayer_pattern(header)
             return header
