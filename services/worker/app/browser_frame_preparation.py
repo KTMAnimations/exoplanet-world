@@ -21,9 +21,9 @@ def read_json(path, default=None):
     return json.loads(path.read_text()) if path.is_file() else default
 
 
-def preview_path(root, index, revision):
-    #display data never enters science sequence
-    review = read_json(root / "observation-review.json")
+def preview_path(root, index, revision, *, review=None):
+    if review is None:
+        review = read_json(root / "observation-review.json")
     source = root / "dataset" / review["frames"][index]["path"]
     identity = hashlib.sha256(json.dumps([revision, VERSION, SCREENING_VERSION, calibration_runtime()], sort_keys=True).encode()).hexdigest()
     return preview_cache_path(root / "previews" / "prepared" / identity, source, True, 512)
@@ -140,6 +140,7 @@ class Preparation:
             self.payload = saved
         self.token = str(uuid.uuid4())
         self.source_hashes = {}
+        self.encoded = None
 
     def plan(self):
         return {"token": self.token, "revision": self.revision, "identity": self.payload["identity"],
@@ -208,14 +209,39 @@ class Preparation:
             raise ValueError("Prepared preview belongs to another frame")
         return frame
 
-    def commit(self, request):
+    def checkpoint(self, name):
+        """write the same complete atomic snapshot"""
+        path = FramePreparation.path(self.dataset)
+        payload = self.payload
+        if payload["state"] != "preparing" or payload["total"] < 64:
+            self.encoded = None
+            FramePreparation.write(path, payload)
+            return
+
+        def encode(value):
+            return json.dumps(value, allow_nan=False, separators=(",", ":")).encode("ascii")
+
+        #completed rows stay immutable until screening
+        fields = ("frames", "_measurements")
+        if self.encoded is None:
+            self.encoded = {key: bytearray(encode(payload[key])[1:-1]) for key in fields}
+        else:
+            for key in fields:
+                self.encoded[key].extend(b"," + encode({name: payload[key][name]})[1:-1])
+        control = encode({k: v for k, v in payload.items() if k not in fields})
+        temporary = path.with_suffix(".tmp")
+        temporary.write_bytes(b"".join((control[:-1], b',"frames":{', self.encoded["frames"],
+                                        b'},"_measurements":{', self.encoded["_measurements"], b'}}')))
+        temporary.replace(path)
+
+    def commit(self, request, *, incremental=False):
         frame = self.validate_result(request)
         if frame["path"] in self.payload["frames"]:
             return FramePreparation.public(self.payload)
         if not FramePreparation.frame_cached(self.dataset, request["info"]):
             raise ValueError("Prepared image cache is incomplete")
         if request.get("preview"):
-            path = preview_path(self.root, request["index"], self.revision)
+            path = preview_path(self.root, request["index"], self.revision, review=self.review)
             try:
                 report = request["info"]["calibration"]
                 cache = self.root / "preview-calibration"
@@ -230,6 +256,7 @@ class Preparation:
             except OSError:
                 pass  #checks stay valid when display cache fills
         payload = self.payload
+        previous = payload.copy()
         payload["frames"][frame["path"]] = request["info"]
         payload["_measurements"][frame["path"]] = request["measurement"]
         payload.update(completed=len(payload["frames"]),
@@ -244,13 +271,24 @@ class Preparation:
             payload.pop("_measurements", None)
             payload.update(state="succeeded", message="Frame calibration and background checks complete.")
             self.session.release_images()
-        FramePreparation.write(FramePreparation.path(self.dataset), payload)
+        try:
+            self.checkpoint(frame["path"])
+        except Exception:
+            #resume only from the durable snapshot
+            self.encoded = None
+            previous["frames"].pop(frame["path"])
+            previous["_measurements"].pop(frame["path"])
+            self.payload = previous
+            raise
         if warmed := self.warmed.pop(frame["path"], None):
             try:
                 warmed.unlink(missing_ok=True)
             except OSError:
                 pass
-        return FramePreparation.public(payload)
+        status = FramePreparation.public(payload)
+        if incremental and payload["state"] == "preparing":
+            return {**status, "incremental": True, "frames": {frame["path"]: request["info"]}}
+        return status
 
 
 def start(root, revision, runtime=None):

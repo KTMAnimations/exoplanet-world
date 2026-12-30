@@ -629,15 +629,16 @@ def dispatch(request):
         context = preparation.context_for(root, request)
         #unwatched review skips playback images
         playback = request.get("playback") is not False
+        incremental = request.get("incremental") is True
         if command == "preparation-local":
-            return context.commit(context.measure(request["index"], playback=playback))
+            return context.commit(context.measure(request["index"], playback=playback), incremental=incremental)
         if command == "preparation-measure":
             return context.measure(request["index"], playback=playback)
         if command == "preparation-validate":
             context.validate_result(request)
             return True
         if command == "preparation-commit":
-            return context.commit(request)
+            return context.commit(request, incremental=incremental)
         raise ValueError("Unknown frame preparation operation")
     if command == "transit-model":
         from app.transit_model import saved_result, nasa_parameters

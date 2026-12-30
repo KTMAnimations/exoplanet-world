@@ -143,6 +143,55 @@ class BrowserParallelPreparationTests(unittest.TestCase):
         self.assertEqual(actual["frames"], engine.prepare_frames(self.expected)["frames"])
         self.assertEqual(Preparation(self.owner, self.revision).plan()["remaining"], [])
 
+    def test_large_sequence_checkpoints_are_complete_and_atomically_recoverable(self):
+        from app.frame_preparation import FramePreparation
+        root = self.root / "large"
+        fixtures.BrowserFramePreviewTests.preparation_dataset(root, 65)
+        revision = review_revision(json.loads((root / "observation-review.json").read_text()))
+        context = Preparation(root, revision)
+        path = root / "frame-preparation.json"
+        for index in (5, 21, 2):
+            result = context.measure(index, playback=False)
+            result["info"]["warning"] = 'Test "message" \n Ω'
+            status = context.commit(result, incremental=True)
+            self.assertEqual(list(status["frames"]), [f"science/{index:03}.fits"])
+            self.assertTrue(status["incremental"])
+            self.assertEqual(json.loads(path.read_text()), context.payload)
+        before = path.read_bytes()
+        interrupted = context.measure(12, playback=False)
+        with patch.object(Path, "replace", side_effect=OSError("disk failure")), self.assertRaisesRegex(OSError, "disk failure"):
+            context.commit(interrupted, incremental=True)
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(context.payload, json.loads(before))
+        self.assertEqual(context.commit(interrupted)["completed"], 4)
+        self.assertEqual(json.loads(path.read_text()), context.payload)
+        FramePreparation.write(path, context.payload)
+        resumed = Preparation(root, revision)
+        self.assertEqual(resumed.plan()["remaining"], [index for index in range(65) if index not in (5, 21, 2, 12)])
+        resumed.commit(resumed.measure(0, playback=False))
+        self.assertEqual(json.loads(path.read_text()), resumed.payload)
+
+    def test_incremental_progress_is_opt_in_and_final_screening_is_complete(self):
+        from app import browser_frame_preparation
+        request = {"jobId": "job", "revision": self.revision, "token": self.context.token, "playback": False}
+        with patch.object(engine, "root_for", return_value=self.owner), \
+                patch.dict(browser_frame_preparation.contexts, {str(self.owner): self.context}):
+            for index in (0, 3, 1, 2, 5, 4):
+                if index == 3:
+                    status = engine.dispatch({**request, "command": "preparation-commit", "incremental": True,
+                                              **self.remote_frame(index, playback=False)})
+                else:
+                    status = engine.dispatch({**request, "command": "preparation-local", "index": index,
+                                              "incremental": index != 1})
+                if index not in (1, 4):
+                    self.assertTrue(status["incremental"])
+                    self.assertEqual(list(status["frames"]), [f"science/{index:03}.fits"])
+                else:
+                    self.assertNotIn("incremental", status)
+                    self.assertEqual(len(status["frames"]), status["completed"])
+            self.assertEqual(status["state"], "succeeded")
+            self.assertTrue(all("screening" in info for info in status["frames"].values()))
+
     def test_stale_or_wrong_frame_results_cannot_modify_a_checkpoint(self):
         result = self.remote_frame(1)
         for patch in [{"token": "old-run"}, {"revision": "old-review"}, {"index": -1},

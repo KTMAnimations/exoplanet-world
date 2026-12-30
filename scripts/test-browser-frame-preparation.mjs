@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import ts from 'typescript';
 
 const delay = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
-function harness({memory=8, remoteFailure=false, startupDelay=0, size=1024, playback, calibrations=[]} = {}) {
+function harness({memory=8, remoteFailure=false, startupDelay=0, size=1024, playback, calibrations=[], incremental=false} = {}) {
   const frames = Array.from({length:20}, (_, index) => ({path:`science/${index}.fits`,error:null,width:size,height:size}));
   const completed = new Set(), owners = [], remote = [], progress = [], requests = [];
   let active = 0, peak = 0, cancelled = false, terminated = 0;
@@ -43,7 +43,19 @@ function harness({memory=8, remoteFailure=false, startupDelay=0, size=1024, play
       if (command === 'file') return new Uint8Array(4);
       if (command === 'preparation-source') return new Uint8Array([body.index]);
       if (command === 'preparation-local') await measure(body.index,owners);
-      if (command === 'preparation-commit' || command === 'preparation-local') {completed.add(body.index);return status();}
+      if (command === 'preparation-commit' || command === 'preparation-local') {
+        completed.add(body.index);
+        const update = status();
+        if (incremental) {
+          assert.equal(body.incremental, true);
+          const partial = update.state === 'preparing';
+          if (partial) update.incremental = true;
+          for (const index of partial ? [body.index] : completed) {
+            update.frames[frames[index].path] = {index, screened:!partial};
+          }
+        }
+        return update;
+      }
       throw new Error(command);
     }});
   return {runner,completed,owners,remote,progress,requests,get peak(){return peak;},get terminated(){return terminated;},cancel(){cancelled=true;runner.cancel();}};
@@ -66,6 +78,21 @@ test('two processing lanes overlap, stay bounded, and collect every original fra
   assert.equal(run.completed.size,20);
   assert.equal(run.progress.at(-1).state,'succeeded');
   assert.equal(run.terminated,1);
+});
+
+test('incremental progress merges both lanes without changing earlier snapshots', async () => {
+  const run = harness({incremental:true});
+  await run.runner.run('revision');
+  assert.ok(run.remote.length && run.owners.length);
+  for (const status of run.progress) {
+    assert.equal(Object.keys(status.frames).length, status.completed);
+    assert.ok(!('incremental' in status));
+    for (const [name, frame] of Object.entries(status.frames)) {
+      assert.equal(name, `science/${frame.index}.fits`);
+      assert.equal(frame.screened, status.state === 'succeeded');
+    }
+  }
+  assert.equal(run.progress.at(-1).completed, 20);
 });
 
 test('a failed extra interpreter retries its claimed frame in the owning worker', async () => {

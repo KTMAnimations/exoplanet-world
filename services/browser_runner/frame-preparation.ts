@@ -7,6 +7,7 @@ type Plan = {
   calibrations: { path: string; bytes: number }[];
 };
 type Prepared = Json & { files: { path: string; data: Uint8Array<ArrayBuffer> }[] };
+type Progress = FramePreparation & { incremental?: boolean };
 type Rpc = <T>(command: string, body?: Json, transfer?: Transferable[]) => Promise<T>;
 
 //extra interpreter overlaps owning worker
@@ -71,6 +72,13 @@ export class BrowserFramePreparation {
     const plan = await rpc<Plan>("preparation-plan", {revision});
     if (!this.current()) return;
     this.options.progress(plan.status);
+    let frames = plan.status.frames;
+    const progress = ({incremental, ...status}: Progress) => {
+      if (!this.current()) return;
+      //older workers still send complete snapshots
+      frames = incremental ? {...frames, ...status.frames} : status.frames;
+      this.options.progress({...status, frames});
+    };
     const prepared = new Set(plan.download_prepared);
     const warmed = plan.remaining.filter(index => prepared.has(index));
     const queue = plan.remaining.filter(index => !prepared.has(index));
@@ -78,8 +86,7 @@ export class BrowserFramePreparation {
     const request = (index: number) => ({index, revision, token:plan.token, ...(this.options.playback === false ? {playback:false} : {})});
     const local = async (index: number) => {
       if (!this.current()) return;
-      const status = await rpc<FramePreparation>("preparation-local", request(index));
-      if (this.current()) this.options.progress(status);
+      progress(await rpc<Progress>("preparation-local", {...request(index), incremental:true}));
     };
     const primary = async () => {
       while (this.current() && warmed.length) await local(warmed.shift()!);
@@ -120,8 +127,7 @@ export class BrowserFramePreparation {
           if (!this.current()) return;
           const result = await this.remote<Prepared>("preparation-measure", {...request(index), path:frame.path, source:new Blob([bytes])});
           if (!this.current()) return;
-          const status = await rpc<FramePreparation>("preparation-commit", result, result.files.map(file => file.data.buffer));
-          if (this.current()) this.options.progress(status);
+          progress(await rpc<Progress>("preparation-commit", {...result, incremental:true}, result.files.map(file => file.data.buffer)));
         } catch {
           this.closeWorker();
           //retry claimed frame without skipping it
