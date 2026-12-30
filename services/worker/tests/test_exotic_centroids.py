@@ -390,6 +390,17 @@ class LostTargetTests(unittest.TestCase):
                 run_exotic()
         self.assertEqual(len(measured), 70)
 
+    def test_confirmed_dimming_is_logged_without_modifying_measured_flux(self):
+        namespace, _, measured = self.photometry_main([800.] * 52 + [40.] * 8)
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {"EXOPLANET_WORLD_JOB_ROOT": root}), \
+                patch("app.exotic_process.runpy.run_module", return_value=namespace), patch("app.exotic_process.report_startup"), \
+                patch("app.exotic_process.shared_dimming", return_value=True) as check:
+            run_exotic()
+            audit = json.loads((Path(root) / "photometry-review.json").read_text())
+        self.assertEqual(check.call_count, 8)
+        self.assertEqual(audit["shared_dimming_frames"], measured[52:])
+        np.testing.assert_allclose(np.asarray(namespace["fitted"])[52:, 2], 40., rtol=.01)
+
     def test_other_images_keep_the_original_tracking_check(self):
         from app.exotic_process import LostTarget
         namespace, _, _ = self.photometry_main([800.] * 70)

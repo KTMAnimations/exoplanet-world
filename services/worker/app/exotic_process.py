@@ -36,6 +36,7 @@ try:
     from .nasa_snapshot import MAX_AGE_SECONDS as SAVED_CATALOG_AGE, SAVED_URL, valid_table
     from .lco_inputs import native_lco_inputs
     from .lco_pixels import is_banzai
+    from .soi_photometry import shared_dimming
     from .exotic_centroids import NonFiniteReferenceStar, guarded_centroid, initial_target_measurement, target_measurement_available
     from .exotic_catalog_cache import cached_catalog_scrape, complete_atmosphere
     from .exotic_alignment import accelerated_alignment
@@ -53,6 +54,7 @@ except ImportError:  #production runner invokes this as child script
     from nasa_snapshot import MAX_AGE_SECONDS as SAVED_CATALOG_AGE, SAVED_URL, valid_table
     from lco_inputs import native_lco_inputs
     from lco_pixels import is_banzai
+    from soi_photometry import shared_dimming
     from exotic_centroids import NonFiniteReferenceStar, guarded_centroid, initial_target_measurement, target_measurement_available
     from exotic_catalog_cache import cached_catalog_scrape, complete_atmosphere
     from exotic_alignment import accelerated_alignment
@@ -360,6 +362,7 @@ def run_exotic():
     target_validity = {}
     #last target fit per frame
     target_found = {}
+    confirmed_dimming = set()
     starting_peak = []
 
     @wraps(original)
@@ -389,13 +392,18 @@ def run_exotic():
                     stop = lost_target(list(target_found.values()), 0 if files is None else len(files))
                     if stop:
                         raise _ReferenceStarAbort(LostTarget(stop))
+                confirmed_dimming.discard(filename)
                 if (not target_validity[filename] and np.isnan(parameters[0])
-                        and is_banzai(local.get("image_header", {}))
+                        and is_banzai(local.get("image_header") or {})
                         and globals_["plateStatus"].statusByFilename.get(filename, {}).get("masked_target")):
                     target_found[filename] = None
                 else:
                     peak = float(parameters[2]) if target_validity[filename] else float("nan")
                     target_found[filename] = bool(np.isfinite(peak) and peak >= LOST_PEAK * starting_peak[0])
+                    if (0 < peak < LOST_PEAK * starting_peak[0]
+                            and shared_dimming(data, local.get("image_header", {}), parameters, local["psf_data"])):
+                        target_found[filename] = True
+                        confirmed_dimming.add(filename)
         info = local.get("exotic_infoDict")
         if guarded.masked_fits and isinstance(info, dict):
             note = "Masked PSF fitting uses finite wing samples only; masked cores are rejected."
@@ -464,6 +472,8 @@ def run_exotic():
             try:
                 path = Path(root) / "photometry-review.json"
                 temporary = path.with_suffix(".json.tmp")
+                if confirmed_dimming:
+                    initialization["shared_dimming_frames"] = [Path(name).name for name in target_found if name in confirmed_dimming]
                 temporary.write_text(json.dumps({"version": 1, **initialization, "masked_gaussian_fits": guarded.masked_fits,
                     "unavailable_target_frames": [Path(name).name for name, valid in target_validity.items() if not valid],
                     "policy": "native finite fits; finite-only Gaussian fitting for masked wings; intact 5x5 core required"}))
