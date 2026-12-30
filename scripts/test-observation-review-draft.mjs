@@ -559,6 +559,22 @@ test('a failed solve on an empty MicroObservatory first frame retries from the c
   harness.cleanup();
 });
 
+test('Liverpool retries a timed out first reference once only during unattended selection', async () => {
+  for (const [auto, saved, expected] of [[true, false, 'b'], [false, false, 'a'], [true, true, 'a']]) {
+    const draft = saved ? selectionDraft : { ...selectionDraft, targetInputs: ['', ''], comparisonInputs: ['', ''], comparisons: [], comparisonLabels: {} };
+    const values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(draft)]]);
+    const harness = selectionHarness(values, { auto, execution: 'browser', jobSourceName: 'Liverpool-GJ436.zip' });
+    await harness.settle();
+    for (const reference_file of ['a', expected]) {
+      harness.node('ReferenceAids').props.onSolution({ state: 'failed', reference_file, frame_review_revision: 'rev',
+        planet_name: 'K2-31 b', message: 'Local Astrometry.net did not finish within its time limit.' });
+      await harness.settle();
+      assert.equal(harness.node('ReferenceAids').props.reference.reference_file, expected);
+    }
+    harness.cleanup();
+  }
+});
+
 test('background comparison checks leave image selection, removal and form controls usable', async () => {
   const harness = selectionHarness();
   await harness.settle();

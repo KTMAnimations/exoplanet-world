@@ -448,6 +448,22 @@ test('only superseded browser failures trigger a fresh automatic solve on restor
   }
 });
 
+test('auto mode retries a restored local failure once without replacing a live submission', async () => {
+  for (const [state, submission_id, expected] of [
+    ['failed', null, 1], ['failed', 14, 0], ['running', null, 0], ['cancelled', null, 0], ['succeeded', null, 0],
+  ]) {
+    let posts = 0;
+    const harness = hookHarness('../src/components/reference-aids.tsx', { ...aidProps, auto: true }, async (_url, options) => {
+      if (options.method === 'POST') posts++;
+      return Response.json({ ...solution(state), solver: 'local-astrometry.net', submission_id, chart_projection_version: 3 });
+    }, { '@/lib/execution-context': { ExecutionContext: { value: 'browser' } } });
+    await harness.settle();
+    await harness.settle();
+    assert.equal(posts, expected, state);
+    harness.cleanup();
+  }
+});
+
 test('star selection reuses a verified review solve and promotes an unsuccessful attempt to foreground solving once', async () => {
   for (const earlyMatch of [true, false]) {
     const posts = [], gets = [];
@@ -734,9 +750,10 @@ test('the waits before the automatic solve and the target check keep their lengt
   const before = worker.length;
   await harness.settle({ ...aidProps, reference: { ...aidReference, reference_file: 'second.fits' } });
   const second = worker.slice(before).filter(timer => !timer.cancelled);
-  assert.equal(second.length, 1);
+  assert.deepEqual(second.map(timer => timer.delay).sort((a, b) => a - b), [500, 6000]);
+  assert.equal(page.includes(6000), false, 'A stale response also retries from the worker');
   await harness.settle({ ...aidProps, reference: { ...aidReference, reference_file: 'third.fits' } });
-  assert.equal(second[0].cancelled, true);
+  assert.ok(second.every(timer => timer.cancelled));
   harness.cleanup();
 
   const effects = [], delays = [];

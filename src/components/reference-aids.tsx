@@ -139,7 +139,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, auto = f
     if (stopping || starting && !browser || !catalogHost(planetName)) return;
     const generation = solveGeneration.current;
     const abort = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
+    let cancelPoll: (() => void) | undefined;
     let failures = 0;
     const poll = async () => {
       try {
@@ -175,19 +175,19 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, auto = f
             })();
           }
         }
-        if (starting || plateSolveActive(next.state) || next.catalog_state === "pending") timer = setTimeout(poll, 3000);
-        else if (next.state === "failed" && next.submission_id && ["submission_status", "job_status", "wcs_download"].includes(next.error_stage ?? "")) timer = setTimeout(poll, 5000);
-        else if (!lightweightStatus && next.state === "succeeded" && (next.catalog_retry_at || !next.chart_projection_version)) timer = setTimeout(poll, 5000);
+        if (starting || plateSolveActive(next.state) || next.catalog_state === "pending") cancelPoll = backgroundTimeout(poll, 3000);
+        else if (next.state === "failed" && next.submission_id && ["submission_status", "job_status", "wcs_download"].includes(next.error_stage ?? "")) cancelPoll = backgroundTimeout(poll, 5000);
+        else if (!lightweightStatus && next.state === "succeeded" && (next.catalog_retry_at || !next.chart_projection_version)) cancelPoll = backgroundTimeout(poll, 5000);
       } catch (reason) {
         if (!abort.signal.aborted && generation === solveGeneration.current) {
           failures += 1; setStatusAttempts(failures);
           setStatusError(apiErrorMessage(reason, "Could not check plate-solving status"));
-          if (failures < 6) timer = setTimeout(poll, 6000);
+          if (failures < 6) cancelPoll = backgroundTimeout(poll, 6000);
         }
       }
     };
     void poll();
-    return () => { abort.abort(); clearTimeout(timer); };
+    return () => { abort.abort(); cancelPoll?.(); };
   }, [fetch, jobId, reference, planetName, onSolution, onPreview, starting, stopping, retryVersion, calibrationAvailable, browser, showCalibrated, lightweightStatus]);
 
   useEffect(() => {
@@ -269,7 +269,10 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, auto = f
     const previous = automaticAttempt.current;
     const retryEarlyFailure = currentSolution.state === "failed" && previous !== attempt
       && (previous === `review:${identity}` || !preparingDuringReview && previous === `idle:${identity}`);
-    if (!needsSolve && !retryEarlyFailure) return;
+    //retry a restored automatic failure once
+    const retryRestored = auto && browser && solver === "auto" && previous === null && currentSolution.state === "failed"
+      && !currentSolution.submission_id && !preparingDuringReview;
+    if (!needsSolve && !retryEarlyFailure && !retryRestored) return;
     if (plateSolveActive(currentSolution.state) && !otherVersion && !currentSolution.superseded) return;
     if (currentSolution.solver === "header" && automaticAttempt.current !== attempt) onSolution(null);
     //paced from worker so hidden tabs work
@@ -278,7 +281,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, auto = f
       automaticAttempt.current = attempt;
       void solve(solver, false, reusable, preparingDuringReview, preparingDuringReview && suggestDuringReview);
     }, 500);
-  }, [browser, autoStart, preparingDuringReview, suggestDuringReview, disabled, calibrating, starting, stopping, solver, currentSolution, jobId, reference, planetName, showCalibrated, solve, needsSolve, reusable, otherVersion, automaticIdentity, automaticKey, onSolution]);
+  }, [auto, browser, autoStart, preparingDuringReview, suggestDuringReview, disabled, calibrating, starting, stopping, solver, currentSolution, jobId, reference, planetName, showCalibrated, solve, needsSolve, reusable, otherVersion, automaticIdentity, automaticKey, onSolution]);
   const stop = async () => {
     solveGeneration.current += 1;
     setKeyError(false); setStopping(true); setStarting(false);
