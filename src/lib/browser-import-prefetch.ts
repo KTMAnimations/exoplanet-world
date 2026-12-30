@@ -1,4 +1,5 @@
 import type { LocalSource } from "./browser-disk-storage";
+import { frameCheckpoint } from "./browser-directory-transfer.ts";
 import { ARCHIVE_DIRECTORIES, archiveFrameName, archiveFramePath, isDirectoryProvider, type ArchiveProvider } from "./archive-providers.ts";
 
 export type ArchivePrefetch = {id: string; userId: string; key: string; selection?: string;
@@ -20,7 +21,7 @@ export async function prefetchArchive(options: {
   const {saved, signal} = options;
   const verified = new WeakSet<LocalSource>();
   const offered = new WeakSet<LocalSource>();
-  let saving = Promise.resolve();
+  const checkpoint = frameCheckpoint(options.checkpoint);
   let zipFailures = 0;
   while (!signal.aborted) {
     //count fetch and save time in poll
@@ -84,13 +85,12 @@ export async function prefetchArchive(options: {
           if (valid && !verified.has(cached)) { try { await options.read(cached); verified.add(cached); } catch { valid = false; } }
           if (!valid) {
             const source = await options.download(new URLSearchParams({frame:String(frame.index),selection:current.selection}), archiveFrameName(frame.path), downloadSignal, frame.bytes, frame.sha256);
-            const commit = saving.then(async () => {
-              saved.files[frame.path] = source;
-              try { await options.checkpoint(); }
-              catch (error) { if (cached) saved.files[frame.path] = cached; else delete saved.files[frame.path]; throw error; }
-            });
-            saving = commit.catch(() => {});
-            try { await commit; }
+            try {
+              await checkpoint(() => { saved.files[frame.path] = source; }, () => {
+                if (cached) saved.files[frame.path] = cached;
+                else delete saved.files[frame.path];
+              });
+            }
             catch (error) { await options.remove(source).catch(() => {}); controller.abort(error); throw error; }
             verified.add(source);
             if (cached?.key === saved.key) await options.remove(cached).catch(() => {});

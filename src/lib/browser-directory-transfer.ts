@@ -3,6 +3,31 @@ import { ARCHIVE_DIRECTORIES, archiveFrameName, archiveFramePath, directoryProvi
 
 //bound download connections and hashers
 export const ORIGINAL_DOWNLOAD_CONCURRENCY = 4;
+
+//combine frames waiting behind one write
+export function frameCheckpoint(save: () => Promise<unknown>) {
+  type Change = { apply: () => void; undo: () => void; done: () => void; fail: (error: unknown) => void };
+  let writing = false;
+  const pending: Change[] = [];
+  const flush = async () => {
+    writing = true;
+    while (pending.length) {
+      const batch = pending.splice(0);
+      try {
+        for (const change of batch) change.apply();
+        await save();
+        for (const change of batch) change.done();
+      } catch (error) {
+        for (const change of batch.reverse()) { change.undo(); change.fail(error); }
+      }
+    }
+    writing = false;
+  };
+  return (apply: () => void, undo: () => void) => new Promise<void>((done, fail) => {
+    pending.push({ apply, undo, done, fail });
+    if (!writing) void flush();
+  });
+}
 //progress line changes once per frame
 export function frameTransferReport(framesDone: number, frameTotal: number) {
   return `Downloading frames ${framesDone} of ${frameTotal}`;
@@ -52,7 +77,7 @@ export async function downloadDirectoryFrames(options: {
   const controller = new AbortController();
   const signal = AbortSignal.any([options.signal, controller.signal]);
   let next = 0, completed = 0, failed = false, failure: unknown;
-  let saving = Promise.resolve();
+  const checkpoint = frameCheckpoint(options.checkpoint);
   const delays = options.retryDelays ?? FRAME_RETRY_DELAYS;
   //retry passing frame failures per frame
   const download = async (frame: Frame) => {
@@ -79,15 +104,7 @@ export async function downloadDirectoryFrames(options: {
         signal.throwIfAborted();
         if (!valid) {
           const file = await download(frame);
-          //one checkpoint writes manifest at once
-          const commit = saving.then(async () => {
-            const previous = files[index];
-            files[index] = file;
-            try { await options.checkpoint(); }
-            catch (error) { files[index] = previous; throw error; }
-          });
-          saving = commit.catch(() => {});
-          try { await commit; }
+          try { await checkpoint(() => { files[index] = file; }, () => { files[index] = cached; }); }
           catch (error) { await options.remove(file).catch(() => {}); throw error; }
           if (cached) await options.remove(cached).catch(() => {});
         }

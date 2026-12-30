@@ -46,16 +46,48 @@ test('archive checks subtract elapsed work without adding delay after a slow dow
 });
 
 test('verified frames reach client storage before the archive finishes and are not downloaded twice',async()=>{
-  const saved=initial(),downloads=[],offered=[];let finalFrameReady=false,checkpoints=0;
+  const saved=initial(),downloads=[],offered=[],checkpoints=[];let finalFrameReady=false;
   await prefetchArchive({...defaults(saved),
     status:async()=>status(finalFrameReady?frames:[frames[0]],finalFrameReady),
     download:async(query)=>{const index=Number(query.get('frame'));downloads.push(index);return source(frames[index]);},
-    checkpoint:async()=>{checkpoints++;},
-    frameReady:(path,file)=>{assert.equal(saved.files[path],file);offered.push(path);},
+    checkpoint:async()=>{checkpoints.push({...saved.files});},
+    frameReady:(path,file)=>{assert.equal(checkpoints.at(-1)[path],file);offered.push(path);},
     pause:async()=>{assert.deepEqual(offered,[frames[0].path]);assert.equal(saved.files[frames[0].path].sha256,digest);assert.equal(finalFrameReady,false);finalFrameReady=true;},
   });
   assert.deepEqual(offered,frames.map(frame=>frame.path));
-  assert.deepEqual(downloads,[0,1,2,3,4,5]);assert.equal(checkpoints,6);assert.equal(Object.keys(saved.files).length,6);
+  assert.deepEqual(downloads,[0,1,2,3,4,5]);
+  assert.deepEqual(checkpoints.map(files=>Object.keys(files).length),[1,2,5,6]);
+  assert.deepEqual(checkpoints.at(-1),saved.files);
+});
+
+test('a failed group of waiting frames preserves the last saved copy and can resume',async()=>{
+  const saved=initial(),removed=[],offered=[],downloads=[],batch=frames.slice(0,4);
+  const old={...source(batch[2]),file:'old',sha256:'c'.repeat(64)};
+  saved.files[batch[2].path]=old;
+  let savedCopy,writes=0;
+  const options={...defaults(saved),status:async()=>({...status(batch,true),total:4}),
+    download:async query=>{const index=Number(query.get('frame'));downloads.push(index);return source(batch[index]);},
+    remove:async file=>removed.push(file.file),
+    frameReady:(path,file)=>{assert.equal(savedCopy[path],file);offered.push(path);},
+    checkpoint:async()=>{
+      const snapshot={...saved.files};
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.deepEqual(saved.files,snapshot);
+      if(++writes===2){assert.equal(Object.keys(snapshot).length,4);throw Error('quota');}
+      savedCopy=snapshot;
+    },
+  };
+  await assert.rejects(prefetchArchive(options),/quota/);
+  assert.deepEqual(offered,[batch[0].path]);
+  assert.deepEqual(removed.sort(),['file-1','file-2','file-3']);
+  assert.deepEqual(saved.files,savedCopy);
+  assert.equal(saved.files[batch[2].path],old);
+  offered.length=0;
+  await prefetchArchive(options);
+  assert.deepEqual(downloads,[0,1,2,3,1,2,3]);
+  assert.deepEqual(offered.sort(),batch.map(frame=>frame.path));
+  assert.equal(removed.at(-1),'old');
+  assert.deepEqual(saved.files,savedCopy);
 });
 
 test('opening during selection publication waits for the first verified file', async () => {
