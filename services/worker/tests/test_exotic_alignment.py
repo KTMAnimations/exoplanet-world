@@ -94,6 +94,48 @@ class RegistrationTests(unittest.TestCase):
                     adapter.find_transform(reference[1:, 1:], current[1:, 1:])
                     self.assertEqual(detect.call_count, 2)
 
+    def test_raw_and_smoothed_reference_detections_both_survive_fallback(self):
+        import astroalign
+        namespace = {"np": np, "view_as_windows": view_as_windows, "aa": astroalign}
+        exec("def transformation(image, name): return None", namespace)
+        rng = np.random.default_rng(173)
+        y, x = np.indices((270, 280))
+        first = rng.normal(200., 1., x.shape)
+        for cx, cy in rng.uniform(15, 251, (32, 2)):
+            first += rng.uniform(400., 800.) * np.exp(-((x - cx)**2 + (y - cy)**2) / 6.)
+        reference = registration_reference(first)
+
+        def signature(operation, source, target):
+            random = np.random.default_rng(505)
+            with patch.object(np.random, "default_rng", return_value=random):
+                transform, matches = operation(source[:, :], target)
+                return transform.params.tobytes(), random.bit_generator.state, [v.tobytes() for v in matches]
+
+        with accelerated_alignment(namespace, workers=1):
+            scope = namespace["transformation"].__globals__
+            adapter, windows = scope["aa"], scope["view_as_windows"]
+
+            def smooth(image):
+                return np.median(windows(image, (5, 5)), axis=(2, 3))
+
+            filtered = smooth(reference)
+            self.assertFalse(filtered.flags.writeable)
+            with self.assertRaises(ValueError):
+                filtered.flags.writeable = True
+            for shift in (2, -1):
+                current = np.roll(first, shift, axis=1)
+                image, target = smooth(current), smooth(reference)
+                self.assertTrue(image.flags.writeable)
+                self.assertIs(target.base, filtered.base)
+                expected = [signature(astroalign.find_transform, reference, current),
+                            signature(astroalign.find_transform, filtered, image)]
+                with patch.object(astroalign, "_find_sources", wraps=astroalign._find_sources) as detect:
+                    actual = [signature(adapter.find_transform, reference, current),
+                              signature(adapter.find_transform, target, image)]
+                    self.assertEqual(actual, expected)
+                    self.assertEqual(detect.call_count, 4 if shift == 2 else 2)
+            self.assertEqual(len(adapter.references), 2)
+
 
 class AlignmentMedianTests(unittest.TestCase):
     def test_serial_runtime_keeps_bounded_alignment_without_a_thread_pool(self):

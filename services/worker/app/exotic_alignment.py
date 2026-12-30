@@ -54,8 +54,7 @@ def registration_pair(images):
 class _Registration:
     def __init__(self, library):
         self.library = library
-        self.owner = None
-        self.alignment = None
+        self.references = OrderedDict()
 
     def find_transform(self, source, target):
         #cache only full immutable reference views
@@ -64,10 +63,18 @@ class _Registration:
                 or type(source) is not np.ndarray or source.dtype != owner.dtype
                 or source.shape != owner.shape or source.strides != owner.strides):
             return self.library.find_transform(source, target)
-        if self.owner is None or self.owner() is not owner:
-            self.alignment = ReferenceAlignment(owner)
-            self.owner = ref(owner)
-        return self.alignment.find(target)
+        key = id(owner)
+        saved = self.references.get(key)
+        if saved is not None and saved[0]() is owner:
+            self.references.move_to_end(key)
+            return saved[1].find(target)
+        alignment = ReferenceAlignment(owner)
+        if alignment.source is not owner:
+            #retain raw and smoothed detections
+            self.references[key] = ref(owner), alignment
+            if len(self.references) > 2:
+                self.references.popitem(last=False)
+        return alignment.find(target)
 
 
 def _host_median_result(source):
@@ -138,6 +145,7 @@ class AlignmentMedian:
         self.workers = max(1, min(2, os.cpu_count() or 1)) if workers is None else max(1, min(2, workers))
         self.pool = ThreadPoolExecutor(max_workers=self.workers) if self.workers > 1 else None
         self.cache = OrderedDict()
+        self.reuse_reference = False
         self.cache_bytes, self.chunk_bytes = cache_bytes, chunk_bytes
         self.cached_bytes = 0
 
@@ -148,14 +156,20 @@ class AlignmentMedian:
             return _MedianWindow(self, image)
         return self.view_as_windows(image, window_shape, step=step)
 
+    def _read(self, image, stored):
+        if (self.reuse_reference and _registration_plane(image)
+                and image.flags.owndata and not image.flags.writeable):
+            stored.flags.writeable = False
+            return stored.view()
+        return stored.copy()
+
     def median(self, image):
         contiguous = np.ascontiguousarray(image)
         key = (image.shape, image.dtype.str,
                hashlib.sha256(memoryview(contiguous).cast("B")).digest())
         if key in self.cache:
             self.cache.move_to_end(key)
-            #keep cached result private
-            return self.cache[key].copy()
+            return self._read(image, self.cache[key])
         result = _compiled_median(image)
         if result is None:
             rows = image.shape[0] - 4
@@ -174,8 +188,9 @@ class AlignmentMedian:
             while self.cache and (self.cached_bytes + result.nbytes > self.cache_bytes or len(self.cache) >= 2):
                 _, previous = self.cache.popitem(last=False)
                 self.cached_bytes -= previous.nbytes
-            self.cache[key] = result.copy()
+            self.cache[key] = result
             self.cached_bytes += result.nbytes
+            return self._read(image, result)
         return result
 
     def close(self):
@@ -204,6 +219,7 @@ def accelerated_alignment(namespace, *, workers=None):
     library = globals_.get("aa")
     if getattr(library, "__name__", None) == "astroalign" and getattr(library, "__version__", None) == "2.6.2":
         globals_["aa"] = _Registration(library)
+        adapter.reuse_reference = True
     patched = FunctionType(original.__code__, globals_, original.__name__,
                            original.__defaults__, original.__closure__)
     patched.__kwdefaults__ = original.__kwdefaults__
