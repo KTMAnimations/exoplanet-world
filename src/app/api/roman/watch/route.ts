@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { romanAccessExpires } from "@/lib/roman-access";
+import { currentReport } from "@/lib/roman-watch-report";
 import { romanWatchRegistration, romanWorker } from "@/lib/worker";
 import type { RomanRun, RomanRunDetail } from "@/lib/roman-types";
 
@@ -21,7 +22,7 @@ function failure(status: number, error: string) {
 
 type Registration = { owner: string; image: string; catalog: string };
 
-async function registration(root: string, signal: AbortSignal): Promise<Registration> {
+async function registration(root: string, signal: AbortSignal): Promise<Registration | null> {
   try {
     return JSON.parse(await readFile(join(root, "account-settings", "roman-watch.json"), "utf8"));
   } catch (error) {
@@ -31,10 +32,15 @@ async function registration(root: string, signal: AbortSignal): Promise<Registra
     const reply = await romanWatchRegistration(signal);
     if (!reply.ok) {
       await reply.body?.cancel();
+      if (reply.status === 404) return null;
       throw error;
     }
     return reply.json();
   }
+}
+
+function brief({ state, progress, revision }: Pick<RomanRun, "state" | "progress" | "revision">) {
+  return { state, progress, revision };
 }
 
 async function summary(settings: Registration, signal: AbortSignal) {
@@ -47,7 +53,7 @@ async function summary(settings: Registration, signal: AbortSignal) {
   function status(kind: "image" | "catalog") {
     const run = runs.find(r => r.id === settings[kind] && r.release_product === kind &&
       r.mode === "archive" && r.data_kind === "science");
-    if (run) return { state: run.state, progress: run.progress, revision: run.revision };
+    if (run) return brief(run);
   }
   const image = status("image"), catalog = status("catalog");
   if (!image || !catalog) return failure(404, "Unknown watch.");
@@ -83,6 +89,14 @@ export async function GET(request: Request) {
     const root = process.env.EXOPLANET_WORLD_DATA_ROOT;
     if (!root) return failure(503, "Watch unavailable.");
     const settings = await registration(root, request.signal);
+    if (!settings) {
+      const report = currentReport();
+      if (!report) return failure(503, "Waiting for current watch status.");
+      if (file || result || revision || offset !== "0") return failure(404, "Evidence unavailable.");
+      return Response.json(product === null
+        ? { image: brief(report.image), catalog: brief(report.catalog) }
+        : report[product], { headers });
+    }
     if (!uuid.test(settings.owner)) return failure(503, "Watch unavailable.");
     if (product === null) {
       if (!uuid.test(settings.image) || !uuid.test(settings.catalog)) return failure(503, "Watch unavailable.");

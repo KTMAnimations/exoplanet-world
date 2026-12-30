@@ -19,4 +19,9 @@ export async function register() {
     const { startGalleryIndexNow } = await import("@/lib/gallery-indexnow");
     startGalleryIndexNow();
   }
+  if (process.env.NEXT_RUNTIME === "nodejs" && process.env.NODE_ENV === "production"
+    && process.env.EXOPLANET_WORLD_WORKER_TOKEN) {
+    const { startWatchReports } = await import("@/lib/roman-watch-publish");
+    startWatchReports();
+  }
 }

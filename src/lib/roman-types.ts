@@ -131,6 +131,12 @@ export type RomanCoverage = {
   };
   limitations: string[];
 };
+export type RomanWatchStatus = Pick<RomanRun, "state" | "progress" | "revision" | "watch" | "last_archive_check" | "next_check"> & {
+  status_only: true;
+  counts: Pick<RomanRun["counts"], "exposures" | "searched">;
+  total_results: number;
+  has_error: boolean;
+};
 export type RomanRunDetail = RomanRun & {
   latest_revision: number;
   inventory?: RomanInventory;

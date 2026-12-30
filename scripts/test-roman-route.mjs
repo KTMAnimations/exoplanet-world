@@ -298,7 +298,7 @@ test("the access route limits attempts and rejects invalid settings, origins and
   assert.equal(g.jar.size, 0);
 });
 
-function releaseWatch({ unlocked = true, registered = true, settingsError } = {}) {
+function releaseWatch({ unlocked = true, registered = true, settingsError, remote } = {}) {
   const api = {}, calls = [], lookups = [];
   const catalog = "3981eed8-c803-42d0-9bb1-f7ccbf46857f";
   const settings = { owner, image: run, catalog };
@@ -309,10 +309,11 @@ function releaseWatch({ unlocked = true, registered = true, settingsError } = {}
     } },
     "node:path": { join: (...parts) => parts.join("/") },
     "@/lib/roman-access": { romanAccessExpires: async () => unlocked ? Date.now() + 1000 : null },
+    "@/lib/roman-watch-report": { currentReport: () => remote?.currentReport() },
     "@/lib/worker": {
       romanWatchRegistration: async () => {
         lookups.push(true);
-        return Response.json(settings);
+        return remote ? new Response(null, { status: 404 }) : Response.json(settings);
       },
       romanWorker: async (account, suffix, opts) => {
         calls.push({ account, suffix, method: opts.method });
@@ -382,6 +383,72 @@ test("only missing settings use the worker's private read-only registration", as
   assert.equal((await denied.get("product=image")).status, 503);
   assert.equal(denied.lookups.length, 0);
   assert.equal(denied.calls.length, 0);
+});
+
+test("a separate web host accepts only fresh signed counters and never relays evidence or IDs", async () => {
+  const key = randomBytes(32).toString("hex");
+  let now = Date.now(), enabled = false, sent;
+  const env = { EXOPLANET_WORLD_SESSION_SECRET: key };
+  const catalog = "3981eed8-c803-42d0-9bb1-f7ccbf46857f";
+  const modules = {
+    "server-only": {}, "node:crypto": createRequire(import.meta.url)("node:crypto"),
+    "node:path": { join: (...parts) => parts.join("/") },
+    "node:fs/promises": { readFile: async () => JSON.stringify({ publishStatus: enabled, owner, image: run, catalog }) },
+    "@/lib/request-body": { jsonBody },
+    "@/lib/worker": { romanWorker: async (account, suffix, options) => {
+      assert.equal(account, owner);
+      assert.equal(options.method, "GET");
+      const product = suffix.startsWith("/" + run) ? "image" : "catalog";
+      return Response.json({
+        id: product === "image" ? run : catalog, mode: "archive", data_kind: "science",
+        release_product: product, config: { product, program: 1420, band: "F146", ra_deg: 42 },
+        state: "waiting", watch: true, revision: 0, progress: 0, message: "private",
+        counts: { exposures: 7, searched: 2 }, total_results: 1, results: [{ id: result }],
+      });
+    } },
+  };
+  function load(name) {
+    const file = new URL("../src/" + name + ".ts", import.meta.url);
+    const code = ts.transpileModule(readFileSync(file, "utf8"), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    }).outputText;
+    const api = {};
+    vm.runInNewContext(code, {
+      require: id => modules[id], exports: api, Date: { now: () => now }, Buffer,
+      AbortSignal, Response, process: { env }, fetch: async (url, opts) => {
+        assert.equal(url, "https://exoplanet.world/api/roman/watch/status");
+        assert.equal(opts.redirect, "error");
+        sent = new Request(url, opts);
+        return new Response(null, { status: 204 });
+      },
+    });
+    return api;
+  }
+  const remote = modules["@/lib/roman-watch-report"] = load("lib/roman-watch-report");
+  const publisher = load("lib/roman-watch-publish");
+  const { POST } = load("app/api/roman/watch/status/route");
+  const web = releaseWatch({ settingsError: "ENOENT", remote });
+  await publisher.publishStatus("/data");
+  assert.equal(sent, undefined);
+  enabled = true;
+  await publisher.publishStatus("/data");
+  const body = await sent.clone().text();
+  for (const value of [owner, run, catalog, result, "private", "ra_deg"]) assert.ok(!body.includes(value));
+  assert.equal((await POST(new Request(sent.url, { method: "POST", body }))).status, 403);
+  const modified = new Request(sent.url, { method: "POST", headers: sent.headers, body: body.replace("waiting", "failed") });
+  assert.equal((await POST(modified)).status, 403);
+  assert.equal((await web.get("summary=1")).status, 503);
+  assert.equal((await POST(sent.clone())).status, 204);
+  assert.equal((await POST(sent.clone())).status, 403);
+  assert.equal((await web.get("summary=1")).status, 200);
+  const data = await (await web.get("product=catalog")).json();
+  assert.equal(data.status_only, true);
+  assert.equal(data.counts.exposures, 7);
+  assert.equal((await web.get("product=image&file=zip")).status, 404);
+  assert.equal((await releaseWatch({ unlocked: false, remote }).get("summary=1")).status, 403);
+  now += 76_000;
+  assert.equal((await web.get("product=catalog")).status, 503);
+  assert.equal((await POST(sent)).status, 403);
 });
 
 test("watch reads are scoped to the registered public survey runs and fixed actions", async () => {

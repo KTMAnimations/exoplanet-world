@@ -5,10 +5,11 @@ import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { Back, Loading, Metrics, Notices, Problem, dispositions, format, kinds, useRomanRead } from "./shared";
 import { RunState } from "./runs";
-import type { RomanRun, RomanRunDetail } from "@/lib/roman-types";
+import type { RomanRun, RomanRunDetail, RomanWatchStatus } from "@/lib/roman-types";
 import styles from "./roman.module.css";
 
-function poll(run: RomanRunDetail) {
+function poll(run: RomanRunDetail | RomanWatchStatus) {
+  if ("status_only" in run) return 20_000;
   return run.state === "running" || run.state === "queued" ? 5000 : run.watch ? 20_000 : 0;
 }
 
@@ -34,7 +35,7 @@ function Product({ kind }: { kind: "image" | "catalog" }) {
   const [offset, setOffset] = useState(0);
   const [revision, setRevision] = useState(0);
   const path = "/watch?product=" + kind + (revision ? "&revision=" + revision : "");
-  const { data: run, error, retry } = useRomanRead<RomanRunDetail>(path + "&offset=" + offset, poll);
+  const { data: run, error, retry } = useRomanRead<RomanRunDetail | RomanWatchStatus>(path + "&offset=" + offset, poll);
   const link = "/api/roman/watch?product=" + kind + "&revision=" + run?.revision;
   function open(value: number) { setRevision(value); setOffset(0); }
   return <section className={styles.section}>
@@ -47,13 +48,18 @@ function Product({ kind }: { kind: "image" | "catalog" }) {
     {run && <>
       <Metrics items={{
         "Last archive check": time(run.last_archive_check), "Next check": time(run.next_check),
-        "Detector": run.config.ra_deg != null ? run.config.detector : undefined,
+        "Detector": "config" in run && run.config.ra_deg != null ? run.config.detector : undefined,
         "Exposures": run.counts.exposures, "Stars searched": run.counts.searched,
         "Signals": run.total_results,
       }} />
-      <p>{run.message}</p>
-      {run.error && <p role="alert">{run.error}</p>}
-      {run.revision > 0 && <>
+      {"status_only" in run ? <>
+        {run.has_error && <p role="alert">The last check reported an error.</p>}
+        {run.revision > 0 && <p>Revision {run.revision} · Evidence is on the watch server.</p>}
+      </> : <>
+        <p>{run.message}</p>
+        {run.error && <p role="alert">{run.error}</p>}
+      </>}
+      {"results" in run && run.revision > 0 && <>
         <div className={styles.row}>
           <div className={styles.actions}>
             {run.revision > 1 && <button className={styles.text} onClick={() => open(run.revision - 1)}>Previous</button>}
