@@ -107,6 +107,16 @@ class SparseFramePeakTests(unittest.TestCase):
         self.assertIsNone(frame_checks._sparse_peak_indices(data, center, np.zeros(center.shape, dtype=bool)))
         self.compare(data)
 
+    def test_raw_uint16_uses_sparse_checks_and_preserves_dense_warnings(self):
+        for image in (self.spikes, self.stars, self.spikes[:, ::-1]):
+            data = image.astype(np.uint16)
+            data[99:101, 200:202] = 65535
+            center = data[3:-3, 3:-3]
+            self.assertIsNotNone(frame_checks._sparse_peak_indices(data, center, center > 108))
+            self.compare(data)
+        self.assertIsNone(frame_checks._sparse_peak_indices(data, center, center > 0))
+        self.compare(np.asfortranarray(data))
+
     def test_failed_optional_index_allocation_uses_the_original_calculation(self):
         original = self.signature(self.spikes)
 

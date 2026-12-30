@@ -15,20 +15,22 @@ FRAME_CHECKS_VERSION = 3
 
 def _sparse_peak_indices(data, center, peaks):
     """same maxima, compare threshold candidates only"""
-    if data.dtype.kind != 'f' or data.dtype.itemsize not in (4, 8) or peaks.size < 65536:
+    if peaks.size < 65536 or (data.dtype != np.uint16 and (data.dtype.kind != 'f' or data.dtype.itemsize not in (4, 8))):
         return None
     try:
         if np.count_nonzero(peaks) > min(peaks.size // 8, 65536):
             return None
-        invalid = np.isnan(data)
-        if np.count_nonzero(invalid) > 4096:
-            return None
-        words = data[invalid].view(np.dtype('u' + str(data.dtype.itemsize)).newbyteorder(data.dtype.byteorder))
-        quiet = 1 << (51 if data.dtype.itemsize == 8 else 22)
-        #keep original path for signalling nans
-        if np.any((words & quiet) == 0):
-            return None
-        ys, xs = np.nonzero(peaks)
+        if data.dtype.kind == 'f':
+            invalid = np.isnan(data)
+            if np.count_nonzero(invalid) > 4096:
+                return None
+            words = data[invalid].view(np.dtype('u' + str(data.dtype.itemsize)).newbyteorder(data.dtype.byteorder))
+            quiet = 1 << (51 if data.dtype.itemsize == 8 else 22)
+            #keep original path for signalling nans
+            if np.any((words & quiet) == 0):
+                return None
+        #scan contiguous mask in row order
+        ys, xs = np.divmod(np.flatnonzero(peaks), peaks.shape[1])
         values = center[ys, xs]
         retained = np.ones(len(xs), dtype=bool)
         for dy in (-1, 0, 1):
@@ -53,7 +55,8 @@ def _single_pixel_warning(data: np.ndarray, finite: np.ndarray, *, sky=None) -> 
         background, noise = sky
     noise = max(noise, np.finfo(float).eps * max(1., abs(background)) * 32)
     center = data[3:-3, 3:-3]
-    peaks = np.isfinite(center) & (center > background + 8 * noise)
+    threshold = background + 8 * noise
+    peaks = center > threshold if data.dtype == np.uint16 else np.isfinite(center) & (center > threshold)
     sparse = _sparse_peak_indices(data, center, peaks)
     if sparse is None:
         for dy in (-1, 0, 1):
