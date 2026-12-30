@@ -4,6 +4,23 @@ import { apiErrorMessage, conciseErrorMessage, readApiPayload, readApiResponse, 
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
+import { autoStep } from '../src/lib/auto-queue.ts';
+
+test("a confirmed tracking loss survives browser error formatting without rerunning the fit", () => {
+  const log = [
+    "PythonError: Traceback (most recent call last):",
+    '  File "/science/engine.py", line 584, in reduce',
+    "ValueError: EXOTIC reduction failed: LostTarget: EXOTIC lost the target star in 51 of 60 frames: it was measuring empty sky. The telescope drifted or the frames' sky coordinates are wrong, and EXOTIC's image alignment could not recover the star.",
+  ].join("\n");
+  const error = apiErrorMessage(new Error(log), "Local computation failed");
+  assert.match(error, /^EXOTIC lost the target star in 51 of 60 frames\./);
+  assert.equal(conciseErrorMessage(error), error);
+  const step = autoStep({ execution: "browser", state: "working" }, { state: "failed", error });
+  assert.equal(step.bad, "Target lost");
+  assert.equal(autoStep({ execution: "browser", state: "working" }, {
+    state: "failed", error: conciseErrorMessage(log + "\nRuntimeError: catalog unavailable")
+  }).kind, "restore");
+});
 
 test("proxy HTML produces an actionable HTTP error", async () => {
   await assert.rejects(readApiResponse(new Response("<!DOCTYPE html><h1>Gateway Timeout</h1>", { status: 504 }), "Could not preview this frame"), error => {

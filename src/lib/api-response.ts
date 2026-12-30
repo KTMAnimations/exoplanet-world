@@ -19,6 +19,9 @@ export function conciseErrorMessage(message: string, context = "Could not comple
     text = text.split("\n").reverse().find(line => /^[\w.]+(?:Error|Exception):/.test(line.trim()))?.trim() ?? "";
   }
   text = text.replace(/^(?:(?:EXOTIC reduction failed|Unexpected worker error|PythonError|Error|ValueError|RuntimeError|NonFiniteReferenceStar|FitSetupError|CandidateFitError):\s*)+/, "").trim();
+  //preserve lost target counts for auto
+  const lost = /^(?:LostTarget: )?(EXOTIC lost the target star in \d+ of \d+ frames)\b/.exec(text);
+  if (lost) return `${lost[1]}. Check the target position and image alignment.`;
   if (!text || text.length > 200 || /<\/?(?:html|body|!doctype)|^(?:TypeError|SyntaxError|ReferenceError|AttributeError|KeyError|FileNotFoundError|PermissionError|OSError):/i.test(text)) {
     return `${sentence(context)}. Try again.`;
   }
