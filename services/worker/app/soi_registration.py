@@ -100,6 +100,14 @@ def _quarter_turn(reference, current, target, turn):
 
 def register(ordinary, images, filename, first_header, header, x, y, comparisons):
     """use verified quarter turns for rotated mosaics"""
+    if images.shape == (2, 2056, 2048) and first_header.get("INSTRUME") == "IO:O":
+        try:
+            from .ioo_registration import registration
+        except ImportError:
+            from ioo_registration import registration
+        recovered = registration(images[1], images[0], first_header, header, [x, y])
+        if recovered is not None:
+            return recovered[0]
     if images.shape == (2, 513, 513) and first_header.get("EWRISERG"):
         try:
             from .rise_registration import METHOD, registration

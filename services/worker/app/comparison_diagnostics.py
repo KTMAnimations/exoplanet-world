@@ -34,8 +34,10 @@ def subset_result(saved, identity, frames):
     original = saved.get("request", {})
     if not isinstance(original, dict):
         return None
-    #rise tracking verifies the selected stars
-    variable = {"excluded_frames"} if identity.get("rise_tracking") else {"comparisons", "target", "excluded_frames"}
+    #tracking may verify the selected stars
+    variable = {"excluded_frames"} if identity.get("rise_tracking") else {"comparisons", "excluded_frames"}
+    if not identity.get("rise_tracking") and not identity.get("ioo_tracking"):
+        variable.add("target")
     if {key: value for key, value in original.items() if key not in variable} != {
         key: value for key, value in identity.items() if key not in variable
     } or not set(original["excluded_frames"]).issubset(identity["excluded_frames"]):
@@ -158,6 +160,7 @@ def spread_frames(frames, limit=SPREAD_FRAMES):
 
 def diagnose(dataset, request, frames, event, progress):
     from .alignment_reference import ReferenceAlignment
+    from . import ioo_registration
     from .liverpool_metadata import is_rise
     from .rise_registration import registration
     reference, reference_header = read_identification_image(dataset / request.reference_file)
@@ -171,7 +174,11 @@ def diagnose(dataset, request, frames, event, progress):
             radii.append(5.)
     points = []
     alignment_failures = 0
-    alignment = ReferenceAlignment(reference)
+    ioo = reference.shape == ioo_registration.SHAPE and ioo_registration.eligible(reference_header)
+    if ioo:
+        reference = np.array(reference, order="C", copy=True)
+        reference.flags.writeable = False
+    alignment = None
     rise_reference = None
     for frame in frames:
         check_cancelled(event)
@@ -188,7 +195,13 @@ def diagnose(dataset, request, frames, event, progress):
                 coordinates = np.asarray(request.comparisons, dtype=float)
             else:
                 try:
-                    transform, _ = alignment.find(data)
+                    reliable = ioo_registration.registration(reference, data, reference_header, header, request.target) if ioo else None
+                    if reliable is not None:
+                        transform, recovery = reliable
+                    else:
+                        if alignment is None:
+                            alignment = ReferenceAlignment(reference)
+                        transform, _ = alignment.find(data)
                 except Exception:
                     check_cancelled(event)
                     if reference.shape != (513, 513) or not is_rise(reference_header) or not is_rise(header):

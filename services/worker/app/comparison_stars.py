@@ -576,6 +576,11 @@ def recommend(data, raw, header, wcs, target, filter_name, method, event, progre
 
 
 def tracking_identity(dataset, reference_file, width, height):
+    if (width, height) == (2048, 2056):
+        from .inspector import _image_header
+        from .ioo_registration import eligible, METHOD
+        if eligible(_image_header(dataset / reference_file)):
+            return {"ioo_tracking": METHOD}
     if (width, height) == (513, 513):
         from .inspector import _image_header
         from .liverpool_metadata import is_rise
