@@ -4,6 +4,28 @@ from functools import cached_property
 import numpy as np
 
 
+def image_too_large(width, height, *, header=None, reference_file=None):
+    """permit only verified unbinned liverpool geometry"""
+    if width * height <= 16_777_216:
+        return False
+    if (width, height) != (4096, 4112):
+        return True
+    if header is None:
+        #browser solve strips all original headers
+        from .archive_providers import filename_pattern
+        name = (reference_file or "").rsplit("/", 1)[-1]
+        return not (reference_file == f"science/{name}" and name.startswith("h_e_")
+                    and filename_pattern("liverpool").fullmatch(name))
+    if (header.get("NAXIS1"), header.get("NAXIS2")) != (width, height):
+        return True
+    from .liverpool_metadata import validate_header
+    try:
+        validate_header(header)
+    except (ValueError, TypeError, KeyError):
+        return True
+    return False
+
+
 def _uint16_sky(values):
     """Exact median and MAD without full floating-point images."""
     counts = np.zeros(65536, dtype=np.int64)

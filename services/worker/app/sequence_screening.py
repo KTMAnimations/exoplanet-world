@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .image_analysis import _median
+from .image_analysis import _median, image_too_large
 
 VERSION = 6
 #flag only pronounced background outliers
@@ -44,7 +44,7 @@ def measure_background(file: Path) -> dict:
 
 
 def measure_background_pixels(data, header) -> dict:
-    if data.size > 16_777_216:
+    if data.ndim != 2 or image_too_large(data.shape[1], data.shape[0], header=header):
         raise ValueError("Background check exceeds the image-size limit")
     from .color_camera import identification_pixels
     data = identification_pixels(data, header)

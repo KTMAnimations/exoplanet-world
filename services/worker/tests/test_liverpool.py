@@ -45,6 +45,65 @@ def listing(count=12, *, token="1234", band="clear,sdss-i"):
 
 
 class LiverpoolTests(unittest.TestCase):
+    def test_only_verified_unbinned_ioo_geometry_exceeds_regular_pixel_limit(self):
+        from app.image_analysis import image_too_large
+        header = {**HEADER, "NAXIS1": 4096, "NAXIS2": 4112, "CCDXBIN": 1, "CCDYBIN": 1, "PIXSCALE": .15185}
+        self.assertFalse(image_too_large(4096, 4096))
+        self.assertFalse(image_too_large(4096, 4112, header=header))
+        for changed in ({"CCDXBIN": 2}, {"TELESCOP": "Other"}, {"L1STATFL": 0}, {"INSTRUME": "RISE"},
+                        {"NAXIS1": 4097}, {"NAXIS2": 4097}, {"NAXIS1": 4112, "NAXIS2": 4096}):
+            with self.subTest(changed=changed):
+                bad = {**header, **changed}
+                self.assertTrue(image_too_large(bad["NAXIS1"], bad["NAXIS2"], header=bad))
+
+    def test_unbinned_frame_survives_review_and_stripped_browser_solve(self):
+        from app.browser_plate_solve import _image
+        from app.calibration import read_image
+        from app.frame_checks import frame_warning
+        from app.sequence_screening import measure_background_pixels
+        from services.browser_runner import engine
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            name = "science/h_e_20190125_44_286_1_1.fits"
+            source = root / "dataset" / name
+            source.parent.mkdir(parents=True)
+            header = {**HEADER, "CCDXBIN": 1, "CCDYBIN": 1, "PIXSCALE": .15185}
+            fits.PrimaryHDU(np.full((4112, 4096), 701, dtype=np.uint16),
+                            fits.Header({k: v for k, v in header.items() if not k.startswith("NAXIS")})).writeto(source)
+            self.assertIn("same value", frame_warning(source))
+            pixels, header = read_image(source, keep_uint16=True)
+            self.assertEqual(measure_background_pixels(pixels, header)["background_adu"], 701.)
+            with patch.object(engine, "_reference_image", return_value=({}, pixels, header)):
+                exported = engine.export_solve(root, {"reference_file": name})
+            content = Path(exported["path"]).read_bytes()
+            for bad in ("science/other.fits", name.replace("h_e_", "q_e_"), "other/" + name):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    _image(content, reference_file=bad)
+            with self.assertRaises(ValueError):
+                _image(content)
+            stripped, width, height = _image(content, reference_file=name)
+            self.assertEqual((width, height), (4096, 4112))
+            self.assertNotIn("TELESCOP", fits.getheader(io.BytesIO(stripped)))
+
+    def test_browser_inspection_limits_the_exception_to_ioo_directory_inputs(self):
+        from services.browser_runner import engine
+        frame = {"path": "science/h_e_20190125_44_286_1_1.fits.gz", "width": 4096, "height": 4112}
+        with tempfile.TemporaryDirectory() as temporary, patch.object(engine, "disk_backed", True), \
+                patch.object(engine, "image_scale", return_value=.15185), \
+                patch("app.runner.inspect_observation"), \
+                patch("app.browser_lco_inputs.directory_source", return_value={"source_sha256": "a" * 64}):
+            root = Path(temporary) / str(uuid4())
+            (root / "dataset").mkdir(parents=True)
+            (root / "liverpool-source.json").write_text("{}")
+            (root / "dataset/liverpool-provenance.json").write_text("{}")
+            review = root / "observation-review.json"
+            review.write_text(json.dumps({"frames": [frame]}))
+            self.assertEqual(engine.inspect(root, {"observerCode": "TEST"})["pixelScale"], .15185)
+            for bad in ({"width": 4097}, {"height": 4113}, {"path": "science/not-liverpool.fits.gz"}):
+                review.write_text(json.dumps({"frames": [{**frame, **bad}]}))
+                with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "16.8 million"):
+                    engine.inspect(root, {"observerCode": "TEST"})
+
     def test_query_rejects_urls_instruments_and_invalid_dates(self):
         self.assertEqual(liverpool.query(**SEARCH), SEARCH)
         for key, values in (("target", ["../x", "https://x", "", "x" * 81]),

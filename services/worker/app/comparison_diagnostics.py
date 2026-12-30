@@ -11,6 +11,7 @@ import numpy as np
 from .color_camera import read_identification_image, color_review
 from .comparison_stars import measure_star, saturation_limit
 from .executions import check_cancelled, ReductionCancelled
+from .image_analysis import image_too_large
 from .star_reference import inside_image
 
 VERSION = 5
@@ -158,7 +159,7 @@ def spread_frames(frames, limit=SPREAD_FRAMES):
 def diagnose(dataset, request, frames, event, progress):
     from .alignment_reference import ReferenceAlignment
     reference, reference_header = read_identification_image(dataset / request.reference_file)
-    if reference.size > 16_777_216:
+    if reference.ndim != 2 or image_too_large(reference.shape[1], reference.shape[0], header=reference_header):
         raise ValueError("Comparison diagnostics support images up to 16.8 million pixels")
     radii = []
     for pixel in request.comparisons:
@@ -177,7 +178,7 @@ def diagnose(dataset, request, frames, event, progress):
                 data, header = reference, reference_header
             else:
                 data, header = read_identification_image(dataset / frame["path"])
-            if data.size > 16_777_216 or data.shape != reference.shape:
+            if data.shape != reference.shape or image_too_large(data.shape[1], data.shape[0], header=header):
                 raise ValueError("Frame geometry differs from the reference")
             if frame["path"] == request.reference_file:
                 coordinates = np.asarray(request.comparisons, dtype=float)

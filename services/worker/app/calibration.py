@@ -18,6 +18,7 @@ from astropy.io import fits
 from astropy.nddata import CCDData
 
 from .calibration_storage import process_strips
+from .image_analysis import image_too_large
 from .storage import require_space
 from .file_lock import exclusive_file_lock
 from .reference_context import reference_context
@@ -30,7 +31,8 @@ def read_image(path: Path, *, calibrated: bool = False, keep_uint16: bool = Fals
         from .lco_pixels import is_banzai, banzai_pixels
         hdu = hdul["SCI"] if "SCI" in hdul and is_banzai(hdul["SCI"].header) else next(
             (item for item in hdul if isinstance(item, (fits.PrimaryHDU, fits.ImageHDU, fits.CompImageHDU)) and item.header.get("NAXIS") == 2), None)
-        if hdu is None or not 0 < hdu.header.get("NAXIS1", 0) * hdu.header.get("NAXIS2", 0) <= 16_777_216:
+        width, height = (hdu.header.get("NAXIS1", 0), hdu.header.get("NAXIS2", 0)) if hdu is not None else (0, 0)
+        if min(width, height) <= 0 or image_too_large(width, height, header=hdu.header):
             raise ValueError("Preview requires a two-dimensional FITS image of at most 16.8 million pixels.")
         #banzai products already calibrated, honor bpm
         if is_banzai(hdu.header):

@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 from astropy.io import fits
 
-from .image_analysis import ImageAnalysis
+from .image_analysis import ImageAnalysis, image_too_large
 
 
 FRAME_CHECKS_VERSION = 3
@@ -119,7 +119,7 @@ def image_statistics(data: np.ndarray, *, analysis=None) -> dict:
 
 def image_warning(hdu) -> str | None:
     try:
-        if hdu.header["NAXIS1"] * hdu.header["NAXIS2"] > 16_777_216:
+        if image_too_large(hdu.header["NAXIS1"], hdu.header["NAXIS2"], header=hdu.header):
             return "Automatic pixel check unavailable: image exceeds the 16-million-pixel preview limit."
         from .color_camera import identification_pixels
         return image_statistics(identification_pixels(hdu.data, hdu.header))["warning"]

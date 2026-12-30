@@ -16,7 +16,6 @@ import numpy as np
 
 ROOT = Path("/observations")
 MAX_EXPANDED = 768 * 1024**2
-MAX_IMAGE_PIXELS = 16_777_216
 disk_backed = False
 emit_callback = lambda _message: None
 
@@ -128,8 +127,11 @@ def inspect(root, request):
     for name, data in preserved.items():
         (root / name).write_bytes(data)
     if source.suffix == ".zip" or directory:
+        from app.image_analysis import image_too_large
         review = read_json(root / "observation-review.json")
-        if any(frame["width"] * frame["height"] > MAX_IMAGE_PIXELS for frame in review["frames"]):
+        if any(image_too_large(frame["width"], frame["height"],
+                               reference_file=frame.get("path") if directory and provider == "liverpool" else None)
+               for frame in review["frames"]):
             raise ValueError("Browser reductions support images up to 16.8 million pixels")
         #sequence screening must not block review
     if directory:
@@ -255,8 +257,9 @@ def _reference_image(root, request):
 def export_solve(root, request, *, local_copy=False):
     from astropy.io import fits
     from app.astrometry import header_wcs_hints, solve_hints
+    from app.image_analysis import image_too_large
     _, data, header = _reference_image(root, request)
-    if data.ndim != 2 or data.size > MAX_IMAGE_PIXELS:
+    if data.ndim != 2 or image_too_large(data.shape[1], data.shape[0], header=header):
         raise ValueError("Choose a reference frame up to 16 megapixels for server plate solving.")
     destination = root / "browser-reference.fits"
     if local_copy:

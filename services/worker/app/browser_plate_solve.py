@@ -18,10 +18,10 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import astap, local_astrometry
 from .astrometry import ACTIVE, HEADER_WCS_KEYS, plate_solver
 from .catalog_targets import resolve_planet_coordinates
+from .image_analysis import image_too_large
 from .models import PlanetName
 
 MAX_IMAGE_BYTES = 68 * 1024**2
-MAX_PIXELS = 16_777_216
 SOI_MATCH_REVISION = 2
 
 
@@ -98,7 +98,7 @@ def cancel(job_id: UUID, request: BrowserSolveRequest) -> dict:
     return {**payload, **capabilities()}
 
 
-def _image(content: bytes) -> tuple[bytes, int, int]:
+def _image(content: bytes, *, reference_file=None) -> tuple[bytes, int, int]:
     if not content or len(content) > MAX_IMAGE_BYTES:
         raise ValueError("Choose a reference frame up to 16 megapixels for server plate solving.")
     try:
@@ -108,7 +108,7 @@ def _image(content: bytes) -> tuple[bytes, int, int]:
             width, height = header.get("NAXIS1", 0), header.get("NAXIS2", 0)
             if (len(hdul) != 1 or header.get("NAXIS") != 2 or not isinstance(width, int)
                     or not isinstance(height, int) or min(width, height) < 8
-                    or width * height > MAX_PIXELS or header.get("BITPIX") != -32
+                    or image_too_large(width, height, reference_file=reference_file) or header.get("BITPIX") != -32
                     or "BSCALE" in header or "BZERO" in header):
                 raise ValueError
             pixels = np.asarray(hdul[0].data, dtype=np.float32)
@@ -125,7 +125,7 @@ def start(job_id: UUID, request: BrowserSolveRequest, content: bytes) -> dict:
     ready = capabilities()
     if not ready["configured"] or request.solver == "astap" and not ready["astap_configured"] or request.solver == "local-astrometry.net" and not ready["local_astrometry_configured"]:
         raise ValueError("The selected installed plate solver is unavailable on the server. Manual selection remains available.")
-    content, width, height = _image(content)
+    content, width, height = _image(content, reference_file=request.reference_file)
     allowed = {"center_ra", "center_dec", "radius", "scale_lower", "scale_upper", "scale_est", "scale_err", *HEADER_WCS_KEYS}
     if set(request.hints) - allowed or not all(np.isfinite(value) for value in request.hints.values()):
         raise ValueError("Invalid plate-solving hints.")
