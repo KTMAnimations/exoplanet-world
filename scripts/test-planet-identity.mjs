@@ -415,8 +415,45 @@ function preflight({ verified = ['System b'], predicted = ['System b'], stale = 
     '@/lib/transit-window': { exoticEphemeris, archiveTransitCoverage }, '@/lib/planet-identity': identities,
     '@/lib/transit-ephemerides': transit,
   }, { Response });
-  return { queries, release, check: () => checker.autoImportCheck({ target: 'System' }) };
+  return { queries, release, warm: checker.warmAutoTarget, check: () => checker.autoImportCheck({ target: 'System' }) };
 }
+
+test('automatic downloads can fill public caches without making a decision for the next run', async () => {
+  const api = preflight();
+  const warm = api.warm('SYSTEM');
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(api.queries.toSorted(), ['System b', 'alias']);
+  api.release();
+  assert.equal(await warm, undefined);
+  assert.equal(await api.check(), undefined);
+  assert.deepEqual(api.queries.toSorted(), ['System b', 'alias']);
+  for (const [target, stale] of [['Unknown', false], ['System', true], [null, false], ['x'.repeat(81), false]]) {
+    const skipped = preflight({ stale });
+    skipped.release();
+    await skipped.warm(target);
+    assert.deepEqual(skipped.queries, []);
+  }
+});
+
+test('a speculative catalog failure is retried by the authoritative import check', async () => {
+  const api = preflight({ offline: true });
+  api.release();
+  await api.warm('System');
+  const review = await api.check();
+  assert.equal(review.status, 409);
+  assert.equal((await review.json()).temporary, true);
+  assert.equal(api.queries.filter(query => query === 'System b').length, 2);
+});
+
+test('a changed confirmed system cannot inherit a fit from a speculative target', async () => {
+  const api = preflight({ verified: ['System c'] });
+  api.release();
+  await api.warm('System');
+  const review = await api.check();
+  assert.equal(review.status, 409);
+  assert.equal((await review.json()).temporary, false);
+  assert.deepEqual(api.queries.toSorted(), ['System b', 'System c', 'alias']);
+});
 
 test('concurrent preflight overlaps the fresh snapshot with authoritative identity verification', async () => {
   const api = preflight({ verified: ['System b', 'System c'] });

@@ -883,6 +883,17 @@ export function parseAutoImports(text: string | null): AutoImport[] {
 export const catalogRetryAt = (temporary = false, now = Date.now()) => now + (temporary ? 5 * 60_000 : 6 * 3600_000);
 export const autoImportReady = (item: AutoImport) => item.state === "waiting" && item.checkAt === undefined;
 
+//hint only the next eligible target
+export function autoImportBody(item: AutoImport, items: AutoImport[], confirmImport: boolean) {
+  const request = { runId: item.runId, confirmImport, auto: true, query: item.query };
+  const next = items.find(entry => entry.key !== item.key && autoImportReady(entry));
+  if (next && next.name.length <= 80) {
+    const body = JSON.stringify({ ...request, nextTarget: next.name });
+    if (new TextEncoder().encode(body).length <= 1024) return body;
+  }
+  return JSON.stringify(request);
+}
+
 export function settleCatalogCheck(items: AutoQueueItem[], id: string, candidate: string, due: number, ready: boolean, temporary: boolean, now = Date.now()) {
   const item = items.find(entry => entry.id === id);
   if (!item?.catalogChecked || (item.checkAt ?? 0) !== due || item.state !== "review" && !(item.state === "waiting" && item.checkAt !== undefined)) return items;

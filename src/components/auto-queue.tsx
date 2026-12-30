@@ -16,7 +16,7 @@ import { reductionProgress } from "@/lib/reduction-progress";
 import { saveExecutionChoice } from "@/lib/reduction-execution";
 import { navigateInPlace } from "@/lib/in-place-navigation";
 import { AUTO_IMPORT_ENDPOINT, NOIRLAB_RETRY_VERSION, autoOpenFailure, autoRetryLater, autoDiskBudget, autoDiskNeed, fitAutoDisk, autoDownloadAhead, appendAutoNote, autoOpeningMessage, withoutStallNote, autoQueueProgress, autoProgressTasks, autoCandidate, autoReclaims, autoImportOutcome, autoReady, autoStep, autoWeight, currentAutoItems, enqueueAuto, retryFailedAuto, retryFailedImports, reconcileAuto, removeAutoImport, retryStoppedAuto,
-  autoDownloadTurn, autoRetryPause, autoSavePending, autoImportReady, autoImportPause, remainingImportPause, settleCatalogCheck, recheckImports, settleAutoImport, updateAutoItem, type AutoFacts, type AutoImportProvider, type AutoQueueItem } from "@/lib/auto-queue";
+  autoDownloadTurn, autoRetryPause, autoSavePending, autoImportBody, autoImportReady, autoImportPause, remainingImportPause, settleCatalogCheck, recheckImports, settleAutoImport, updateAutoItem, type AutoFacts, type AutoImportProvider, type AutoQueueItem } from "@/lib/auto-queue";
 import { backgroundTimeout } from "@/lib/background-timer";
 import { noteAutoImported, reportAutoReview, useBrowserDevice, setAutoHost, setAutoImportStage, setAutoLaneStage, setAutoQueueStage, useAutoCapacity, useAutoHost, useAutoImports, useAutoLane, useAutoMode, useAutoQueue, useAutoMoving, useAutoReviewMessage, useAutoStage, useSiteUpdating } from "@/lib/auto-mode";
 import { setConcurrentObservations } from "@/lib/local-compute-budget";
@@ -172,7 +172,7 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
       try {
         const ask = async (confirmImport: boolean) => {
           const response = await fetch(AUTO_IMPORT_ENDPOINT[item.provider], { method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(120_000),
-            body: JSON.stringify({ runId: item.runId, confirmImport, auto: true, ...(item.query === undefined ? {} : { query: item.query }) }) });
+            body: autoImportBody(item, imports.items, confirmImport) });
           const text = await response.text();
           let body: unknown = text;
           try { body = JSON.parse(text); } catch { /*plain text refusal*/ }

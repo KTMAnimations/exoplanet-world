@@ -1,10 +1,10 @@
-import { autoImportCheck } from "@/lib/auto-import-check";
+import { autoImportCheck, warmAutoTarget } from "@/lib/auto-import-check";
 import { sourceAllowanceRefusal } from "@/lib/source-allowance";
 import { SITE_UPDATING, siteUpdating } from "@/lib/site-update";
 import { ArchiveTiming } from "@/lib/archive-timing";
 import { liverpoolTiming } from "@/lib/archive-candidates";
 import { randomUUID } from "node:crypto";
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { jsonBody } from "@/lib/request-body";
 import { assertSameOrigin, requireUser } from "@/lib/session";
 import { query } from "@/lib/db";
@@ -110,7 +110,7 @@ export async function POST(request: Request) {
     if (imports?.get(archiveDatasetKey(run))?.length)
       return NextResponse.json({ confirmationRequired: true }, { status: 409, headers });
     if (body.auto === true) {
-      const deferred = await autoImportCheck(run);
+      const deferred = await timing.measure("preflight", autoImportCheck(run));
       if (deferred) return deferred;
     }
     const id = randomUUID();
@@ -134,6 +134,7 @@ export async function POST(request: Request) {
       throw new Response(message, { status: 502 });
     }
     const saved = await query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
+    if (body.auto === true && typeof body.nextTarget === "string") after(() => warmAutoTarget(body.nextTarget));
     return NextResponse.json({ job: serializeJob(saved.rows[0]) }, { status: 202, headers });
   } catch (error) { return failure(error, "Could not import this Liverpool sequence. Try again."); } finally {
     timing.finish();

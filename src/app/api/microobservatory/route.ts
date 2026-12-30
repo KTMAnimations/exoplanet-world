@@ -1,4 +1,4 @@
-import { autoImportCheck } from "@/lib/auto-import-check";
+import { autoImportCheck, warmAutoTarget } from "@/lib/auto-import-check";
 import { sourceAllowanceRefusal } from "@/lib/source-allowance";
 import { SITE_UPDATING, siteUpdating } from "@/lib/site-update";
 import { ArchiveTiming } from "@/lib/archive-timing";
@@ -6,7 +6,7 @@ import { archivePriority } from "@/lib/microobservatory";
 import { archiveTiming } from "@/lib/archive-candidates";
 import { archiveSubmissionMatches, knownSubmissionMatches } from "@/lib/archive-submission-matches";
 import { randomUUID } from "node:crypto";
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { type JobRow, serializeJob } from "@/lib/jobs";
 import { assertSameOrigin, requireUser } from "@/lib/session";
@@ -107,7 +107,7 @@ export async function POST(request: Request) {
       },{status:409,headers:{"Cache-Control":"private, no-store"}});
     }
     if (body.auto === true) {
-      const deferred = await autoImportCheck(run);
+      const deferred = await timing.measure("preflight", autoImportCheck(run));
       if (deferred) return deferred;
     }
     jobId = randomUUID();
@@ -134,6 +134,7 @@ export async function POST(request: Request) {
       throw new Response(message, { status: error instanceof Response ? error.status : cannotSave ? 503 : 502 });
     }
     const result = await query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [jobId, user.id]);
+    if (body.auto === true && typeof body.nextTarget === "string") after(() => warmAutoTarget(body.nextTarget));
     return NextResponse.json({ job: serializeJob(result.rows[0]) }, { status: 202 });
   } catch (error) {
     if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status });

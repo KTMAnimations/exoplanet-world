@@ -68,11 +68,12 @@ function routes(provider, { active = false, importError = null, history = [], wo
     telescope: "CTIO 0.9 m", night: noirSearch.night, start: "2018-01-07T01:00:00Z", end: "2018-01-07T04:00:00Z", query: noirSearch };
   const mocks = {
     "node:crypto": { randomUUID: () => "new-job" },
-    "next/server": { NextResponse: { json: (body, options = {}) => ({ body, status: 200, ...options }) } },
+    "next/server": { NextResponse: { json: (body, options = {}) => ({ body, status: 200, ...options }) }, after: fn => calls.push({ after: fn }) },
     "@/lib/source-allowance": { sourceAllowanceRefusal: async () => null },
     "@/lib/site-update": { SITE_UPDATING: "Updating", siteUpdating: async () => false },
     "@/lib/archive-timing": { ArchiveTiming },
-    "@/lib/auto-import-check": { autoImportCheck: async selected => { calls.push({ preflight: selected }); return preflight(selected); } },
+    "@/lib/auto-import-check": { autoImportCheck: async selected => { calls.push({ preflight: selected }); return preflight(selected); },
+      warmAutoTarget: async name => { calls.push({ warmed: name }); } },
     "@/lib/archive-candidates": { liverpoolTiming },
     "@/lib/request-body": { jsonBody: async request => request.json() },
     "@/lib/session": { requireUser: async () => ({ id: "owner", observerCode: "TEST" }), assertSameOrigin: () => {} },
@@ -106,6 +107,23 @@ function routes(provider, { active = false, importError = null, history = [], wo
     post: body => handlers.POST(new Request(url, { method: "POST", body: JSON.stringify(body) })).then(plain),
     flag: body => handlers.PUT(new Request(url, { method: "PUT", body: JSON.stringify(body) })).then(plain) };
 }
+
+test("warming public targets starts only after a successful Auto import", async () => {
+  for (const provider of ["eso", "noirlab"]) {
+    for (const [options, auto] of [[{}, true], [{ workerFailure: true }, true], [{}, false], [{ active: true }, true]]) {
+      const route = routes(provider, options);
+      const result = await route.post({ runId: route.run.id, query: route.search, auto, nextTarget: "WASP-1" });
+      const deferred = route.calls.filter(call => call.after);
+      assert.equal(deferred.length, Number(auto && result.status === 202));
+      assert.equal(route.calls.some(call => call.warmed), false);
+      if (deferred.length) {
+        await deferred[0].after();
+        assert.equal(route.calls.at(-1).warmed, "WASP-1");
+        assert.equal(route.calls.find(call => call.worker).worker.nextTarget, undefined);
+      }
+    }
+  }
+});
 
 async function pendingSelection(options = {}, body = {}) {
   let release;

@@ -45,6 +45,17 @@ function snapshotIdentities(name: string, anyAge = false): PlanetIdentity[] {
   return matches;
 }
 
+//only warm current public catalog entries
+export function snapshotTarget(name: string) {
+  try {
+    const matches = snapshotIdentities(name);
+    if (matches.length > 12) return;
+    const key = planetCatalogKey(name);
+    const canonical = [matches[0].name, ...matches[0].hosts].find(value => planetCatalogKey(value) === key);
+    if (canonical && matches.every(match => match.name === canonical || match.hosts.includes(canonical))) return canonical;
+  } catch { /*unknown names wait for import*/ }
+}
+
 //alias must belong to exactly one planet
 export async function planetIdentities(name: string, onSnapshot?: (names: string[]) => void): Promise<PlanetIdentity[]> {
   const key = `${catalogHost(name) || /[b-z]$/.test(name.trim()) ? "planet" : "host"}:${planetCatalogKey(name)}`;

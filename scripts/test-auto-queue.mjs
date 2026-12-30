@@ -4,6 +4,19 @@ import { autoRetryLater, recheckImports, catalogRetryAt, AUTO_STALL_NOTE, withou
 
 const item = (id, changes = {}) => ({ id, name: `${id}.zip`, addedAt: 1, state: "waiting", execution: "browser", ...changes });
 
+test("automatic imports can warm one queued target without changing their request or size limit", async () => {
+  const { autoImportBody } = await import("../src/lib/auto-queue.ts");
+  const run = { key: "lco:one", runId: "one", state: "waiting", name: "WASP-1", query: { target: "WASP-1 b" } };
+  const next = { ...run, key: "liverpool:two", runId: "two", name: "WASP-19" };
+  const body = { runId: run.runId, query: run.query, confirmImport: false, auto: true };
+  const list = [run, { ...next, state: "failed" }, { ...next, state: "review" }, { ...next, checkAt: 123 }];
+  assert.deepEqual(JSON.parse(autoImportBody(run, list, false)), body);
+  assert.deepEqual(JSON.parse(autoImportBody(run, [...list, next], true)), { ...body, confirmImport: true, nextTarget: next.name });
+  assert.deepEqual(JSON.parse(autoImportBody(run, [run, { ...next, name: "x".repeat(81) }], false)), body);
+  const large = { ...run, query: "a".repeat(900) };
+  assert.deepEqual(JSON.parse(autoImportBody(large, [large, { ...next, name: "é".repeat(70) }], false)), { ...body, query: large.query });
+});
+
 test("compressed imports interrupted by shared FITS settings retry once after an update", async () => {
   const { autoDownloadTurn } = await import("../src/lib/auto-queue.ts");
   for (const [archive, error] of [

@@ -1,6 +1,6 @@
-import { autoImportCheck } from "@/lib/auto-import-check";
+import { autoImportCheck, warmAutoTarget } from "@/lib/auto-import-check";
 import { randomUUID } from "node:crypto";
-import { NextResponse } from "next/server";
+import { after, NextResponse } from "next/server";
 import { sourceAllowanceRefusal } from "@/lib/source-allowance";
 import { SITE_UPDATING, siteUpdating } from "@/lib/site-update";
 import { ArchiveTiming } from "@/lib/archive-timing";
@@ -168,6 +168,7 @@ export function rawArchiveRoutes(provider: RawArchiveProvider) {
         throw new Response(message, { status: 502 });
       }
       const saved = await query<JobRow>("SELECT * FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
+      if (body.auto === true && typeof body.nextTarget === "string") after(() => warmAutoTarget(body.nextTarget));
       return NextResponse.json({ job: serializeJob(saved.rows[0]) }, { status: 202, headers });
     } catch (error) { return failure(error, `Could not import this ${label} sequence. Try again.`, label); } finally {
       timing.finish();

@@ -1,5 +1,5 @@
 import { candidateCatalogParameters } from "@/lib/candidate-catalog";
-import { planetIdentities, UnresolvedPlanet } from "@/lib/planet-identity";
+import { planetIdentities, snapshotTarget, UnresolvedPlanet } from "@/lib/planet-identity";
 import { candidateParametersRequired, isCandidate, validatePlanetParameters } from "@/lib/planet-parameters";
 import { compositeAtmospheres, transitEphemerides } from "@/lib/transit-ephemerides";
 import { archiveTransitCoverage, exoticEphemeris, type TransitRow } from "@/lib/transit-window";
@@ -45,6 +45,20 @@ async function confirmedNames(query: string) {
   if (early && JSON.stringify([...early.names].sort()) === JSON.stringify([...planets].sort()))
     return { planets, rows: await early.rows };
   return { planets };
+}
+
+let warming = 0;
+//overlap public lookups with frame delivery
+export async function warmAutoTarget(name: unknown) {
+  if (typeof name !== "string" || !name || name.length > 80 || warming >= 2 || pendingFits >= 3) return;
+  const target = snapshotTarget(name);
+  if (!target || isCandidate(target)) return;
+  warming++;
+  try {
+    const { planets, rows } = await confirmedNames(target);
+    if (rows === undefined && planets.length) await transitEphemerides(planets, true);
+  } catch { /*import repeats unavailable checks*/ }
+  finally { warming--; }
 }
 
 //check listing before reserving source storage
