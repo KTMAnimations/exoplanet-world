@@ -425,7 +425,15 @@ def download_image(session, url, root, cancelled, progress, index, total):
                 check_cancelled(cancelled)
 
 
+def _needs_import(root: Path) -> bool:
+    return (root / MANIFEST).is_file() and not (root / "lco.zip").is_file() and not (root / "dataset/lco-provenance.json").is_file()
+
+
 def import_archive(root: Path, progress, cancelled: Event) -> dict[str, fits.Header] | None:
+    check_cancelled(cancelled)
+    #unrelated observations do not need this lock
+    if not _needs_import(root):
+        return
     #block overlapping big downloads on same space
     waiting = False
     while not IMPORT_LOCK.acquire(timeout=.25):
@@ -481,7 +489,8 @@ def _refresh_sequence(manifest, started, cancelled):
 
 def _import_archive(root: Path, progress, cancelled: Event) -> dict[str, fits.Header] | None:
     source, destination = root / MANIFEST, root / "dataset"
-    if not source.is_file() or (root / "lco.zip").is_file() or (destination / "lco-provenance.json").is_file():
+    #recheck after waiting for another download
+    if not _needs_import(root):
         return
     manifest = json.loads(source.read_text())
     files = manifest["files"]

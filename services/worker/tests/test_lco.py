@@ -1,5 +1,6 @@
 import io
 import json
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import shutil
 import tempfile
@@ -69,6 +70,41 @@ class LcoTests(unittest.TestCase):
         self.assertIsNone(frame_record(raw_frame(public_date="2099-01-01T00:00:00Z"), self.search))
         self.assertIsNone(frame_record(raw_frame(reduction_level=0), self.search))
         self.assertIsNone(frame_record(raw_frame(configuration_type="SPECTRUM"), self.search))
+
+    def test_lco_download_waits_only_for_another_lco_download(self):
+        started, release, waiting, cancel = Event(), Event(), Event(), Event()
+        other = self.root / "second"
+        other.mkdir()
+        for folder in (self.root, other):
+            (folder / MANIFEST).write_text(json.dumps(self.run))
+        def held(*_):
+            started.set()
+            self.assertTrue(release.wait(5))
+        with patch("app.lco._import_archive", side_effect=held) as download, ThreadPoolExecutor(max_workers=3) as pool:
+            first = pool.submit(import_archive, self.root, self.fail, Event())
+            try:
+                self.assertTrue(started.wait(1))
+                second = pool.submit(import_archive, other, lambda *_: waiting.set(), cancel)
+                for provider in ("liverpool", "microobservatory", "eso", "noirlab", "upload", "published"):
+                    root = self.root / provider
+                    root.mkdir()
+                    if provider == "published":
+                        (root / MANIFEST).write_text(json.dumps(self.run))
+                        (root / "dataset").mkdir()
+                        (root / "dataset/lco-provenance.json").write_text("{}")
+                    elif provider != "upload":
+                        (root / f"{provider}-source.json").write_text("{}")
+                    self.assertIsNone(pool.submit(import_archive, root, self.fail, Event()).result(timeout=1))
+                self.assertTrue(waiting.wait(1))
+                cancel.set()
+                with self.assertRaises(ReductionCancelled):
+                    second.result(timeout=1)
+                download.assert_called_once()
+            finally:
+                release.set()
+            first.result(timeout=1)
+            import_archive(other, self.fail, Event())
+            self.assertEqual(download.call_count, 2)
 
     def test_direct_results_keep_catalog_dispositions_on_cached_and_refined_searches(self):
         for target, expected in [("TOI-7094.01", "candidate"), ("TOI-2025.01", "confirmed"), ("TOI-999999.01", None)]:
