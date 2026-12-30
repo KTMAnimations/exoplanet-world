@@ -1,5 +1,8 @@
 """exact modes for nested boxes"""
 from collections import OrderedDict
+from functools import lru_cache
+import sys
+
 import numpy as np
 
 
@@ -54,9 +57,13 @@ class PrefixStatistics:
         #only negative zero complicates tie breaking
         if not raw.size or not np.all((words != np.uint64(0x8000000000000000)) & (magnitude <= limit)):
             return None
-        distinct, inverse = np.unique(raw, return_inverse=True)
         ix, iy = int(np.round(xc)), int(np.round(yc))
         ring = np.maximum(np.abs(xv - ix), np.abs(yv - iy)).ravel()
+        return _summarizer()(raw, ring, capacity)
+
+    @staticmethod
+    def _summarize(raw, ring, capacity):
+        distinct, inverse = np.unique(raw, return_inverse=True)
         inverse = inverse[np.argsort(ring)]
         ends = np.cumsum(np.bincount(ring, minlength=capacity + 1))
         counts = np.zeros(distinct.size, dtype=np.intp)
@@ -79,3 +86,77 @@ class PrefixStatistics:
             start = end
         statistics.flags.writeable = False
         return statistics
+
+
+def _prefix_kernel():
+    import base64
+    import hashlib
+    import js
+    from pyodide.ffi import to_js
+    from .exotic_prefix_data import WASM, WASM_SHA256
+
+    binary = base64.b64decode(WASM, validate=True)
+    if hashlib.sha256(binary).hexdigest() != WASM_SHA256:
+        raise ValueError("Background kernel digest mismatch")
+    module = js.WebAssembly.Module.new(to_js(binary))
+    exports = js.WebAssembly.Instance.new(module).exports
+    start, memory = exports.__heap_base.value, exports.memory
+
+    def summarize(values, rings, capacity):
+        n = values.size
+        if (type(capacity) is not int or not 0 <= capacity <= 128 or not 0 < n <= 257**2
+                or values.dtype.kind != "f" or values.itemsize != 8 or rings.dtype != np.int32
+                or values.shape != (n,) or rings.shape != (n,) or not rings.flags.c_contiguous):
+            return None
+        slots = 1 << (2 * n - 1).bit_length()
+        #align output before linked index scratch
+        out = (start + 12 * n + 7) & ~7
+        length = 3 * (capacity + 1)
+        needed = out + length * 8 + n * 4 + slots * 8 - memory.buffer.byteLength
+        if needed > 0:
+            memory.grow((needed + 65535) // 65536)
+        js.Float64Array.new(memory.buffer, start, n).assign(np.ascontiguousarray(values, dtype=np.float64))
+        js.Int32Array.new(memory.buffer, start + n * 8, n).assign(rings)
+        if not exports.prefixes(start, n, capacity, out):
+            return None
+        result = np.empty((capacity + 1, 3), dtype=np.float64)
+        js.Float64Array.new(memory.buffer, out, length).assign_to(result.ravel())
+        result.flags.writeable = False
+        return result
+
+    return summarize
+
+
+def _verified_summary(original, kernel):
+    verified = False
+
+    def summarize(values, rings, capacity):
+        nonlocal kernel, verified
+        if kernel is not None:
+            try:
+                result = kernel(values, rings, capacity)
+            except Exception:
+                result = kernel = None
+            if result is not None:
+                if verified:
+                    return result
+                expected = original(values, rings, capacity)
+                if expected.tobytes() == result.tobytes():
+                    verified = True
+                else:
+                    kernel = None
+                return expected
+        return original(values, rings, capacity)
+
+    return summarize
+
+
+@lru_cache(maxsize=1)
+def _summarizer():
+    original = PrefixStatistics._summarize
+    if sys.platform == "emscripten" and np.__version__ == "1.26.4":
+        try:
+            return _verified_summary(original, _prefix_kernel())
+        except Exception:
+            pass  #keep the numpy histogram path
+    return original

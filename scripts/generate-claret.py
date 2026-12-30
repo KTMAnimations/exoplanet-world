@@ -17,8 +17,13 @@ parser.add_argument("--linker", default="wasm-ld")
 kind = parser.add_mutually_exclusive_group()
 kind.add_argument("--centroid", action="store_true")
 kind.add_argument("--trust", action="store_true")
+kind.add_argument("--prefixes", action="store_true")
 args = parser.parse_args()
-if args.trust:
+if args.prefixes:
+    source = root / "services/worker/kernels/background-prefixes.c"
+    destination = root / "services/worker/app/exotic_prefix_data.py"
+    name, extra, label = "Background", ["--export=prefixes"], "#compiled background prefix statistics"
+elif args.trust:
     source = root / "services/worker/kernels/least-squares.c"
     destination = root / "services/worker/app/exotic_trust_data.py"
     name, extra, label = "Trust region", ["--export=trust"], "#compiled trust region arithmetic"
@@ -54,7 +59,7 @@ if not args.build:
 
 data = f'{label}\nSOURCE_SHA256 = "{hashlib.sha256(source.read_bytes()).hexdigest()}"\n'
 size = 0
-for variant in (["WASM"] if args.centroid or args.trust else ["WASM", "SIMD"]):
+for variant in (["WASM"] if args.centroid or args.trust or args.prefixes else ["WASM", "SIMD"]):
     binary = build(variant == "SIMD") if args.build else base64.b64decode(assignments[variant], validate=True)
     if binary[:8] != b"\0asm\x01\0\0\0" or len(binary) > 16384:
         raise ValueError(f"Invalid {name} kernel")

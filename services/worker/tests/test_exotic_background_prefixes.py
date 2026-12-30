@@ -25,6 +25,28 @@ class BackgroundPrefixTests(unittest.TestCase):
         self.geometry.get(data.shape, xc, yc, r, dr)
         return self.prefixes.get(self.geometry, data, xc, yc, r, dr)
 
+    def test_optional_histogram_checks_real_window_and_falls_back(self):
+        from app import exotic_background_prefixes as prefixes
+        ordinary = PrefixStatistics._summarize
+        self.assertIs(prefixes._summarizer(), ordinary)
+        fields = np.array([1., -2., 1., -2., 3.]), np.array([0, 1, 1, 2, 2], dtype=np.int32), 3
+        expected = ordinary(*fields).tobytes()
+        for failure in ("mismatch", "error", "unsupported", None):
+            calls = []
+
+            def kernel(*args):
+                calls.append(1)
+                if failure == "error":
+                    raise MemoryError
+                if failure == "unsupported":
+                    return None
+                return np.zeros((4, 3)) if failure == "mismatch" else ordinary(*args)
+
+            checked = prefixes._verified_summary(ordinary, kernel)
+            for _ in range(3):
+                self.assertEqual(checked(*fields).tobytes(), expected)
+            self.assertEqual(len(calls), 1 if failure in ("error", "mismatch") else 3)
+
     def test_modes_ties_counts_and_maxima_are_exact_at_edges_and_rounding_boundaries(self):
         rng = np.random.default_rng(872)
         compared = 0
