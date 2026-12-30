@@ -16,12 +16,14 @@ try:
     from .exotic_fit_validation import FitSetupError, guarded_fitter, validate_series
     from .exotic_fit_progress import reporting_candidates
     from .exotic_startup import registration_frames
+    from .soi_registration import register
 except ImportError:
     from exotic_alignment import registration_pair, registration_reference
     from exotic_fit_rows import align_selected_fit, capture_fit_rows
     from exotic_fit_validation import FitSetupError, guarded_fitter, validate_series
     from exotic_fit_progress import reporting_candidates
     from exotic_startup import registration_frames
+    from soi_registration import register
 
 
 NO_USABLE_FIT = (
@@ -173,6 +175,14 @@ def guarded_entry(entry):
     if len(reference) == len(transform) == 1:
         reference[0].value.func = ast.Name(id="_registration_reference", ctx=ast.Load())
         transform[0].args[0].func = ast.Name(id="_registration_pair", ctx=ast.Load())
+        #keep both detector headers for registration
+        reference[0].targets = [ast.Tuple([reference[0].targets[0], ast.Name("_first_header", ast.Store())], ast.Store())]
+        reference[0].value = ast.Tuple([reference[0].value, ast.Name("image_header", ast.Load())], ast.Load())
+        call = transform[0]
+        call.args = [call.func, *call.args, *(ast.Name(name, ast.Load()) for name in
+                     ("_first_header", "image_header", "exotic_UIprevTPX", "exotic_UIprevTPY")),
+                     ast.Subscript(ast.Name("exotic_infoDict", ast.Load()), ast.Constant("comp_stars"), ast.Load())]
+        call.func = ast.Name("_register_mosaic", ast.Load())
     guarded = guard_selection(ast.Module(body=[main], type_ignores=[]))
     if sum(isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_validate_final_series"
            for node in ast.walk(guarded)) != 1:
@@ -198,7 +208,7 @@ def guarded_fitting(namespace):
     namespace["fit_lightcurve"] = reporting_candidates(guarded_lightcurve(candidate, skipped))
     helpers = {"_align_selected_fit": align_selected_fit, "_validate_final_series": validate_series,
                "_registration_frames": registration_frames, "_registration_reference": registration_reference,
-               "_registration_pair": registration_pair}
+               "_registration_pair": registration_pair, "_register_mosaic": register}
     previous = {key: namespace.get(key) for key in helpers}
     namespace.update(helpers)
     if callable(fitter):

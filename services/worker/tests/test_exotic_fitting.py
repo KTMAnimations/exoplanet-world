@@ -222,7 +222,7 @@ class CandidateFittingTests(unittest.TestCase):
         entry=guarded_entry(original_entry)
         self.assertIs(entry.__globals__,original_entry.__globals__)
         self.assertIsNot(entry.__code__,original_entry.__code__)
-        registration = {"_registration_pair", "_registration_reference"}
+        registration = {"_registration_pair", "_registration_reference", "_register_mosaic"}
         self.assertTrue(registration.issubset(entry.__code__.co_names))
         original=Mock()
         namespace.update(fit_lightcurve=original,log=logging.getLogger(__name__))
