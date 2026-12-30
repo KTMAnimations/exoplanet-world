@@ -85,6 +85,44 @@ class ObservationSelectionTests(unittest.TestCase):
         self.assertEqual(errors["broken.fits"]["error"], "FITS image could not be read.")
         self.assertEqual(errors["broken.fits"]["width"], 0)
 
+    def test_each_zip_scan_reuses_only_its_own_classification_headers(self):
+        from app import inspector
+        paths = [self.dataset / name for name in (*self.originals, "calibration/dark.fits")]
+        with patch.object(inspector, "_image_header", wraps=inspector._image_header) as read:
+            _, review = self.inspect()
+            self.assertCountEqual([call.args[0] for call in read.call_args_list], paths)
+            read.reset_mock()
+            calibration = inspector.calibration_review(self.dataset, review["frames"])
+            self.assertEqual(calibration["counts"]["darks"], 1)
+            self.assertCountEqual([call.args[0] for call in read.call_args_list], paths)
+
+    def test_scan_discards_changed_and_unverifiable_headers(self):
+        import os
+        from app import inspector
+        source = self.root / "0.fits"
+        scan = inspector._ScanHeaders()
+        original = scan.classify(source)
+        copied = scan.read(source)
+        copied["OBJECT"] = "New target"
+        self.assertEqual(original["OBJECT"], "CoRoT-2")
+        self.assertFalse(scan.saved)
+        old = source.stat()
+        scan.classify(source)
+        with fits.open(source, mode="update") as hdus:
+            hdus[0].header["FILTER"] = "red"
+        os.utime(source, ns=(old.st_atime_ns, old.st_mtime_ns))
+        self.assertEqual(source.stat().st_size, old.st_size)
+        self.assertEqual(scan.read(source)["FILTER"], "red")
+        with patch.object(scan, "version", side_effect=("before", "after")):
+            scan.classify(source)
+        self.assertFalse(scan.saved)
+        with patch.object(scan, "version", return_value=None):
+            scan.classify(source)
+        self.assertFalse(scan.saved)
+        scan.remaining_cards = 1
+        scan.classify(source)
+        self.assertFalse(scan.saved)
+
     def selection(self, **changes):
         values = {"reference_frame": "nested/z0.fits", "target": [63, 48], "comparisons": [[20, 35], [93, 70]],
                   "excluded_frames": [], "planet_name": "CoRoT-2 b", "pixel_binning": "2x2", "filter_name": "MObs CV",

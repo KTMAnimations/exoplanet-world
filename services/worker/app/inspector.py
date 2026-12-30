@@ -108,7 +108,41 @@ def _safe_extract(archive: Path, destination: Path, cancelled: Event | None = No
             progress(len(members), len(members))
 
 
-def _frame_kind(candidate: Path, root: Path) -> str:
+class _ScanHeaders:
+    """reuse classified headers within one scan"""
+    def __init__(self):
+        self.saved = {}
+        self.remaining_cards = 32_768
+
+    @staticmethod
+    def version(path):
+        from .file_integrity_receipts import identity
+        try:
+            info = path.lstat()
+            if stat.S_ISREG(info.st_mode) and info.st_ino:
+                return identity(info)
+        except (AttributeError, OSError):
+            pass
+        return None
+
+    def classify(self, path):
+        if not self.remaining_cards or len(self.saved) >= 512:
+            return _image_header(path)
+        before = self.version(path)
+        header = _image_header(path)
+        if before and len(header) <= self.remaining_cards and self.version(path) == before:
+            self.saved[path] = (before, header)
+            self.remaining_cards -= len(header)
+        return header
+
+    def read(self, path):
+        saved = self.saved.pop(path, None)
+        if saved and saved[0] == self.version(path):
+            return saved[1].copy()
+        return _image_header(path)
+
+
+def _frame_kind(candidate: Path, root: Path, *, scan=None) -> str:
     master = re.fullmatch(r"master[-_ ]?(bias|dark|flat)\.(?:fits|fit|fts)(?:\.(?:gz|fz))?", candidate.name, re.I)
     if master:
         return {"bias": "biases", "dark": "darks", "flat": "flats"}[master.group(1).lower()]
@@ -116,7 +150,7 @@ def _frame_kind(candidate: Path, root: Path) -> str:
         if any(part.lower() in names for part in candidate.relative_to(root).parts[:-1]):
             return kind
     try:
-        header = _image_header(candidate)
+        header = scan.classify(candidate) if scan else _image_header(candidate)
         image_type = str(_header_value(header, ("IMAGETYP", "FRAME", "OBSTYPE"), "")).lower()
         for kind, marker in (("darks", "dark"), ("flats", "flat"), ("biases", "bias")):
             if marker in image_type:
@@ -126,7 +160,7 @@ def _frame_kind(candidate: Path, root: Path) -> str:
     return "science"
 
 
-def _zip_files(root: Path, cancelled: Event | None = None):
+def _zip_files(root: Path, cancelled: Event | None = None, *, scan=None):
     """classify each extracted image once per scan"""
     science = []
     calibrations = {kind: [] for kind in CALIBRATION_FOLDERS}
@@ -134,7 +168,7 @@ def _zip_files(root: Path, cancelled: Event | None = None):
         check_cancelled(cancelled)
         if not candidate.is_file() or not candidate.name.lower().endswith(FITS_SUFFIXES):
             continue
-        kind = _frame_kind(candidate, root)
+        kind = _frame_kind(candidate, root, scan=scan)
         if kind == "science":
             science.append(candidate)
         else:
@@ -146,7 +180,7 @@ def _science_files(root: Path) -> list[Path]:
     return _zip_files(root)[0]
 
 
-def _calibration_files(root: Path, cancelled: Event | None = None) -> dict[str, list[Path]]:
+def _calibration_files(root: Path, cancelled: Event | None = None, *, scan=None) -> dict[str, list[Path]]:
     files = {kind: [] for kind in CALIBRATION_FOLDERS}
     from .archive_providers import calibration_files
     #raw imports keep calibration in separate folders
@@ -154,7 +188,7 @@ def _calibration_files(root: Path, cancelled: Event | None = None) -> dict[str, 
     for candidate in sorted(root.rglob("*")) if archived is None else archived:
         check_cancelled(cancelled)
         if candidate.is_file() and candidate.name.lower().endswith(FITS_SUFFIXES):
-            kind = _frame_kind(candidate, root)
+            kind = _frame_kind(candidate, root, scan=scan)
             if kind in files:
                 files[kind].append(candidate)
     return files
@@ -332,7 +366,8 @@ def validate_calibration_inputs(
     """use calibrations matching every kept frame"""
     if not dataset.is_dir():
         raise ValueError("The extracted observation is unavailable. Inspect the upload again.")
-    files = _calibration_files(dataset, cancelled)
+    scan = _ScanHeaders()
+    files = _calibration_files(dataset, cancelled, scan=scan)
     if not any(files.values()):
         return files
     if not retained_frames:
@@ -343,7 +378,7 @@ def validate_calibration_inputs(
         try:
             name = frame["path"]
             header = known_headers.get(name) if known_headers else None
-            science_headers.append((name, header if header is not None else _image_header(dataset / name)))
+            science_headers.append((name, header if header is not None else scan.read(dataset / name)))
         except (OSError, ValueError) as exc:
             raise ValueError(f"Cannot read retained science frame {frame['path']}.") from exc
     compatible = {kind: [] for kind in files}
@@ -353,7 +388,7 @@ def validate_calibration_inputs(
             check_cancelled(cancelled)
             name = candidate.relative_to(dataset).as_posix()
             try:
-                header = _image_header(candidate)
+                header = scan.read(candidate)
             except (OSError, ValueError):
                 omitted.append({"file": name, "kind": kind, "reason": "unreadable or unsupported FITS calibration"})
                 continue
@@ -456,11 +491,13 @@ def prepare_observation(
                       if inspection_progress else None)
     if inspection_progress:
         inspection_progress(.4, "Checking calibration frames")
+    scan = None
     if native:
         science = sorted(file for file in (dataset / "science").iterdir() if file.is_file())
         calibration_files = _calibration_files(dataset, cancelled)
     else:
-        science, calibration_files = _zip_files(dataset, cancelled)
+        scan = _ScanHeaders()
+        science, calibration_files = _zip_files(dataset, cancelled, scan=scan)
     if not science:
         raise ValueError("The ZIP does not contain any science FITS images.")
     frames = []
@@ -484,7 +521,7 @@ def prepare_observation(
             if header is None and relative in verified_primary:
                 header = _image_header(image, primary_receipt=verified_primary[relative])
             elif header is None:
-                header = _image_header(image)
+                header = scan.read(image) if scan else _image_header(image)
             elif checked:
                 bayer_pattern(header)
         except (OSError, ValueError, KeyError):
@@ -520,6 +557,7 @@ def prepare_observation(
                 reason = "Invalid exposure timestamp."
             frames.append({"path": relative, "name": image.name, "width": header["NAXIS1"], "height": header["NAXIS2"],
                            "observed_at": None, "jd": None, "error": f"Exposure timing error: {reason}", "warning": None})
+    del scan
     if inspection_progress:
         inspection_progress(1., f"Reading FITS headers {len(science)} of {len(science)}")
     if build_initialization and provider == "liverpool" and known is not None:
