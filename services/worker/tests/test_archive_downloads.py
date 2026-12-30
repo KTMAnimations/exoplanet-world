@@ -5,11 +5,23 @@ import time
 import unittest
 from unittest.mock import patch
 
+from app import archive_downloads
 from app.archive_downloads import completed_downloads, import_progress, ordered_downloads
 from app.executions import ReductionCancelled
 
 
 class DownloadTests(unittest.TestCase):
+    def test_retry_requires_matching_identity_and_digest_and_bounds_memory(self):
+        with patch.dict(archive_downloads._retry_warnings, clear=True), \
+                patch.object(archive_downloads, "_warning_limit", 2):
+            verified = {"a": ("a", "one"), "b": ("b", "two"), "c": ("c", "three"), "d": ("d", "four")}
+            archive_downloads.remember_retry_warnings(verified, {
+                "a": (None, "old"), "b": (object(), None), "c": (None, "cloudy")})
+            self.assertIsNone(archive_downloads.retry_warning(verified["b"]))
+            self.assertEqual(archive_downloads.retry_warning(verified["c"]), "cloudy")
+            for miss in (verified["a"], verified["d"], ("new", "three"), ("c", "changed")):
+                self.assertIs(archive_downloads.retry_warning(miss), archive_downloads.UNCHECKED)
+
     def test_import_progress_keeps_first_last_percent_retry_and_heartbeat(self):
         for label in ("Downloading Liverpool FITS", "Downloading NOIRLab FITS", "Checking saved ESO FITS", "Downloading FITS"):
             updates, cancelled = [], Event()

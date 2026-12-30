@@ -1032,7 +1032,11 @@ class ImportTests(unittest.TestCase):
         self.assertIsNone(FakeCache.last.published)
         FakeCache.saved = FakeCache.last.written
         FakeSession.requested.clear()
-        cache = self.run_import()
+        with patch("app.frame_checks.image_warning", return_value="new check") as inspect:
+            cache = self.run_import()
+        inspect.assert_called_once()
+        self.assertEqual(cache.published["files"][0]["warning"], "new check")
+        self.assertTrue(all(row.get("warning") != "new check" for row in cache.published["files"][1:]))
         self.assertEqual(FakeSession.requested, [first])
         self.assertEqual([f["id"] for f in cache.published["files"]], [f["id"] for f in files])
 

@@ -773,8 +773,9 @@ def _transcode_verified(data, frame_entry, target, layout, host, *, inspect, til
     return stored, written, warning
 
 
-def _inspect_saved(stored, item, layout):
+def _inspect_saved(stored, item, layout, receipt):
     """Inspect a verified frame reused on retry."""
+    from .archive_downloads import UNCHECKED, retry_warning
     from .frame_checks import image_warning
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -785,7 +786,10 @@ def _inspect_saved(stored, item, layout):
             if (text(header.get("NLMD5")) != item["id"] or text(header.get("NLROLE")) != item["role"]
                     or text(header.get("NLLAYOUT")) != layout or not re.fullmatch(r"[a-f0-9]{64}", text(header.get("NLSRCSHA")))):
                 raise ValueError("Saved NOIRLab frames differ from the selected sequence. Start a new import.")
-            return header, image_warning(hdus[1]) if item["role"] == "science" else None
+            if item["role"] != "science":
+                return header, None
+            warning = retry_warning(receipt)
+            return header, image_warning(hdus[1]) if warning is UNCHECKED else warning
 
 
 
@@ -840,20 +844,20 @@ def import_archive(root: Path, progress, cancelled):
     if not (root / MANIFEST).is_file() or (root / "dataset" / PROVENANCE).is_file():
         return
     check_cancelled(cancelled)
+    from .archive_downloads import completed_downloads, remember_retry_warnings
     provenance, files, damaged, unusable = [], [], [], []
+    checks, remaining_cards = {}, 100_000
     try:
         manifest = json.loads((root / MANIFEST).read_text())
         files = check_manifest(manifest)
         from .lco_downloads import DownloadCache
         from .lco_resources import check_import_space
-        from .archive_downloads import completed_downloads
         cache = DownloadCache(root, manifest, provider="noirlab")
         #check calibration after first transfer batch
         pending = files[:TRANSFER_LIMIT] + sorted(files[TRANSFER_LIMIT:], key=lambda item: item["role"] == "science")
         counts = Counter(item["role"] for item in files)
         rejected = Counter()
         total, signature, progress_lock = 0, None, Lock()
-        checks, remaining_cards = {}, 100_000
         target, layout, host = manifest.get("target"), manifest["layout"], manifest.get("host")
 
         def report(action):
@@ -912,7 +916,8 @@ def import_archive(root: Path, progress, cancelled):
             if saved:
                 stored, digest = saved
                 with _slot(CONVERSIONS, stopped):
-                    header, warning = _inspect_saved(stored, item, layout)
+                    receipt = cache.verified[FOLDERS[item["role"]] + "/" + item["filename"]]
+                    header, warning = _inspect_saved(stored, item, layout, receipt)
                 return stored, header, text(header["NLSRCSHA"]), digest, warning
             data = download(item, session, stopped)
             try:
@@ -991,4 +996,6 @@ def import_archive(root: Path, progress, cancelled):
                        "acknowledgement": ACKNOWLEDGEMENT, "imported_at": datetime.now(timezone.utc).isoformat()})
         return checks
     except ArchiveUnavailable as error:
+        if checks:
+            remember_retry_warnings(cache.verified, checks)
         raise ValueError(f"{error} Verified {len(provenance):,} of {len(files):,} frames. Retry; completed frames are saved.") from error

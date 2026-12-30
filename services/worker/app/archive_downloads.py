@@ -1,5 +1,5 @@
 """bounded downloads with isolated sessions"""
-from collections import deque
+from collections import OrderedDict, deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import ExitStack, contextmanager
 import re
@@ -9,6 +9,30 @@ from time import monotonic
 from .executions import check_cancelled
 from .lco_prefetch import _Cancellation
 from .lco_resources import download_workers, overlap_downloads
+
+
+UNCHECKED = object()
+_retry_warnings = OrderedDict()
+_warning_lock = Lock()
+_warning_limit = 8192
+
+
+def remember_retry_warnings(verified, checks):
+    """Keep only pixel warnings from interrupted imports."""
+    with _warning_lock:
+        for receipt in verified.values():
+            identity, _ = receipt
+            if identity in checks:
+                _retry_warnings[receipt] = checks[identity][1]
+                _retry_warnings.move_to_end(receipt)
+        while len(_retry_warnings) > _warning_limit:
+            _retry_warnings.popitem(last=False)
+
+
+def retry_warning(receipt):
+    #match file identity and verified digest
+    with _warning_lock:
+        return _retry_warnings.get(receipt, UNCHECKED)
 
 
 def import_progress(report, cancelled):

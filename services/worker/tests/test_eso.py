@@ -348,17 +348,23 @@ class TranscodeTests(unittest.TestCase):
             self.assertEqual(header, _image_header(path))
             self.assertEqual(warning, frame_warning(path))
 
-    def test_import_checks_follow_file_identity_and_preserve_review(self):
+    def test_retried_import_checks_follow_file_identity_and_preserve_review(self):
         from app import inspector
         stored = self.transcode(inspect=True)
         manifest = selected()
-        Session.plan, Session.calls = {}, []
+        missing = manifest["files"][1]["id"]
+        Session.plan, Session.calls = {missing: [Response(503)] * eso.DOWNLOAD_ATTEMPTS}, []
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             (root / eso.MANIFEST).write_text(json.dumps(manifest))
             with patch.object(eso.requests, "Session", Session), patch.object(eso, "transcode", return_value=stored), \
+                    patch.object(eso, "DOWNLOAD_WAITS", (0, 0, 0)), \
+                    patch("app.archive_downloads.download_workers", return_value=1), \
                     patch("app.lco_resources.check_import_space", return_value={}):
+                with self.assertRaisesRegex(ValueError, "Verified 1 of 35"):
+                    eso.import_archive(root, lambda *_: None, Event())
                 checks = eso.import_archive(root, lambda *_: None, Event())
+                self.assertEqual(Session.calls.count(manifest["files"][0]["url"]), 1)
             dataset = root / "dataset"
             self.assertEqual(len(checks), len(list((dataset / "science").iterdir())))
             options = dict(archive=dataset / eso.PROVENANCE, dataset=dataset, output=root / "output",
@@ -427,7 +433,10 @@ class FakeCache:
         self.written_bytes = sum(len(data) for data, _ in self.saved.values())
 
     def read_verified(self, frame, limit):
-        return self.saved.get(frame["filename"])
+        saved = self.saved.get(frame["filename"])
+        if saved:
+            self.verified[eso.FOLDERS[frame["role"]] + "/" + frame["filename"]] = (frame["id"], saved[1])
+        return saved
 
     def write(self, frame, data, digest):
         assert hashlib.sha256(data).hexdigest() == digest
@@ -497,7 +506,7 @@ class ImportTests(unittest.TestCase):
         self.addCleanup(patch.stopall)
 
     def run_import(self, cancelled=None):
-        eso.import_archive(self.root, lambda percent, message: self.messages.append((percent, message)), cancelled or Event())
+        return eso.import_archive(self.root, lambda percent, message: self.messages.append((percent, message)), cancelled or Event())
 
     def published(self):
         return json.loads((self.root / "dataset" / eso.PROVENANCE).read_text())
@@ -547,6 +556,16 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(Session.calls, [f["url"] for f in self.manifest["files"][4:]])
         self.assertEqual([f["id"] for f in self.published()["files"]], [f["id"] for f in self.manifest["files"]])
         self.assertIn("Checking saved ESO FITS 1 of 35", [message for _, message in self.messages])
+
+    def test_restart_leaves_saved_frames_for_full_inspection(self):
+        name = self.manifest["files"][1]["id"]
+        Session.plan = {name: [Response(503)] * eso.DOWNLOAD_ATTEMPTS}
+        with self.assertRaisesRegex(ValueError, "Verified 1 of 35"):
+            self.run_import()
+        with patch.dict("app.archive_downloads._retry_warnings", clear=True):
+            checks = self.run_import()
+        self.assertNotIn(self.manifest["files"][0]["id"], checks)
+        self.assertIn(name, checks)
 
     def test_slow_frame_does_not_block_saving_later_frames(self):
         files, release = self.manifest["files"], Event()

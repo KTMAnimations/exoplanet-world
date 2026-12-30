@@ -647,7 +647,9 @@ def import_archive(root: Path, progress, cancelled):
 
 
 def _import_archive(root, progress, cancelled):
+    from .archive_downloads import UNCHECKED, completed_downloads, remember_retry_warnings, retry_warning
     provenance, files = {}, []
+    checks, remaining_cards = {}, 100_000
     try:
         manifest = json.loads((root / MANIFEST).read_text())
         files = download_plan(manifest)
@@ -655,10 +657,8 @@ def _import_archive(root, progress, cancelled):
         acknowledgement(programme)
         from .lco_downloads import DownloadCache
         from .lco_resources import check_import_space
-        from .archive_downloads import completed_downloads
         cache = DownloadCache(root, manifest, provider="eso")
         total, setup = 0, None
-        checks, remaining_cards = {}, 100_000
         progress_lock = Lock()
 
         def report(action):
@@ -718,10 +718,14 @@ def _import_archive(root, progress, cancelled):
                 name = FOLDERS[frame["role"]] + "/" + frame["filename"]
                 if saved_digest is None:
                     cache.write(frame, data, digest)
-                    if frame["role"] == "science":
+                if frame["role"] == "science":
+                    receipt = cache.verified[name]
+                    if saved_digest is not None:
+                        warning = retry_warning(receipt)
+                    if warning is not UNCHECKED:
                         #bound headers for long sequences
                         keep = len(header) <= remaining_cards
-                        checks[cache.verified[name][0]] = (header if keep else None, warning)
+                        checks[receipt[0]] = (header if keep else None, warning)
                         if keep:
                             remaining_cards -= len(header)
                 provenance[index] = {**{k: v for k, v in frame.items() if k != "url"},
@@ -736,4 +740,6 @@ def _import_archive(root, progress, cancelled):
                        "imported_at": datetime.now(timezone.utc).isoformat()})
         return checks
     except ArchiveUnavailable as error:
+        if checks:
+            remember_retry_warnings(cache.verified, checks)
         raise ValueError(f"{error} Verified {len(provenance):,} of {len(files):,} frames. Retry; completed frames are saved.") from error
