@@ -147,7 +147,8 @@ def accelerated_centroid(original):
         model, data, xv, yv = (cell.cell_contents for cell in fn.__closure__)
         n = data.size
         if (model is not psf or not 2 <= n <= 961 or type(data) is not np.ndarray
-                or data.dtype not in (np.float32, np.float64) or xv.shape != data.shape or yv.shape != data.shape):
+                or data.dtype.kind != "f" or data.itemsize not in (4, 8)
+                or xv.shape != data.shape or yv.shape != data.shape):
             return least_squares(fn, *args, **kwargs)
         packed = np.empty(21 + 4 * n, dtype=np.float64)
         packed[21:-n].reshape(3, n)[:] = xv.ravel(), yv.ravel(), data.ravel()

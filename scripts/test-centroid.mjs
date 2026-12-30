@@ -23,7 +23,7 @@ psf = cli["gaussian_psf"]
 assert kernel(np.ones(100), 962) is None
 for i in range(500):
     height, width = (31, 31) if i % 4 == 0 else rng.integers(2, 32, size=2)
-    pixels = rng.normal(1000., 15., (height, width)).astype(np.float64 if i % 2 else np.float32)
+    pixels = rng.normal(1000., 15., (height, width)).astype(("<f4", "<f8", ">f4", ">f8")[i % 4])
     y, x = np.mgrid[:height, :width] + rng.integers(0, 32768)
     parameters = np.array([x.mean() + rng.uniform(-6., 6.), y.mean() + rng.uniform(-6., 6.),
                            rng.uniform(1., 1.e7), *rng.uniform(.5, 20., 2), rng.uniform(-.78, .78), 1000.])
@@ -65,17 +65,22 @@ for i in range(40):
     image += rng.normal(0., 2., image.shape)
     if i % 3 == 0:
         image = image.astype(np.float32)
+    if i % 2:
+        image = image.astype(image.dtype.newbyteorder(">"))
+    count_before = calls
     options = dict(box=7 if i % 5 == 0 else 15, weightedcenter=i % 2 == 0)
     before = image.tobytes()
     expected = original(image, xy, 0, **options)
     actual = fast(image, xy, 0, **options)
     assert expected.tobytes() == actual.tobytes(), i
-    assert before == image.tobytes()
+    assert before == image.tobytes() and calls > count_before, (i, image.dtype)
 assert calls > 100
 before = calls
 custom = lambda *args: psf(*args) + 1.
 assert fast(image, xy, 0, custom).tobytes() == original(image, xy, 0, custom).tobytes()
 assert fast(image, xy, 0, box=18).tobytes() == original(image, xy, 0, box=18).tobytes()
+integer = image.astype(">u2")
+assert fast(integer, xy, 0).tobytes() == original(integer, xy, 0).tobytes()
 masked = image.copy()
 masked[18, 33] = np.nan
 assert np.isfinite(fast(masked, xy, 0)).all() and fast.masked_fits == 1
