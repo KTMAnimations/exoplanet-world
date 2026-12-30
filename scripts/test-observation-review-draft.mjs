@@ -281,6 +281,38 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
   };
 }
 
+test('hidden browser reviews use small previews with the original CTIO coordinate system', async () => {
+  const review = { ...selectionReview, frames: selectionReview.frames.map(frame => ({ ...frame, width: 4058, height: 4064 })) };
+  for (const [headless, execution, compact] of [[true, 'browser', true], [false, 'browser', false], [true, 'server', false]]) {
+    const ui = selectionHarness(undefined, { auto: true, headless, execution, review,
+      frameResponse: (index, view, resolution) => Response.json({
+        index, file: review.frames[index].path, frame_review_revision: 'rev', calibration: { available: false }, pixels: { data: 'pixels' },
+        ...(resolution === 'preview' ? { resolution, width: 508, height: 508, source_width: 4058, source_height: 4064 } : { width: 4058, height: 4064 }),
+      }) });
+    await ui.settle();
+    const requests = ui.requests.filter(url => url.includes('/frames/'));
+    assert.ok(requests.length);
+    assert.equal(requests.some(url => url.includes('resolution=full')), !compact);
+    const aids = ui.node('ReferenceAids').props;
+    assert.equal(aids.compactPreview, compact);
+    assert.deepEqual([aids.reference.width, aids.reference.height], [4058, 4064]);
+    assert.equal(typeof aids.onApplyTarget, 'function');
+    ui.cleanup();
+  }
+});
+
+test('hidden reviews reject a preview from a different image size', async () => {
+  const ui = selectionHarness(undefined, { auto: true, headless: true, execution: 'browser',
+    planetResponse: () => Response.json({ planets: [{ name: 'K2-31 b' }] }),
+    frameResponse: index => Response.json({ index, file: selectionReview.frames[index].path, frame_review_revision: 'rev',
+      resolution: 'preview', width: 5, height: 5, source_width: 11, source_height: 10, calibration: {}, pixels: { data: 'pixels' } }) });
+  await ui.settle();
+  await ui.tick(1000);
+  assert.equal(ui.node('ReferenceAids'), undefined);
+  assert.match(ui.node('AutoReview').props.decision.message, /reference frame changed/);
+  ui.cleanup();
+});
+
 test('changing standard bands fills their bounds and custom renaming preserves measured bounds', async () => {
   const review = { ...selectionReview, filters: ['Johnson V', 'Johnson B'], filter_passbands: { 'Johnson V': [502.8, 586.8], 'Johnson B': [391.6, 480.6] },
     settings: { ...selectionReview.settings, filter_name: 'Johnson V', filter_min_nm: 502.8, filter_max_nm: 586.8 } };

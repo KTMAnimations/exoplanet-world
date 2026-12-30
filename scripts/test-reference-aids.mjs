@@ -736,6 +736,29 @@ test('a successful plate solve preserves a manually chosen target', async () => 
   harness.cleanup();
 });
 
+test('hidden calibration bounds only the preview and checks the source dimensions before solving', async () => {
+  for (const sourceWidth of [650, 649]) {
+    const reference = { ...aidReference, calibration: { ...aidReference.calibration, available: true } };
+    const posts = [];
+    let state = 'idle';
+    const harness = hookHarness('../src/components/reference-aids.tsx', { ...aidProps, reference, auto: true, compactPreview: true },
+      async (url, options) => {
+        if (options.method === 'POST') {
+          posts.push(JSON.parse(options.body));
+          if (url.endsWith('/calibrate')) return Response.json({ ...reference, resolution: 'preview',
+            source_width: sourceWidth, source_height: 500, width: 325, height: 250 });
+          state = 'queued';
+        }
+        return Response.json({ ...solution(state), ...reference, calibrated: state !== 'idle' && sourceWidth === 650 });
+      }, { '@/lib/execution-context': { ExecutionContext: { value: 'browser' } } });
+    await harness.settle();
+    assert.equal(posts[0].resolution, 'preview');
+    assert.equal(posts[1].calibrated, sourceWidth === 650);
+    assert.equal(posts[1].resolution, undefined);
+    harness.cleanup();
+  }
+});
+
 test('new reference frames calibrate automatically before solving when compatible calibration exists', async () => {
   for (const file of ['frame.fits', 'another-frame.fits']) {
     const requests = [];

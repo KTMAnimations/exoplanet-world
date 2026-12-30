@@ -19,10 +19,18 @@ import { catalogHost, needsAstrometryKey, plateSolutionMessage, plateSolveActive
 type Reference = { width: number; height: number; reference_file: string; frame_review_revision: string; calibration: CalibrationReport };
 type ActionError = { action: "calibrate" | "solve" | "stop" | "catalog"; message: string };
 
-export function ReferenceAids({ jobId, reference, planetName, disabled, auto = false, autoStart = false, preparingDuringReview = false, suggestDuringReview = false, excludedFrames, pixelScale, preparedPreview, onPreview, onSolution, target, filterName, onApplySuggestions, onSuggestedMarkers, onApplyTarget, selectedComparisons, comparisonLabels, onRemoveComparison, onActivity, visibleGuideCount }: {
+function checkPreview(preview: CalibratedPreview, reference: Reference, compact: boolean) {
+  //solve coordinates always use source pixels
+  validateAidReference(compact && preview.resolution === "preview"
+    ? { ...preview, width: preview.source_width ?? 0, height: preview.source_height ?? 0 } : preview, reference);
+  pixelsForFrame(preview);
+}
+
+export function ReferenceAids({ jobId, reference, planetName, disabled, auto = false, autoStart = false, preparingDuringReview = false, suggestDuringReview = false, compactPreview = false, excludedFrames, pixelScale, preparedPreview, onPreview, onSolution, target, filterName, onApplySuggestions, onSuggestedMarkers, onApplyTarget, selectedComparisons, comparisonLabels, onRemoveComparison, onActivity, visibleGuideCount }: {
   jobId: string; reference: Reference; planetName: string; disabled: boolean;
   //auto mode is reviewing this observation
   auto?: boolean;
+  compactPreview?: boolean;
   autoStart?: boolean; preparingDuringReview?: boolean; suggestDuringReview?: boolean; pixelScale?: number | null;
   excludedFrames?: string[];
   preparedPreview?: CalibratedPreview | null;
@@ -114,8 +122,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, auto = f
       setRestoring(!automatic);
       try {
         if (preparedPreview) {
-          validateAidReference(preparedPreview, reference);
-          pixelsForFrame(preparedPreview);
+          checkPreview(preparedPreview, reference, compactPreview);
           restoredCalibrationKey.current = previewKey;
           setCalibrated(preparedPreview); setShowCalibrated(true); onPreview(preparedPreview);
           setError(current => current?.action === "calibrate" ? null : current);
@@ -123,9 +130,10 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, auto = f
           return;
         }
         const response = await fetch(`/api/jobs/${jobId}/selection/calibrate`, { method: "POST", priority: "low", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ reference_file: reference.reference_file, revision: reference.frame_review_revision, calibrated: true }), signal: AbortSignal.any([abort.signal, AbortSignal.timeout(70_000)]) });
+          body: JSON.stringify({ reference_file: reference.reference_file, revision: reference.frame_review_revision, calibrated: true,
+            ...(compactPreview ? { resolution: "preview" } : {}) }), signal: AbortSignal.any([abort.signal, AbortSignal.timeout(70_000)]) });
         const preview = await readApiResponse<CalibratedPreview>(response, "Could not restore the calibrated preview");
-        validateAidReference(preview, reference); pixelsForFrame(preview);
+        checkPreview(preview, reference, compactPreview);
         if (!abort.signal.aborted) { restoredCalibrationKey.current = previewKey; setCalibrated(preview); setShowCalibrated(true); onPreview(preview);
           setError(current => current?.action === "calibrate" ? null : current);
           try { localStorage.setItem(previewKey, "calibrated"); } catch { /*storage may be unavailable*/ }
@@ -135,7 +143,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, auto = f
       } finally { if (!abort.signal.aborted) { calibrationSettled.current = true; setCalibrating(false); setRestoring(false); } }
     })();
     return () => abort.abort();
-  }, [fetch, jobId, previewKey, reference, onPreview, autoStart, disabled, preparedPreview, calibrationAvailable]);
+  }, [fetch, jobId, previewKey, reference, onPreview, autoStart, disabled, preparedPreview, calibrationAvailable, compactPreview]);
 
   useEffect(() => {
     if (stopping || starting && !browser || !catalogHost(planetName)) return;
@@ -165,10 +173,10 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, auto = f
             void (async () => {
               try {
               const response = await fetch(`/api/jobs/${jobId}/selection/calibrate`, { method: "POST", priority: "low", headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ reference_file: reference.reference_file, revision: reference.frame_review_revision, calibrated: true }), signal: AbortSignal.any([abort.signal, AbortSignal.timeout(70_000)]) });
+                body: JSON.stringify({ reference_file: reference.reference_file, revision: reference.frame_review_revision, calibrated: true,
+                  ...(compactPreview ? { resolution: "preview" } : {}) }), signal: AbortSignal.any([abort.signal, AbortSignal.timeout(70_000)]) });
               const preview = await readApiResponse<CalibratedPreview>(response, "Could not restore the calibrated preview");
-              validateAidReference(preview, reference);
-              pixelsForFrame(preview);
+              checkPreview(preview, reference, compactPreview);
               if (abort.signal.aborted || generation !== solveGeneration.current) return;
               setCalibrated(preview); setShowCalibrated(true); onPreview(preview);
               setError(current => current?.action === "calibrate" ? null : current);
@@ -191,7 +199,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, auto = f
     };
     void poll();
     return () => { abort.abort(); cancelPoll?.(); };
-  }, [fetch, jobId, reference, planetName, onSolution, onPreview, starting, stopping, retryVersion, calibrationAvailable, browser, showCalibrated, lightweightStatus, automaticIoo]);
+  }, [fetch, jobId, reference, planetName, onSolution, onPreview, starting, stopping, retryVersion, calibrationAvailable, browser, showCalibrated, lightweightStatus, automaticIoo, compactPreview]);
 
   useEffect(() => {
     if (disabled || calibrating || starting || !onApplyTarget || solvedX === undefined || solvedY === undefined

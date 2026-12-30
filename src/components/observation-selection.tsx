@@ -174,7 +174,10 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const cache = useRef(new FramePreviewCache());
   //full sequence on disk, window in memory
   const scrubCache = useRef(new FramePreviewCache(96 * 1024 * 1024, new FramePreviewDiskStorage()));
-  const frameResolution = step === "frames" ? "preview" : "full";
+  //hidden reviews need only display overviews
+  const compactReference = auto && headless && execution === "browser";
+  const referenceResolution = compactReference ? "preview" : "full";
+  const frameResolution = step === "frames" ? "preview" : referenceResolution;
   const inspectDetail = display.zoom > 1;
   const inspectingDetail = useRef(false);
   const previewPanel = useRef<HTMLDivElement>(null);
@@ -376,7 +379,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const referencePath = review?.frames.find((item) => item.path === (selectedReference ?? automaticReference) && !excluded.includes(item.path))?.path
     ?? review?.frames.find((item) => !excluded.includes(item.path))?.path;
   const referenceIndex = review?.frames.findIndex(item => item.path === referencePath) ?? -1;
-  const referenceKey = review && referenceIndex >= 0 ? framePreviewKey(job.id, review.revision, loadAttempt, referenceIndex, "uploaded", "full") : "";
+  const referenceKey = review && referenceIndex >= 0 ? framePreviewKey(job.id, review.revision, loadAttempt, referenceIndex, "uploaded", referenceResolution) : "";
   const frameChecksPending = review?.frame_preparation && !["succeeded", "failed"].includes(framePreparation?.state ?? "");
   const enoughMemoryForParallelSolve = typeof navigator !== "undefined" && coresPerObservation() >= 8
     && ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 0) >= 8;
@@ -402,7 +405,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     if (!review || !review.frames[frameIndex]) return Promise.reject(new Error("This frame is unavailable."));
     const expectedFrame = review.frames[frameIndex];
     const key = framePreviewKey(job.id, review.revision, loadAttempt, frameIndex, view, resolution);
-    const frameCache = resolution === "preview" ? scrubCache.current : cache.current;
+    const frameCache = resolution === "preview" && !compactReference ? scrubCache.current : cache.current;
     return frameCache.load(key, async (signal) => {
       if (view === "calibrated" && !review.on_demand_calibration) {
         while (!preparationSnapshot.current?.frames[expectedFrame.path]) {
@@ -449,10 +452,14 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         }
       }
       if (resolution === "full" && payload.resolution === "preview") throw new Error("Full image pixels are still loading. Try again.");
+      if (compactReference && payload.resolution === "preview" &&
+        (payload.source_width !== expectedFrame.width || payload.source_height !== expectedFrame.height)) {
+        throw new Error("The reference frame changed. Reload this observation.");
+      }
       pixelsForFrame(payload);
       return payload;
     });
-  }, [fetch, job.id, review, loadAttempt, effectiveFrameView, frameResolution]);
+  }, [fetch, job.id, review, loadAttempt, effectiveFrameView, frameResolution, compactReference]);
   const advancePlayback = useCallback((frameIndex: number, next: FramePreview | null) => {
     //full image must not flash back
     const full = review ? cache.current.get(framePreviewKey(job.id, review.revision, loadAttempt, frameIndex, effectiveFrameView, "full")) : undefined;
@@ -469,7 +476,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     const zoomedIn = inspectDetail && !inspectingDetail.current;
     inspectingDetail.current = inspectDetail;
     const abort = new AbortController();
-    const fullKey = framePreviewKey(job.id, review.revision, loadAttempt, index, effectiveFrameView, "full");
+    const fullKey = framePreviewKey(job.id, review.revision, loadAttempt, index, effectiveFrameView, referenceResolution);
     cache.current.retainRequests(step === "frames" && (playbackActive || !inspectDetail) ? [referenceKey] : [fullKey, referenceKey]);
     //keep every preview for playback
     scrubCache.current.retainRequests((step === "frames" ? [index, ...navigationIndices] : [])
@@ -478,8 +485,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     const apply = (next: FramePreview) => {
       if (abort.signal.aborted) return;
       setPreview(next); setPreviewView(effectiveFrameView); setFrameError("");
-      //selection and reference use every source pixel
-      if (next.resolution !== "preview") {
+      if (compactReference || next.resolution !== "preview") {
         if (next.file === referencePath && effectiveFrameView === "uploaded") setReferencePreview(next);
         if (next.file === referencePath && next.preview_view === "calibrated") setPreparedReference(next);
       }
@@ -491,7 +497,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       void loadFrame(index).then(next => {
         if (abort.signal.aborted) return;
         apply(next);
-        if (step === "frames" && inspectDetail && !playbackActive) {
+        if (!compactReference && step === "frames" && inspectDetail && !playbackActive) {
           const loadDetail = () => {
             void loadFrame(index, "full").then(apply).catch(() => {
               //keep usable preview, retry full pixels
@@ -516,16 +522,16 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     }
     else fetchPreview();
     return () => { abort.abort(); clearTimeout(timer); clearTimeout(seekTimer); };
-  }, [job.id, review, currentFrame, index, referencePath, loadAttempt, frameLoadAttempt, loadFrame, step, effectiveFrameView, waitingForCurrentFrame, navigationIndices, playbackActive, inspectDetail, referenceKey]);
+  }, [job.id, review, currentFrame, index, referencePath, loadAttempt, frameLoadAttempt, loadFrame, step, effectiveFrameView, waitingForCurrentFrame, navigationIndices, playbackActive, inspectDetail, referenceKey, compactReference, referenceResolution]);
 
   useEffect(() => {
     if (step !== "frames" || !reviewVisible || referenceIndex < 0 || review?.frames[referenceIndex]?.error) return;
     let stale = false;
-    void loadFrame(referenceIndex, "full", "uploaded", true).then(frame => {
+    void loadFrame(referenceIndex, referenceResolution, "uploaded", true).then(frame => {
       if (!stale) setReferencePreview(frame);
     }).catch(() => { /*select stars retries through frame cache*/ });
     return () => { stale = true; };
-  }, [step, reviewVisible, referenceIndex, review, loadFrame]);
+  }, [step, reviewVisible, referenceIndex, review, loadFrame, referenceResolution]);
 
   useEffect(() => {
     if (!preparationRevision) return;
@@ -572,7 +578,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   }, [fetch, job.id, preparationRevision, preparationRetry, execution, review?.on_demand_calibration, headless]);
 
   const aidReference = useMemo(() => referencePreview && referencePreview.file === referencePath && referencePreview.frame_review_revision === review?.revision
-    ? { width: referencePreview.width, height: referencePreview.height, reference_file: referencePreview.file,
+    ? { width: referencePreview.source_width ?? referencePreview.width, height: referencePreview.source_height ?? referencePreview.height, reference_file: referencePreview.file,
       frame_review_revision: referencePreview.frame_review_revision, calibration: referencePreview.calibration } : null,
   [referencePreview, referencePath, review?.revision]);
   const receivePreview = useCallback((next: FramePreview | null) => setCalibrated(next), []);
@@ -839,7 +845,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const previousFrame = navigationIndices.findLast(i => i < index);
   const nextFrame = navigationIndices.find(i => i > index);
   const isReference = frame.path === reference?.path;
-  const rawPreview = previewView === effectiveFrameView && preview?.file === frame.path && preview.frame_review_revision === review.revision && (step === "frames" || preview.resolution !== "preview") ? preview : null;
+  const rawPreview = previewView === effectiveFrameView && preview?.file === frame.path && preview.frame_review_revision === review.revision && (step === "frames" || compactReference || preview.resolution !== "preview") ? preview : null;
   const displayedPreview = step === "stars" && isReference && calibrated && calibrated.file === referencePath && calibrated.frame_review_revision === review.revision ? calibrated : rawPreview;
   //keep viewer while cold preview loads
   const viewerPreview = displayedPreview ?? (preview?.frame_review_revision === review.revision ? preview : null);
@@ -1040,7 +1046,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     preloadable={effectiveFrameView === "calibrated" ? framePreparation?.frames ?? {} : undefined} pauseKey={playbackPauseKey} loadFrame={loadPlaybackFrame} onAdvance={advancePlayback} onFrame={moveToFrame} onPlayingChange={setPlaybackActive} onPreloadSettled={setPlaybackPreloaded} /> : null;
 
   const referenceAids = aidReference && <div hidden={step !== "stars" || !isReference}><ReferenceAids key={`${job.id}:${referencePath}:${review.revision}`} jobId={job.id} reference={aidReference} planetName={settings.planet_name.trim()} auto={auto}
-          autoStart={startReferenceWork} preparingDuringReview={step === "frames"}
+          autoStart={startReferenceWork} preparingDuringReview={step === "frames"} compactPreview={compactReference}
           suggestDuringReview={step === "frames" && !frameChecksPending && !frameReviewError && !exclusionSaving && !exclusionError
             && (execution !== "browser" || playbackPreloaded)} excludedFrames={excluded} pixelScale={settings.pixel_scale}
           preparedPreview={preparedReference && preparedReference.file === referencePath && preparedReference.frame_review_revision === review.revision ? preparedReference : null}
