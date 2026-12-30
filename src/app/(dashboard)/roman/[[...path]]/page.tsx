@@ -19,5 +19,5 @@ export default async function RomanPage({ params }: { params: Promise<{ path?: s
   if (path.length > 1 && !(path.length === 3 && path[1] === "results" && /^[0-9a-f]{24}$/.test(path[2]))) notFound();
   const expires = await romanAccessExpires();
   if (!expires) return <RomanPassword />;
-  return <RomanGrant expires={expires}>{watch ? <ReleaseWatch /> : <RomanWorkspace />}</RomanGrant>;
+  return <RomanGrant expires={expires}>{watch ? <ReleaseWatch /> : <RomanWorkspace home={!path.length} />}</RomanGrant>;
 }

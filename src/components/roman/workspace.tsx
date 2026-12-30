@@ -8,6 +8,7 @@ import { queryFrom } from "@/lib/roman-client";
 import { useDashboardAccount } from "@/components/transit-dashboard";
 import type { RomanRun } from "@/lib/roman-types";
 import { RequestForm } from "./request";
+import { WatchSummary } from "./release-watch";
 import { ResultView } from "./result";
 import { RunView, RunState, pollRun } from "./runs";
 import { Back, Loading, Problem, SignIn, dataKinds, useRomanRead, utc } from "./shared";
@@ -29,7 +30,6 @@ function Searches({ owner }: { owner?: string }) {
   return <>
     <header className="page-head">
       <h1>Roman searches</h1>
-      <Link href="/roman/watch" className={styles.text} prefetch={false}>Program 1420 watch</Link>
       {runs.length > 0 && <button type="button" className={opened ? "secondary-button" : "primary-button"}
         aria-expanded={opened} onClick={() => setOpened(!opened)}>
         {opened ? <><X aria-hidden />Close form</> : <><Plus aria-hidden />New search</>}
@@ -68,9 +68,10 @@ function RomanRoute({ loading, owner, onSignIn }: Props) {
     : <RunView key={`${owner}/${runId}`} runId={runId} query={query} />;
 }
 
-export function RomanWorkspace() {
+export function RomanWorkspace({ home }: { home: boolean }) {
   const props = useDashboardAccount();
   return <div className={`product-page page-enter ${styles.page}`}>
+    {home && <WatchSummary />}
     <SignIn.Provider value={props.onSignIn}>
       <Suspense fallback={<Loading>Opening Roman searches…</Loading>}>
         <RomanRoute {...props} />

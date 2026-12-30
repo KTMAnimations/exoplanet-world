@@ -61,6 +61,18 @@
 }
 .row, .actions, .pagination, .problem, .runStatus { flex-wrap: wrap; }
 .row, .problem { justify-content: space-between; }
+.watch {
+  margin-bottom: 24px;
+  padding: 15px 18px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  text-decoration: none;
+  font-size: 13px;
+  color: var(--quiet);
+}
+.watch strong { color: var(--accent); font-size: 15px; margin-right: auto; }
+.watch:hover { border-color: var(--accent); background: var(--soft); }
+.watch > span { margin-inline-start: 4px; }
 .runStatus { flex: 1 1 310px; }
 .runStatus span:last-child { flex: 1 1 165px; }
 .loading { min-height: 76px; color: var(--quiet); }

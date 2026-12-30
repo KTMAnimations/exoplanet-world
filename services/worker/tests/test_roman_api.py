@@ -59,6 +59,28 @@ class RomanApiTests(unittest.TestCase):
         self.storage.start()
         self.addCleanup(self.storage.stop)
 
+    def test_watch_lookup_is_private_and_never_enrolls(self):
+        from app.roman.release_watch import provision
+
+        route = "/roman-watch"
+        marker = self.root / ".roman" / ".release-1420.json"
+        self.assertEqual(self.client.get(route).status_code, 404)
+        self.assertFalse(marker.exists())
+        settings = provision(self.root)
+        self.assertEqual(
+            self.client.get(route, headers={"Authorization": "bad"}).status_code, 401
+        )
+        self.assertEqual(self.client.post(route).status_code, 405)
+        with patch.dict("os.environ", EXOPLANET_WORLD_LOCAL_HELPER="1"):
+            self.assertEqual(self.client.get(route).status_code, 404)
+        ws = Workspace(self.root / ".roman" / settings["owner"], hosted=True)
+        ws.action(settings["image"], "pause")
+        self.assertEqual(
+            self.client.get(route + "?owner=" + self.owner).json(), settings
+        )
+        self.assertEqual(ws.get(settings["image"])["state"], "paused")
+        self.assertEqual(self.ws.list_runs(), [])
+
     def test_inventory_costs_and_coverage_without_download_or_search(self):
         path = self.prefix + "/inventory"
         body = {"mode": "commissioning"}

@@ -450,6 +450,10 @@ export async function aavsoRecordCount(seen?: number): Promise<AavsoRecordCount>
 }
 
 // The Roman gateway supplies a server-side owner and a verified route suffix.
+export function romanWatchRegistration(signal: AbortSignal) {
+  return workerFetch("/roman-watch", { method: "GET", signal, headers: headers(), cache: "no-store", redirect: "error" }, 1);
+}
+
 export function romanWorker(owner: string, suffix: string, options: { method: "GET" | "POST"; body?: string; signal: AbortSignal }) {
   return workerFetch('/roman/' + encodeURIComponent(owner) + suffix, {
     ...options, headers: headers(), cache: "no-store", redirect: "error",
