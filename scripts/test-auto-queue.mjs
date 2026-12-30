@@ -815,6 +815,46 @@ test("a browser storage hiccup opening a night leaves it waiting twice before it
   assert.deepEqual(autoOpenFailure({ attempts: 2 }, refused), { state: "failed", note: refused });
 });
 
+test("browser opens recover after an outage without spending EXOTIC retries or tying up a lane", async () => {
+  const { autoOpenFailure } = await import("../src/lib/auto-queue.ts");
+  const facts = { account: { state: "ready" }, stored: true };
+  const message = "Could not open this observation. Try again.";
+  const old = item("a", { state: "failed", note: message, attempts: 1 });
+  let [next] = reconcileAuto([old], () => facts);
+  assert.equal(next.state, "waiting");
+  assert.equal(reconcileAuto([{ ...old, bad: "Target lost" }], () => facts)[0].state, "failed");
+  let now = 1000;
+  for (const pause of [15_000, 60_000, 180_000, 600_000]) {
+    next = { ...next, ...autoOpenFailure(next, message, now) };
+    assert.equal(next.state, "waiting");
+    assert.equal(next.attempts, 1);
+    const ready = entry => autoReady(entry, facts, null, now + pause - 1);
+    assert.equal(currentAutoItem([next, item("b")], ready).id, "b");
+    now += pause;
+    assert.equal(autoReady(next, facts, null, now), true);
+  }
+  const failed = { ...next, ...autoOpenFailure(next, message, now) };
+  assert.equal(reconcileAuto([failed], () => facts)[0].state, "failed");
+  for (const status of [408, 429, 500, 502, 503, 504]) assert.equal(autoRetryLater(status, "Temporarily unavailable"), true);
+  for (const status of [400, 401, 403, 404, 413]) assert.equal(autoRetryLater(status, "Refused"), false);
+});
+
+test("storage shortages allow time for cleanup and leave later observations runnable", () => {
+  const error = "This complete sequence needs about 12.6 GB free for import, review and reduction; 10.3 GB is available.";
+  const account = { state: "failed", progress: 3, error };
+  const known = { account, stored: false };
+  const earlier = item("a", { state: "failed", attempts: 2, retriedAt: 1000, note: error + " Tried 3 times." });
+  const [next] = reconcileAuto([earlier], () => known);
+  assert.equal(next.state, "waiting");
+  assert.equal(autoReady(next, known, null, 600_999), false);
+  assert.equal(autoReady(next, known, null, 601_000), true);
+  assert.equal(autoStep(next, undefined, account).kind, "again");
+  assert.equal(autoStep({ ...next, attempts: 6 }, undefined, account).state, "failed");
+  assert.equal(autoStep(next, undefined, { ...account, progress: 80 }).state, "failed");
+  assert.equal(autoStep(next, account, undefined).state, "failed");
+  assert.equal(reconcileAuto([{ ...earlier, note: "Stopped." }], () => known)[0].state, "failed");
+});
+
 test("a night refused while the server prepared it rejoins the queue once the server has it ready", () => {
   const stopped = item("a", { state: "failed", note: "Only an observation waiting for review can move to this browser." });
   const facts = account => () => ({ account, stored: false });

@@ -18,6 +18,9 @@ export type AutoQueueItem = {
   attempts?: number;
   //time of last retry
   retriedAt?: number;
+  //browser opening retries precede reduction
+  openAttempts?: number;
+  openAfter?: number;
   //restores after reload or closed tab
   interruptions?: number;
   //short reason data failed
@@ -136,7 +139,7 @@ export function autoDownloadAhead(items: AutoQueueItem[], lanes: AutoQueueItem[]
   openHere: ReadonlySet<string>, savedHere: ReadonlySet<string>): { id: string; ready: boolean } | null {
   if (lanes.some(item => item.execution === "browser" && !openHere.has(item.id))) return null;
   const taken = new Set(lanes.map(item => item.id));
-  const next = items.find(item => item.state === "waiting" && item.execution === "browser" && !taken.has(item.id) && !savedHere.has(item.id));
+  const next = items.find(item => item.state === "waiting" && item.execution === "browser" && !autoStopPaused(item) && !taken.has(item.id) && !savedHere.has(item.id));
   const job = next && jobs.find(record => record.id === next.id);
   //overlap first import with browser transfer
   if (!lanes.length && (items.some(item => item.state === "working") || !canPrefetchArchive(job, "browser"))) return null;
@@ -202,7 +205,8 @@ const PASSING_STOP = /Service unavailable|Request timed out|Too many requests|Tr
 const PASSING_PAUSES = [60_000, 180_000, 600_000, 1_800_000];
 const stopPause = (stops: number) => PASSING_PAUSES[Math.min(stops, PASSING_PAUSES.length) - 1];
 //true while waiting out the retry pause
-export const autoStopPaused = (item: Pick<AutoQueueItem, "stops" | "retriedAt">, now = Date.now()) => Boolean(item.stops && item.retriedAt && now - item.retriedAt < stopPause(item.stops));
+export const autoStopPaused = (item: Pick<AutoQueueItem, "stops" | "retriedAt" | "openAfter">, now = Date.now()) =>
+  (item.openAfter ?? 0) > now || Boolean(item.stops && item.retriedAt && now - item.retriedAt < stopPause(item.stops));
 //where a stopped review leaves its entry
 export function autoReviewStop(status: { message: string; bad?: string; candidate?: string; temporary?: boolean }, item?: Pick<AutoQueueItem, "stops">, now = Date.now()): Pick<AutoQueueItem, "state" | "note" | "bad" | "rechecked" | "stops" | "retriedAt" | "catalogChecked" | "candidate" | "checkAt"> {
   if (status.candidate) return { state: "review", note: status.message, rechecked: true, catalogChecked: true,
@@ -243,11 +247,18 @@ export const AUTO_INTERRUPTIONS = 8;
 const STORAGE_HICCUP = /^(Could not (save|read) browser data|Browser storage (is busy|did not respond))/;
 //server busy so retry later
 const SERVER_LATER = /^(Waiting for your other download to finish|The worker queue is full)/;
-export const autoRetryLater = (status: number, message: string) => status === 409 && SERVER_LATER.test(message);
+export const autoRetryLater = (status: number, message: string) => [408, 429, 500, 502, 503, 504].includes(status) || status === 409 && SERVER_LATER.test(message);
 //server still preparing the night
 const MOVE_REFUSED = /^Only an observation waiting for review can move to this browser\./;
-//storage hiccup opening a night retries
-export function autoOpenFailure(item: Pick<AutoQueueItem, "attempts">, message: string, now = Date.now()): Pick<AutoQueueItem, "state" | "note" | "attempts" | "retriedAt"> {
+const TRANSIENT_OPEN = /^(Could not open this observation\. Try again\.|Scientific runtime stopped\. Try again\.|The local filesystem encountered an I\/O error\.)/;
+const OPEN_PAUSES = [15_000, 60_000, 180_000, 600_000];
+//retry temporary failures outside the lane
+export function autoOpenFailure(item: Pick<AutoQueueItem, "attempts" | "openAttempts">, message: string, now = Date.now()): Pick<AutoQueueItem, "state" | "note" | "attempts" | "retriedAt" | "openAttempts" | "openAfter"> {
+  if (TRANSIENT_OPEN.test(message) || PASSING_STOP.test(message)) {
+    const opened = item.openAttempts ?? 0;
+    if (opened < OPEN_PAUSES.length) return { state: "waiting", openAttempts: opened + 1, openAfter: now + OPEN_PAUSES[opened] };
+    return { state: "failed", note: message };
+  }
   const attempts = item.attempts ?? 0;
   return (STORAGE_HICCUP.test(message) || MOVE_REFUSED.test(message)) && attempts < AUTO_RETRIES ? { state: "waiting", attempts: attempts + 1, retriedAt: now } : { state: "failed", note: message };
 }
@@ -259,6 +270,10 @@ export const AUTO_HOLDER_SILENT_MS = 10 * 60_000;
 export const AUTO_RUNNING_SILENT_MS = 30 * 60_000;
 export const autoReclaims = (item: Pick<AutoQueueItem, "reclaims" | "reclaimed">) => item.reclaims ?? (item.reclaimed ? 1 : 0);
 const RETRY_PAUSE = 60_000;
+//leave time for server storage cleanup
+const SPACE_PAUSES = [5, 10, 10, 10, 10, 10].map(minutes => minutes * 60_000);
+const needsRoom = (job: JobFacts) => !job.execution && job.state === "failed" && (job.progress ?? 0) < 19
+  && /^(This complete sequence needs about [\d.]+ GB free for import, review and reduction|Storage is low\. Try again when space is available\.)/.test(job.error ?? "");
 
 //failure kinds for auto mode
 export type AutoFailure = { kind: "data"; reason: string } | { kind: "person" } | { kind: "reload" } | { kind: "interrupted" } | { kind: "retry" };
@@ -372,7 +387,10 @@ export function autoReady(item: AutoQueueItem, facts: AutoFacts | undefined, dev
   //expired frames refetched on its turn
   if (expired(facts.account)) return !item.retriedAt || now - item.retriedAt >= RETRY_PAUSE;
   //failed import retries after a pause
-  if (facts.account?.state === "failed" && !facts.account.execution) return !item.retriedAt || now - item.retriedAt >= RETRY_PAUSE;
+  if (facts.account?.state === "failed" && !facts.account.execution) {
+    const pause = needsRoom(facts.account) ? SPACE_PAUSES[Math.max(0, (item.attempts ?? 0) - 1)] : RETRY_PAUSE;
+    return !item.retriedAt || now - item.retriedAt >= (pause ?? RETRY_PAUSE);
+  }
   //run left by a closed browser
   if (item.execution === "browser" && ["queued", "running"].includes(facts.account?.state ?? "")) {
     return takeBack(facts.account, device, now) && (!item.retriedAt || now - item.retriedAt >= RETRY_PAUSE);
@@ -408,6 +426,14 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
     if (job.state === "succeeded") return settle("done", item.state === "waiting" ? undefined : item.note);
     //person started it so queue lets go
     if (reducing(job) && (item.state === "waiting" || known.local || !known.stored)) { changed = true; return []; }
+    //recover older interrupted opens once
+    if (item.execution === "browser" && item.state === "failed" && !item.bad && item.openAttempts === undefined
+        && job.state === "ready" && TRANSIENT_OPEN.test(item.note ?? "")) {
+      changed = true;
+      return [{ ...item, state: "waiting", note: undefined, openAttempts: 0 }];
+    }
+    if (item.state === "failed" && !item.bad && needsRoom(job) && item.attempts === AUTO_RETRIES
+        && item.note === `${job.error} Tried ${AUTO_RETRIES + 1} times.`) return settle("waiting");
     //retry earlier local noirlab failures once
     const memoryStop = item.note === AUTO_MEMORY_STOP;
     const unmatched = SOLVE_UNMATCHED.test(item.note ?? "");
@@ -462,7 +488,8 @@ function failedStep(item: AutoQueueItem, job: JobFacts, where: "local" | "accoun
   if (failure.kind === "interrupted" && where === "local") {
     return (item.interruptions ?? 0) < AUTO_INTERRUPTIONS ? { kind: "restore", count: "interruptions" } : { kind: "settle", state: "failed", note };
   }
-  if ((item.attempts ?? 0) >= AUTO_RETRIES) return { kind: "settle", state: "failed", note: `${note} Tried ${AUTO_RETRIES + 1} times.` };
+  const retries = where === "account" && needsRoom(job) ? SPACE_PAUSES.length : AUTO_RETRIES;
+  if ((item.attempts ?? 0) >= retries) return { kind: "settle", state: "failed", note: `${note} Tried ${retries + 1} times.` };
   return where === "local" ? { kind: "restore", count: "attempts" } : { kind: "again" };
 }
 
