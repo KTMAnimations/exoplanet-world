@@ -973,6 +973,33 @@ test("a paused storage or archive retry leaves the next download free to copy", 
   }
 });
 
+test("Auto retries a busy workspace release after the account has the final status", async () => {
+  const { readFileSync } = await import("node:fs");
+  const ts = (await import("typescript")).default, vm = await import("node:vm");
+  const source = readFileSync(new URL("../src/components/auto-queue.tsx", import.meta.url), "utf8");
+  const start = source.indexOf("useEffect(() => {", source.indexOf("const released = useRef"));
+  const end = source.indexOf("const elsewhere =", start);
+  const code = ts.transpileModule(source.slice(start, end), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const local = { id: "night", state: "failed", registered: true, controlledHere: true, attempt: "current" };
+  const account = { id: "night", state: "running", execution: { attempt: "current" } };
+  const calls = [], released = { current: new Set() };
+  let busy = true;
+  const render = () => vm.runInNewContext(code, {
+    released, offloading: { current: new Map() }, useEffect: fn => fn(), enabled: true, reviews: [], retryOffload: 0,
+    loaded: true, browserJobs: [local], jobs: [account], items: [item("night", { state: "failed" })],
+    release: id => { calls.push(id); return !busy; }, offload() {}, onChanged() {},
+  });
+  render();
+  assert.deepEqual(calls, []);
+  account.state = "failed";
+  render();
+  assert.deepEqual(calls, ["night"]);
+  busy = false;
+  render();
+  render();
+  assert.deepEqual(calls, ["night", "night"]);
+});
+
 test("Clear queue beside the switch is a link that turns red on the first press and empties every unimported pick on the second", async () => {
   const { readFileSync } = await import("node:fs");
   const ts = (await import("typescript")).default, vm = await import("node:vm");

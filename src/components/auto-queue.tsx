@@ -67,7 +67,7 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   //account record changed through queue
   onChanged: (job: JobRecord) => void;
   acquire: (id: string) => Promise<BrowserWorkspace>;
-  release: (id: string) => void;
+  release: (id: string) => boolean;
   offload: (id: string) => Promise<JobRecord>;
   viewing?: string;
   startServer: (job: JobRecord, selection: ReductionSelection) => Promise<unknown>;
@@ -251,6 +251,9 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
       const saved = browserJobs.find(job => job.id === item.id && !job.serverMode);
       if (saved?.state === "succeeded" && !saved.synced) continue;
       const job = jobs.find(job => job.id === item.id);
+      //let the failure reach the account
+      if (saved?.controlledHere && saved.registered && saved.state === "failed" && job?.execution?.attempt === saved.attempt
+        && ["ready", "queued", "running"].includes(job.state)) continue;
       if (enabled && loaded && reviews.includes(item) && (item.checkAt ?? 0) > Date.now() && job?.state === "ready" && !job.submission && isArchiveSource(job.sourceName)
         && (saved ? saved.state === "ready" && job.execution?.attempt === saved.attempt : !job.execution && !job.inputs?.expired)) {
         if ((offloading.current.get(item.id) ?? 0) > Date.now()) continue;
@@ -266,8 +269,8 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
         continue;
       }
       if (released.current.has(item.id) || offloading.current.get(item.id) === Infinity) continue;
-      released.current.add(item.id);
-      release(item.id);
+      //retry after the workspace becomes idle
+      if (release(item.id)) released.current.add(item.id);
     }
   }, [items, reviews, jobs, browserJobs, enabled, loaded, release, offload, onChanged, retryOffload]);
 

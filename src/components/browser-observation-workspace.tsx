@@ -228,9 +228,12 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
   //free finished worker and memory
   const release = useCallback((id: string) => {
     const current = controllers.current.get(id);
-    if (!current || selected.current === id || opening.current.has(id) || current.client.isBusy(id)) return;
+    if (!current) return true;
+    if (selected.current === id || opening.current.has(id) || current.client.isBusy(id)) return false;
     controllers.current.delete(id);
     current.client.dispose();
+    setJobs(list => list.map(job => job.id === id && job.controlledHere ? { ...job, controlledHere: undefined } : job));
+    return true;
   }, []);
   const offload = useCallback(async (id: string) => {
     const client = await ensureClient(id, false);

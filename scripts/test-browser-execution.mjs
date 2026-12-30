@@ -2158,6 +2158,76 @@ test('a new browser attempt registers and publishes running status before its fi
   h.workspace.dispose();
 });
 
+test('a failed fit publishes its outcome as soon as its checkpoint finishes', async () => {
+  const h = browserAdapter({ holdSnapshot: true });
+  const states = () => h.networkCalls.filter(c => c.url.endsWith('/status')).map(c => JSON.parse(c.init.body).state);
+  try {
+    const started = h.workspace.run(h.job, { selection: {} });
+    for (let i = 0; i < 30 && !h.workers[0]?.snapshotPending; i++) await new Promise(setImmediate);
+    const worker = h.workers[0];
+    worker.onmessage({ data: { id: worker.snapshotPending.id, result: new Uint8Array([1]) } });
+    await started;
+    for (let i = 0; i < 30 && h.workspace.syncing.size; i++) await new Promise(setImmediate);
+    worker.onmessage({ data: { id: worker.pending.id, error: 'Target lost' } });
+    await new Promise(setImmediate);
+    assert.deepEqual(states(), ['running']);
+    assert.equal(h.workspace.isBusy(h.job.id), true);
+    worker.onmessage({ data: { id: worker.snapshotPending.id, result: new Uint8Array([1]) } });
+    await new Promise(setImmediate);
+    assert.deepEqual(states(), ['running', 'failed']);
+    assert.equal(h.workspace.isBusy(h.job.id), false);
+  } finally { h.workspace.dispose(); }
+});
+
+test('only acknowledged idle statuses share a minute between browser heartbeats', async () => {
+  let tick, now = 0, reply = 503;
+  const reports = [];
+  const h = browserAdapter({ timers: { setTimeout, clearTimeout, setInterval: callback => { tick = callback; return 1; }, clearInterval() {},
+    Date: class extends Date { static now() { return now; } } },
+    networkOverride: async (url, init) => {
+      if (!url.endsWith('/status')) return;
+      reports.push(JSON.parse(init.body));
+      if (reply === 503) return Response.json({ error: 'Offline' }, { status: 503 });
+      return Response.json({ accepted: reply === 200 });
+    } });
+  h.useSavedRecords([{ id: h.job.id, userId: 'owner', job: h.job, file: h.file }]);
+  await h.workspace.initialize();
+  const job = h.workspace.jobs.get(h.job.id);
+  const advance = async () => {
+    now += 10_000;
+    tick();
+    for (let i = 0; i < 30 && h.workspace.syncing.size; i++) await new Promise(resolve => setImmediate(resolve));
+    assert.equal(h.workspace.syncing.size, 0);
+  };
+  try {
+    await advance();
+    reply = 409;
+    await advance();
+    reply = 200;
+    await advance();
+    assert.equal(reports.length, 3);
+    for (let i = 0; i < 5; i++) await advance();
+    assert.equal(reports.length, 3);
+    assert.equal(job.sequence, 3);
+    await advance();
+    assert.equal(reports.length, 4);
+    Object.assign(job, { state: 'failed', error: 'Target lost' });
+    await advance();
+    await advance();
+    assert.equal(reports.length, 5);
+    job.error = 'Target unavailable';
+    await advance();
+    job.attempt = 'next';
+    await advance();
+    assert.equal(reports.at(-2).error, 'Target unavailable');
+    assert.equal(reports.at(-1).attempt, 'next');
+    job.state = 'running';
+    await advance();
+    await advance();
+    assert.deepEqual(reports.slice(4).map(row => row.state), ['failed', 'failed', 'failed', 'running', 'running']);
+  } finally { h.workspace.dispose(); }
+});
+
 test('the heartbeat retries an unregistered running attempt after an account outage', async () => {
   let tick, sessions = 0;
   const h = browserAdapter({ timers: { setTimeout, clearTimeout, setInterval: callback => { tick = callback; return 1; }, clearInterval() {} },
@@ -3662,11 +3732,12 @@ test('taking over a frozen archive prefetch isolates the new copy before any loc
 });
 
 
-test('the workspace hook replaces a relinquished controller before taking control back', async () => {
+test('the workspace hook releases idle background workers and replaces relinquished controllers', async () => {
   const exports = {}, states = [], clients = [];
   class Workspace {
     preparationStatus() {}
     jobs = new Map(); waitingForLock = false; controlTransferred = false; message = 'Ready';
+    isBusy() { return this.busy; }
     constructor(user, id) { this.user = user; this.observationId = id; clients.push(this); }
     async initialize() {}
     async importObservation(id) { const job = {id,state:'ready'}; this.jobs.set(id,job);return job; }
@@ -3683,6 +3754,16 @@ test('the workspace hook replaces a relinquished controller before taking contro
   assert.equal(states[2],null);assert.equal(states[6],true);
   await hook.takeControl('job');assert.equal(clients.length,2);assert.equal(clients[1].requested,true);
   assert.equal(states[2],clients[1]);assert.equal(states[6],false);
+  assert.equal(hook.release('job'), false);
+  const background = await hook.acquire('background');
+  background.busy = true;
+  assert.equal(hook.release('background'), false);
+  assert.equal(states[0].find(job => job.id === 'background').controlledHere, true);
+  background.busy = false;
+  assert.equal(hook.release('background'), true);
+  assert.equal(background.disposed, true);
+  assert.equal(states[0].find(job => job.id === 'background').controlledHere, undefined);
+  assert.equal(states[2], clients[1]);
 });
 
 test('Use this tab replaces an unresponsive waiting controller with isolated recovery', async () => {

@@ -723,6 +723,7 @@ export class BrowserWorkspace {
   private plateOperations = new Map<string, Promise<Json>>();
   private plateCancellations = new Map<string, Set<AbortController>>();
   private syncing = new Set<string>();
+  private idleReports = new WeakMap<BrowserJob, { body: string; at: number }>();
   private resultUploads = new Map<string, Promise<void>>();
   private deviceId = "";
   private checkpointing: Promise<void> = Promise.resolve();
@@ -929,7 +930,7 @@ export class BrowserWorkspace {
       for (const job of this.jobs.values()) {
         if (job.serverMode || job.preparedOnly) continue;
         //retry registration and heartbeats after outages
-        if (!job.synced && (job.registered || job.checksumSha256)) void this.syncStatus(job);
+        if (!job.synced && (job.registered || job.checksumSha256) && this.heartbeatDue(job)) void this.syncStatus(job);
         //offer unsaved results again while tab open
         if (job.state === "succeeded" && !job.synced && !job.accountResults && !this.finishing.has(job.id) && !this.active) void this.saveFinished(job);
         //keep activity current after review unmounts
@@ -2090,13 +2091,28 @@ export class BrowserWorkspace {
     this.registering.set(job.id, promise); return promise;
   }
 
+  //renew idle ownership before reclaim
+  private heartbeatDue(job: BrowserJob) {
+    if (!job.registered || job.syncError || (job.state !== "ready" && job.state !== "failed")) return true;
+    const report = this.idleReports.get(job);
+    if (!report) return true;
+    const elapsed = Date.now() - report.at;
+    return elapsed < 0 || elapsed >= 60_000 || report.body !== JSON.stringify(this.statusBody(job, job.sequence));
+  }
+
   private async syncStatus(job: BrowserJob) {
     if (job.preparedOnly || job.serverMode || this.transferring === job.id || this.syncing.has(job.id)) return;
     const attempt = job.attempt;
     this.syncing.add(job.id);
     try {
       await this.register(job);
-      const reply = await readApiResponse<{ accepted?: boolean; sequence?: number }>(await this.owned(job, () => this.server(`jobs/${job.id}/status`, this.statusBody(job))), "Could not sync browser progress");
+      let idle: string | undefined;
+      const reply = await readApiResponse<{ accepted?: boolean; sequence?: number }>(await this.owned(job, () => {
+        const body = this.statusBody(job);
+        idle = body.state === "ready" || body.state === "failed" ? JSON.stringify(body) : undefined;
+        return this.server(`jobs/${job.id}/status`, body);
+      }), "Could not sync browser progress");
+      if (reply?.accepted && idle) this.idleReports.set(job, { body: idle, at: Date.now() });
       //continue from the account report count
       if (reply?.accepted === false && Number.isSafeInteger(reply.sequence) && reply.sequence! >= job.sequence) job.sequence = reply.sequence!;
       if (job.attempt === attempt && this.jobs.get(job.id) === job && job.state !== "succeeded" && job.syncError) {
@@ -2108,8 +2124,8 @@ export class BrowserWorkspace {
     finally { this.syncing.delete(job.id); }
   }
 
-  private statusBody(job: BrowserJob): Json {
-    return { attempt: job.attempt, sequence: ++job.sequence, state: job.state, progress: job.progress,
+  private statusBody(job: BrowserJob, sequence = ++job.sequence): Json {
+    return { attempt: job.attempt, sequence, state: job.state, progress: job.progress,
       message: job.message, target: job.target, telescope: job.telescope, observedAt: job.observedAt,
       frameCount: job.frameCount, error: job.error,
       ...(job.state === "succeeded" && !job.synced ? { syncError: job.syncError?.slice(0, 2000) } : {}) };
@@ -2244,6 +2260,7 @@ export class BrowserWorkspace {
           this.changed(job, { state: "failed", message: "EXOTIC could not finish this observation", error: detail(error), quickLook: this.quickLooks.get(job.id) });
           if (this.worker && this.mounted === job.id) await this.checkpoint(job).catch(() => {});
           await this.save(job).catch(() => {});
+          if (operation === this.operation && job.registered && this.heartbeatDue(job)) void this.syncStatus(job);
         }
       } }
       finally { if (operation === this.operation) this.active = null; this.onChange(); }
