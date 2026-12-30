@@ -61,6 +61,8 @@ export type AutoQueueItem = {
   iooRecovery?: "pending" | "review" | "tried";
   //screen restored microobservatory drafts again
   microRecovery?: "pending" | "review" | "tried";
+  //recheck masked lco target measurements
+  lcoMaskRecovery?: "pending" | "tried";
   //isolate recovery after memory pressure
   memoryRetry?: boolean;
   //count of restarts from non person stops
@@ -585,6 +587,14 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
       changed = true;
       return [{ ...item, state: "waiting", note: undefined, bad: undefined, microRecovery: "pending" }];
     }
+    if (browserFailure && !item.lcoMaskRecovery && item.bad === "Target lost" && provider === "lco"
+        && known.account?.reviewedBy === "auto" && known.account.telescope?.startsWith("LCO ")
+        && known.account.execution?.runtime === "browser" && badDataReason(known.account) === "Target lost"
+        && badDataReason(job) === "Target lost" && (known.stored || known.local
+          || known.account.inputs?.expired === false && autoReclaims(item) < AUTO_RECLAIMS && takeBack(known.account, device, now))) {
+      changed = true;
+      return [{ ...item, state: "waiting", note: undefined, bad: undefined, retriedAt: undefined, lcoMaskRecovery: "pending" }];
+    }
     //recheck the paired detector match
     const paired = (known.account?.telescope ?? job.telescope) === "SOAR 4.1 m" && (unmatched || SOLVE_TIMEOUT.test(item.note ?? ""));
     const revision = memoryStop ? NOIRLAB_MEMORY_VERSION : paired ? NOIRLAB_RETRY_VERSION : NOIRLAB_FIELD_VERSION;
@@ -635,7 +645,8 @@ function expiredStep(item: AutoQueueItem, job: JobFacts): AutoStep {
 //retry unless data or person needed
 function failedStep(item: AutoQueueItem, job: JobFacts, where: "local" | "account"): AutoStep {
   const failure = autoFailure(job, item.note), note = job.error || job.message || (where === "account" && (job.progress ?? 0) < 19 ? "Import failed." : "The run failed.");
-  if (where === "local" && (item.rotationRecovery === "pending" || item.iooRecovery === "pending" || item.microRecovery === "pending")
+  if (where === "local" && (item.rotationRecovery === "pending" || item.iooRecovery === "pending"
+      || item.microRecovery === "pending" || item.lcoMaskRecovery === "pending")
       && failure.kind === "data" && failure.reason === "Target lost")
     return { kind: "restore", count: "attempts" };
   if (failure.kind === "data") return { kind: "settle", state: "failed", note, bad: failure.reason };

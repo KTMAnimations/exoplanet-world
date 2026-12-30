@@ -727,6 +727,33 @@ test("an old server launcher failure gets one automatic recovery with available 
     assert.equal(reconcileAuto([{ ...old, ...override }], () => ({ account }))[0].state, "failed");
 });
 
+test("earlier LCO target losses recheck masked frames once with available originals", () => {
+  const error = "EXOTIC lost the target star in 8 of 60 frames. Check the target position and image alignment.";
+  const account = { state: "failed", sourceName: "LCO-WASP-1 b-2023-11-03.zip", error, telescope: "LCO ELP 0m4a",
+    reviewedBy: "auto", execution: { runtime: "browser", deviceId: "this", attempt: "first" } };
+  const old = item("night", { state: "failed", note: error, bad: "Target lost", rotationRecovery: "tried", iooRecovery: "tried", microRecovery: "tried" });
+  const facts = { account, stored: true };
+  const [next] = reconcileAuto([old], () => facts);
+  assert.equal(next.state, "waiting");
+  assert.equal(next.lcoMaskRecovery, "pending");
+  assert.equal(autoStep(next, account, account, true).kind, "restore");
+  assert.equal(autoStep({ ...next, lcoMaskRecovery: "tried" }, account, account, true).bad, "Target lost");
+  assert.equal(reconcileAuto([{ ...old, lcoMaskRecovery: "tried" }], () => facts)[0].state, "failed");
+  for (const override of [{ reviewedBy: "person" }, { execution: null }, { sourceName: "other.zip" }, { telescope: "Other" },
+    { state: "cancelled" }, { error: "Another problem" }])
+    assert.equal(reconcileAuto([old], () => ({ ...facts, account: { ...account, ...override } }))[0].state, "failed");
+  assert.equal(reconcileAuto([old], () => ({ ...facts, local: { ...account, state: "succeeded" } }))[0].state, "done");
+  const resume = (inputs, device = "this", changes = {}) => reconcileAuto([{ ...old, ...changes }],
+    () => ({ account: { ...account, inputs }, stored: false }), 10000, device)[0];
+  assert.equal(resume(undefined).state, "failed");
+  assert.equal(resume({ expired: true }).state, "failed");
+  assert.equal(resume({ expired: false }, "other").state, "failed");
+  assert.equal(resume({ expired: false }, "this", { reclaims: AUTO_RECLAIMS }).state, "failed");
+  const restored = resume({ expired: false });
+  assert.equal(restored.lcoMaskRecovery, "pending");
+  assert.equal(autoStep(restored, undefined, account, false, "this").kind, "reclaim");
+});
+
 test("restored MicroObservatory target losses recheck cloud flags only once in Auto", () => {
   const error = "EXOTIC lost the target star in 50 of 60 frames. Check the target position and image alignment.";
   const account = { state: "failed", sourceName: "MicroObservatory-night.zip", error, reviewedBy: "auto", execution: { runtime: "browser" } };

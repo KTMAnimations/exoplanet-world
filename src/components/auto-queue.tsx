@@ -326,7 +326,7 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
     if (step.kind === "settle") {
       change(list => updateAutoItem(list, id, { state: step.state, note: step.state === "done" ? current.saving ? undefined : appendAutoNote(withoutStallNote(itemNote), step.note) : step.note ?? itemNote, bad: step.bad,
         ...(step.saving ? { saving: true, openAfter: Date.now() + 60_000 } : current.saving ? { saving: undefined, openAfter: undefined } : {}),
-        ...(step.bad === "Target lost" ? { rotationRecovery: "tried", iooRecovery: "tried", microRecovery: "tried" } : {}) }));
+        ...(step.bad === "Target lost" ? { rotationRecovery: "tried", iooRecovery: "tried", microRecovery: "tried", lcoMaskRecovery: "tried" } : {}) }));
       return;
     }
     if (step.kind === "again") {
@@ -371,6 +371,7 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
     const restored = restoring.current;
     const recovered = current.iooRecovery === "pending" ? { iooRecovery: "review" as const }
       : current.microRecovery === "pending" ? { microRecovery: "review" as const }
+      : current.lcoMaskRecovery === "pending" ? { lcoMaskRecovery: "tried" as const }
       : current.rotationRecovery === "pending" ? { rotationRecovery: "tried" as const } : null;
     if (restored && controlledState && controlledState !== "failed") {
       restoring.current = null;
@@ -450,7 +451,7 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
     }
     //step compared by value through stepKey
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, userId, stepKey, itemState, itemNote, execution, controlledState, held, acquire, change, restoreTry, current.rotationRecovery, current.iooRecovery, current.microRecovery, current.saving]);
+  }, [id, userId, stepKey, itemState, itemNote, execution, controlledState, held, acquire, change, restoreTry, current.rotationRecovery, current.iooRecovery, current.microRecovery, current.lcoMaskRecovery, current.saving]);
 
   const reviewJob = step.kind === "review" ? current.execution === "server" ? account : held ? controlled : undefined : undefined;
   const report = reviewJob?.sourceName.toLowerCase().endsWith(".txt");

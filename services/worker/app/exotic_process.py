@@ -35,6 +35,7 @@ try:
     from .catalog_targets import resolve_planet_coordinates, planet_catalog_key, planet_host
     from .nasa_snapshot import MAX_AGE_SECONDS as SAVED_CATALOG_AGE, SAVED_URL, valid_table
     from .lco_inputs import native_lco_inputs
+    from .lco_pixels import is_banzai
     from .exotic_centroids import NonFiniteReferenceStar, guarded_centroid, initial_target_measurement, target_measurement_available
     from .exotic_catalog_cache import cached_catalog_scrape, complete_atmosphere
     from .exotic_alignment import accelerated_alignment
@@ -51,6 +52,7 @@ except ImportError:  #production runner invokes this as child script
     from catalog_targets import resolve_planet_coordinates, planet_catalog_key, planet_host
     from nasa_snapshot import MAX_AGE_SECONDS as SAVED_CATALOG_AGE, SAVED_URL, valid_table
     from lco_inputs import native_lco_inputs
+    from lco_pixels import is_banzai
     from exotic_centroids import NonFiniteReferenceStar, guarded_centroid, initial_target_measurement, target_measurement_available
     from exotic_catalog_cache import cached_catalog_scrape, complete_atmosphere
     from exotic_alignment import accelerated_alignment
@@ -92,10 +94,12 @@ LOST_SHARE = 0.1
 
 def lost_target(found, total):
     """stop message when target often lost"""
-    done = len(found)
-    if done < min(LOST_AFTER, max(total - 1, 1)):
+    #exotic removes masked measurements before fitting
+    masked = found.count(None)
+    done = len(found) - masked
+    if done < min(LOST_AFTER, max(total - masked - 1, 1)):
         return None
-    lost = done - sum(found)
+    lost = found.count(False)
     if lost < LOST_SHARE * done:
         return None
     return (f"EXOTIC lost the target star in {lost} of {done} frames: it was measuring empty sky. "
@@ -385,8 +389,13 @@ def run_exotic():
                     stop = lost_target(list(target_found.values()), 0 if files is None else len(files))
                     if stop:
                         raise _ReferenceStarAbort(LostTarget(stop))
-                peak = float(parameters[2]) if target_validity[filename] else float("nan")
-                target_found[filename] = bool(np.isfinite(peak) and peak >= LOST_PEAK * starting_peak[0])
+                if (not target_validity[filename] and np.isnan(parameters[0])
+                        and is_banzai(local.get("image_header", {}))
+                        and globals_["plateStatus"].statusByFilename.get(filename, {}).get("masked_target")):
+                    target_found[filename] = None
+                else:
+                    peak = float(parameters[2]) if target_validity[filename] else float("nan")
+                    target_found[filename] = bool(np.isfinite(peak) and peak >= LOST_PEAK * starting_peak[0])
         info = local.get("exotic_infoDict")
         if guarded.masked_fits and isinstance(info, dict):
             note = "Masked PSF fitting uses finite wing samples only; masked cores are rejected."

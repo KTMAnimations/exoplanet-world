@@ -328,7 +328,7 @@ class LostTargetTests(unittest.TestCase):
         self.assertIsNone(lost_target([False] * 18, 20))
         self.assertIn("19 of 19", lost_target([False] * 19, 20))
 
-    def photometry_main(self, peaks):
+    def photometry_main(self, peaks, header=None):
         """exotic start search then per frame fits"""
         namespace, status, _ = image_helpers()
         names = [f"{index:06d}.fits" for index in range(len(peaks))]
@@ -345,9 +345,11 @@ class LostTargetTests(unittest.TestCase):
              "    psf_data = {'target': np.zeros((len(inputfiles), 7))}\n"
              "    for i, fileName in enumerate(inputfiles):\n"
              "        plateStatus.setCurrentFilename(fileName)\n"
+             "        image_header = header\n"
              "        psf_data['target'][i] = fit_centroid(images[i], [40, 35], 0)\n"
+             "        fitted.append(psf_data['target'][i].copy())\n"
              "        measured.append(fileName)\n", namespace)
-        namespace.update(names=names, images=images, measured=measured)
+        namespace.update(names=names, images=images, measured=measured, fitted=[], header=header or {})
         main = namespace["main"]
         return namespace, main, measured
 
@@ -364,3 +366,35 @@ class LostTargetTests(unittest.TestCase):
         with patch("app.exotic_process.runpy.run_module", return_value=namespace), patch("app.exotic_process.report_startup"):
             run_exotic()
         self.assertEqual(len(measured), 80)
+
+    def test_lco_masked_cores_are_removed_without_counting_as_empty_sky(self):
+        for count, masked in [(259, [37, 39, 41, 47, 48, 49, 54, 57]), (140, [31, 32, 33, 34, 35, 36, 38, 39, 40, 41, 42, 43])]:
+            namespace, _, measured = self.photometry_main([800.] * count, {"ORIGIN": "LCOGT", "RLEVEL": 91})
+            for index in masked:
+                namespace["images"][index][35, 40] = np.nan
+            with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {"EXOPLANET_WORLD_JOB_ROOT": root}), \
+                    patch("app.exotic_process.runpy.run_module", return_value=namespace), patch("app.exotic_process.report_startup"):
+                run_exotic()
+                audit = json.loads((Path(root) / "photometry-review.json").read_text())
+            self.assertEqual(len(measured), count)
+            self.assertEqual(audit["unavailable_target_frames"], [measured[i] for i in masked])
+            self.assertEqual(np.where(np.isnan(np.asarray(namespace["fitted"])[:, 0]))[0].tolist(), masked)
+
+    def test_masked_lco_frames_do_not_dilute_real_tracking_losses(self):
+        from app.exotic_process import LostTarget
+        namespace, _, measured = self.photometry_main([800.] * 64 + [0.] * 16, {"ORIGIN": "LCOGT", "RLEVEL": 91})
+        for i in range(2, 12):
+            namespace["images"][i][35, 40] = np.nan
+        with patch("app.exotic_process.runpy.run_module", return_value=namespace), patch("app.exotic_process.report_startup"):
+            with self.assertRaisesRegex(LostTarget, "lost the target star in 6 of 60 frames"):
+                run_exotic()
+        self.assertEqual(len(measured), 70)
+
+    def test_other_images_keep_the_original_tracking_check(self):
+        from app.exotic_process import LostTarget
+        namespace, _, _ = self.photometry_main([800.] * 70)
+        for i in range(12, 20):
+            namespace["images"][i][35, 40] = np.nan
+        with patch("app.exotic_process.runpy.run_module", return_value=namespace), patch("app.exotic_process.report_startup"):
+            with self.assertRaisesRegex(LostTarget, "lost the target star in 8 of 60 frames"):
+                run_exotic()
