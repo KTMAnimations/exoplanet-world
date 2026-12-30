@@ -47,6 +47,36 @@ class BrowserFramePreviewTests(unittest.TestCase):
             self.assertEqual(actual["frames"], expected["frames"])
             self.assertTrue(all(frame["calibration"]["applied"] == ["dark"] for frame in actual["frames"].values()))
 
+    def test_exclusion_edit_checks_calibrations_once_and_preserves_valid_saved_choices(self):
+        from app.inspector import calibration_review
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.preparation_dataset(root, count=3)
+            engine.prepare_frames(root)
+            review = engine.observation_review(root)
+            original = (root / "observation-review.json").read_bytes()
+            names = [frame["path"] for frame in review["frames"]]
+            change = {"command": "review", "jobId": "fixture", "revision": review["revision"],
+                      "excluded_frames": [names[2], names[0], names[2]]}
+            with patch.object(engine, "root_for", return_value=root):
+                with patch("app.inspector.calibration_review", wraps=calibration_review) as checked:
+                    result = engine.dispatch(change)
+                self.assertEqual(checked.call_count, 1)
+                self.assertEqual([frame["path"] for frame in checked.call_args.args[1]], names[1:2])
+                self.assertEqual(result["excluded_frames"], [names[0], names[2]])
+                self.assertEqual(result, engine.observation_review(root))
+                self.assertEqual(result["frame_preparation"], review["frame_preparation"])
+                self.assertTrue(result["calibrations"]["darks"])
+                saved = (root / "frame-exclusions.json").read_bytes()
+                for invalid in ({"revision": "stale"}, {"excluded_frames": ["unknown"]}, {"excluded_frames": names}):
+                    with self.assertRaises(ValueError):
+                        engine.dispatch({**change, **invalid})
+                (root / "dataset" / names[2]).write_bytes(b"broken")
+                with self.assertRaisesRegex(ValueError, "retained science frame"):
+                    engine.dispatch({**change, "excluded_frames": []})
+                self.assertEqual((root / "frame-exclusions.json").read_bytes(), saved)
+                self.assertEqual((root / "observation-review.json").read_bytes(), original)
+
     def test_a_slow_frame_yields_before_preparing_more_frames(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

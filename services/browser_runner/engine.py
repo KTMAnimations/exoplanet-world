@@ -64,10 +64,10 @@ def read_json(path, default=None):
     return json.loads(path.read_text()) if path.is_file() else default
 
 
-def observation_review(root):
+def observation_review(root, *, change=None):
     from app.exotic_fit_validation import MINIMUM_FIT_FRAMES
     from app.reference_context import review_revision
-    from app.frame_exclusions import load_exclusions
+    from app.frame_exclusions import load_exclusions, normalize_exclusions, save_exclusions
     from app.inspector import calibration_review, refresh_review_settings
     from app.reduction_filters import standard_passbands
     from app.frame_preparation import VERSION as PREPARATION_VERSION
@@ -77,8 +77,14 @@ def observation_review(root):
         raise ValueError("Inspect this observation first")
     review = refresh_review_settings(root / "dataset", review)
     revision = review_revision(review)
-    excluded = load_exclusions(root, review, revision)
-    kept = [frame for frame in review["frames"] if frame["path"] not in excluded]
+    if change is not None:
+        if change.get("revision") != revision:
+            raise ValueError("The observation changed. Reload the review.")
+        excluded = normalize_exclusions(review, change["excluded_frames"])
+    else:
+        excluded = load_exclusions(root, review, revision)
+    skipped = set(excluded)
+    kept = [frame for frame in review["frames"] if frame["path"] not in skipped]
     calibration = calibration_review(root / "dataset", kept)
     preparation = read_json(root / "frame-preparation.json")
     if (preparation and preparation.get("revision") == revision
@@ -90,8 +96,12 @@ def observation_review(root):
     if not review.get("frame_preparation"):
         review["frame_preparation"] = {"revision": revision, "state": "queued", "completed": 0,
             "total": len(review["frames"]), "frames": {}, "message": "Checking frames in the background…"}
-    return {**review, "minimum_fit_frames": MINIMUM_FIT_FRAMES, "on_demand_calibration": True, "revision": revision, "excluded_frames": excluded, "filters": sorted(standard_passbands()),
-            "filter_passbands": standard_passbands(), "calibration_review": calibration,
+    passbands = standard_passbands()
+    if change is not None:
+        #validate retained images before saving
+        save_exclusions(root, review, revision, excluded)
+    return {**review, "minimum_fit_frames": MINIMUM_FIT_FRAMES, "on_demand_calibration": True, "revision": revision, "excluded_frames": excluded, "filters": sorted(passbands),
+            "filter_passbands": passbands, "calibration_review": calibration,
             "calibrations": {kind: count > 0 for kind, count in calibration["counts"].items()}}
 
 
@@ -665,14 +675,7 @@ def dispatch(request):
     if command == "inspect":
         return inspect(root, request)
     if command == "review":
-        review = observation_review(root)
-        if "excluded_frames" in request:
-            from app.frame_exclusions import save_exclusions
-            if request["revision"] != review["revision"]:
-                raise ValueError("The observation changed. Reload the review.")
-            save_exclusions(root, review, review["revision"], request["excluded_frames"])
-            review = observation_review(root)
-        return review
+        return observation_review(root, change=request if "excluded_frames" in request else None)
     if command == "review/preparation":
         review = observation_review(root)
         if request.get("revision") != review["revision"]:
