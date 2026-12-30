@@ -378,7 +378,16 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const frameChecksPending = review?.frame_preparation && !["succeeded", "failed"].includes(framePreparation?.state ?? "");
   const enoughMemoryForParallelSolve = typeof navigator !== "undefined" && coresPerObservation() >= 8
     && ((navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 0) >= 8;
-  const startReferenceWork = step === "stars" || execution !== "browser" || !frameChecksPending || enoughMemoryForParallelSolve;
+  const freshLiverpool = auto && job.sourceName?.startsWith("Liverpool-") && !selectedReference && !excluded.length
+    && !targetInputs.some(Boolean) && !comparisonInputs.some(Boolean) && !comparisons.length;
+  const first = reviewedFrames[0];
+  //avoid solving an unusable twilight frame
+  const deferFirstRise = freshLiverpool && referenceIndex === 0 && first?.width === 513 && first.height === 513
+    && review?.settings.filter_name?.startsWith("Liverpool RISE ") && !preparationError
+    && (framePreparation?.state === "queued" || framePreparation?.state === "preparing"
+      ? framePreparation.completed === 0 || framePreparation.first_rise_failed
+      : framePreparation?.state === "succeeded" && first.screening?.rise_warning && first.screening.star_warning);
+  const startReferenceWork = step === "stars" || execution !== "browser" || (!deferFirstRise && (!frameChecksPending || enoughMemoryForParallelSolve));
   const reviewVisible = Boolean(review && preview?.frame_review_revision === review.revision && !disabled);
   const navigationIndices = useMemo(() => review?.frames.flatMap((item, i) => excluded.includes(item.path) ? [] : [i]) ?? [], [review, excluded]);
 
@@ -1145,9 +1154,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     if (name === "siblings") setAutoSiblings(`${review.revision}\n${planetName}`);
     else if (name === "exclude") {
       const next = [...excluded, ...retainedWarnings.map(item => item.path)];
-      const fresh = auto && job.sourceName?.startsWith("Liverpool-") && !selectedReference && !excluded.length
-        && !targetInputs.some(Boolean) && !comparisonInputs.some(Boolean) && !comparisons.length;
-      changeExclusions(next, fresh ? riseReferenceAfterTwilight(reviewedFrames, timedFrames, next) : null);
+      changeExclusions(next, freshLiverpool ? riseReferenceAfterTwilight(reviewedFrames, timedFrames, next) : null);
     }
     else if (name === "stars") proceedToStars();
     else if (name === "frames") returnToFrames();

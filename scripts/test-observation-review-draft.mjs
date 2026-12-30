@@ -135,7 +135,7 @@ class ReviewControl {
 }
 
 //real review effects with image tools stubbed
-function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(selectionDraft)]]), { review = selectionReview, frameResponse, planetResponse, timingResponse, jobTarget, jobSourceName, execution = "server", autoTargetCheck = true, auto = false, headless = false } = {}) {
+function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(selectionDraft)]]), { review = selectionReview, frameResponse, planetResponse, timingResponse, jobTarget, jobSourceName, execution = "server", autoTargetCheck = true, auto = false, headless = false, parallelSolve = false } = {}) {
   const slots = [], effects = [], requests = [], starts = [], confirmations = [], timers = new Map();
   let now = 0, nextTimer = 0;
   let cursor = 0, dirty = true, tree, acceptReferenceChange = false;
@@ -189,6 +189,7 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
       async clear() { this.frames.clear(); }
     } },
     '@/lib/activity-client': { track: () => {} },
+    '@/lib/local-compute-budget': { coresPerObservation: () => 8 },
     '@/lib/execution-context': { ExecutionContext: { value:execution }, ObservationLoadingContext: { value: "" }, useObservationFetch: () => globals.fetch, useObservationActivity() {} },
     '@/components/activity-elapsed': child('ActivityElapsed'), '@/components/keep-running': child('KeepRunningAction'),
     //review debounces run on test clock
@@ -196,6 +197,7 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
   };
   const globals = {
     document: { body: {} },
+    ...(parallelSolve ? { navigator: { deviceMemory: 8 } } : {}),
     AbortController, AbortSignal, TextEncoder, Element: ReviewControl, URLSearchParams, URL, DOMException,
     setTimeout: (callback, delay) => { const id = ++nextTimer; timers.set(id, { callback, at: now + delay }); return id; }, clearTimeout: id => timers.delete(id),
     setInterval: (callback, delay) => { const id = ++nextTimer; timers.set(id, { callback, at: now + delay, interval: delay }); return id; }, clearInterval: id => timers.delete(id),
@@ -614,6 +616,34 @@ test('fresh Liverpool Auto chooses the retained time midpoint only after failed 
   assert.deepEqual(restored.draft().targetInputs, saved.targetInputs);
   assert.deepEqual(restored.draft().comparisons, saved.comparisons);
   restored.cleanup();
+});
+
+test('only speculative Auto solves wait for the first RISE profile', async () => {
+  const frames = selectionReview.frames.map(item => ({ ...item, width: 513, height: 513 }));
+  const settings = { ...selectionReview.settings, filter_name: 'Liverpool RISE OG515+KG5' };
+  const preparing = { state: 'preparing', revision: 'rev', completed: 1, total: 3, frames: { a: { view: 'uploaded' } } };
+  const pending = { ...preparing, first_rise_failed: true };
+  const reviewed = { ...preparing, state: 'succeeded', completed: 3,
+    frames: { a: { view: 'uploaded', screening: { rise_warning: 'No profiles', star_warning: 'No profiles' } } } };
+  for (const [frame_preparation, overrides, expected] of [
+    [{ ...preparing, completed: 0, frames: {} }, {}, false],
+    [pending, {}, false],
+    [reviewed, {}, false],
+    [preparing, {}, true],
+    [{ ...pending, state: 'failed' }, {}, true],
+    [{ ...preparing, state: 'succeeded', completed: 3 }, {}, true],
+    [undefined, {}, true],
+    [pending, { auto: false }, true],
+    [pending, { execution: 'server' }, true],
+    [pending, { jobSourceName: 'other.zip' }, true],
+  ]) {
+    const review = { ...selectionReview, frames, settings, frame_preparation };
+    const harness = selectionHarness(new Map(), { auto: true, execution: 'browser', jobSourceName: 'Liverpool-GJ436.zip',
+      review, parallelSolve: true, ...overrides });
+    await harness.settle();
+    assert.equal(harness.node('ReferenceAids').props.autoStart, expected);
+    harness.cleanup();
+  }
 });
 
 test('background comparison checks leave image selection, removal and form controls usable', async () => {

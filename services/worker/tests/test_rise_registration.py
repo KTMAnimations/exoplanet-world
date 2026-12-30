@@ -102,9 +102,23 @@ def test_browser_rechecks_legacy_measurements_without_changing_saved_inputs(tmp_
     originals = {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()}
     checkpoint = tmp_path / "frame-preparation.json"
     prepared = Preparation(tmp_path, revision)
+    assert "first_rise_failed" not in prepared.plan()["status"]
     for i in range(2):
-        prepared.commit(prepared.measure(i, playback=False))
+        result = prepared.measure(i, playback=False)
+        status = prepared.commit(result, incremental=True)
         saved = json.loads(checkpoint.read_text())
+        assert "_measurements" not in status
+        assert "first_rise_failed" not in saved
+        if not i:
+            assert status["first_rise_failed"]
+            assert prepared.commit(result)["first_rise_failed"]
+            resumed = Preparation(tmp_path, revision)
+            assert resumed.plan()["status"]["first_rise_failed"]
+            for previous in (None, "", {"rise_warning": "obsolete"}):
+                resumed.payload["_measurements"]["science/0.fits"] = previous
+                assert "first_rise_failed" not in resumed.status()
+        else:
+            assert "first_rise_failed" not in status
         row = saved["_measurements"]["science/0.fits"] if i == 0 else saved["frames"]["science/0.fits"]["screening"]
         assert row["rise_warning"]
         row.pop("rise_screening")

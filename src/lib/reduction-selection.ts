@@ -34,6 +34,7 @@ export type ReductionSelection = ObservationSettings & {
 
 export type FramePreparation = {
   state: "idle" | "queued" | "preparing" | "succeeded" | "failed";
+  first_rise_failed?: boolean;
   revision: string; completed: number; total: number; message?: string;
   frames: Record<string, { view: "uploaded" | "calibrated"; calibration?: import("./reference-aids").CalibrationReport;
     calibration_error?: string; warning?: string | null; uploaded_warning?: string | null; screening?: ObservationReview["frames"][number]["screening"] }>;

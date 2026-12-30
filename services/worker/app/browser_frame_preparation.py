@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from app.calibration import CalibrationSession
 from app.frame_preparation import FramePreparation, VERSION
 from app.reference_context import review_revision
-from app.sequence_screening import VERSION as SCREENING_VERSION, current_screening, screen_sequence, stale_rise_measurement
+from app.sequence_screening import RISE_VERSION, VERSION as SCREENING_VERSION, current_screening, screen_sequence, stale_rise_measurement
 from app.image_preview_cache import MAX_BYTES, preview_cache_path, read_preview, save_preview
 from app.science_protocol import calibration_runtime
 
@@ -156,9 +156,19 @@ class Preparation:
         self.source_hashes = {}
         self.encoded = None
 
+    def status(self):
+        status = FramePreparation.public(self.payload)
+        #skip speculative solves before sequence screening
+        if self.review["frames"] and status["state"] == "preparing":
+            first = self.review["frames"][0]["path"]
+            measurement = self.payload["_measurements"].get(first)
+            if isinstance(measurement, dict) and measurement.get("rise_screening") == RISE_VERSION and measurement.get("rise_warning"):
+                status["first_rise_failed"] = True
+        return status
+
     def plan(self):
         return {"token": self.token, "revision": self.revision, "identity": self.payload["identity"],
-                "review": self.review, "status": FramePreparation.public(self.payload),
+                "review": self.review, "status": self.status(),
                 "calibrations": [{"path": file.relative_to(self.dataset).as_posix(), "bytes": file.stat().st_size}
                                  for file in self.session.files],
                 "download_prepared": [i for i, frame in enumerate(self.review["frames"]) if frame["path"] in self.warmed],
@@ -253,7 +263,7 @@ class Preparation:
     def commit(self, request, *, incremental=False):
         frame = self.validate_result(request)
         if frame["path"] in self.payload["frames"]:
-            return FramePreparation.public(self.payload)
+            return self.status()
         if not FramePreparation.frame_cached(self.dataset, request["info"]):
             raise ValueError("Prepared image cache is incomplete")
         if request.get("preview"):
@@ -301,7 +311,7 @@ class Preparation:
                 warmed.unlink(missing_ok=True)
             except OSError:
                 pass
-        status = FramePreparation.public(payload)
+        status = self.status()
         if incremental and payload["state"] == "preparing":
             return {**status, "incremental": True, "frames": {frame["path"]: request["info"]}}
         return status
