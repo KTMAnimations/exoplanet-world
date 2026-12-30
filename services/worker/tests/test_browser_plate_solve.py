@@ -150,11 +150,13 @@ class BrowserPlateSolveTests(unittest.TestCase):
         self.assertEqual(context["PIXSCALE"], .154)
         path.parent.mkdir()
         previous = {"state": "failed", "requested_solver": "auto", "width": 2048, "height": 2028}
-        for change in ({}, {"soi_attempted": True}, {"state": "cancelled"}, {"state": "succeeded"},
-                       {"requested_solver": "astap"}, {"soi_attempted": solver.SOI_MATCH_REVISION}, {"width": 1000}):
+        obsolete = ({}, {"soi_attempted": True}, {"soi_attempted": 2})
+        for change in (*obsolete, {"state": "cancelled"}, {"state": "succeeded"}, {"requested_solver": "astap"},
+                       {"requested_solver": "local-astrometry.net"}, {"soi_attempted": solver.SOI_MATCH_REVISION},
+                       {"soi_attempted": solver.SOI_MATCH_REVISION + 1}, {"width": 1000}):
             saved = {**previous, **change}
             path.write_text(json.dumps(saved))
-            self.assertEqual(solver.status(self.job, request).get("superseded", False), not change or change == {"soi_attempted": True})
+            self.assertEqual(solver.status(self.job, request).get("superseded", False), change in obsolete)
             self.assertEqual(json.loads(path.read_text()), saved)
         self.assertIsNone(solver._soi_context(path, request, 1024, 1024))
         for change in ({"solver": "astap"}, {"reference_file": "science/" + files[-1]["filename"]},

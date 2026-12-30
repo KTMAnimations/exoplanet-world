@@ -22,7 +22,7 @@ from .image_analysis import image_too_large
 from .models import PlanetName
 
 MAX_IMAGE_BYTES = 68 * 1024**2
-SOI_MATCH_REVISION = 2
+SOI_MATCH_REVISION = 3
 
 
 class BrowserSolveRequest(BaseModel):
@@ -69,9 +69,9 @@ def status(job_id: UUID, request: BrowserSolveRequest) -> dict:
         if payload["state"] in ACTIVE and path not in plate_solver.tasks:
             payload.update(state="failed", message="The server plate solve was interrupted. Try again.")
             plate_solver._write(path, payload)
-    #retry failures predating paired detector matching
+    #retry failures from older detector matching
     if (payload["state"] == "failed" and payload.get("requested_solver") == "auto"
-            and payload.get("soi_attempted") != SOI_MATCH_REVISION
+            and payload.get("soi_attempted", 0) in range(SOI_MATCH_REVISION)
             and _soi_context(path, request, payload.get("width"), payload.get("height")) is not None):
         payload["superseded"] = True
     return {**payload, **capabilities()}

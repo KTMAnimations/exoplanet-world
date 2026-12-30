@@ -804,6 +804,32 @@ test("the revised SOI match retries only obsolete field and stall decisions once
   }
 });
 
+test("paired detector solves reopen the affected SOAR timeouts and misses once", async () => {
+  const { NOIRLAB_RETRY_VERSION, AUTO_STALL_NOTE } = await import("../src/lib/auto-queue.ts");
+  const ready = { state: "ready", sourceName: "NOIRLab-WASP-22-2010-11-24.zip", telescope: "SOAR 4.1 m" };
+  const facts = () => ({ stored: true, account: ready });
+  for (const failure of [
+    { note: "Plate solving failed. Local Astrometry.net did not finish within its time limit." },
+    { note: "Plate solving failed. Local Astrometry.net could not match this star field.", bad: "Star field not recognised" },
+  ]) {
+    const old = item("night", { state: "failed", noirlabRetryVersion: 4, reindexed: true, reviewRecovery: true,
+      stops: 2, retriedAt: 100, ...failure });
+    const [retry] = reconcileAuto([old], facts, 200);
+    assert.equal(retry.state, "waiting");
+    assert.equal(retry.noirlabRetryVersion, NOIRLAB_RETRY_VERSION);
+    assert.equal(retry.bad, undefined);
+    assert.equal(autoReady(retry, facts(), null, 200), true);
+    assert.equal(autoStep(retry, undefined, ready, true).kind, "open");
+    assert.equal(reconcileAuto([{ ...retry, state: "failed", ...failure }], facts)[0].state, "failed");
+    for (const change of [{ telescope: "CTIO 1.0 m" }, { sourceName: "Liverpool-night.zip" }, { state: "cancelled" }])
+      assert.equal(reconcileAuto([old], () => ({ account: { ...ready, ...change }, stored: true }))[0].state, "failed");
+    for (const change of [{ note: "Stopped." }, { note: AUTO_STALL_NOTE }, { execution: "server" }, { bad: "No transit" }])
+      assert.equal(reconcileAuto([{ ...old, ...change }], facts)[0].state, "failed");
+    for (const state of ["succeeded", "cancelled"])
+      assert.equal(reconcileAuto([old], () => ({ account: { ...ready, state }, local: ready, stored: true }))[0].state, "failed");
+  }
+});
+
 test("a night whose plate solve timed out runs once more after the small field indexes", () => {
   const note = "Plate solving failed. Local Astrometry.net did not finish within its time limit.";
   const stopped = item("night", { state: "failed", rechecked: true, presolved: true, note });

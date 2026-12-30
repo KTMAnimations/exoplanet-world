@@ -116,7 +116,7 @@ def _soi_similarity(chip, sky, initial, width, height):
     return None
 
 
-def _soi_pair(points, coordinates, initial, width, height, event, progress):
+def _soi_pair(points, coordinates, initial, width, height, event, progress, *, attempts=None):
     """require two corroborating detector solutions"""
     sides = {}
     for side, offset, chip, sky, ids in _soi_patterns(points, coordinates, initial, width, height, event, progress, 7):
@@ -125,6 +125,12 @@ def _soi_pair(points, coordinates, initial, width, height, event, progress):
         solution = _soi_similarity(chip, sky, initial, width // 2, height)
         if solution:
             sides[side] = (*solution, set(ids))
+    if attempts is not None:
+        attempts.append(sides)
+    return _soi_pair_result(sides, initial, width, height)
+
+
+def _soi_pair_result(sides, initial, width, height):
     if len(sides) == 2:
         left, left_errors, left_ids = sides["LEFT"]
         right, right_errors, right_ids = sides["RIGHT"]
@@ -143,6 +149,27 @@ def _soi_pair(points, coordinates, initial, width, height, event, progress):
                                  "validation_rms_pixels": float(np.sqrt(np.mean(errors**2))),
                                  "validation_max_pixels": float(errors.max())}
     raise NoGuidedSolution("No independently verified catalog pattern was found.")
+
+
+def _soi_cross_pass(attempts, initial, width, height):
+    """combine independently verified detectors from one frame"""
+    #never override a failed geometry check
+    if any(len(sides) == 2 for sides in attempts):
+        raise NoGuidedSolution("No independently verified catalog pattern was found.")
+    combined = {}
+    for side, offset in (("LEFT", 0), ("RIGHT", width // 2)):
+        candidates = [sides[side] for sides in attempts if side in sides]
+        if not candidates:
+            raise NoGuidedSolution("No independently verified catalog pattern was found.")
+        combined[side] = max(candidates, key=lambda candidate: len(candidate[2]))
+        #reject conflicting solutions across the detector
+        corners = np.array([[offset + x, y] for x in (0, width // 2 - 1) for y in (0, height - 1)])
+        sky = combined[side][0].all_pix2world(corners, 0)
+        for wcs, _, _ in candidates:
+            residuals = np.linalg.norm(wcs.all_world2pix(sky, 0) - corners, axis=1)
+            if not np.all(residuals <= 1.):
+                raise NoGuidedSolution("No independently verified catalog pattern was found.")
+    return _soi_pair_result(combined, initial, width, height)
 
 
 def _windowed_centroids(pixels, mask, noise, event, width, height, *, rise=False):
@@ -177,30 +204,30 @@ def _windowed_centroids(pixels, mask, noise, event, width, height, *, rise=False
             yield np.column_stack((x[good], y[good]))
 
 
-def _soi_candidates(bright, detect, coordinates, initial, width, height, event, progress, refined=()):
+def _soi_candidates(bright, detect, coordinates, initial, width, height, event, progress, refined=(), *, attempts=None):
     from scipy.spatial import cKDTree
+
+    def detections():
+        yield detect(3.)
+        #recover bright sources merged at low thresholds
+        faint = detect(2.5)
+        distinct = bright[cKDTree(faint).query(bright)[0] > 3]
+        yield np.vstack((faint, distinct))[:120]
+        yield from refined
 
     if event.is_set():
         raise InterruptedError
-    try:
-        return _soi_pair(detect(3.), coordinates, initial, width, height, event, progress)
-    except NoGuidedSolution:
-        if event.is_set():
-            raise InterruptedError
-    #recover bright sources merged at low thresholds
-    faint = detect(2.5)
-    distinct = bright[cKDTree(faint).query(bright)[0] > 3]
-    combined = np.vstack((faint, distinct))[:120]
-    try:
-        return _soi_pair(combined, coordinates, initial, width, height, event, progress)
-    except NoGuidedSolution:
-        #require both detectors for deblended sources
-        for centroids in refined:
-            try:
-                return _soi_pair(centroids, coordinates, initial, width, height, event, progress)
-            except NoGuidedSolution:
-                continue
-        raise
+    if attempts is None:
+        attempts = []
+    for centroids in detections():
+        try:
+            return _soi_pair(centroids, coordinates, initial, width, height, event, progress, attempts=attempts)
+        except NoGuidedSolution:
+            if event.is_set():
+                raise InterruptedError
+    if event.is_set():
+        raise InterruptedError
+    return _soi_cross_pass(attempts, initial, width, height)
 
 
 def match_field(points, coordinates, initial, width, height, event, progress=lambda message: None):
@@ -401,15 +428,19 @@ def solve(data, header, planet_name, event=None, *, hints=None, catalog=None, pr
     if event.is_set():
         raise InterruptedError
     progress(f"Matching {len(points)} image stars to {len(rows)} catalog stars…")
-    matcher = _soi_pair if sparse else _soi_field if soi else match_field
+    attempts = []
     try:
         if ioo:
             verified = _ioo_field(points, sky, WCS(header).celestial, ioo_challenge, initial, width, height, progress)
             if not verified:
                 raise NoGuidedSolution('No independently verified Liverpool IO:O correction.')
             wcs, metrics = verified
+        elif sparse:
+            wcs, metrics = _soi_pair(points, sky, initial, width, height, event, progress, attempts=attempts)
+        elif soi:
+            wcs, metrics = _soi_field(points, sky, initial, width, height, event, progress)
         else:
-            wcs, metrics = matcher(points, sky, initial, width, height, event, progress)
+            wcs, metrics = match_field(points, sky, initial, width, height, event, progress)
     except NoGuidedSolution:
         if rise:
             for centroids in refined:
@@ -421,7 +452,8 @@ def solve(data, header, planet_name, event=None, *, hints=None, catalog=None, pr
             else:
                 raise
         elif soi:
-            wcs, metrics = _soi_candidates(points, detect, sky, initial, width, height, event, progress, refined)
+            wcs, metrics = _soi_candidates(points, detect, sky, initial, width, height, event, progress, refined,
+                                           attempts=attempts)
         else:
             raise
     progress(f"Verified solution: {metrics['matched_stars']} stars; validation RMS {metrics['validation_rms_pixels']:.3f} pixels.")

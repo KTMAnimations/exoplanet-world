@@ -144,6 +144,56 @@ def test_sparse_detectors_require_independent_matches_and_consistent_geometry(si
         paired(53)
 
 
+def test_soi_cross_pass_requires_two_consistent_independent_detectors():
+    initial = WCS(naxis=2)
+    initial.wcs.crpix = [1024.5, 1014.5]
+    initial.wcs.crval = [52.82, -23.82]
+    initial.wcs.cdelt = [-.154 / 3600, .154 / 3600]
+    initial.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    field = initial.deepcopy()
+    field.wcs.crpix = [1912., 231.]
+    angle = np.radians(20.)
+    field.wcs.pc = [[np.cos(angle), -np.sin(angle)], [np.sin(angle), np.cos(angle)]]
+    rng = np.random.default_rng(507)
+    left = rng.uniform([50, 50], [970, 1970], (9, 2))
+    right = rng.uniform([1080, 50], [2000, 1970], (8, 2))
+    right_pass = np.vstack((left[:6], right))
+    left_pass = np.vstack((left, right[:6]))
+
+    def pair(refined, gap=53., event=None):
+        sky = field.pixel_to_world(*np.vstack((left, right + [gap, 0])).T)
+        return _soi_candidates(right_pass, lambda _: right_pass, sky, initial, 2048, 2028,
+                               event or Event(), lambda _: None, refined=refined)
+
+    wcs, metrics = pair([left_pass])
+    assert wcs.wcs.name == "SOI-RIGHT"
+    assert metrics["matched_stars"] == 17 and metrics["validation_stars"] == 5
+    assert metrics["validation_max_pixels"] < .01
+    np.testing.assert_allclose(wcs.wcs.crpix, [1859., 231.], atol=.01)
+    #reject repeated evidence from one chip
+    with pytest.raises(NoGuidedSolution):
+        pair([right_pass, right_pass])
+    with pytest.raises(NoGuidedSolution):
+        pair([left_pass], gap=10.)
+    #conflicting detector positions cannot be combined
+    with pytest.raises(NoGuidedSolution):
+        pair([left_pass, right_pass + [4., 0.]])
+    with pytest.raises(NoGuidedSolution):
+        pair([np.vstack((left, right - [100., 0.])), left_pass])
+    invalid = left_pass.copy()
+    invalid[2, 0] += 1.6
+    with pytest.raises(NoGuidedSolution):
+        pair([invalid])
+    event = Event()
+
+    def cancelled():
+        yield left_pass
+        event.set()
+
+    with pytest.raises(InterruptedError):
+        pair(cancelled(), event=event)
+
+
 def _sparse_pair():
     initial = WCS(naxis=2)
     initial.wcs.crpix = [1024.5, 1014.5]

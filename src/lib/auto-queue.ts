@@ -282,7 +282,8 @@ export function autoQueueSummary(items: AutoQueueItem[], imports: AutoImport[], 
 //retries before giving up
 export const AUTO_RETRIES = 2;
 const NOIRLAB_MEMORY_VERSION = 2;
-export const NOIRLAB_RETRY_VERSION = 4;
+const NOIRLAB_FIELD_VERSION = 4;
+export const NOIRLAB_RETRY_VERSION = 5;
 export const AUTO_MEMORY_STOP = "Not enough memory to finish this operation.";
 //max restores after reload
 export const AUTO_INTERRUPTIONS = 8;
@@ -584,13 +585,17 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
       changed = true;
       return [{ ...item, state: "waiting", note: undefined, bad: undefined, microRecovery: "pending" }];
     }
-    if (item.execution === "browser" && item.state === "failed"
+    //recheck the paired detector match
+    const paired = (known.account?.telescope ?? job.telescope) === "SOAR 4.1 m" && (unmatched || SOLVE_TIMEOUT.test(item.note ?? ""));
+    const revision = memoryStop ? NOIRLAB_MEMORY_VERSION : paired ? NOIRLAB_RETRY_VERSION : NOIRLAB_FIELD_VERSION;
+    if (browserFailure
         && (!item.bad || (unmatched && item.bad === "Star field not recognised"))
-        && (item.noirlabRetryVersion ?? 0) < (memoryStop ? NOIRLAB_MEMORY_VERSION : NOIRLAB_RETRY_VERSION)
+        && (item.noirlabRetryVersion ?? 0) < revision
         && job.state === "ready" && provider === "noirlab"
         && (memoryStop || item.note === AUTO_STALL_NOTE || item.note?.startsWith("Plate solving did not finish.") || SOLVE_TIMEOUT.test(item.note ?? "") || unmatched)) {
       changed = true;
       return [{ ...item, state: "waiting", note: undefined, bad: undefined, noirlabRetryVersion: NOIRLAB_RETRY_VERSION, reindexed: true,
+        ...(paired ? { stops: undefined, retriedAt: undefined } : {}),
         memoryRetry: item.memoryRetry || memoryStop }];
     }
     //older held stops wait now
