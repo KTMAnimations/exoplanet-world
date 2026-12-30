@@ -507,8 +507,12 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
       }
       return settle("done", item.state === "waiting" ? undefined : item.note);
     }
-    //person started it so queue lets go
-    if (reducing(job) && (item.state === "waiting" || known.local || !known.stored)) { changed = true; return []; }
+    //keep silent automatic assignments until recovery
+    if (reducing(job) && (item.state === "waiting" || known.local || !known.stored)) {
+      const recoverable = item.execution === "browser" && !known.local && !known.stored
+        && job.reviewedBy === "auto" && takeBack(known.account, device, now);
+      if (!recoverable) { changed = true; return []; }
+    }
     //recover older interrupted opens once
     if (item.execution === "browser" && item.state === "failed" && !item.bad && item.openAttempts === undefined
         && job.state === "ready" && (item.note === OPEN_ELSEWHERE || TRANSIENT_OPEN.test(item.note ?? ""))) {

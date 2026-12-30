@@ -469,6 +469,28 @@ test("a refused import keeps its place, and only a real refusal fails it", () =>
   assert.deepEqual([stuck[0].state, stuck[0].note], ["failed", "The worker queue is full."]);
 });
 
+test("a silent Auto run stays queued between discovery and reclaim without spending another attempt", () => {
+  const now = Date.parse("2026-12-30T11:00:00Z");
+  for (const state of ["running", "queued"]) {
+    const account = { state, progress: 58, sourceName: "NOIRLab-night.zip", reviewedBy: "auto",
+      execution: { runtime: "browser", deviceId: "former", attempt: "original", lastSeenAt: new Date(now - 30 * 60_000).toISOString() } };
+    const facts = { account, stored: false };
+    assert.equal(autoCandidate(account, false, "return", now), true);
+    const entries = enqueueAuto([], { id: "night", name: "night", execution: "browser" });
+    const kept = reconcileAuto(entries, () => facts, now, "return");
+    assert.equal(kept, entries);
+    assert.equal(autoReady(kept[0], facts, "return", now), true);
+    assert.deepEqual(autoStep(kept[0], undefined, account, false, "return", now), { kind: "reclaim", attempt: "original" });
+    assert.equal(reconcileAuto(kept, () => facts, now + 5_000, "return"), entries);
+    const spent = [item("night", { state: "failed", reclaims: AUTO_RECLAIMS })];
+    assert.equal(reconcileAuto(spent, () => facts, now, "return"), spent);
+    assert.deepEqual(reconcileAuto(entries, () => facts, now - 1, "return"), []);
+    for (const changes of [{ reviewedBy: "person" }, { execution: null }, { execution: { ...account.execution, attempt: null } }])
+      assert.deepEqual(reconcileAuto(entries, () => ({ ...facts, account: { ...account, ...changes } }), now, "return"), []);
+    assert.deepEqual(reconcileAuto(entries, () => ({ ...facts, local: account, stored: true }), now, "return"), []);
+  }
+});
+
 test("auto mode never stops on an observation another browser holds: it takes back an idle one and waits for a busy one", () => {
   const now = Date.parse("2026-12-24T22:00:00Z"), ago = minutes => new Date(now - minutes * 60_000).toISOString();
   const held = (deviceId, changes = {}, seen = ago(1)) => ({ state: "ready", sourceName: "Liverpool-night.zip", execution: { runtime: "browser", deviceId, attempt: "attempt-1", lastSeenAt: seen }, ...changes });
