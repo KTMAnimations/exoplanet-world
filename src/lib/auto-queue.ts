@@ -107,20 +107,27 @@ export function currentAutoItems(items: AutoQueueItem[], ready: (item: AutoQueue
   const alone = working.filter(autoAlone);
   const chosen = working.filter(item => !autoAlone(item));
   if (alone.length) return chosen.length ? chosen : [alone[0]];
-  let local = 0, used = 0, server = false;
+  let local = 0, used = 0, server = false, browserFull = false;
   for (const item of chosen) {
     if (item.execution === "server") server = true;
     else { local += 1; used += weight(item); }
   }
   for (const item of items) {
-    if (item.state !== "waiting" || item.id === skip || !ready(item)) continue;
+    if (item.state !== "waiting" || item.id === skip) continue;
+    if (browserFull && item.execution === "browser" && !autoAlone(item)) continue;
+    if (!ready(item)) continue;
     if (autoAlone(item)) { if (!chosen.length) chosen.push(item); break; }
     if (item.execution === "server") {
       if (!server) { server = true; chosen.push(item); }
       continue;
     }
     const cost = weight(item);
-    if (local && (local >= capacity.lanes || used + cost > capacity.memory)) break;
+    if (local && (local >= capacity.lanes || used + cost > capacity.memory)) {
+      //keep browser order, allow server work
+      if (server) break;
+      browserFull = true;
+      continue;
+    }
     local += 1; used += cost; chosen.push(item);
   }
   return chosen;
@@ -783,11 +790,11 @@ export type AutoImport = {
 //start imports only this far ahead
 export const AUTO_IMPORT_AHEAD = 3;
 
-export function canStartAutoImport(items: AutoQueueItem[], now = Date.now()) {
+export function canStartAutoImport(items: AutoQueueItem[], now = Date.now(), pausedDeliveries?: ReadonlySet<string>) {
   const waiting = items.filter(item => item.state === "waiting" && item.checkAt === undefined);
   if (waiting.length < AUTO_IMPORT_AHEAD) return true;
   //admit one night during delayed retries
-  return waiting.length < 2 * AUTO_IMPORT_AHEAD && waiting.every(item => autoStopPaused(item, now));
+  return waiting.length < 2 * AUTO_IMPORT_AHEAD && waiting.every(item => autoStopPaused(item, now) || pausedDeliveries?.has(item.id));
 }
 
 //watch the account download occupying the slot
@@ -804,6 +811,7 @@ export function autoDownloadTurn(items: AutoQueueItem[], jobs: readonly JobRecor
   const updated = active && jobs.find(job => job.id === active)?.updatedAt;
   //allow recovery from stale account status
   const busy = starting || Boolean(updated && Math.abs(now - Date.parse(updated)) < 2 * RETRY_PAUSE);
+  const pausedDeliveries = new Set<string>();
   let retry: string | undefined;
   const candidates = items.filter(item => {
     if (item.state !== "waiting" && item.state !== "working") return true;
@@ -813,11 +821,15 @@ export function autoDownloadTurn(items: AutoQueueItem[], jobs: readonly JobRecor
         || (account.state !== "failed" && !expired(account))) return true;
     const step = autoStep(item, undefined, account, false, undefined, now);
     if (step.kind !== "again" && step.kind !== "fetch") return true;
-    if (busy || retry || (item.state === "waiting" && !autoReady(item, { account, stored: false }, undefined, now))) return false;
+    if (busy || retry) return false;
+    if (item.state === "waiting" && !autoReady(item, { account, stored: false }, undefined, now)) {
+      pausedDeliveries.add(item.id);
+      return false;
+    }
     retry = item.id;
     return true;
   });
-  const canImport = (lanes: AutoQueueItem[]) => !busy && !lanes.some(item => item.id === retry) && canStartAutoImport(items, now);
+  const canImport = (lanes: AutoQueueItem[]) => !busy && !lanes.some(item => item.id === retry) && canStartAutoImport(items, now, pausedDeliveries);
   return { active, candidates, canImport };
 }
 

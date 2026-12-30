@@ -164,6 +164,17 @@ test("what has been started stays in hand when it turns out larger than it looke
   assert.deepEqual(ids(currentAutoItems(items, undefined, { lanes: 2, memory: 100 })), ["a", "b", "c"], "Nor for a lane");
 });
 
+test("a full browser still admits one independent server run without reordering local work", () => {
+  const capacity = { lanes: 3, memory: 4 };
+  const weight = entry => entry.id === "small" ? 0.6 : 2.5;
+  const items = [item("first", { state: "working" }), item("large"), item("small"),
+    item("server1", { execution: "server" }), item("server2", { execution: "server" })];
+  assert.deepEqual(ids(currentAutoItems(items, undefined, capacity, weight)), ["first", "server1"]);
+  assert.deepEqual(ids(currentAutoItems(items, entry => entry.id !== "server1", { lanes: 1, memory: 9 }, weight)), ["first", "server2"]);
+  assert.deepEqual(ids(currentAutoItems(updateAutoItem(items, "large", { memoryRetry: true }), undefined, capacity, weight)), ["first"]);
+  assert.deepEqual(ids(currentAutoItems(updateAutoItem(items, "small", { memoryRetry: true }), undefined, capacity, weight)), ["first"]);
+});
+
 test("a server run takes no lane here, and one at a time is sent", () => {
   const capacity = { lanes: 2, memory: 1.2 };
   const weight = () => 0.6;

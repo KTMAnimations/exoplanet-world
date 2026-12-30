@@ -507,6 +507,32 @@ test("an active archive download leaves reductions running and gives a due retry
   assert.deepEqual(select(autoDownloadTurn(queue, [active, failed, expired], new Set(), false, now + 121_000)), [working, partial, ready]);
 });
 
+test("three delayed archive deliveries allow a fresh import without rushing a retry", async () => {
+  const { autoDownloadTurn } = await import("../src/lib/auto-queue.ts");
+  const now = 4_000_000;
+  const delayed = Array.from({ length: 6 }, (_, index) => item(String(index), { deliveryAttempts: 3, retriedAt: now - 5000 }));
+  const jobs = delayed.map(({ id }) => ({ id, sourceName: "ESO-run.zip", state: "failed", progress: 5,
+    error: "ESO could not deliver the next FITS frame. Verified 20 of 25 frames." }));
+  jobs[1] = { ...jobs[1], sourceName: "NOIRLab-run.zip", error: "Storage is low. Try again when space is available." };
+  jobs[2] = { ...jobs[2], sourceName: "LCO-run.zip", error: "LCO’s archive is temporarily unavailable." };
+  const turn = (entries, time = now, stored = []) => autoDownloadTurn(entries, jobs, new Set(stored), false, time);
+  const queue = delayed.slice(0, 3);
+  assert.deepEqual(turn(queue).candidates, []);
+  assert.equal(turn(queue).canImport([]), true);
+  assert.equal(turn(queue, now + 594_999).canImport([]), true);
+  const due = turn(queue, now + 595_000);
+  assert.deepEqual(due.candidates, [queue[0]]);
+  assert.equal(due.canImport([]), false);
+  assert.equal(due.canImport(due.candidates), false);
+  assert.equal(turn([...queue, item("fresh")]).canImport([]), false);
+  assert.equal(turn([...queue, item("paused", { openAfter: now + 2000 })]).canImport([]), true);
+  assert.equal(turn(queue, now, ["0"]).canImport([]), false);
+  assert.equal(turn(delayed).canImport([]), false);
+  assert.equal(autoDownloadTurn(queue, jobs, new Set(), true, now).canImport([]), false);
+  const running = { id: "active", sourceName: "NOIRLab-other.zip", state: "running", progress: 9, updatedAt: new Date(now).toISOString() };
+  assert.equal(autoDownloadTurn(queue, [...jobs, running], new Set(), false, now).canImport([]), false);
+});
+
 test("a busy account does not restart the archive outage delay", async () => {
   const { autoRetryPause } = await import("../src/lib/auto-queue.ts");
   const now = Date.now();
