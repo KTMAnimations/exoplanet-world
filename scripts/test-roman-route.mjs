@@ -298,15 +298,32 @@ test("the access route limits attempts and rejects invalid settings, origins and
   assert.equal(g.jar.size, 0);
 });
 
-function releaseWatch({ unlocked = true, registered = true } = {}) {
-  const api = {}, calls = [];
+function releaseWatch({ unlocked = true, registered = true, settingsError } = {}) {
+  const api = {}, calls = [], lookups = [];
+  const catalog = "3981eed8-c803-42d0-9bb1-f7ccbf46857f";
+  const settings = { owner, image: run, catalog };
   const modules = {
-    "node:fs/promises": { readFile: async () => JSON.stringify({ owner, image: run }) },
+    "node:fs/promises": { readFile: async () => {
+      if (settingsError) throw Object.assign(new Error(), { code: settingsError });
+      return JSON.stringify(settings);
+    } },
     "node:path": { join: (...parts) => parts.join("/") },
     "@/lib/roman-access": { romanAccessExpires: async () => unlocked ? Date.now() + 1000 : null },
     "@/lib/worker": {
+      romanWatchRegistration: async () => {
+        lookups.push(true);
+        return Response.json(settings);
+      },
       romanWorker: async (account, suffix, opts) => {
         calls.push({ account, suffix, method: opts.method });
+        if (!suffix) {
+          const base = { mode: "archive", data_kind: "science", progress: 0, revision: 0 };
+          return Response.json({ runs: [
+            { ...base, id: "different", release_product: "image", state: "failed" },
+            { ...base, id: run, state: "waiting", release_product: registered ? "image" : undefined },
+            { ...base, id: catalog, state: "running", progress: 30, release_product: "catalog" },
+          ] });
+        }
         if (suffix.includes("/export")) return new Response("data", { headers: { "Content-Type": "application/zip" } });
         if (suffix.endsWith("/plot/overview")) return new Response("plot", { headers: { "Content-Type": "image/png" } });
         return Response.json({
@@ -324,7 +341,7 @@ function releaseWatch({ unlocked = true, registered = true } = {}) {
     require: name => modules[name], exports: api, URL, URLSearchParams, Response,
     process: { env: { EXOPLANET_WORLD_DATA_ROOT: "/data" } },
   });
-  return { calls, api, get: q => api.GET(new Request("https://example.test/api/roman/watch?" + q)) };
+  return { calls, lookups, api, get: q => api.GET(new Request("https://example.test/api/roman/watch?" + q)) };
 }
 
 test("the independent program watch requires the workspace grant and has no write methods", async () => {
@@ -334,7 +351,37 @@ test("the independent program watch requires the workspace grant and has no writ
   assert.equal(r.headers.get("X-Roman-Locked"), "1");
   assert.equal(r.headers.get("cache-control"), "private, no-store");
   assert.deepEqual(Object.keys(web.api).filter(k => typeof web.api[k] === "function"), ["GET"]);
+  assert.equal((await web.get("summary=1")).status, 403);
   assert.equal(web.calls.length, 0);
+  assert.equal(web.lookups.length, 0);
+});
+
+test("the Roman overview only exposes state for the two registered products", async () => {
+  const web = releaseWatch();
+  for (const q of ["", "summary=0", "summary=1&file=zip", "summary=1&product=image"]) {
+    assert.equal((await web.get(q)).status, 400);
+  }
+  const response = await web.get("summary=1");
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(await response.json(), {
+    image: { state: "waiting", progress: 0, revision: 0 },
+    catalog: { state: "running", progress: 30, revision: 0 },
+  });
+  assert.deepEqual(web.calls, [{ account: owner, suffix: "", method: "GET" }]);
+  assert.equal(web.lookups.length, 0);
+  assert.equal((await releaseWatch({ registered: false }).get("summary=1")).status, 404);
+});
+
+test("only missing settings use the worker's private read-only registration", async () => {
+  const web = releaseWatch({ settingsError: "ENOENT" });
+  assert.equal((await web.get("product=image")).status, 200);
+  assert.equal((await web.get("summary=1")).status, 200);
+  assert.equal(web.lookups.length, 2);
+  const denied = releaseWatch({ settingsError: "EACCES" });
+  assert.equal((await denied.get("product=image")).status, 503);
+  assert.equal(denied.lookups.length, 0);
+  assert.equal(denied.calls.length, 0);
 });
 
 test("watch reads are scoped to the registered public survey runs and fixed actions", async () => {

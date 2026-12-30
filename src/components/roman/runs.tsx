@@ -37,7 +37,7 @@ export function pollRun(run: RomanRun) {
   return 0;
 }
 
-export function RunState({ run }: { run: RomanRun }) {
+export function RunState({ run }: { run: Pick<RomanRun, "state" | "revision" | "progress"> }) {
   return <span className={styles.state} data-state={run.state}>
     {run.state === "waiting" && run.revision > 0 ? "Awaiting new data" : states[run.state]}{run.state === "running" && ` · ${format(run.progress, 0)}%`}
   </span>;

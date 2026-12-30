@@ -1,8 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { romanAccessExpires } from "@/lib/roman-access";
-import { romanWorker } from "@/lib/worker";
-import type { RomanRunDetail } from "@/lib/roman-types";
+import { romanWatchRegistration, romanWorker } from "@/lib/worker";
+import type { RomanRun, RomanRunDetail } from "@/lib/roman-types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -19,6 +19,41 @@ function failure(status: number, error: string) {
   return Response.json({ error }, { status, headers });
 }
 
+type Registration = { owner: string; image: string; catalog: string };
+
+async function registration(root: string, signal: AbortSignal): Promise<Registration> {
+  try {
+    return JSON.parse(await readFile(join(root, "account-settings", "roman-watch.json"), "utf8"));
+  } catch (error) {
+    // After a web host change the worker can still identify its own service runs.
+    // Never override a malformed or unreadable operator configuration.
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    const reply = await romanWatchRegistration(signal);
+    if (!reply.ok) {
+      await reply.body?.cancel();
+      throw error;
+    }
+    return reply.json();
+  }
+}
+
+async function summary(settings: Registration, signal: AbortSignal) {
+  const reply = await romanWorker(settings.owner, "", { method: "GET", signal });
+  if (!reply.ok) {
+    await reply.body?.cancel();
+    return failure(502, "Watch status unavailable.");
+  }
+  const { runs }: { runs: RomanRun[] } = await reply.json();
+  function status(kind: "image" | "catalog") {
+    const run = runs.find(r => r.id === settings[kind] && r.release_product === kind &&
+      r.mode === "archive" && r.data_kind === "science");
+    if (run) return { state: run.state, progress: run.progress, revision: run.revision };
+  }
+  const image = status("image"), catalog = status("catalog");
+  if (!image || !catalog) return failure(404, "Unknown watch.");
+  return Response.json({ image, catalog }, { headers });
+}
+
 // This read-only view has its own service workspace. No lookup by personal
 // account, arbitrary run ID or caller-provided worker path is allowed.
 export async function GET(request: Request) {
@@ -28,12 +63,16 @@ export async function GET(request: Request) {
     return response;
   }
   const params = new URL(request.url).searchParams;
+  if (params.has("summary") && (params.size !== 1 || params.get("summary") !== "1")) {
+    return failure(400, "Invalid summary.");
+  }
   const product = params.get("product");
   const result = params.get("result");
   const file = params.get("file");
   const offset = params.get("offset") ?? "0";
   const revision = params.get("revision");
-  if ((product !== "image" && product !== "catalog") ||
+  if ((product !== null && product !== "image" && product !== "catalog") ||
+    (product === null && !params.has("summary")) ||
     (result !== null && !/^[0-9a-f]{24}$/.test(result)) ||
     (file !== null && file !== "plot" && file !== "zip") ||
     (file === "plot" && !result) || (result && !file) ||
@@ -43,9 +82,14 @@ export async function GET(request: Request) {
   try {
     const root = process.env.EXOPLANET_WORLD_DATA_ROOT;
     if (!root) return failure(503, "Watch unavailable.");
-    const settings = JSON.parse(await readFile(join(root, "account-settings", "roman-watch.json"), "utf8"));
+    const settings = await registration(root, request.signal);
+    if (!uuid.test(settings.owner)) return failure(503, "Watch unavailable.");
+    if (product === null) {
+      if (!uuid.test(settings.image) || !uuid.test(settings.catalog)) return failure(503, "Watch unavailable.");
+      return await summary(settings, request.signal);
+    }
     const run = settings[product];
-    if (!uuid.test(settings.owner) || !uuid.test(run)) return failure(503, "Watch unavailable.");
+    if (!uuid.test(run)) return failure(503, "Watch unavailable.");
     const get = (path: string) => romanWorker(settings.owner, "/" + run + path,
       { method: "GET", signal: request.signal });
     const query = new URLSearchParams({ limit: file ? "1" : "25", offset, filter: "signals" });

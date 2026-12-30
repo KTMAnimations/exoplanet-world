@@ -156,6 +156,28 @@ def select_field(job, progress):
     return products, focused
 
 
+def registered(root: Path):
+    """Resolve the existing service runs without enrolling or restarting anything."""
+    from .workspace import Workspace
+
+    directory = root / ".roman"
+    marker = optional(directory / ".release-1420.json")
+    if not marker:
+        raise FileNotFoundError("Program 1420 is not registered.")
+    owner = str(UUID(marker["owner"]))
+    path = directory / owner
+    if path.is_symlink() or not path.is_dir():
+        raise FileNotFoundError("Registered watch workspace unavailable.")
+    runs = Workspace(path, hosted=True).list_runs()
+    settings = {"owner": owner}
+    for kind in ("image", "catalog"):
+        matches = [r for r in runs if r.get("release_product") == kind]
+        if len(matches) != 1:
+            raise FileNotFoundError("Registered watch unavailable.")
+        settings[kind] = matches[0]["id"]
+    return settings
+
+
 def provision(root: Path):
     """Allocate an isolated service workspace once. No site account is created."""
     from .workspace import Workspace

@@ -64,7 +64,17 @@ def download(data: bytes, name: str):
 
 
 def router(root, authorize, require_open):
-    routes = APIRouter(prefix="/roman/{owner}", dependencies=[Depends(authorize)])
+    api = APIRouter(dependencies=[Depends(authorize)])
+    routes = APIRouter(prefix="/roman/{owner}")
+
+    @api.get("/roman-watch")
+    def watch_settings():
+        from .release_watch import registered
+
+        if os.getenv("EXOPLANET_WORLD_LOCAL_HELPER") == "1":
+            raise HTTPException(404, "The local helper does not host Roman runs.")
+        with errors():
+            return registered(root())
 
     def workspace(owner: UUID, request: Request):
         if os.getenv("EXOPLANET_WORLD_LOCAL_HELPER") == "1":
@@ -212,4 +222,5 @@ def router(root, authorize, require_open):
         with errors(), render():
             return download(ws.plot(str(run_id), rid, kind), f"roman-{rid}-{kind}.png")
 
-    return routes
+    api.include_router(routes)
+    return api

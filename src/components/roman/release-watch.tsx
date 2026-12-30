@@ -1,9 +1,11 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
+import { ArrowRight } from "lucide-react";
 import { Back, Loading, Metrics, Notices, Problem, dispositions, format, kinds, useRomanRead } from "./shared";
 import { RunState } from "./runs";
-import type { RomanRunDetail } from "@/lib/roman-types";
+import type { RomanRun, RomanRunDetail } from "@/lib/roman-types";
 import styles from "./roman.module.css";
 
 function poll(run: RomanRunDetail) {
@@ -12,6 +14,20 @@ function poll(run: RomanRunDetail) {
 
 function time(iso?: string | null) {
   return iso ? iso.slice(0, 19).replace("T", " ") + " UTC" : undefined;
+}
+
+type Summary = Record<"image" | "catalog", Pick<RomanRun, "state" | "revision" | "progress">>;
+const summaryInterval = () => 30_000;
+
+export function WatchSummary() {
+  const { data, error } = useRomanRead<Summary>("/watch?summary=1", summaryInterval);
+  return <Link href="/roman/watch" className={`${styles.row} ${styles.watch}`} prefetch={false}>
+    <strong className={styles.actions}>Program 1420 watch <ArrowRight size={16} aria-hidden /></strong>
+    {error ? <span>Status unavailable</span> : data ? <>
+      <span className={styles.actions}>Images <RunState run={data.image} /></span>
+      <span className={styles.actions}>Catalogs <RunState run={data.catalog} /></span>
+    </> : <span>Checking status…</span>}
+  </Link>;
 }
 
 function Product({ kind }: { kind: "image" | "catalog" }) {
