@@ -57,6 +57,9 @@ export type RomanRun = {
   error: string | null;
   watch: boolean;
   next_check: string | null;
+  watch_seconds?: number;
+  last_archive_check?: string;
+  release_product?: "image" | "catalog";
   revision: number;
   field_refit?: {
     run_id: string; revision: number; excluded: number; retained: number;

@@ -114,7 +114,7 @@ function RunSummary({ run, query, onChange }: { run: RomanRunDetail; query: Roma
         Signals: counts.signals, Flagged: counts.flagged, Reviewed: counts.reviewed, Failed: counts.failed,
       }} />}
       <div className={styles.row}>
-        <p>Updated {utc(run.updated_at)}{run.watch && (run.next_check ? ` · Next check ${utc(run.next_check)}` : " · Hourly checks")}</p>
+        <p>Updated {utc(run.updated_at)}{run.watch && (run.next_check ? ` · Next check ${utc(run.next_check)}` : run.watch_seconds === 60 ? " · Checks every minute" : " · Hourly checks")}</p>
         <details className={styles.parameters}>
           <summary>Search settings</summary>
           <Metrics items={{

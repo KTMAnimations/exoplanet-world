@@ -1,0 +1,82 @@
+"use client";
+
+import { useState } from "react";
+import { Back, Loading, Metrics, Notices, Problem, dispositions, format, kinds, useRomanRead } from "./shared";
+import { RunState } from "./runs";
+import type { RomanRunDetail } from "@/lib/roman-types";
+import styles from "./roman.module.css";
+
+function poll(run: RomanRunDetail) {
+  return run.state === "running" || run.state === "queued" ? 5000 : run.watch ? 20_000 : 0;
+}
+
+function time(iso?: string | null) {
+  return iso ? iso.slice(0, 19).replace("T", " ") + " UTC" : undefined;
+}
+
+function Product({ kind }: { kind: "image" | "catalog" }) {
+  const [offset, setOffset] = useState(0);
+  const [revision, setRevision] = useState(0);
+  const path = "/watch?product=" + kind + (revision ? "&revision=" + revision : "");
+  const { data: run, error, retry } = useRomanRead<RomanRunDetail>(path + "&offset=" + offset, poll);
+  const link = "/api/roman/watch?product=" + kind + "&revision=" + run?.revision;
+  function open(value: number) { setRevision(value); setOffset(0); }
+  return <section className={styles.section}>
+    <div className={styles.row}>
+      <h2>{kind === "image" ? "Calibrated images" : "Detector catalogs"}</h2>
+      {run && (revision ? <button className={styles.text} onClick={() => open(0)}>Show latest</button> : <RunState run={run} />)}
+    </div>
+    <Problem error={error} retry={retry} />
+    {!run && !error && <Loading>Checking watch…</Loading>}
+    {run && <>
+      <Metrics items={{
+        "Last archive check": time(run.last_archive_check), "Next check": time(run.next_check),
+        "Detector": run.config.ra_deg != null ? run.config.detector : undefined,
+        "Exposures": run.counts.exposures, "Stars searched": run.counts.searched,
+        "Signals": run.total_results,
+      }} />
+      <p>{run.message}</p>
+      {run.error && <p role="alert">{run.error}</p>}
+      {run.revision > 0 && <>
+        <div className={styles.row}>
+          <div className={styles.actions}>
+            {run.revision > 1 && <button className={styles.text} onClick={() => open(run.revision - 1)}>Previous</button>}
+            <strong>Revision {run.revision}</strong>
+            {run.revision < run.latest_revision && <button className={styles.text} onClick={() => open(run.revision + 1)}>Next</button>}
+          </div>
+          <a className={styles.text} href={link + "&file=zip"}>Search ZIP</a>
+        </div>
+        {run.total_results > 0 && <>
+          <div className={styles.tableWrap}><table>
+            <thead><tr><th>Star</th><th>Signal</th><th>Assessment</th><th>S/N</th><th>Evidence</th></tr></thead>
+            <tbody>{run.results.map(row => {
+              const url = link + "&result=" + row.id;
+              return <tr key={row.id}>
+                <td><a className={styles.text} href={url + "&file=plot"} target="_blank" rel="noreferrer">{row.source_id}</a></td>
+                <td>{kinds[row.kind]}</td><td>{row.disposition ? dispositions[row.disposition] : "—"}</td>
+                <td>{format(row.snr, 1)}</td><td><a className={styles.text} href={url + "&file=zip"}>Result ZIP</a></td>
+              </tr>;
+            })}</tbody>
+          </table></div>
+          {(offset > 0 || run.total_results > 25) && <div className={styles.actions}>
+            {offset > 0 && <button className={styles.text} onClick={() => setOffset(0)}>First signals</button>}
+            {offset + 25 < run.total_results && <button className={styles.text} onClick={() => setOffset(offset + 25)}>More signals</button>}
+          </div>}
+        </>}
+        <Notices messages={run.warnings} />
+      </>}
+    </>}
+  </section>;
+}
+
+export function ReleaseWatch() {
+  return <div className={`product-page page-enter ${styles.page}`}>
+    <Back />
+    <header className="page-head"><div>
+      <h1>Program 1420</h1>
+      <p>F146 · Transit and microlensing searches · One field per product, up to 1,000 stars each.</p>
+    </div></header>
+    <Product kind="image" />
+    <Product kind="catalog" />
+  </div>;
+}

@@ -29,6 +29,7 @@ function Searches({ owner }: { owner?: string }) {
   return <>
     <header className="page-head">
       <h1>Roman searches</h1>
+      <Link href="/roman/watch" className={styles.text} prefetch={false}>Program 1420 watch</Link>
       {runs.length > 0 && <button type="button" className={opened ? "secondary-button" : "primary-button"}
         aria-expanded={opened} onClick={() => setOpened(!opened)}>
         {opened ? <><X aria-hidden />Close form</> : <><Plus aria-hidden />New search</>}
@@ -42,7 +43,7 @@ function Searches({ owner }: { owner?: string }) {
         <span>Search</span><span>Status</span><span>Sources searched</span><span>Signals</span><span>Updated</span>
       </div>
       {runs.map(run => <Link key={run.id} href={`/roman/${run.id}`} prefetch={false} className={styles.historyRow}>
-        <span className={styles.source}><strong>{run.name}</strong><small>{dataKinds[run.data_kind]}{run.watch ? " · Hourly" : ""}</small></span>
+        <span className={styles.source}><strong>{run.name}</strong><small>{dataKinds[run.data_kind]}{run.watch ? (run.watch_seconds === 60 ? " · Every minute" : " · Hourly") : ""}</small></span>
         <RunState run={run} />
         <span className={styles.count}>{run.mode === "benchmark" ? "—" : run.counts.searched}<small> searched</small></span>
         <span className={styles.count}>{run.mode === "benchmark" ? "—" : run.counts.signals}<small> signals</small></span>

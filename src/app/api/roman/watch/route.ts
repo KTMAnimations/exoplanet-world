@@ -1,0 +1,77 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { romanAccessExpires } from "@/lib/roman-access";
+import { romanWorker } from "@/lib/worker";
+import type { RomanRunDetail } from "@/lib/roman-types";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const headers = {
+  "Cache-Control": "private, no-store",
+  "X-Content-Type-Options": "nosniff",
+  "Cross-Origin-Resource-Policy": "same-origin",
+  "X-Robots-Tag": "noindex, nofollow",
+};
+
+function failure(status: number, error: string) {
+  return Response.json({ error }, { status, headers });
+}
+
+// This read-only view has its own service workspace. No lookup by personal
+// account, arbitrary run ID or caller-provided worker path is allowed.
+export async function GET(request: Request) {
+  if (!await romanAccessExpires()) {
+    const response = failure(403, "Enter the workspace password.");
+    response.headers.set("X-Roman-Locked", "1");
+    return response;
+  }
+  const params = new URL(request.url).searchParams;
+  const product = params.get("product");
+  const result = params.get("result");
+  const file = params.get("file");
+  const offset = params.get("offset") ?? "0";
+  const revision = params.get("revision");
+  if ((product !== "image" && product !== "catalog") ||
+    (result !== null && !/^[0-9a-f]{24}$/.test(result)) ||
+    (file !== null && file !== "plot" && file !== "zip") ||
+    (file === "plot" && !result) || (result && !file) ||
+    !/^\d{1,6}$/.test(offset) || (revision !== null && !/^[1-9]\d{0,7}$/.test(revision))) {
+    return failure(400, "Invalid product or result.");
+  }
+  try {
+    const root = process.env.EXOPLANET_WORLD_DATA_ROOT;
+    if (!root) return failure(503, "Watch unavailable.");
+    const settings = JSON.parse(await readFile(join(root, "account-settings", "roman-watch.json"), "utf8"));
+    const run = settings[product];
+    if (!uuid.test(settings.owner) || !uuid.test(run)) return failure(503, "Watch unavailable.");
+    const get = (path: string) => romanWorker(settings.owner, "/" + run + path,
+      { method: "GET", signal: request.signal });
+    const query = new URLSearchParams({ limit: file ? "1" : "25", offset, filter: "signals" });
+    if (revision) query.set("revision", revision);
+    const detail = await get("?" + query);
+    if (!detail.ok) {
+      await detail.body?.cancel();
+      return failure(detail.status === 404 ? 404 : 502, "Watch results unavailable.");
+    }
+    const data: RomanRunDetail = await detail.json();
+    if (data.id !== run || data.release_product !== product || data.mode !== "archive" ||
+      data.data_kind !== "science" || data.config.program !== 1420 ||
+      data.config.product !== product || data.config.band !== "F146") return failure(404, "Unknown watch.");
+    if (!file) return Response.json(data, { headers });
+    const suffix = result ? "/results/" + result + (file === "plot" ? "/plot/overview" : "/export")
+      : "/export?revision=" + data.revision;
+    const reply = await get(suffix);
+    const mime = file === "plot" ? "image/png" : "application/zip";
+    if (!reply.ok || reply.headers.get("content-type")?.split(";")[0] !== mime) {
+      await reply.body?.cancel();
+      return failure(404, "Evidence unavailable.");
+    }
+    const download: Record<string, string> = file === "zip" ? { "Content-Disposition":
+      'attachment; filename="roman-1420-' + product + '-' + (result || data.revision) + '.zip"' } : {};
+    return new Response(reply.body, { headers: { ...headers, "Content-Type": mime, ...download } });
+  } catch {
+    return failure(503, "Watch unavailable. Try again shortly.");
+  }
+}

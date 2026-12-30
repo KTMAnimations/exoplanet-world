@@ -474,7 +474,10 @@ class Campaign:
                 error=None,
                 progress=0 if empty and not current["revision"] else 100,
                 message=message,
-                next_check=utc_string(dt.datetime.now(UTC) + dt.timedelta(hours=1))
+                next_check=utc_string(
+                    dt.datetime.now(UTC)
+                    + dt.timedelta(seconds=current.get("watch_seconds", 3600))
+                )
                 if watch
                 else None,
                 _working=False,

@@ -163,11 +163,22 @@ class Workspace:
         config: dict,
         *,
         local: dict | None = None,
+        _release: bool = False,
         _pair: dict | None = None,
         _target: dict | None = None,
         _refit: tuple[dict, dict] | None = None,
     ) -> dict:
         request, options, uploads, kind = parse(config, local, hosted=self.hosted)
+        if _release and not (
+            self.hosted
+            and request["watch"]
+            and kind == "science"
+            and request.get("band") == "F146"
+            and not uploads
+            and not options
+            and not (_pair or _target or _refit)
+        ):
+            raise ValueError("Expected a hosted F146 release watch.")
         run_id = str(uuid4())
         path = self.root / run_id
         with lock(self.root / ".create"):
@@ -218,6 +229,10 @@ class Workspace:
                 "_working": False,
                 "_queued_at": now,
             }
+            if _release:
+                from .release_watch import INTERVAL
+
+                state.update(release_product=request["product"], watch_seconds=INTERVAL)
             if _refit:
                 save(path / "field-selection.json", frozen, sync=True)
                 state["field_refit"] = source
@@ -325,6 +340,10 @@ class Workspace:
                 run["watch"] = False
                 run["next_check"] = None
         run["latest_revision"] = latest
+        if run.get("release_product") and latest == run["revision"]:
+            run["last_archive_check"] = optional(path / "poll.json", {}).get(
+                "checked_utc"
+            )
         paired = optional(path / "paired-request.json")
         if paired:
             run["image_check"] = {k: paired[k] for k in ("run_id", "result_id")}
@@ -344,6 +363,10 @@ class Workspace:
                 run["coverage"] = coverage
             key = q.strip().casefold()
             rows = [r for r in ledger(rev) if matches(r, filter, key)]
+            if run.get("release_product") and filter == "signals":
+                from .release_watch import review_order
+
+                rows.sort(key=review_order)
             warnings = warnings + optional(rev / "warnings.json", [])
             if run["mode"] == "benchmark":
                 metrics = optional(rev / "benchmark-summary.json")

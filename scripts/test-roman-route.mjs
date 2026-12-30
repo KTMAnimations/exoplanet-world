@@ -297,3 +297,63 @@ test("the access route limits attempts and rejects invalid settings, origins and
   assert.equal((await g.post("test")).status, 403);
   assert.equal(g.jar.size, 0);
 });
+
+function releaseWatch({ unlocked = true, registered = true } = {}) {
+  const api = {}, calls = [];
+  const modules = {
+    "node:fs/promises": { readFile: async () => JSON.stringify({ owner, image: run }) },
+    "node:path": { join: (...parts) => parts.join("/") },
+    "@/lib/roman-access": { romanAccessExpires: async () => unlocked ? Date.now() + 1000 : null },
+    "@/lib/worker": {
+      romanWorker: async (account, suffix, opts) => {
+        calls.push({ account, suffix, method: opts.method });
+        if (suffix.includes("/export")) return new Response("data", { headers: { "Content-Type": "application/zip" } });
+        if (suffix.endsWith("/plot/overview")) return new Response("plot", { headers: { "Content-Type": "image/png" } });
+        return Response.json({
+          id: run, mode: "archive", release_product: registered ? "image" : undefined,
+          data_kind: "science", revision: 1, config: { program: 1420, product: "image", band: "F146" },
+        });
+      },
+    },
+  };
+  const file = new URL("../src/app/api/roman/watch/route.ts", import.meta.url);
+  const code = ts.transpileModule(readFileSync(file, "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  vm.runInNewContext(code, {
+    require: name => modules[name], exports: api, URL, URLSearchParams, Response,
+    process: { env: { EXOPLANET_WORLD_DATA_ROOT: "/data" } },
+  });
+  return { calls, api, get: q => api.GET(new Request("https://example.test/api/roman/watch?" + q)) };
+}
+
+test("the independent program watch requires the workspace grant and has no write methods", async () => {
+  const web = releaseWatch({ unlocked: false });
+  const r = await web.get("product=image");
+  assert.equal(r.status, 403);
+  assert.equal(r.headers.get("X-Roman-Locked"), "1");
+  assert.equal(r.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(Object.keys(web.api).filter(k => typeof web.api[k] === "function"), ["GET"]);
+  assert.equal(web.calls.length, 0);
+});
+
+test("watch reads are scoped to the registered public survey runs and fixed actions", async () => {
+  const web = releaseWatch();
+  for (const q of ["product=other", "product=image&file=plot", "product=image&file=zip&result=bad", "product=image&offset=-2"]) {
+    assert.equal((await web.get(q)).status, 400);
+  }
+  assert.equal(web.calls.length, 0);
+  const response = await web.get("product=image&owner=different&run=other&revision=1&offset=25");
+  assert.equal(response.status, 200);
+  assert.equal(web.calls[0].suffix, "/" + run + "?limit=25&offset=25&filter=signals&revision=1");
+  const plot = await web.get("product=image&file=plot&result=" + result);
+  assert.equal(plot.headers.get("content-type"), "image/png");
+  assert.equal(web.calls.at(-1).suffix, "/" + run + "/results/" + result + "/plot/overview");
+  const zip = await web.get("product=image&file=zip&result=" + result);
+  assert.equal(zip.headers.get("content-type"), "application/zip");
+  assert.equal(web.calls.at(-1).suffix, "/" + run + "/results/" + result + "/export");
+  assert.ok(web.calls.every(c => c.account === owner && c.method === "GET"));
+  const other = releaseWatch({ registered: false });
+  assert.equal((await other.get("product=image&file=zip")).status, 404);
+  assert.equal(other.calls.length, 1);
+});

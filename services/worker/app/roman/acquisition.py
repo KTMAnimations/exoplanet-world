@@ -147,8 +147,15 @@ def manifest(job) -> dict:
     )
     if opts.get("manifest"):
         items, audit, hashes = _frozen(selection, opts["manifest"])
+    elif job.state.get("release_product") and "ra_deg" not in selection:
+        from .release_watch import select_field
+
+        items, audit = select_field(job, lambda text: job.progress("archive", text, 3))
+        hashes = {}
     else:
-        rolling = job.state["watch"] and (job.path / "poll.json").exists()
+        rolling = job.state["watch"] and (
+            bool(job.state.get("release_product")) or (job.path / "poll.json").exists()
+        )
         items, audit = discover_products(
             selection,
             rolling=rolling,
