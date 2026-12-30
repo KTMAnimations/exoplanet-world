@@ -1,4 +1,4 @@
-"""bound and reuse 5x5 median filter"""
+"""reuse registration inputs and median windows"""
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -6,11 +6,68 @@ from functools import update_wrapper
 import hashlib
 import os
 from types import FunctionType
+from weakref import ref
 
 import numpy as np
 
+try:
+    from .alignment_reference import ReferenceAlignment
+except ImportError:
+    from alignment_reference import ReferenceAlignment
+
 
 host_median = None
+
+
+def _registration_plane(image):
+    return (type(image) is np.ndarray and image.ndim == 2 and image.flags.c_contiguous
+            and image.dtype.kind == "f" and image.itemsize in (4, 8))
+
+
+def registration_reference(image):
+    if not _registration_plane(image):
+        return np.copy(image)
+    #normalize byte order once
+    reference = np.array(image, dtype=image.dtype.newbyteorder("="), copy=True)
+    reference.flags.writeable = False
+    return reference
+
+
+class _RegistrationPair(tuple):
+    @property
+    def shape(self):
+        return (2, *self[0].shape)
+
+
+def registration_pair(images):
+    image, reference = images
+    if (_registration_plane(image) and _registration_plane(reference)
+            and reference.flags.owndata and not reference.flags.writeable
+            and reference.dtype.isnative and image.shape == reference.shape
+            and image.itemsize == reference.itemsize):
+        #transformation reads individual planes only
+        current = np.ascontiguousarray(image, dtype=reference.dtype)
+        return _RegistrationPair((current, reference))
+    return np.array(images)
+
+
+class _Registration:
+    def __init__(self, library):
+        self.library = library
+        self.owner = None
+        self.alignment = None
+
+    def find_transform(self, source, target):
+        #cache only full immutable reference views
+        owner = getattr(source, "base", None)
+        if (not _registration_plane(owner) or owner.flags.writeable or not owner.flags.owndata
+                or type(source) is not np.ndarray or source.dtype != owner.dtype
+                or source.shape != owner.shape or source.strides != owner.strides):
+            return self.library.find_transform(source, target)
+        if self.owner is None or self.owner() is not owner:
+            self.alignment = ReferenceAlignment(owner)
+            self.owner = ref(owner)
+        return self.alignment.find(target)
 
 
 def _host_median_result(source):
@@ -144,6 +201,9 @@ def accelerated_alignment(namespace, *, workers=None):
     adapter = AlignmentMedian(view, workers=workers)
     #scoped window adapter for one upstream function
     globals_ = {**original.__globals__, "view_as_windows": adapter}
+    library = globals_.get("aa")
+    if getattr(library, "__name__", None) == "astroalign" and getattr(library, "__version__", None) == "2.6.2":
+        globals_["aa"] = _Registration(library)
     patched = FunctionType(original.__code__, globals_, original.__name__,
                            original.__defaults__, original.__closure__)
     patched.__kwdefaults__ = original.__kwdefaults__

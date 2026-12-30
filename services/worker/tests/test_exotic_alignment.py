@@ -11,7 +11,88 @@ import warnings
 import numpy as np
 from skimage.util import view_as_windows
 
-from app.exotic_alignment import AlignmentMedian, _compiled_median, accelerated_alignment
+from app.exotic_alignment import (
+    AlignmentMedian, _compiled_median, accelerated_alignment, registration_pair, registration_reference,
+)
+
+
+class RegistrationTests(unittest.TestCase):
+    def test_pair_has_the_native_stack_pixels_and_reuses_read_only_reference(self):
+        rng = np.random.default_rng(310)
+        for dtype in (">f4", "<f4", ">f8", "<f8"):
+            original = rng.normal(size=(120, 130)).astype(dtype)
+            original[0, :5] = (-0., +0., np.nan, np.inf, -np.inf)
+            current = np.roll(original, 2, axis=1)
+            expected = np.array([current, np.copy(original)])
+            reference = registration_reference(original)
+            original.fill(1)
+            pair = registration_pair([current, reference])
+            self.assertEqual(pair.shape, expected.shape)
+            self.assertFalse(reference.flags.writeable)
+            self.assertIs(pair[1], reference)
+            if current.dtype.isnative:
+                self.assertTrue(np.shares_memory(pair[0], current))
+            for i in range(2):
+                self.assertEqual(pair[i].dtype, expected.dtype)
+                self.assertEqual(pair[i].tobytes(), expected[i].tobytes())
+
+    def test_mixed_types_and_unprotected_references_keep_full_numpy_stack(self):
+        image = np.arange(90.).reshape(10, 9)
+        reference = registration_reference(image)
+        for current, saved in ((image, image.copy()), (image[::-1], reference), (image.astype(">f4"), reference),
+                               (image.astype(np.int16), reference), (np.ma.array(image), reference)):
+            actual = registration_pair([current, saved])
+            expected = np.array([current, saved])
+            self.assertIs(type(actual), np.ndarray)
+            self.assertEqual(actual.dtype, expected.dtype)
+            self.assertEqual(actual.tobytes(), expected.tobytes())
+        with self.assertRaises(ValueError):
+            registration_pair([image[:1], reference])
+
+    def test_transform_matches_and_random_draws_stay_identical_for_each_star_field(self):
+        import astroalign
+        source = Path(importlib.util.find_spec("exotic.exotic").origin)
+        body = [node for node in ast.parse(source.read_text()).body
+                if isinstance(node, ast.FunctionDef) and node.name == "transformation"]
+        namespace = {"np": np, "view_as_windows": view_as_windows, "aa": astroalign}
+        exec(compile(ast.Module(body=body, type_ignores=[]), str(source), "exec"), namespace)
+        rng = np.random.default_rng(301)
+        y, x = np.indices((230, 240))
+        first = rng.normal(200., 1., x.shape)
+        for cx, cy in rng.uniform(12, 218, (70, 2)):
+            first += rng.uniform(400., 800.) * np.exp(-((x - cx)**2 + (y - cy)**2) / 4.)
+
+        def signature(operation):
+            random = np.random.default_rng(90)
+            with patch.object(np.random, "default_rng", return_value=random):
+                result = operation()
+                if isinstance(result, tuple):
+                    transform, matches = result
+                    return transform.params.tobytes(), random.bit_generator.state, [v.tobytes() for v in matches]
+                return result.params.tobytes(), random.bit_generator.state
+
+        with accelerated_alignment(namespace, workers=1):
+            transform = namespace["transformation"]
+            adapter = transform.__globals__["aa"]
+            self.assertIs(namespace["aa"], astroalign)
+            self.assertIsNot(adapter, astroalign)
+            for image in (first, np.roll(first, 7, axis=0).astype(">f8")):
+                reference = registration_reference(image)
+                for shift in (1, -2):
+                    current = np.roll(image, shift, axis=1)
+                    before = current.tobytes()
+                    stack = np.array([current, image])
+                    expected = signature(lambda: astroalign.find_transform(stack[1], stack[0]))
+                    pair = registration_pair([current, reference])
+                    with patch.object(astroalign, "_find_sources", wraps=astroalign._find_sources) as detect:
+                        self.assertEqual(signature(lambda: transform(pair, "science.fits")), expected[:2])
+                        self.assertEqual(detect.call_count, 2 if shift == 1 else 1)
+                        self.assertEqual(signature(lambda: adapter.find_transform(pair[1][:, :], pair[0])), expected)
+                        self.assertEqual(detect.call_count, 3 if shift == 1 else 2)
+                    self.assertEqual(current.tobytes(), before)
+                with patch.object(astroalign, "_find_sources", wraps=astroalign._find_sources) as detect:
+                    adapter.find_transform(reference[1:, 1:], current[1:, 1:])
+                    self.assertEqual(detect.call_count, 2)
 
 
 class AlignmentMedianTests(unittest.TestCase):

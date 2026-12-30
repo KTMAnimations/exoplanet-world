@@ -11,11 +11,13 @@ from types import CodeType, FunctionType
 import numpy as np
 
 try:
+    from .exotic_alignment import registration_pair, registration_reference
     from .exotic_fit_rows import align_selected_fit, capture_fit_rows
     from .exotic_fit_validation import FitSetupError, guarded_fitter, validate_series
     from .exotic_fit_progress import reporting_candidates
     from .exotic_startup import registration_frames
 except ImportError:
+    from exotic_alignment import registration_pair, registration_reference
     from exotic_fit_rows import align_selected_fit, capture_fit_rows
     from exotic_fit_validation import FitSetupError, guarded_fitter, validate_series
     from exotic_fit_progress import reporting_candidates
@@ -163,6 +165,14 @@ def guarded_entry(entry):
     if len(registration) != 1:
         raise RuntimeError("The registration loop does not match pinned EXOTIC 4.3.1.")
     registration[0].iter.func.id = "_registration_frames"
+    reference = [node for node in ast.walk(registration[0]) if isinstance(node, ast.Assign)
+                 and ast.unparse(node) == "firstImage = np.copy(imageData)"]
+    transform = [node for node in ast.walk(registration[0]) if isinstance(node, ast.Call)
+                 and isinstance(node.func, ast.Name) and node.func.id == "transformation"
+                 and ast.unparse(node) == "transformation(np.array([imageData, firstImage]), fileName)"]
+    if len(reference) == len(transform) == 1:
+        reference[0].value.func = ast.Name(id="_registration_reference", ctx=ast.Load())
+        transform[0].args[0].func = ast.Name(id="_registration_pair", ctx=ast.Load())
     guarded = guard_selection(ast.Module(body=[main], type_ignores=[]))
     if sum(isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_validate_final_series"
            for node in ast.walk(guarded)) != 1:
@@ -187,7 +197,8 @@ def guarded_fitting(namespace):
         candidate._validated_candidate = True
     namespace["fit_lightcurve"] = reporting_candidates(guarded_lightcurve(candidate, skipped))
     helpers = {"_align_selected_fit": align_selected_fit, "_validate_final_series": validate_series,
-               "_registration_frames": registration_frames}
+               "_registration_frames": registration_frames, "_registration_reference": registration_reference,
+               "_registration_pair": registration_pair}
     previous = {key: namespace.get(key) for key in helpers}
     namespace.update(helpers)
     if callable(fitter):

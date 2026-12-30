@@ -222,16 +222,20 @@ class CandidateFittingTests(unittest.TestCase):
         entry=guarded_entry(original_entry)
         self.assertIs(entry.__globals__,original_entry.__globals__)
         self.assertIsNot(entry.__code__,original_entry.__code__)
+        registration = {"_registration_pair", "_registration_reference"}
+        self.assertTrue(registration.issubset(entry.__code__.co_names))
         original=Mock()
         namespace.update(fit_lightcurve=original,log=logging.getLogger(__name__))
         with tempfile.TemporaryDirectory() as root,patch.dict(os.environ,{'EXOPLANET_WORLD_JOB_ROOT':root}):
             with self.assertRaisesRegex(RuntimeError,'stop'):
                 with guarded_fitting(namespace):
+                    self.assertTrue(registration.issubset(namespace))
                     self.assertEqual(namespace['fit_lightcurve'](np.array([])),(None,None,None))
                     raise RuntimeError('stop')
             audit=json.loads((Path(root)/'fit-trials.json').read_text())
         self.assertEqual(audit['skipped_candidates'],{'fewer than two timestamps':1})
         self.assertIs(namespace['fit_lightcurve'],original)
+        self.assertFalse(registration.intersection(namespace))
 
     def test_audit_io_failure_cannot_replace_the_native_result(self):
         expected=(object(), np.ones(2), np.ones(2))
