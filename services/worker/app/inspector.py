@@ -126,15 +126,24 @@ def _frame_kind(candidate: Path, root: Path) -> str:
     return "science"
 
 
-def _science_files(root: Path) -> list[Path]:
-    files: list[Path] = []
-    for candidate in root.rglob("*"):
+def _zip_files(root: Path, cancelled: Event | None = None):
+    """classify each extracted image once per scan"""
+    science = []
+    calibrations = {kind: [] for kind in CALIBRATION_FOLDERS}
+    for candidate in sorted(root.rglob("*")):
+        check_cancelled(cancelled)
         if not candidate.is_file() or not candidate.name.lower().endswith(FITS_SUFFIXES):
             continue
-        if _frame_kind(candidate, root) != "science":
-            continue
-        files.append(candidate)
-    return sorted(files)
+        kind = _frame_kind(candidate, root)
+        if kind == "science":
+            science.append(candidate)
+        else:
+            calibrations[kind].append(candidate)
+    return science, calibrations
+
+
+def _science_files(root: Path) -> list[Path]:
+    return _zip_files(root)[0]
 
 
 def _calibration_files(root: Path, cancelled: Event | None = None) -> dict[str, list[Path]]:
@@ -445,10 +454,13 @@ def prepare_observation(
         _safe_extract(archive, dataset, cancelled, progress=lambda completed, total:
                       inspection_progress(.4 * completed / total, f"Extracting files {completed} of {total}")
                       if inspection_progress else None)
-    science = sorted(file for file in (dataset / "science").iterdir() if file.is_file()) if native else _science_files(dataset)
     if inspection_progress:
         inspection_progress(.4, "Checking calibration frames")
-    calibration_files = _calibration_files(dataset, cancelled)
+    if native:
+        science = sorted(file for file in (dataset / "science").iterdir() if file.is_file())
+        calibration_files = _calibration_files(dataset, cancelled)
+    else:
+        science, calibration_files = _zip_files(dataset, cancelled)
     if not science:
         raise ValueError("The ZIP does not contain any science FITS images.")
     frames = []

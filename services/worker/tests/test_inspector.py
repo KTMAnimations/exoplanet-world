@@ -46,6 +46,31 @@ class ObservationSelectionTests(unittest.TestCase):
                                        observer_code="TEST", build_initialization=False)
         return metadata, json.loads((self.root / "observation-review.json").read_text())
 
+    def test_zip_classifies_once_and_rechecks_replaced_headers(self):
+        import os
+        from app import inspector
+        self.add_calibration("nested/header.fits", fits.Header({"OBSTYPE": "flat lamp"}))
+        self.add_calibration("nested/master-bias.fits", fits.Header({"IMAGETYP": "dark"}))
+        self.add_calibration("darks/other.fits", fits.Header({"FRAME": "flat"}))
+        with patch.object(inspector, "_frame_kind", wraps=inspector._frame_kind) as detect:
+            metadata, review = self.inspect()
+            self.assertEqual(detect.call_count, 7)
+        self.assertEqual(metadata.frame_count, len(self.originals))
+        self.assertEqual(review["calibrations"], {"biases": True, "flats": True, "darks": True})
+        science, calibrations = inspector._zip_files(self.dataset)
+        self.assertEqual(science, sorted(self.dataset / path for path in self.originals))
+        self.assertEqual(calibrations, inspector._calibration_files(self.dataset))
+        header_only = self.dataset / "nested/header.fits"
+        stat = header_only.stat()
+        with fits.open(header_only, mode="update") as hdus:
+            hdus[0].header["OBSTYPE"] = "science"
+        os.utime(header_only, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        self.assertEqual(header_only.stat().st_size, stat.st_size)
+        reread, revised = inspector._zip_files(self.dataset)
+        self.assertEqual(reread, sorted([*science, header_only]))
+        self.assertFalse(revised["flats"])
+        self.assertEqual(revised, inspector._calibration_files(self.dataset))
+
     def test_timing_errors_are_not_reported_as_unreadable_images(self):
         with zipfile.ZipFile(self.archive, "a") as bundle:
             image = self.root / "no-time.fits"
