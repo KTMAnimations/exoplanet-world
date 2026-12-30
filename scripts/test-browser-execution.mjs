@@ -2622,6 +2622,69 @@ test('browser frame preparation is paced by worker messages that hidden tabs do 
   assert.equal(ran, true);
 });
 
+test('pending timers survive asynchronous worker failure, cancellation and late messages', () => {
+  let now = 100, next = 0;
+  const workers = [], calls = [], timers = new Map();
+  const globals = { setTimeout, clearTimeout, Worker: globalThis.Worker, now: Date.now };
+  try {
+    resetBackgroundTimerForTests();
+    globalThis.Worker = class {
+      constructor() { workers.push(this); this.messages = []; }
+      postMessage(message) { this.messages.push(message); }
+      terminate() { this.stopped = true; }
+    };
+    Date.now = () => now;
+    globalThis.setTimeout = (run, delay) => { timers.set(++next, { run, delay }); return next; };
+    globalThis.clearTimeout = id => timers.delete(id);
+    backgroundTimeout(() => calls.push(1), 50);
+    const cancel = backgroundTimeout(() => calls.push(2), 90);
+    backgroundTimeout(() => calls.push(3), 5);
+    now += 20;
+    const [worker] = workers;
+    worker.onerror({});
+    worker.onmessageerror({});
+    assert.equal(worker.stopped, true);
+    assert.deepEqual([...timers.values()].map(t => t.delay), [30, 70, 0]);
+    worker.onmessage({ data: worker.messages[0][0] });
+    cancel();
+    cancel();
+    assert.deepEqual(calls, []);
+    assert.equal(timers.size, 2);
+    for (const { run } of timers.values()) { run(); run(); }
+    assert.deepEqual(calls, [1, 3]);
+  } finally {
+    resetBackgroundTimerForTests();
+    if (globals.Worker === undefined) delete globalThis.Worker;
+    else globalThis.Worker = globals.Worker;
+    globalThis.setTimeout = globals.setTimeout;
+    globalThis.clearTimeout = globals.clearTimeout;
+    Date.now = globals.now;
+  }
+});
+
+test('a rejected tick or cancellation does not strand other browser timeouts', async () => {
+  const old = globalThis.Worker;
+  try {
+    for (const cancelFailure of [false, true]) {
+      resetBackgroundTimerForTests();
+      globalThis.Worker = class {
+        postMessage([, delay]) { if (!cancelFailure || delay < 0) throw new Error("worker closed"); }
+        terminate() {}
+      };
+      const calls = [];
+      backgroundTimeout(() => calls.push(1), 0);
+      const cancel = backgroundTimeout(() => calls.push(2), 0);
+      cancel();
+      await new Promise(resolve => setTimeout(resolve, 10));
+      assert.deepEqual(calls, [1]);
+    }
+  } finally {
+    resetBackgroundTimerForTests();
+    if (old === undefined) delete globalThis.Worker;
+    else globalThis.Worker = old;
+  }
+});
+
 function progressChannels() {
   const members=new Set();
   return class {
