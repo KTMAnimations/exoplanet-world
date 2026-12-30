@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import zlib
 
 from astropy.io import fits
 from astropy.utils.decorators import lazyproperty
@@ -26,7 +27,38 @@ except ImportError:  #runs as child script beside exotic
 MAX_LIVERPOOL_FRAME_BYTES = 96 * 1024**2
 
 
+def _inflate_single(file):
+    #gzip wrapper checks header and trailer
+    decoder = zlib.decompressobj(zlib.MAX_WBITS + 16)
+    decoded = io.BytesIO()
+    while chunk := file.read(512 * 1024):
+        while chunk:
+            amount = min(4 * 1024**2, MAX_LIVERPOOL_FRAME_BYTES + 1 - decoded.tell())
+            pixels = decoder.decompress(chunk, amount)
+            if decoded.tell() + len(pixels) > MAX_LIVERPOOL_FRAME_BYTES:
+                raise ValueError("Liverpool image exceeds the supported size.")
+            decoded.write(pixels)
+            if decoder.eof:
+                #preserve multiple members and zero padding
+                if decoder.unused_data or file.read(1):
+                    return None
+                decoded.seek(0)
+                return decoded
+            chunk = decoder.unconsumed_tail
+    return None
+
+
 def inflate_liverpool(file):
+    if getattr(file, "seekable", lambda: False)():
+        start = file.tell()
+        try:
+            decoded = _inflate_single(file)
+            if decoded is not None:
+                return decoded
+        except zlib.error:
+            pass
+        #keep standard gzip error behavior
+        file.seek(start)
     #inflate once within the archive limit
     decoded = io.BytesIO()
     with gzip.GzipFile(fileobj=file) as source:

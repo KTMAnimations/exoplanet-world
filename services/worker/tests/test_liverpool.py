@@ -141,6 +141,55 @@ class LiverpoolTests(unittest.TestCase):
                 self.assertFalse(destination.exists())
                 self.assertFalse(entries)
 
+    def test_batched_liverpool_reads_preserve_pixel_bytes_and_limit_expansion(self):
+        from app.lco_inputs import inflate_liverpool
+
+        class Source(io.BytesIO):
+            reads = 0
+
+            def read(self, size=-1):
+                self.reads += 1
+                return super().read(size)
+
+        rng = np.random.default_rng(174)
+        raw = rng.bytes(1024**2) + bytes(5 * 1024**2)
+        packed = gzip.compress(raw, compresslevel=1)
+        source = Source(packed)
+        with patch("gzip.GzipFile", side_effect=AssertionError("reopened single image")), \
+                patch("app.lco_inputs.MAX_LIVERPOOL_FRAME_BYTES", len(raw)):
+            self.assertEqual(inflate_liverpool(source).read(), raw)
+        self.assertLessEqual(source.reads, 4)
+        self.assertFalse(source.closed)
+        with patch("app.lco_inputs.MAX_LIVERPOOL_FRAME_BYTES", len(raw) - 1):
+            for body in (packed, gzip.compress(raw[:1000]) + gzip.compress(raw[1000:])):
+                with self.assertRaisesRegex(ValueError, "supported size"):
+                    inflate_liverpool(io.BytesIO(body))
+
+    def test_liverpool_stream_fallback_preserves_members_and_rejects_bad_trailers(self):
+        from app.lco_inputs import inflate_liverpool
+
+        class Sequential(io.BytesIO):
+            def seekable(self):
+                return False
+
+            def seek(self, *_args):
+                raise AssertionError("cannot seek this input")
+
+        first, last = gzip.compress(b"first"), gzip.compress(b"last")
+        bad_checksum = first[:-8] + bytes([first[-8] ^ 1]) + first[-7:]
+        for kind in (Sequential, io.BytesIO):
+            for data, expected in ((first, b"first"), (first + b"\0" * 25, b"first"),
+                                   (first + last, b"firstlast"), (first + b"\0" * 15 + last, b"firstlast")):
+                self.assertEqual(inflate_liverpool(kind(data)).read(), expected)
+            for data in (bad_checksum, first + b"garbage", first + bad_checksum):
+                with self.assertRaises(gzip.BadGzipFile):
+                    inflate_liverpool(kind(data))
+            with self.assertRaises(EOFError):
+                inflate_liverpool(kind(first[:-2]))
+        source = io.BytesIO(b"skip" + first + last)
+        source.seek(4)
+        self.assertEqual(inflate_liverpool(source).read(), b"firstlast")
+
     def test_gzip_headers_do_not_read_pixels_and_decoding_stays_bounded(self):
         from app.calibration import read_image
         from app.lco_inputs import MAX_LIVERPOOL_FRAME_BYTES

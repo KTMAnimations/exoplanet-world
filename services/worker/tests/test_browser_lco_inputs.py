@@ -38,7 +38,7 @@ class BrowserLcoInputTests(unittest.TestCase):
                     print(failure, flush=True)
                     return 1
                 #engine gets job folder from environment
-                with patch.dict(os.environ), patch.dict(sys.modules, {'browser_support': SimpleNamespace(browser_progress=lambda _: nullcontext())}), \
+                with patch.dict(os.environ), patch.dict(sys.modules, {'browser_support': SimpleNamespace(browser_progress=lambda root, on_trial: nullcontext())}), \
                         patch('app.runner.inspect_observation', return_value=SimpleNamespace(initialization_path=str(initialization))), \
                         patch('app.science_protocol.record'), patch('app.planet_parameters.catalog_mode', return_value='-nasa'), \
                         patch('app.exotic_process.reduction_main', side_effect=failed_run), \
