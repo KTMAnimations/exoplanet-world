@@ -39,18 +39,20 @@ export function autoMoveStep({ outdated, idle, fitting }: { outdated: boolean; i
 }
 
 //one line of counts for log
-export function autoStatusLine(items: { state: string; bad?: string }[], imports: { state: string }[]): string {
+export function autoStatusLine(items: { state: string; bad?: string }[], imports: { state: string; bad?: string }[]): string {
   const count = (state: string, bad = false) => items.filter(item => item.state === state && Boolean(item.bad) === bad).length;
   return [[count("working"), "running"], [count("waiting"), "waiting"], [imports.filter(pick => pick.state === "waiting").length, "to import"],
-    [count("done"), "done"], [count("review") + imports.filter(pick => pick.state === "review").length, "need review"], [count("failed"), "failed"], [count("failed", true), "bad data"],
-    [imports.filter(pick => pick.state === "failed").length, "not imported"]]
+    [count("done"), "done"], [count("review") + imports.filter(pick => pick.state === "review").length, "need review"], [count("failed"), "failed"],
+    [count("failed", true) + imports.filter(pick => pick.state === "failed" && pick.bad).length, "bad data"],
+    [imports.filter(pick => pick.state === "failed" && !pick.bad).length, "not imported"]]
     .map(([n, label]) => `${n} ${label}`).join(", ");
 }
 
 type Stoppable = { state: string; note?: string; bad?: string };
 //entries waiting on try failed again
+const needsAttention = (item: Stoppable) => item.state === "failed" && !item.bad || item.state === "review";
 export const autoStopped = (items: Stoppable[], imports: Stoppable[]) =>
-  items.filter(item => item.state === "failed" && !item.bad || item.state === "review").length + imports.filter(pick => pick.state === "failed" || pick.state === "review").length;
+  items.filter(needsAttention).length + imports.filter(needsAttention).length;
 //report often while moving, stopped less
 export function autoStatusDue(moving: boolean, stopped: number, sinceReport: number): boolean {
   return sinceReport >= (moving ? AUTO_STATUS_MS : stopped ? AUTO_STOPPED_STATUS_MS : Infinity);
@@ -58,7 +60,7 @@ export function autoStatusDue(moving: boolean, stopped: number, sinceReport: num
 //commonest reasons entries stopped
 export function autoStopNotes(items: Stoppable[], imports: Stoppable[]): string {
   const notes = new Map<string, number>();
-  for (const entry of [...items.filter(item => item.state === "failed" && !item.bad || item.state === "review"), ...imports.filter(pick => pick.state === "failed" || pick.state === "review")]) {
+  for (const entry of [...items.filter(needsAttention), ...imports.filter(needsAttention)]) {
     const note = (entry.note || "no reason recorded").slice(0, 120);
     notes.set(note, (notes.get(note) ?? 0) + 1);
   }

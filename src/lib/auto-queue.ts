@@ -190,14 +190,24 @@ export const retryStoppedAuto = (items: AutoQueueItem[]) => items.some(item => i
 export const retryFailedAuto = (items: AutoQueueItem[]): AutoQueueItem[] => items.some(item => item.state === "failed" && !item.bad)
   ? items.map(item => item.state === "failed" && !item.bad ? { id: item.id, name: item.name, addedAt: item.addedAt, execution: item.execution, state: "waiting" } : item) : items;
 //same for datasets the server refused
-export const retryFailedImports = (items: AutoImport[]): AutoImport[] => items.some(item => item.state === "failed")
-  ? items.map(({ note, refusals, ...item }) => item.state === "failed" ? { ...item, state: "waiting" } : { ...item, ...(note === undefined ? {} : { note }), ...(refusals === undefined ? {} : { refusals }) }) : items;
+export function retryFailedImports(items: AutoImport[]): AutoImport[] {
+  if (!items.some(item => item.state === "failed" && !item.bad)) return items;
+  return items.map(item => {
+    if (item.state !== "failed" || item.bad) return item;
+    const retried = { ...item, state: "waiting" as const };
+    delete retried.note;
+    delete retried.refusals;
+    delete retried.checkAt;
+    return retried;
+  });
+}
 
 //stops only a person can clear
 const PERSON_STOPS = /^(Connect your AAVSO observer code\.|Choose the observation filter\.|Planet not identified\.|Insufficient candidate information: |NASA classifies this object as a false positive|Open this report to refit it\.|Left for you to review\.|Stopped\.|Open on another browser or device\.|The copy in this browser was lost )/;
 const CANDIDATE_STOP = /^Insufficient candidate information: /;
 //stops meaning frames give no light curve
 const DATA_STOPS: [RegExp, string][] = [
+  [/^NASA classifies this object as a false positive or false alarm\./, "Catalog false positive"],
   [/could not match this star field|returned no usable plate solution/, "Star field not recognised"],
   [/^The target star was not located on the solved image\./, "Target star not found"],
   [/^No comparison stars were suggested\./, "No comparison stars"],
@@ -236,8 +246,10 @@ export function autoQueueCounts(items: AutoQueueItem[]) {
 export function autoQueueSummary(items: AutoQueueItem[], imports: AutoImport[], submitted: ReadonlySet<string> = new Set()) {
   const counts = autoQueueCounts(items.filter(item => item.state !== "done" || !submitted.has(item.id)));
   //unimported dataset waits its turn
-  const toImport = imports.filter(item => item.state === "waiting").length, notImported = imports.filter(item => item.state === "failed").length;
-  counts.review += imports.length - toImport - notImported;
+  const toImport = imports.filter(item => item.state === "waiting").length;
+  const notImported = imports.filter(item => item.state === "failed" && !item.bad).length;
+  counts.review += imports.filter(item => item.state === "review").length;
+  counts.bad += imports.filter(item => item.state === "failed" && item.bad).length;
   const parts = ([[counts.waiting + toImport, "waiting"], [counts.review, counts.review === 1 ? "needs review" : "need review"],
     [counts.failed, "failed"], [counts.bad, "bad data"], [notImported, "not imported"]] as const).filter(([count]) => count);
   return parts.map(([count, label]) => `${count} ${label}`).join(" · ");
@@ -330,7 +342,9 @@ export function parseAutoQueue(text: string | null): AutoQueueItem[] {
       && (item.candidate === undefined || typeof item.candidate === "string") && (item.checkAt === undefined || Number.isFinite(item.checkAt))
       && (item.execution === "browser" || item.execution === "server")).slice(0, 600)
       //older stops run once more
-      .map(item => item.state === "review" && item.catalogChecked && item.candidate && item.checkAt && item.note?.startsWith("Candidate catalog request timed out")
+      .map(item => item.state === "review" && item.note?.startsWith("NASA classifies this object as a false positive or false alarm.")
+          ? { ...item, state: "failed" as const, bad: dataStop(item.note), checkAt: undefined }
+        : item.state === "review" && item.catalogChecked && item.candidate && item.checkAt && item.note?.startsWith("Candidate catalog request timed out")
           ? { ...item, state: "waiting" as const }
         : item.state === "review" && !item.rechecked && OLDER_STOP.test(item.note ?? "")
         ? { id: item.id, name: item.name, addedAt: item.addedAt, execution: item.execution, state: "waiting" as const, rechecked: true }
@@ -588,6 +602,7 @@ export type AutoImport = {
   checkAt?: number;
   //why import failed
   note?: string;
+  bad?: string;
   //times server had no room
   refusals?: number;
 };
@@ -624,6 +639,12 @@ export function addAutoImport(items: AutoImport[], added: Pick<AutoImport, "prov
 }
 export const removeAutoImport = (items: AutoImport[], key: string) => items.some(item => item.key === key) ? items.filter(item => item.key !== key) : items;
 
+function classifyImport(item: AutoImport): AutoImport {
+  if (item.state === "waiting" || !item.note) return item;
+  const bad = badDataReason({ state: "failed", error: item.note }) ?? dataStop(item.note);
+  return bad ? { ...item, state: "failed", bad, checkAt: undefined } : item;
+}
+
 export function parseAutoImports(text: string | null): AutoImport[] {
   if (!text) return [];
   try {
@@ -636,7 +657,7 @@ export function parseAutoImports(text: string | null): AutoImport[] {
       .map(item => item.state === "review" && item.note === "Catalog lookup unavailable. Auto mode will retry."
         ? { ...item, state: "waiting" as const }
         : item.state === "waiting" && !Number.isFinite(item.checkAt) && item.checkAt !== undefined
-          ? { ...item, checkAt: undefined } : item);
+          ? { ...item, checkAt: undefined } : classifyImport(item));
   } catch { return []; }
 }
 
@@ -697,14 +718,14 @@ export function settleAutoImport(items: AutoImport[], key: string, outcome: Cata
   if (outcome.kind === "later" && outcome.hold) return items;
   return items.map(item => {
     if (item.key !== key) return item;
-    if (outcome.kind === "review") return { ...item, state: outcome.temporary ? "waiting" : "review", note: outcome.message, checkAt: catalogRetryAt(outcome.temporary, now), refusals: undefined };
+    if (outcome.kind === "review") return classifyImport({ ...item, state: outcome.temporary ? "waiting" : "review", note: outcome.message, checkAt: catalogRetryAt(outcome.temporary, now), refusals: undefined });
     const refusals = (item.refusals ?? 0) + 1;
     if (outcome.kind === "later" && refusals < IMPORT_REFUSALS) {
       //let other archives proceed between retries
       const wait = Math.min(300_000, 30_000 * 2 ** (refusals - 1));
       return { ...item, state: "waiting", refusals, checkAt: now + wait, note: outcome.message };
     }
-    return { ...item, state: "failed", note: outcome.message, checkAt: undefined, refusals: undefined };
+    return classifyImport({ ...item, state: "failed", note: outcome.message, checkAt: undefined, refusals: undefined });
   });
 }
 

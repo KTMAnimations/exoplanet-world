@@ -997,6 +997,28 @@ test("catalog checks survive reload and go behind new picks without blocking the
   assert.equal(parseAutoImports(JSON.stringify(stopped))[0].state, "waiting");
 });
 
+test("verified unusable archive picks count as bad data while service errors stay distinct", async () => {
+  const { autoStatusLine, autoStopNotes, autoStopped } = await import("../src/lib/auto-watchdog.ts");
+  const warning = "NASA classifies this object as a false positive or false alarm. Review its status before reducing or submitting it.";
+  const few = "At least five frames are needed for a reduction.";
+  const bad = addAutoImport([], { provider: "lco", runId: "short", name: "A" });
+  for (const [status, error, review, reason] of [[422, few, false, "Too few frames"], [409, warning, true, "Catalog false positive"]]) {
+    const decision = autoImportOutcome(status, { error, review });
+    const stopped = parseAutoImports(JSON.stringify(settleAutoImport(bad, bad[0].key, decision)));
+    assert.equal(stopped[0].bad, reason);
+    assert.equal(autoQueueSummary([], stopped), "1 bad data");
+    assert.equal(retryFailedImports(stopped), stopped);
+    assert.equal(autoStopped([], stopped), 0);
+    assert.match(autoStatusLine([], stopped), /1 bad data, 0 not imported/);
+    assert.equal(autoStopNotes([], stopped), "");
+  }
+  assert.equal(autoReviewStop({ message: warning }).bad, "Catalog false positive");
+  const refused = settleAutoImport(bad, bad[0].key, { kind: "failed", message: "Sign in again." });
+  assert.equal(refused[0].bad, undefined);
+  assert.equal(autoStopped([], refused), 1);
+  assert.equal(retryFailedImports(refused)[0].state, "waiting");
+});
+
 test("individual refusals do not hold the next archive pick for an hour", async () => {
   const { autoImportReady } = await import("../src/lib/auto-queue.ts");
   const picks = addAutoImport(addAutoImport([], { provider: "lco", runId: "one", name: "A" }), { provider: "noirlab", runId: "two", name: "B" });

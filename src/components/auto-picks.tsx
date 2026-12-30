@@ -9,6 +9,7 @@ export function AutoPickNote({ picks, provider, runId, known }: { picks?: AutoPi
   const pick = picks?.find(provider, runId), job = picks?.job(provider, runId);
   if (pick?.state === "waiting") return <small className="archive-run__history">Queued to import</small>;
   if (pick?.state === "review") return <small className="archive-run__history">Needs review · {pick.note}</small>;
+  if (pick?.bad) return <small className="archive-run__history">Bad data · {pick.bad}</small>;
   if (pick?.state === "failed") return <small className="archive-no-darks" role="alert">Not imported: {pick.note}</small>;
   return job && !known?.some(item => item.id === job) ? <Link className="archive-run__history" href={`/observations/${job}`}>In your workspace</Link> : null;
 }

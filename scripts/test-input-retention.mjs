@@ -10,6 +10,7 @@ import vm from 'node:vm';
 import ts from 'typescript';
 import { inputExpiryLabel, showsInputExpiry } from '../src/lib/observation-inputs.ts';
 import { reductionProgress } from '../src/lib/reduction-progress.ts';
+import { autoSavePending } from '../src/lib/auto-queue.ts';
 
 const nativeRequire = createRequire(import.meta.url);
 const id = '11111111-1111-4111-8111-111111111111';
@@ -52,11 +53,29 @@ function observationsIndex(queueBad = new Map(), hooks = {}) {
   }).outputText, {
     exports, require: () => ({ jsx, jsxs: jsx }),
     useState: hooks.useState ?? (initial => [typeof initial === 'function' ? initial() : initial, () => {}]), useEffect() {},
-    Date, inputExpiryLabel, reductionProgress, jobStatusLabel: job => job.state,
+    Date, inputExpiryLabel, reductionProgress, jobStatusLabel: job => job.state, autoSavePending,
+    useAutoMode: () => ({ enabled: Boolean(hooks.auto) }),
     Link: 'Link', NavigationProgress: 'NavigationProgress', ArrowRight: 'ArrowRight', AutoQueueStatus: 'AutoQueueStatus', AutoModeSwitch: 'AutoModeSwitch', AutoQueueClear: 'AutoQueueClear', AutoQueueRow: 'AutoQueueRow', AutoPickRows: 'AutoPickRows', useAutoPickCount: () => 0, useAutoRetrying: () => new Set(), useAutoOpening: () => new Set(), useAutoQueue: () => ({ items: [], change() {} }), useAutoBad: () => queueBad, Trash2: 'Trash2', badDataReason: () => null, observationPath: id => `/observations/${id}`,
   });
   return exports.index;
 }
+
+test('auto mode groups only saved reports as completed and keeps bad data separate', () => {
+  const job = { state: 'succeeded', sourceName: 'frames.zip', createdAt: '2026-12-15', inputs: null, artifacts: [{ kind: 'report' }] };
+  const jobs = [{ ...job, id: 'sent', submission: { state: 'submitted' } }, { ...job, id: 'saved' },
+    { ...job, id: 'pending', synced: false }, { ...job, id: 'missing', artifacts: [] },
+    { ...job, id: 'short', state: 'ready' }, { ...job, id: 'retry', state: 'failed' }];
+  const view = observationsIndex(new Map([['short', 'Too few frames']]), { auto: true })({ user: { id: 'owner' }, jobs });
+  const section = name => nodes(view).find(node => node.props?.['aria-labelledby'] === name);
+  const links = tree => nodes(tree).filter(node => node.type === 'Link').map(node => node.props.href);
+  assert.deepEqual(links(section('completed-runs')), ['/observations/saved']);
+  assert.deepEqual(links(section('bad-data-runs')), ['/observations/short']);
+  const paths = links(view).filter(path => path.startsWith('/observations/'));
+  assert.equal(new Set(paths).size, 5);
+  assert.equal(paths.length, 5);
+  assert.equal(paths.includes('/observations/sent'), false);
+  assert.equal(nodes(observationsIndex()({ user: { id: 'owner' }, jobs })).some(node => node.props?.['aria-labelledby'] === 'completed-runs'), false);
+});
 
 test('one button above the list deletes every bad-data row after a second press', () => {
   const jobs = [{ id: 'short', state: 'ready', target: 'HAT-P-1', sourceName: 'Liverpool-HAT-P-1-2012-05-30.zip', createdAt: '2026-12-18', inputs: null },

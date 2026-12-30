@@ -486,7 +486,7 @@ export function AutoQueueStatus({ userId, jobs, away = false }: { userId?: strin
   const updating = useSiteUpdating(), moving = useAutoMoving();
   if (!userId) return null;
   //bad data is not offered again
-  const failed = items.some(item => item.state === "failed" && !item.bad) || imports.some(item => item.state === "failed");
+  const failed = items.some(item => item.state === "failed" && !item.bad) || imports.some(item => item.state === "failed" && !item.bad);
   //heading switch already shows auto mode
   if (!items.some(item => item.state !== "done") && !imports.length) return null;
   const { summary, activity } = autoQueueProgress({ items, imports, jobs, stage, updating, moving });
@@ -530,16 +530,17 @@ export function useAutoBad(userId: string | undefined): ReadonlyMap<string, stri
 }
 
 //queued datasets with no observation yet
-export function useAutoPickCount(userId: string | undefined) {
-  return useAutoImports(userId).items.length;
+export function useAutoPickCount(userId: string | undefined, badOnly = false) {
+  const { items } = useAutoImports(userId);
+  return badOnly ? items.filter(item => item.bad).length : items.length;
 }
 
 //queued archive datasets shown as rows
-export function AutoPickRows({ userId }: { userId: string }) {
+export function AutoPickRows({ userId, badOnly }: { userId: string; badOnly?: boolean }) {
   const { items, change } = useAutoImports(userId);
   //newest first like observations
-  return <>{[...items].reverse().map(item => <div key={item.key} className="observation-row observation-row--pick">
-    <span className={`job-state job-state--${item.state === "failed" ? "failed" : "queued"}`}>{item.state === "review" ? "Needs review" : item.state === "failed" ? "not imported" : "queued"}</span>
+  return <>{items.filter(item => badOnly === undefined || Boolean(item.bad) === badOnly).reverse().map(item => <div key={item.key} className="observation-row observation-row--pick">
+    <span className={`job-state job-state--${item.state === "failed" ? "failed" : "queued"}`}>{item.bad ? "bad data" : item.state === "review" ? "Needs review" : item.state === "failed" ? "not imported" : "queued"}</span>
     <div><strong>{item.name}</strong><small>{ARCHIVE_NAME[item.provider]}{item.night ? ` · ${item.night}` : ""}</small>
       {item.state !== "waiting" ? <small className="auto-queue-line auto-queue-line--stopped">{item.note}</small> : <small className="auto-queue-line">{item.checkAt ? "Waiting to retry import" : "In the auto queue"}</small>}</div>
     <span>{item.frames ? `${item.frames} frames` : ""}</span><time>{new Date(item.addedAt).toLocaleDateString()}</time>

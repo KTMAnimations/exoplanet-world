@@ -102,6 +102,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .record-tabs a { min-height: 33px; padding: 0 14px; display: inline-flex; align-items: center; border-radius: 6px; color: inherit; font-size: 11px; font-weight: 700; text-decoration: none; }
 .record-tabs a.active { background: white; box-shadow: 0 1px 3px rgba(20,25,29,.1); }
 .observation-list { border: 1px solid var(--line); border-radius: 13px; overflow: hidden; }
+.observation-outcome { margin: 20px 0 8px; font-size: 14px; font-weight: 650; }
 .observation-row { text-decoration: none; width: 100%; min-height: 74px; padding: 12px 15px; display: grid; grid-template-columns: 84px minmax(0, 1fr) 100px 100px 18px; gap: 14px; align-items: center; border: 0; border-bottom: 1px solid var(--line); background: white; text-align: left; cursor: pointer; }
 .observation-row:last-child { border-bottom: 0; }
 .observation-row:hover { background: #fbfdfc; }
