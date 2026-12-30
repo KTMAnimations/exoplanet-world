@@ -123,7 +123,7 @@ class FakeClient:
         return self.headers[md5]
 
     def header_reader(self):
-        return nullcontext(self.header)
+        return nullcontext((self.header, lambda ids: {md5: self.header(md5) for md5 in ids}))
 
 
 class SearchTests(unittest.TestCase):
@@ -534,6 +534,80 @@ class CalibrationTests(unittest.TestCase):
             self.assertEqual(calls[2][1], calls[3][1])
             self.assertEqual(len(calls), sum(manifest["calibration"].values()) + 2)
             self.assertEqual(request.call_count, len(calls))
+
+    def test_cold_soi_headers_use_two_spare_slots_without_changing_the_selection(self):
+        rows = night("night-soi-2008-08-22.json")
+        run = next(run for run in noirlab.group_runs(rows, today=TODAY) if run["frames"] >= 10)
+        headers = fixture("headers-soi-563.json")
+        fake = FakeClient({("soar", "soi", "2008-08-22"): rows}, {row["md5sum"]: headers for row in rows})
+        expected = noirlab.select(run["id"], run["query"], source=fake, today=TODAY)
+        slots, together = threading.BoundedSemaphore(2), threading.Barrier(2)
+        calls, closed = [], []
+        body = json.dumps(headers).encode()
+        test = self
+
+        class Session:
+            def __enter__(self): return self
+            def __exit__(self, *_): closed.append(self)
+
+            def request(self, method, url, **kwargs):
+                md5 = url.split("/")[-2]
+                calls.append((self, md5))
+                if md5 != fake.header_calls[0]:
+                    test.assertFalse(slots.acquire(blocking=False))
+                    together.wait(3)
+                return Response(200, body)
+
+        client = noirlab.Client(Session)
+        with patch.object(client, "night_rows", return_value=rows), patch.object(noirlab, "TRANSFERS", slots):
+            for _ in range(2):
+                self.assertEqual(noirlab.select(run["id"], run["query"], source=client, today=TODAY), expected)
+        self.assertCountEqual([md5 for _, md5 in calls], fake.header_calls)
+        self.assertEqual(len({session for session, _ in calls}), 2)
+        self.assertTrue(all(session in closed for session, _ in calls))
+        self.assertTrue(slots.acquire(blocking=False))
+        self.assertTrue(slots.acquire(blocking=False))
+
+    def test_soi_headers_fall_back_to_one_connection_when_transfers_are_busy(self):
+        ids = [f"{index:032x}" for index in range(5)]
+        for available in (0, 1):
+            slots = threading.BoundedSemaphore(available)
+            calls = []
+
+            class Session(SessionReturning):
+                def request(self, method, url, **kwargs):
+                    calls.append(self)
+                    return self.response
+
+            client = noirlab.Client(lambda: Session(Response(200, b"[{}]")))
+            with patch.object(noirlab, "TRANSFERS", slots), client.header_reader() as (_, read):
+                self.assertEqual(list(read(ids)), ids)
+            self.assertEqual(len(set(calls)), 1)
+            self.assertEqual(len(calls), len(ids))
+            self.assertEqual(slots.acquire(blocking=False), bool(available))
+
+    def test_header_pair_outage_releases_slots_and_caches_only_good_headers(self):
+        slots = threading.BoundedSemaphore(2)
+        ids = [f"{index:032x}" for index in range(4)]
+        calls = []
+
+        class Session:
+            def __enter__(self): return self
+            def __exit__(self, *_): return False
+
+            def request(self, method, url, **kwargs):
+                md5 = url.split("/")[-2]
+                calls.append(md5)
+                return Response(503 if md5 == ids[0] else 200, b"[{}]")
+
+        client = noirlab.Client(Session)
+        with patch.object(noirlab, "TRANSFERS", slots), client.header_reader() as (_, read):
+            with self.assertRaises(noirlab.ArchiveUnavailable):
+                read(ids)
+        self.assertCountEqual(calls, ids[:2])
+        self.assertEqual(list(client.headers), ids[1:2])
+        self.assertTrue(slots.acquire(blocking=False))
+        self.assertTrue(slots.acquire(blocking=False))
 
 
 class ArchiveTests(unittest.TestCase):

@@ -1,8 +1,9 @@
 """public raw noirlab imaging with pinned frames"""
 from collections import Counter, OrderedDict
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from contextlib import contextmanager, nullcontext
 from datetime import date, datetime, timezone
+from functools import partial
 import hashlib
 import io
 import json
@@ -222,7 +223,33 @@ class Client:
     def header_reader(self):
         #reuse connections within one selection
         with self.session_factory() as session:
-            yield lambda md5: self.header(md5, session=session)
+            read = partial(self.header, session=session)
+            yield read, partial(self._calibration_headers, read)
+
+    def _calibration_headers(self, read, md5s):
+        with self.lock:
+            missing = [md5 for md5 in md5s if md5 not in self.headers]
+        found = {}
+        #keep budgeted index requests sequential
+        if self.on_request is None and len(missing) >= 2:
+            with self.session_factory() as other, ThreadPoolExecutor(1, thread_name_prefix="noirlab-header") as pool:
+                for first, second in zip(missing[::2], missing[1::2]):
+                    #only overlap within spare transfer slots
+                    if not TRANSFERS.acquire(blocking=False):
+                        break
+                    if not TRANSFERS.acquire(blocking=False):
+                        TRANSFERS.release()
+                        break
+                    pending = None
+                    try:
+                        pending = pool.submit(self.header, second, session=other)
+                        found[first] = read(first)
+                        found[second] = pending.result()
+                    finally:
+                        if pending is not None and not pending.done():
+                            wait([pending])
+                        TRANSFERS.release(2)
+        return {md5: found[md5] if md5 in found else read(md5) for md5 in md5s}
 
 
 client = Client()
@@ -464,11 +491,11 @@ def select(run_id_value, search, *, source=None, today=None):
         raise ValueError("Choose a NOIRLab sequence from the results.")
     search = query(**search)
     rows = source.night_rows(search["telescope"], search["instrument"], search["night"])
-    with source.header_reader() as header:
-        return _select_frames(_night_frames(rows, today), run_id_value, search, header)
+    with source.header_reader() as (header, calibration_headers):
+        return _select_frames(_night_frames(rows, today), run_id_value, search, header, calibration_headers)
 
 
-def _select_frames(frames, run_id_value, search, header):
+def _select_frames(frames, run_id_value, search, header, calibration_headers):
     run = next(iter(_group_frames(frames, header=header, selected=run_id_value)), None)
     if run is None or run["target"] != search["target"]:
         raise ValueError("This NOIRLab sequence changed. Search again.")
@@ -481,8 +508,9 @@ def _select_frames(frames, run_id_value, search, header):
     chosen = _choose_calibration(run, frames)
     if search["instrument"] == "soi":
         #soi geometry needs each chosen header
+        headers = calibration_headers([item["md5"] for items in chosen.values() for item in items])
         for role in chosen:
-            chosen[role] = [item for item in chosen[role] if layout_for(header(item["md5"])) == run["layout"]]
+            chosen[role] = [item for item in chosen[role] if layout_for(headers[item["md5"]]) == run["layout"]]
         if not chosen["bias"] or not chosen["flat"]:
             raise ValueError(MISSING_CALIBRATION)
     calibration = [entry(item) for role in ("bias", "dark", "flat") for item in chosen[role]]
