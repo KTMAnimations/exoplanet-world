@@ -3506,6 +3506,40 @@ test('prepared originals renew an expired adoption receipt with metadata and rej
   }
 });
 
+test('rejoining an expired browser transfer renews only identical inputs once', async () => {
+  const expired = 'The observation changed or its browser transfer expired. Open it again from Observations.';
+  for (const mode of ['same', 'changed', 'other', 'repeat', 'moved', 'rename']) {
+    let posts = 0, checks = 0;
+    const h = browserAdapter({ networkOverride: async (url, init) => {
+      if (url === '/api/browser/jobs') {
+        posts++;
+        if (posts === 1 || mode === 'repeat') return Response.json({
+          error: mode === 'other' ? 'This observation belongs to another execution.' : expired,
+        }, { status: 409 });
+        assert.equal(JSON.parse(init.body).adoptReceipt, 'renewed');
+        return Response.json({});
+      }
+      if (url.endsWith('/browser-source?disk=true&metadata=true')) {
+        checks++;
+        if (mode === 'moved') h.job.attempt = 'different';
+        return Response.json({ cached: true }, { headers: {
+          'x-browser-source-receipt': 'renewed', 'x-observation-name': encodeURIComponent(mode === 'rename' ? 'other.zip' : h.job.sourceName),
+          'x-browser-source-sha256': (mode === 'changed' ? 'b' : 'a').repeat(64), 'x-observation-size': String(h.job.sourceSize),
+        } });
+      }
+    } });
+    Object.assign(h.job, { registered: false, adoptReceipt: 'expired' });
+    const result = h.workspace.register(h.job);
+    assert.equal(h.workspace.register(h.job), result);
+    if (mode === 'same') await result;
+    else await assert.rejects(result, /changed|another execution|another tab/);
+    assert.equal(h.job.registered, mode === 'same');
+    assert.equal(posts, ['same', 'repeat'].includes(mode) ? 2 : 1);
+    assert.equal(checks, mode === 'other' ? 0 : 1);
+    h.workspace.dispose();
+  }
+});
+
 test('saving a completed run from an older tab renews the receipt and uploads its existing result once', async () => {
   const h = browserAdapter({networkOverride: async url => url.endsWith('?disk=true&metadata=true')
     ? Response.json({cached:true}, {headers:{

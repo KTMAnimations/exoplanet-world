@@ -1934,22 +1934,34 @@ export class BrowserWorkspace {
     const existing = this.registering.get(job.id); if (existing) return existing;
     const promise = (async () => {
       try {
-        //renew receipt of old prepared copy
-        if (job.preparedAt && Date.now() - job.preparedAt >= 20 * 60 * 60_000) {
+        const attempt = job.attempt;
+        const renewReceipt = async () => {
           const source = await this.network(`/api/jobs/${job.id}/browser-source?disk=true&metadata=true`);
           if (!source.ok) await readApiResponse(source, "Could not verify the prepared observation");
           const receipt = source.headers.get("x-browser-source-receipt");
-          if (!receipt || source.headers.get("x-browser-source-sha256") !== job.checksumSha256
-            || Number(source.headers.get("x-observation-size")) !== job.sourceSize) throw new Error("The account input changed. Reopen this observation.");
+          const name = source.headers.get("x-observation-name");
           await source.body?.cancel();
+          if (!receipt || source.headers.get("x-browser-source-sha256") !== job.checksumSha256
+            || (name !== null && decodeURIComponent(name) !== job.sourceName)
+            || Number(source.headers.get("x-observation-size")) !== job.sourceSize) throw new Error("The account input changed. Reopen this observation.");
+          if (this.disposed || this.jobs.get(job.id) !== job || job.attempt !== attempt || job.serverMode) throw new Error("Control moved to another tab.");
           job.adoptReceipt = receipt; job.preparedAt = Date.now();
-        }
+        };
+        const expired = job.preparedAt && Date.now() - job.preparedAt >= 20 * 60 * 60_000;
+        if (expired) await renewReceipt();
         await readApiResponse(await this.server("session"), "Could not connect this browser to your account");
-        const result = await readApiResponse<{completed?: boolean; job?: JobRecord; attempt?: string}>(await this.server("jobs", { jobId: job.id, attempt: job.attempt, recoveryKey: job.recoveryKey,
+        const registerSource = async () => readApiResponse<{completed?: boolean; job?: JobRecord; attempt?: string}>(await this.server("jobs", { jobId: job.id, attempt: job.attempt, recoveryKey: job.recoveryKey,
           sourceName: job.sourceName, sourceSize: job.sourceSize, checksumSha256: job.checksumSha256,
           ...(job.previousAttempt ? { previousAttempt: job.previousAttempt } : {}),
           ...(job.takeControl ? { takeControl: true } : {}),
           ...(job.adoptReceipt ? { adoptReceipt: job.adoptReceipt } : {}) }), "Could not sync this browser observation");
+        const result = await registerSource().catch(async error => {
+          //older adopted copies lack preparation times
+          if (expired || !job.adoptReceipt || !(error instanceof ApiResponseError) || error.status !== 409
+            || !error.message.startsWith("The observation changed or its browser transfer expired.")) throw error;
+          await renewReceipt();
+          return registerSource();
+        });
         if (result.completed && result.job) this.changed(job, { ...result.job, attempt: result.attempt!, accountResults: true, synced: true, syncError: "" });
         delete job.takeControl;
         //later attempts use the recovery key
