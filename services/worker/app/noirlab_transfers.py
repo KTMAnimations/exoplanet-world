@@ -1,4 +1,5 @@
 """Share anonymous archive transfers between overlapping selections."""
+from collections import OrderedDict
 from concurrent.futures import Future, ThreadPoolExecutor
 from threading import Lock
 from time import monotonic
@@ -8,6 +9,8 @@ import requests
 from .lco_resources import GIB, available_memory
 
 MAX_AGE = 30 * 60
+MAX_RECENT = 1024
+SMALL_FRAME = 2 * 1024**2
 DEFAULT_HEADERS = requests.utils.default_headers()
 
 
@@ -101,6 +104,7 @@ class PublicTransfers:
     def __init__(self):
         self.lock = Lock()
         self.pending = {}
+        self.recent = OrderedDict()
         self.limit = GIB // 2
         self.used = 0
         self.next_cleanup = 0.
@@ -109,11 +113,36 @@ class PublicTransfers:
         if not all_frames and now < self.next_cleanup:
             return
         self.next_cleanup = now + 60
+        while self.recent:
+            if not all_frames and now - next(iter(self.recent.values()))[0] < MAX_AGE:
+                break
+            self._discard_oldest()
         for _, requested in self.pending.values():
             for key, entry in requested.items():
                 if entry and (all_frames or now - entry[0] >= MAX_AGE):
                     self.used -= len(entry[1])
                     requested[key] = None
+
+    def _discard_oldest(self):
+        _, (_, data, _) = self.recent.popitem(last=False)
+        self.used -= len(data)
+
+    def cleanup(self):
+        with self.lock:
+            if self.used:
+                self._purge(monotonic(), all_frames=(available_memory() or 0) < 6 * GIB)
+
+    def _reserve(self, size, now):
+        if (available_memory() or 0) < 6 * GIB + size:
+            self._purge(now, all_frames=True)
+            return False
+        #unclaimed frames yield to pending imports
+        while self.recent and self.used + size > self.limit:
+            self._discard_oldest()
+        if self.used + size > self.limit:
+            return False
+        self.used += size
+        return True
 
     def watch(self, job, manifest, future):
         requested = {_key(f): None for f in manifest.get("files", [])
@@ -134,22 +163,31 @@ class PublicTransfers:
         future.add_done_callback(finished)
 
     def offer(self, job, run, item, data):
-        if type(item.get("bytes_expected")) is not int or len(data) != item["bytes_expected"]:
+        if (type(item.get("bytes_expected")) is not int or type(data) is not bytes
+                or not data or len(data) != item["bytes_expected"]):
             return
         key = _key(item)
         with self.lock:
             now = monotonic()
             self._purge(now)
+            previous = self.recent.pop((run, key), None)
+            if previous:
+                self.used -= len(previous[1])
+            delivered = False
             for peer, (selection, pending) in self.pending.items():
                 if peer == job or run != selection or key not in pending or pending[key] is not None:
                     continue
-                if (available_memory() or 0) < 6 * GIB + len(data):
-                    self._purge(now, all_frames=True)
-                    return
-                if self.used + len(data) > self.limit:
+                if not self._reserve(len(data), now):
                     return
                 pending[key] = (now, data)
-                self.used += len(data)
+                delivered = True
+            source = self.pending.get(job)
+            if delivered or not source or source[0] != run or key in source[1] or len(data) > SMALL_FRAME:
+                return
+            if self._reserve(len(data), now):
+                self.recent[run, key] = now, data, job
+                if len(self.recent) > MAX_RECENT:
+                    self._discard_oldest()
 
     def take(self, job, run, item):
         if type(item.get("bytes_expected")) is not int:
@@ -158,10 +196,17 @@ class PublicTransfers:
             recipient = self.pending.get(job)
             if recipient is None or recipient[0] != run:
                 return None
-            entry = recipient[1].pop(_key(item), None)
-            if entry is None:
+            key = _key(item)
+            if key not in recipient[1]:
                 return None
-            started, data = entry
+            entry = recipient[1].pop(key)
+            if entry is not None:
+                started, data = entry
+            else:
+                saved = self.recent.get((run, key))
+                if saved is None or saved[2] == job:
+                    return None
+                started, data, _ = self.recent.pop((run, key))
             self.used -= len(data)
             return data if monotonic() - started < MAX_AGE else None
 

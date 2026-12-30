@@ -892,6 +892,82 @@ class FrameQueueTests(unittest.TestCase):
 
 
 class TransferTests(unittest.TestCase):
+    @patch("app.noirlab_transfers.available_memory", return_value=8 * 1024**3)
+    def test_later_jobs_reuse_only_eligible_small_originals(self, memory):
+        cache = noirlab_transfers.PublicTransfers()
+        a, b = ({"id": name, "role": "science", "bytes_expected": n} for name, n in (("a", 3), ("b", 4)))
+        manifest = {"id": "run", "files": [a, b]}
+        source = Future()
+        with patch("app.noirlab_transfers.SMALL_FRAME", 3):
+            cache.watch("first", manifest, source)
+            for item, value in ((a, b"abc"), (b, b"abcd")):
+                self.assertIsNone(cache.take("first", "run", item))
+                cache.offer("first", "run", item, value)
+            source.set_result(None)
+        self.assertEqual(cache.used, 3)
+        self.assertIsNone(cache.take("unknown", "run", a))
+        for job, run, item in (("first", "run", a), ("other", "different", a), ("other", "run", b),
+                               ("other", "run", {**a, "role": "bias"}), ("other", "run", {**a, "bytes_expected": 4})):
+            future = Future()
+            cache.watch(job, {"id": run, "files": [item]}, future)
+            self.assertIsNone(cache.take(job, run, item))
+            future.cancel()
+        self.assertEqual(cache.used, 3)
+        future = Future()
+        cache.watch("next", manifest, future)
+        self.assertEqual(cache.take("next", "run", a), b"abc")
+        self.assertIsNone(cache.take("next", "run", a))
+        future.set_result(None)
+        self.assertEqual(cache.used, 0)
+
+    @patch("app.noirlab_transfers.monotonic", return_value=10)
+    @patch("app.noirlab_transfers.available_memory", return_value=8 * 1024**3)
+    def test_pending_transfers_take_priority_and_unused_originals_expire(self, memory, clock):
+        cache = noirlab_transfers.PublicTransfers()
+        cache.limit = 7
+        a, b, c = ({"id": name, "role": "science", "bytes_expected": n}
+                   for name, n in (("a", 3), ("b", 3), ("c", 5)))
+        manifest = {"id": "run", "files": [a, b, c]}
+
+        def remember(item, data):
+            future = Future()
+            cache.watch("first", manifest, future)
+            self.assertIsNone(cache.take("first", "run", item))
+            cache.offer("first", "run", item, data)
+            future.set_result(None)
+
+        remember(a, bytearray(b"abc"))
+        self.assertEqual(cache.used, 0)
+        remember(a, b"abc")
+        remember(b, b"def")
+        self.assertEqual(cache.used, 6)
+        waiting = Future()
+        cache.watch("next", {"id": "run", "files": [c]}, waiting)
+        cache.offer("source", "run", c, b"hello")
+        self.assertEqual(cache.used, 5)
+        remember(a, b"abc")
+        self.assertEqual(cache.used, 5)
+        self.assertEqual(cache.take("next", "run", c), b"hello")
+        waiting.set_result(None)
+        self.assertEqual(cache.used, 0)
+        with patch("app.noirlab_transfers.MAX_RECENT", 1):
+            remember(a, b"abc")
+            remember(b, b"def")
+        self.assertEqual(cache.used, 3)
+        clock.return_value += noirlab_transfers.MAX_AGE
+        recipient = Future()
+        cache.watch("third", manifest, recipient)
+        self.assertIsNone(cache.take("third", "run", b))
+        recipient.cancel()
+        remember(a, b"abc")
+        clock.return_value += noirlab_transfers.MAX_AGE
+        cache.cleanup()
+        self.assertEqual(cache.used, 0)
+        remember(a, b"abc")
+        memory.return_value = None
+        cache.cleanup()
+        self.assertEqual(cache.used, 0)
+
     def test_only_anonymous_unrestricted_direct_downloads_can_be_shared(self):
         url = noirlab.retrieve_url("a" * 32)
         response = requests.Response()
@@ -1302,6 +1378,53 @@ class ImportTests(unittest.TestCase):
             self.assertEqual(first.written, FakeCache.last.written)
             self.assertEqual(pool.used, 0)
             future.set_result(None)
+
+    def test_completed_import_reuses_only_reverified_public_originals(self):
+        cache = noirlab_transfers.PublicTransfers()
+        source, recipient = Future(), Future()
+        private, stale = [item["url"] for item in self.manifest["files"][:2]]
+        original = FakeSession.get
+
+        class Session(requests.sessions.Session):
+            def __init__(self):
+                super().__init__()
+                self.trust_env = False
+
+            def get(self, url, **kwargs):
+                response = original(self, url, **kwargs)
+                response.request = self.prepare_request(requests.Request("GET", url))
+                response.headers["Vary"] = "Accept, Cookie, origin"
+                response.history = []
+                if url == private:
+                    response.headers["Cache-Control"] = "private"
+                return response
+
+        with tempfile.TemporaryDirectory() as tmp, patch("app.noirlab.requests.Session", Session), \
+                patch.object(noirlab_transfers, "transfers", cache), \
+                patch.object(noirlab_transfers, "available_memory", return_value=8 * 1024**3):
+            other = Path(tmp)
+            (other / noirlab.MANIFEST).write_text(json.dumps(self.manifest))
+            cache.watch(self.root.name, self.manifest, source)
+            first = self.run_import()
+            source.set_result(None)
+            self.assertGreater(cache.used, 0)
+            self.assertFalse(cache.pending)
+            FakeSession.requested.clear()
+            cache.watch(other.name, self.manifest, recipient)
+            verify = noirlab.verify_checksums
+
+            def stale_once(body):
+                if body == self.bodies[stale] and stale not in FakeSession.requested:
+                    raise noirlab.DamagedImage("old copy")
+                return verify(body)
+
+            with patch.object(noirlab, "verify_checksums", side_effect=stale_once) as checks:
+                noirlab.import_archive(other, lambda *_: None, threading.Event())
+            recipient.set_result(None)
+            self.assertEqual(checks.call_count, len(self.bodies) + 1)
+            self.assertEqual(FakeSession.requested, [private, stale])
+            self.assertEqual(first.published["files"], FakeCache.last.published["files"])
+            self.assertEqual(first.written, FakeCache.last.written)
 
     def test_small_frame_retries_a_stalled_read_with_the_full_timeout(self):
         first = self.manifest["files"][0]

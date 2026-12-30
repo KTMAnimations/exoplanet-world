@@ -56,8 +56,10 @@ from .models import PublishedTransitRequest
 @asynccontextmanager
 async def lifespan(_app):
     async def maintain():
+        from .noirlab_transfers import transfers
         while True:
             try:
+                await asyncio.to_thread(transfers.cleanup)
                 expired = await asyncio.to_thread(cleanup_inactive_inputs)
                 result = await asyncio.to_thread(cleanup_storage)
                 if expired.get("expired_bytes"):

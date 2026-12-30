@@ -922,21 +922,23 @@ def import_archive(root: Path, progress, cancelled):
                     receipt = cache.verified[FOLDERS[item["role"]] + "/" + item["filename"]]
                     header, warning = _inspect_saved(stored, item, layout, receipt)
                 return stored, header, text(header["NLSRCSHA"]), digest, warning
-            can_share = False
-            if shared is not None and not public_request(session, item["url"]):
-                shared = None
-            if shared is None:
-                data, can_share = download(item, session, stopped)
-            else:
-                data = shared
-                verify_checksums(data)
+            if shared is not None and public_request(session, item["url"]):
+                try:
+                    verify_checksums(shared)
+                    result = convert(shared, item, stopped)
+                except ValueError:
+                    pass  #recheck against the original archive
+                else:
+                    if result[0] is not None:
+                        with progress_lock:
+                            shared_sizes.append(len(shared))
+                        return result
+            del shared
+            data, can_share = download(item, session, stopped)
             try:
                 result = convert(data, item, stopped)
                 if can_share and result[0] is not None:
                     transfers.offer(root.name, manifest["id"], item, data)
-                if shared is not None and result[0] is not None:
-                    with progress_lock:
-                        shared_sizes.append(len(data))
                 return result
             except DamagedImage:
                 again, _ = download(item, session, stopped, recheck=True)
