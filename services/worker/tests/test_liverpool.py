@@ -45,6 +45,50 @@ def listing(count=12, *, token="1234", band="clear,sdss-i"):
 
 
 class LiverpoolTests(unittest.TestCase):
+    def test_gzip_headers_do_not_read_pixels_and_decoding_stays_bounded(self):
+        from app.calibration import MAX_LIVERPOOL_FRAME_BYTES, read_image
+        from app.inspector import _image_header
+        self.assertEqual(MAX_LIVERPOOL_FRAME_BYTES, liverpool.MAX_FILE)
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            path = root / "dataset/science/h_e_20190125_44_286_1_1.fits.gz"
+            path.parent.mkdir(parents=True)
+            pixels = np.arange(512 * 512, dtype=np.uint16).reshape(512, 512)
+            header = fits.Header({k: v for k, v in HEADER.items() if not k.startswith("NAXIS")})
+            fits.PrimaryHDU(pixels, header).writeto(path)
+            expected = _image_header(path)
+            original = read_image(path)
+            (root / "liverpool-source.json").write_text("{}")
+            (root / "dataset/liverpool-provenance.json").write_text("{}")
+            with patch("astropy.io.fits.open", side_effect=AssertionError("full image opened")):
+                self.assertEqual(_image_header(path), expected)
+            decoded, header = read_image(path)
+            self.assertEqual(decoded.tobytes(), original[0].tobytes())
+            self.assertEqual(header, original[1])
+            with patch("app.calibration.MAX_LIVERPOOL_FRAME_BYTES", 1000), self.assertRaisesRegex(ValueError, "supported size"):
+                read_image(path)
+
+    def test_gzip_multi_extension_keeps_banzai_science_and_bad_pixel_mask(self):
+        from app.calibration import read_image
+        from app.inspector import _image_header
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            path = root / "dataset/science/h_e_20190125_44_286_1_1.fits.gz"
+            path.parent.mkdir(parents=True)
+            (root / "liverpool-source.json").write_text("{}")
+            (root / "dataset/liverpool-provenance.json").write_text("{}")
+            primary = fits.PrimaryHDU(np.zeros((12, 12)), fits.Header({"TELESCOP": "Liverpool Telescope", "ORIGIN": "Liverpool JMU"}))
+            science = fits.ImageHDU(np.full((12, 12), 11.), name="SCI")
+            science.header.update(ORIGIN="LCOGT", RLEVEL=91, L1IDBIAS="bias", L1IDFLAT="flat")
+            mask = np.zeros((12, 12), dtype=np.uint8)
+            mask[4, 5] = 1
+            fits.HDUList([primary, science, fits.ImageHDU(mask, name="BPM")]).writeto(path)
+            self.assertEqual(_image_header(path)["ORIGIN"], "LCOGT")
+            data, header = read_image(path)
+            self.assertEqual(header["ORIGIN"], "LCOGT")
+            self.assertEqual(data[0, 0], 11.)
+            self.assertTrue(np.isnan(data[4, 5]))
+
     def test_only_verified_unbinned_ioo_geometry_exceeds_regular_pixel_limit(self):
         from app.image_analysis import image_too_large
         header = {**HEADER, "NAXIS1": 4096, "NAXIS2": 4112, "CCDXBIN": 1, "CCDYBIN": 1, "PIXSCALE": .15185}

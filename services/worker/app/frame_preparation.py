@@ -6,9 +6,12 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
 from threading import Event, RLock
+from types import SimpleNamespace
+
+import numpy as np
 
 from .calibration import CalibrationSession, read_image
-from .frame_checks import FRAME_CHECKS_VERSION, frame_warning, image_statistics
+from .frame_checks import FRAME_CHECKS_VERSION, frame_warning, image_statistics, image_warning
 from .image_analysis import ImageAnalysis
 from .sequence_screening import VERSION as SCREENING_VERSION, measure_background, measure_background_pixels, screen_sequence
 
@@ -36,16 +39,17 @@ def preview_view(report):
 ASTROMETRY_FAILED = "LCO's astrometry failed for this frame."
 
 
-def lco_astrometry_warning(path):
+def lco_astrometry_warning(path, *, header=None):
     """banzai failed astrometric fit leaves wcserr nonzero"""
     from astropy.io import fits
     from .lco_pixels import is_banzai
     try:
-        with fits.open(path, memmap=False) as hdus:
-            header = hdus["SCI"].header if "SCI" in hdus else hdus[0].header
-            if not is_banzai(header):
-                return None
-            return None if str(header.get("WCSERR", 0)).strip() in {"0", "0.0"} else ASTROMETRY_FAILED
+        if header is None:
+            with fits.open(path, memmap=False) as hdus:
+                header = hdus["SCI"].header if "SCI" in hdus else hdus[0].header
+        if not is_banzai(header):
+            return None
+        return None if str(header.get("WCSERR", 0)).strip() in {"0", "0.0"} else ASTROMETRY_FAILED
     except (OSError, ValueError, KeyError, IndexError):
         return None
 
@@ -220,18 +224,26 @@ class FramePreparation:
                 del display_pixels, analysis
             else:
                 #warnings use original fits dtype
-                warning = frame_warning(file)
+                if decoded:
+                    pixels, header = decoded.pop()
+                    warning = image_warning(SimpleNamespace(data=pixels, header=header))
+                    pixels = np.asarray(pixels, dtype=np.float64)
+                else:
+                    warning = frame_warning(file)
                 if overview is not None:
                     from .color_camera import identification_pixels
                     from .preview import _pixel_preview
                     try:
-                        pixels, header = read_image(file, calibrated=True)
+                        if pixels is None:
+                            pixels, header = read_image(file, calibrated=True)
                         if playback:
                             overview.update(_pixel_preview(identification_pixels(pixels, header), header, max_size=512,
                                                            lossless_full=True))
                     except (OSError, ValueError, TypeError):
                         pass
-            info.update(view=preview_view(report), calibration=report, warning=warning or lco_astrometry_warning(session.dataset / frame["path"]))
+            if not warning and report.get("on_demand"):
+                warning = lco_astrometry_warning(file, header=header)
+            info.update(view=preview_view(report), calibration=report, warning=warning)
             try:
                 measured = measure_background_pixels(pixels, header) if pixels is not None else measure_background(file)
             except (OSError, ValueError, TypeError) as exc:

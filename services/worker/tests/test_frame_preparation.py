@@ -256,6 +256,25 @@ class FramePreparationTests(unittest.TestCase):
         self.assertEqual(saved["frames"]["1.fits"]["view"], "calibrated")
         np.testing.assert_array_equal(fits.getdata(self.dataset / "1.fits"), self.signals[1])
 
+    def test_original_dtype_warning_and_previews_match_after_reusing_decoded_pixels(self):
+        for directory in ("biases", "darks", "flats"):
+            shutil.rmtree(self.dataset / directory)
+        for index, dtype in enumerate((np.uint16, np.float32, np.float64)):
+            with self.subTest(dtype=dtype):
+                frame = self.frames[index]
+                self.write(frame["path"], self.signals[index].astype(dtype))
+                session = CalibrationSession(self.dataset)
+                original, cached = {}, {}
+                with patch("app.frame_preparation.frame_warning", side_effect=AssertionError("warning reread")), \
+                        patch("app.frame_preparation.read_image", side_effect=AssertionError("preview reread")), \
+                        patch("app.frame_preparation.measure_background", side_effect=AssertionError("background reread")):
+                    first = self.manager.measure(frame, session, self.revision, overview=original)
+                second = self.manager.measure(frame, session, self.revision, overview=cached)
+                self.assertIn("background_adu", first[1])
+                self.assertIn("pixels", original)
+                self.assertEqual(first, second)
+                self.assertEqual(original, cached)
+
     def test_failed_calibration_is_visible_and_never_silently_used_in_reduction(self):
         self.write("flats/f.fits", np.full((20, 20), 1.), exposure=2)
         saved = self.finish()

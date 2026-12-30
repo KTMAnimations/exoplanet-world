@@ -22,12 +22,31 @@ from .image_analysis import image_too_large
 from .storage import require_space
 from .file_lock import exclusive_file_lock
 from .reference_context import reference_context
-from .inspector import FITS_SUFFIXES, _header_value, _frame_kind, _image_header, calibration_mismatch
+from .inspector import FITS_SUFFIXES, _header_value, _frame_kind, _image_header, _liverpool_gzip, calibration_mismatch
 
 
-def read_image(path: Path, *, calibrated: bool = False, keep_uint16: bool = False) -> tuple[np.ndarray, fits.Header]:
+MAX_LIVERPOOL_FRAME_BYTES = 96 * 1024**2
+
+
+def _fits_source(path):
+    if not _liverpool_gzip(path):
+        return path
+    #inflate once within the archive limit
+    import gzip
+    import io
+    decoded = io.BytesIO()
+    with gzip.open(path, "rb") as source:
+        while chunk := source.read(4 * 1024**2):
+            if decoded.tell() + len(chunk) > MAX_LIVERPOOL_FRAME_BYTES:
+                raise ValueError("Liverpool image exceeds the supported size.")
+            decoded.write(chunk)
+    decoded.seek(0)
+    return decoded
+
+
+def read_image(path: Path, *, calibrated: bool = False, keep_uint16: bool = False, original=None) -> tuple[np.ndarray, fits.Header]:
     #no mmap, workerfs only supports bounded reads
-    with fits.open(path, memmap=False) as hdul:
+    with fits.open(_fits_source(path), memmap=False) as hdul:
         from .lco_pixels import is_banzai, banzai_pixels
         hdu = hdul["SCI"] if "SCI" in hdul and is_banzai(hdul["SCI"].header) else next(
             (item for item in hdul if isinstance(item, (fits.PrimaryHDU, fits.ImageHDU, fits.CompImageHDU)) and item.header.get("NAXIS") == 2), None)
@@ -38,10 +57,13 @@ def read_image(path: Path, *, calibrated: bool = False, keep_uint16: bool = Fals
         if is_banzai(hdu.header):
             data, header, _, _ = banzai_pixels(hdul)
             return data, header
-        data = hdu.data
+        data, header = hdu.data, hdu.header.copy()
+        if original is not None and hdu is next((item for item in hdul if item.header.get("NAXIS") == 2), None):
+            #retain original dtype for frame warnings
+            original.append((data, header))
         if keep_uint16 and data is not None and data.dtype == np.uint16:
-            return data, hdu.header.copy()
-        return np.array(data, dtype=np.float64), hdu.header.copy()
+            return data, header
+        return np.array(data, dtype=np.float64), header
 
 
 @lru_cache(maxsize=4096)
@@ -234,14 +256,14 @@ class CalibrationSession:
             self.read.cache_clear()
         return built
 
-    def calibrate(self, reference: dict, *, inventory=None):
+    def calibrate(self, reference: dict, *, inventory=None, original=None):
         if inventory is None:
             inventory = calibration_inventory(self.dataset, reference, session=self)
         source = self.dataset / reference["reference_file"]
         header = self.header(source)
         from .lco_pixels import is_banzai
         #promote raw integers during correction
-        data = None if is_banzai(header) else read_image(source, keep_uint16=True)[0]
+        data = None if is_banzai(header) else read_image(source, keep_uint16=True, original=original)[0]
         calibrated, report, masters = _calibrate(self, data, header, inventory)
         return np.asarray(calibrated, dtype=np.float64), header, report, masters
 
@@ -516,7 +538,8 @@ def prepare_frame(dataset: Path, reference: dict, *, session=None, decoded=None)
             inventory["warnings"] = ["LCO BANZAI calibration preserved; no bias, dark or flat correction was repeated."]
             masters = {}
         else:
-            calibrated, header, inventory, masters = session.calibrate(reference, inventory=inventory)
+            calibrated, header, inventory, masters = session.calibrate(reference, inventory=inventory,
+                                                                      original=None if session.files else decoded)
         inventory["numerical_runtime"] = calibration_runtime()
         inventory["existing_steps"] = inventory.get("existing_steps", [step for step, key in (("bias", "BIASSUB"), ("dark", "DARKSUB"), ("flat", "FLATCOR")) if _flag(header, key)])
         inventory["source_sha256"] = session.digest(source)

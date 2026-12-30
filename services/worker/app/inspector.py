@@ -184,7 +184,30 @@ def _stage_browser_calibration(prepared, destination, report, header, shape):
     return True
 
 
+def _liverpool_gzip(path: Path) -> bool:
+    if not isinstance(path, Path) or not path.name.endswith(".fits.gz") or path.parent.name != "science":
+        return False
+    from .archive_providers import archive_dataset, filename_pattern
+    return bool(filename_pattern("liverpool").fullmatch(path.name) and archive_dataset(path.parent.parent) == "liverpool")
+
+
 def _image_header(path: Path) -> fits.Header:
+    if _liverpool_gzip(path):
+        #skip inflating verified single image archives
+        import gzip
+        import io
+        from .liverpool_metadata import is_liverpool
+        with gzip.open(path, "rb") as source:
+            prefix = source.read(32 * 2880)
+        try:
+            header = fits.Header.fromfile(io.BytesIO(prefix))
+        except (OSError, ValueError):
+            header = None
+        if (header is not None and header.get("SIMPLE") and not header.get("EXTEND")
+                and header.get("NAXIS") == 2 and is_liverpool(header)):
+            from .color_camera import bayer_pattern
+            bayer_pattern(header)
+            return header
     with fits.open(path, memmap=False) as hdus:
         from .lco_pixels import is_banzai, banzai_structure
         if "SCI" in hdus and is_banzai(hdus["SCI"].header):
