@@ -1,6 +1,7 @@
 """noirlab provider search through import"""
 import copy
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from datetime import date
 import hashlib
 import io
@@ -120,6 +121,9 @@ class FakeClient:
     def header(self, md5):
         self.header_calls.append(md5)
         return self.headers[md5]
+
+    def header_reader(self):
+        return nullcontext(self.header)
 
 
 class SearchTests(unittest.TestCase):
@@ -481,6 +485,55 @@ class CalibrationTests(unittest.TestCase):
                             {md5: (other if md5 in flats else headers) for md5 in md5s})
         with self.assertRaisesRegex(ValueError, "bias or flat frames are missing"):
             noirlab.select(run["id"], run["query"], source=client, today=TODAY)
+
+    def test_selection_screens_only_the_pinned_group_and_parses_the_night_once(self):
+        rows = night("night-soi-2008-08-22.json")
+        run = next(run for run in noirlab.group_runs(rows, today=TODAY) if run["frames"] >= 10)
+        original = [row for row in rows if row["md5sum"] in run["science_md5"]]
+        unrelated = [{**row, "EXPTIME": 123., "md5sum": f"{i:032x}"} for i, row in enumerate(original)]
+        headers = fixture("headers-soi-563.json")
+        client = FakeClient({("soar", "soi", "2008-08-22"): rows + unrelated}, {row["md5sum"]: headers for row in rows})
+        with patch.object(noirlab, "frame", wraps=noirlab.frame) as parse:
+            manifest = noirlab.select(run["id"], run["query"], source=client, today=TODAY)
+        self.assertEqual(parse.call_count, len(rows) + len(unrelated))
+        checks = [run["science_md5"][0]] + [item["id"] for item in manifest["files"] if item["role"] != "science"]
+        self.assertEqual(client.header_calls, checks)
+        client.header_calls.clear()
+        with self.assertRaisesRegex(ValueError, "changed"):
+            noirlab.select("f" * 64, run["query"], source=client, today=TODAY)
+        self.assertEqual(client.header_calls, [])
+
+    def test_header_connection_is_scoped_to_selection_and_closes_on_outage(self):
+        rows = night("night-soi-2008-08-22.json")
+        run = next(run for run in noirlab.group_runs(rows, today=TODAY) if run["frames"] >= 10)
+        sessions, closed, calls = [], [], []
+        body = json.dumps(fixture("headers-soi-563.json")).encode()
+
+        class Session:
+            def __enter__(self):
+                sessions.append(self)
+                return self
+
+            def __exit__(self, *_):
+                closed.append(self)
+
+            def request(self, method, url, **kwargs):
+                calls.append((self, url))
+                return Response(503 if len(calls) == 3 else 200, body)
+
+        client = noirlab.Client(Session)
+        with patch.object(client, "night_rows", return_value=rows), patch.object(client, "on_request") as request:
+            with self.assertRaises(noirlab.ArchiveUnavailable):
+                noirlab.select(run["id"], run["query"], source=client, today=TODAY)
+            self.assertEqual(sessions, closed)
+            self.assertEqual(len(sessions), 1)
+            manifest = noirlab.select(run["id"], run["query"], source=client, today=TODAY)
+            self.assertEqual(sessions, closed)
+            self.assertEqual(len(sessions), 2)
+            self.assertEqual([session for session, _ in calls], [sessions[0]] * 3 + [sessions[1]] * (len(calls) - 3))
+            self.assertEqual(calls[2][1], calls[3][1])
+            self.assertEqual(len(calls), sum(manifest["calibration"].values()) + 2)
+            self.assertEqual(request.call_count, len(calls))
 
 
 class ArchiveTests(unittest.TestCase):

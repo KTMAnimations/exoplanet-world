@@ -1,7 +1,7 @@
 """public raw noirlab imaging with pinned frames"""
 from collections import Counter, OrderedDict
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import date, datetime, timezone
 import hashlib
 import io
@@ -117,11 +117,11 @@ class Client:
         self.lock = Lock()
         self.on_request = None
 
-    def _call(self, method, url, **arguments):
+    def _call(self, method, url, *, session=None, **arguments):
         if self.on_request:
             self.on_request()
         try:
-            with self.session_factory() as session:
+            with (self.session_factory() if session is None else nullcontext(session)) as session:
                 with session.request(method, url, stream=True, timeout=(10, 60), allow_redirects=False, **arguments) as response:
                     if response.status_code == 429 or response.status_code >= 500:
                         raise ArchiveUnavailable("NOIRLab's archive is unavailable. Try again later.")
@@ -201,7 +201,7 @@ class Client:
             raise ArchiveUnavailable("NOIRLab returned files from another night. Try again later.")
         return rows
 
-    def header(self, md5):
+    def header(self, md5, *, session=None):
         """every hdu header from archive index"""
         if not re.fullmatch(r"[a-f0-9]{32}", md5):
             raise ValueError("Invalid NOIRLab file.")
@@ -209,7 +209,7 @@ class Client:
             if md5 in self.headers:
                 self.headers.move_to_end(md5)
                 return self.headers[md5]
-        data = self._call("GET", f"{API}/header/{md5}/?format=json")
+        data = self._call("GET", f"{API}/header/{md5}/?format=json", session=session)
         if not isinstance(data, list) or not data or not all(isinstance(item, dict) for item in data):
             raise ArchiveUnavailable("NOIRLab returned an unreadable header. Try again later.")
         with self.lock:
@@ -217,6 +217,12 @@ class Client:
             while len(self.headers) > 4096:
                 self.headers.popitem(last=False)
         return data
+
+    @contextmanager
+    def header_reader(self):
+        #reuse connections within one selection
+        with self.session_factory() as session:
+            yield lambda md5: self.header(md5, session=session)
 
 
 client = Client()
@@ -343,11 +349,20 @@ def layout_pixels(layout):
 def calibration_for(run, rows=None, *, today=None, source=None):
     """up to seven calibration frames per kind"""
     rows = rows if rows is not None else (source or client).night_rows(run["query"]["telescope"], run["query"]["instrument"], run["night"])
-    frames = [item for row in rows if (item := frame(row, today)) is not None and item["public"]]
+    return _choose_calibration(run, _night_frames(rows, today))
+
+
+def _night_frames(rows, today):
+    return [item for row in rows if (item := frame(row, today)) is not None and item["public"]]
+
+
+def _choose_calibration(run, frames):
     middle = (stamp(run["start"]) + stamp(run["end"])) / 2
     limit = max(0, min(CALIBRATION_LIMIT, STACK_PIXELS // layout_pixels(run.get("layout"))))
     #soi rows lack geometry so read headers
-    same = [item for item in frames if item["layout"] in (run.get("layout"), "") and item["md5"] not in run["science_md5"]]
+    science = set(run["science_md5"])
+    same = [item for item in frames if item["role"] != "science" and item["layout"] in (run.get("layout"), "")
+            and item["md5"] not in science]
     groups = {
         "bias": sorted((item for item in same if item["role"] == "bias"), key=lambda item: (abs(item["observed"] - middle), item["md5"])),
         "dark": sorted((item for item in same if item["role"] == "dark"), key=lambda item: (abs(item["observed"] - middle), item["md5"])),
@@ -363,16 +378,22 @@ def calibration_for(run, rows=None, *, today=None, source=None):
 
 def group_runs(rows, host=None, *, today=None, header=None):
     """group one night's rows into sequences"""
+    return _group_frames(_night_frames(rows, today), host, header=header)
+
+
+def _group_frames(frames, host=None, *, header=None, selected=None):
     from .lco_host_catalog import archive_host, archive_target, catalog
-    frames = [item for row in rows if (item := frame(row, today)) is not None]
     groups = {}
     for item in frames:
-        if item["role"] == "science" and item["public"]:
+        if item["role"] == "science":
             key = (item["telescope"], item["instrument"], item["night"], item["object"], round(item["exposure"], 2),
                    item["band"], item["label"], item["layout"], item["proposal"])
             groups.setdefault(key, []).append(item)
     runs = []
     for (telescope, instrument, night, label, exposure, code, archive_filter, layout, proposal), files in groups.items():
+        sequence = run_id(item["md5"] for item in files)
+        if selected is not None and sequence != selected:
+            continue
         files.sort(key=lambda item: (item["observed"], item["md5"]))
         pointing = pointing_of(files)
         if host is not None and (pointing is None or separation(pointing, (host["ra"], host["dec"])) > HOST_RADIUS):
@@ -406,7 +427,7 @@ def group_runs(rows, host=None, *, today=None, header=None):
         start, end = files[0]["observed"], files[-1]["observed"]
         masses = [item["airmass"] for item in files if item["airmass"] is not None]
         seeing = [item["seeing"] for item in files if item["seeing"] is not None]
-        run = {"id": run_id(item["md5"] for item in files), "provider": "noirlab", "target": label, **identity,
+        run = {"id": sequence, "provider": "noirlab", "target": label, **identity,
                **({"status": status} if status else {}), "night": night, "telescope": profile["telescope"],
                "site": profile["site"], "camera": profile["camera"], "filter": BANDS[code] if code else archive_filter,
                "archive_filter": archive_filter, "band": code, "exposure": exposure, "dataset_scope": f"{proposal}:{instrument}",
@@ -417,9 +438,9 @@ def group_runs(rows, host=None, *, today=None, header=None):
                "layout": layout, "screened": screened, "science_md5": [item["md5"] for item in files],
                "science_files": [filename(item["md5"]) for item in files], "files": [entry(item) for item in files],
                "import_error": error, "query": {"target": label, "night": night, "telescope": telescope, "instrument": instrument}}
-        if not error and layout is not None:
+        if not error and layout is not None and selected is None:
             try:
-                chosen = calibration_for(run, rows, today=today)
+                chosen = _choose_calibration(run, frames)
                 run["calibration"] = {role: len(items) for role, items in chosen.items()}
             except ValueError as problem:
                 run["import_error"] = str(problem)
@@ -443,7 +464,12 @@ def select(run_id_value, search, *, source=None, today=None):
         raise ValueError("Choose a NOIRLab sequence from the results.")
     search = query(**search)
     rows = source.night_rows(search["telescope"], search["instrument"], search["night"])
-    run = next((r for r in group_runs(rows, today=today, header=source.header) if r["id"] == run_id_value), None)
+    with source.header_reader() as header:
+        return _select_frames(_night_frames(rows, today), run_id_value, search, header)
+
+
+def _select_frames(frames, run_id_value, search, header):
+    run = next(iter(_group_frames(frames, header=header, selected=run_id_value)), None)
     if run is None or run["target"] != search["target"]:
         raise ValueError("This NOIRLab sequence changed. Search again.")
     if run["layout"] is None:
@@ -452,11 +478,11 @@ def select(run_id_value, search, *, source=None, today=None):
         raise ArchiveUnavailable("NOIRLab could not describe this sequence. Try again later.")
     if run["import_error"]:
         raise ValueError(run["import_error"])
-    chosen = calibration_for(run, rows, today=today)
+    chosen = _choose_calibration(run, frames)
     if search["instrument"] == "soi":
         #soi geometry needs each chosen header
         for role in chosen:
-            chosen[role] = [item for item in chosen[role] if layout_for(source.header(item["md5"])) == run["layout"]]
+            chosen[role] = [item for item in chosen[role] if layout_for(header(item["md5"])) == run["layout"]]
         if not chosen["bias"] or not chosen["flat"]:
             raise ValueError(MISSING_CALIBRATION)
     calibration = [entry(item) for role in ("bias", "dark", "flat") for item in chosen[role]]
