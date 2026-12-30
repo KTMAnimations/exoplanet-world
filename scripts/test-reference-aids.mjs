@@ -894,6 +894,21 @@ const suggestionRequest = { reference_file: 'frame.fits', frame_review_revision:
 const suggestionProps = { jobId: 'job', reference: aidReference, planetName: 'K2-31 b', target: null,
   filterName: 'V', calibrated: false, ready: true, disabled: false, wcsDigest: 'wcs', autoRequest: suggestionRequest };
 
+test('only unattended selection skips mostly masked comparisons with two alternatives', async () => {
+  for (const [auto, count] of [[true, 3], [false, 3], [true, 2]]) {
+    const applied = [];
+    const props = { ...suggestionProps, target: suggestionRequest.target, auto,
+      onApply: pixels => applied.push(JSON.parse(JSON.stringify(pixels))) };
+    const stars = Array.from({ length: count }, (_, i) => ({ pixel: [200 + i * 20, 100], label: String(i + 1),
+      source: 'AAVSO', magnitude: null, masked_majority: i === 0 }));
+    const harness = hookHarness('../src/components/comparison-suggestions.tsx', props, async () =>
+      Response.json({ ...solution('succeeded'), target: props.target, filter_name: 'V', method: 'hybrid', stars }));
+    await harness.settle();
+    assert.deepEqual(applied, [stars.slice(auto && count >= 3 ? 1 : 0).map(star => star.pixel)]);
+    harness.cleanup();
+  }
+});
+
 test('selected suggestion buttons remove stars at the selection limit and rejected candidates stay collapsed', async () => {
   const removed = [], added = [];
   const selected = Array.from({ length: 10 }, (_, index) => [200 + index * 10, 100]);

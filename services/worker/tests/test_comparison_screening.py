@@ -1,9 +1,26 @@
 import unittest
 
-from app.comparison_screening import screen_candidates
+from app.comparison_screening import mark_masked_comparisons, screen_candidates
 
 
 class ComparisonScreeningTests(unittest.TestCase):
+    def test_mostly_masked_apertures_need_two_reliable_alternatives(self):
+        stars = [{"pixel": [i, i]} for i in range(4)]
+        good = {"flux": 100, "saturated": False}
+        missing = {"error": "Nonfinite pixels in the aperture"}
+        points = [{"stars": [missing, missing if i < 6 else good, good, good]} for i in range(10)]
+        data = {"points": points}
+        marked = mark_masked_comparisons(stars[1:], stars, data)
+        self.assertEqual(marked, [{**stars[1], "masked_majority": True}, *stars[2:]])
+        self.assertFalse(any("masked_majority" in star for star in stars))
+        self.assertEqual(mark_masked_comparisons(stars[:3], stars, data), stars[:3])
+        self.assertEqual(mark_masked_comparisons(stars, stars, {"points": points[:4]}), stars)
+        for value in ({"error": "Field tracking unavailable: no stars"}, {"flux": 999, "saturated": True}):
+            changed = [{"stars": [*point["stars"][:-1], value]} for point in points]
+            self.assertEqual(mark_masked_comparisons(stars, stars, {"points": changed}), stars)
+        points[5]["stars"][1] = good
+        self.assertEqual(mark_masked_comparisons(stars[1:], stars, data), stars[1:])
+
     def test_candidate_missing_only_at_start_is_removed_before_coverage_ranking(self):
         stars = [{"label": "visible", "pixel": [20, 30]}, {"label": "off frame", "pixel": [40, 50]}]
         points = [{"stars": [{"flux": 100, "snr": 20},

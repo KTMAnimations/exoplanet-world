@@ -10,7 +10,7 @@ import { validateAidReference, type ReferenceActivity } from "@/lib/reference-ai
 import { useSpreadFrames } from "@/lib/star-check-frames";
 import { backgroundTimeout } from "@/lib/background-timer";
 
-type SuggestedStar = { pixel: Pixel; label: string; source: string; fwhm: number | null; snr: number | null;
+type SuggestedStar = { pixel: Pixel; label: string; source: string; fwhm: number | null; snr: number | null; masked_majority?: boolean;
   magnitude: number | null; magnitude_band: string | null; reasons: string[] };
 type Suggestions = { state: "idle" | "queued" | "solving" | "succeeded" | "failed" | "cancelled";
   reference_file: string; frame_review_revision: string; planet_name: string; width: number; height: number;
@@ -155,10 +155,12 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
   useEffect(() => {
     if (starting || disabled || current?.state !== "succeeded" || pendingAcceptance.current !== identity) return;
     pendingAcceptance.current = null;
-    const pixels = current.stars.filter(star => !selectedComparisons.some(point => Math.hypot(point[0] - star.pixel[0], point[1] - star.pixel[1]) < 6))
+    //prefer measurements spanning the night
+    const usable = auto && autoRequest && !selectedComparisons.length ? current.stars.filter(star => !star.masked_majority) : current.stars;
+    const pixels = (usable.length >= 2 ? usable : current.stars).filter(star => !selectedComparisons.some(point => Math.hypot(point[0] - star.pixel[0], point[1] - star.pixel[1]) < 6))
       .slice(0, Math.max(0, 10 - selectedComparisons.length)).map(star => star.pixel);
     if (pixels.length) onApply(pixels);
-  }, [current, identity, starting, disabled, selectedComparisons, onApply, autoRequest]);
+  }, [auto, current, identity, starting, disabled, selectedComparisons, onApply, autoRequest]);
 
   const requestMatches = auto && !!autoRequest && autoRequest.reference_file === reference.reference_file
     && autoRequest.frame_review_revision === reference.frame_review_revision && autoRequest.planet_name === planetName

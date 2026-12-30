@@ -671,6 +671,11 @@ def check_recommendations(dataset, reference_file, revision, target, excluded_fr
                 "completed_frames": len(frames), "total_frames": len(frames),
                 "message": "Comparison diagnostics complete. Review coverage and relative scatter."})
     stars, rejected, warnings = screen_candidates(result["stars"], measurements)
+    if spread and reference_file.lower().endswith("-e91.fits.fz"):
+        from .archive_providers import archive_dataset
+        from .comparison_screening import mark_masked_comparisons
+        if archive_dataset(dataset) == "lco":
+            stars = mark_masked_comparisons(stars, result["stars"], measurements)
     return {**result, "stars": stars, "rejected": [*result.get("rejected", []), *rejected],
         "warnings": [*result.get("warnings", []), *warnings],
         "message": f"Suggested {len(stars)} comparison stars after across-frame checks." if stars else
