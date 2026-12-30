@@ -1,6 +1,11 @@
 """frame at a time banzai pixels"""
 import numpy as np
 
+try:
+    from .lco_tiles import science_pixels
+except ImportError:
+    from lco_tiles import science_pixels
+
 
 _previous_mask = None
 
@@ -90,7 +95,7 @@ def banzai_structure(hdus):
 def banzai_pixels(hdus, *, metadata_only=False):
     image, header, steps, mask = banzai_structure(hdus)
     shape = (header["NAXIS2"], header["NAXIS1"])
-    data = None if metadata_only else np.array(image.data, dtype=np.float64)
+    data = None if metadata_only else np.array(science_pixels(image), dtype=np.float64)
     bad, masked = _bad_pixels(mask, shape)
     if data is not None:
         if bad.ndim == 1:
