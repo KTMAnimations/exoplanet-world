@@ -200,6 +200,30 @@ class LazyLcoTests(unittest.TestCase):
                 raise RuntimeError("fixture")
         self.assertIs(fits.open, before)
 
+    def test_serialized_headers_are_lazy_and_fresh_for_every_request(self):
+        original = fits.getheader(self.baseline).tostring()
+        with patch.object(fits.Header, "fromstring", side_effect=AssertionError("eager parse")):
+            with native_lco_inputs(self.root):
+                pass
+        with native_lco_inputs(self.root):
+            first = fits.getheader(self.staged)
+            self.assertEqual(first.tostring(), original)
+            first["EXPTIME"] = -1
+            with fits.open(self.staged) as hdus:
+                self.assertEqual(hdus[0].header.tostring(), original)
+                hdus[0].header["EXPTIME"] = -2
+            self.assertEqual(fits.getheader(self.staged).tostring(), original)
+
+    def test_non_fits_or_partial_staged_headers_are_rejected(self):
+        path = self.root / "science-input" / "lco-inputs.json"
+        saved = json.loads(path.read_text())
+        entry = saved["files"][self.staged.name]
+        for invalid in (entry["header"][:-1], "x" * 2880, None):
+            entry["header"] = invalid
+            path.write_text(json.dumps(saved))
+            with self.assertRaisesRegex(ValueError, "reduction header"), native_lco_inputs(self.root):
+                pass
+
     def test_open_checks_integrity_without_decoding_until_data_is_requested(self):
         from app import lco_inputs
         with native_lco_inputs(self.root), patch.object(lco_inputs, "banzai_pixels", wraps=lco_inputs.banzai_pixels) as decode:

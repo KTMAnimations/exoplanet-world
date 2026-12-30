@@ -84,10 +84,11 @@ def native_lco_inputs(root):
         if item.get("provider") == "liverpool":
             if relative.parent != Path("dataset/science") or not filename_pattern("liverpool").fullmatch(source.name):
                 raise ValueError("Invalid Liverpool reduction source")
-            #keep long sequences as serialized headers
-            inputs[str(staged / name)] = {**item, "source": source}
-        else:
-            inputs[str(staged / name)] = {**item, "source": source, "header": fits.Header.fromstring(item["header"])}
+        #keep canonical headers serialized until requested
+        header = item.get("header")
+        if not isinstance(header, str) or not header.isascii() or not header.startswith("SIMPLE  =") or len(header) % 2880:
+            raise ValueError("Invalid archive reduction header")
+        inputs[str(staged / name)] = {**item, "source": source}
     original_open, original_data, original_header = fits.open, fits.getdata, fits.getheader
     verified = {}
 
@@ -117,9 +118,7 @@ def native_lco_inputs(root):
             raise ValueError(f"An original {label} frame could not be read. Retry this observation.") from exc
 
     def staged_header(item):
-        if item.get("provider") == "liverpool":
-            return fits.Header.fromstring(item["header"])
-        return item["header"].copy()
+        return fits.Header.fromstring(item["header"])
 
     def load(item, header):
         with checked_source(item) as file:
@@ -142,8 +141,7 @@ def native_lco_inputs(root):
         #verify original even on bare open
         with checked_source(item):
             pass
-        text = item["header"] if item.get("provider") == "liverpool" else item["header"].tostring()
-        image = _LcoImage.fromstring(text.encode("ascii"))
+        image = _LcoImage.fromstring(item["header"].encode("ascii"))
         header = image.header
         image._load_pixels = lambda: load(item, header)
         return fits.HDUList([image])
