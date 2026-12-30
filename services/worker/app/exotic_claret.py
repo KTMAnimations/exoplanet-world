@@ -1,6 +1,7 @@
 """optional fused flux calculation for wasm"""
 import base64
 import hashlib
+import math
 import sys
 from types import FunctionType
 
@@ -106,6 +107,81 @@ def claret_kernel():
 def with_globals(function, **overrides):
     return FunctionType(function.__code__, dict(function.__globals__, **overrides),
                         function.__name__, function.__defaults__, function.__closure__)
+
+
+def _bounded_steps(x, bounds, relative):
+    """steps for bounded three point differences"""
+    if type(bounds) not in (tuple, list) or len(bounds) != 2:
+        return None
+    limits = []
+    for values in bounds:
+        if type(values) is np.ndarray:
+            if values.shape != x.shape or values.dtype != np.float64:
+                return None
+        elif (type(values) not in (tuple, list) or len(values) != len(x)
+              or any(type(v) not in (float, int, np.float64) for v in values)):
+            return None
+        limits.append(np.asarray(values, dtype=np.float64).tolist())
+    steps, sides = [], []
+    for value, lo, hi in zip(x.tolist(), *limits, strict=True):
+        if not lo < hi or not lo <= value <= hi:
+            return None
+        left, right = value - lo, hi - value
+        if not math.isfinite(left) or not math.isfinite(right):
+            return None
+        delta = relative * max(abs(value), 1.)
+        one_sided = False
+        if left < delta or right < delta:
+            #retain both distance tests from scipy
+            room = min(left, right)
+            delta = min(delta, .5 * max(left, right))
+            if delta <= room:
+                delta = room
+            else:
+                one_sided = True
+                if right < left:
+                    delta = -delta
+        if delta == 0.:
+            return None
+        steps.append(delta)
+        sides.append(one_sided)
+    return np.array(steps), np.array(sides)
+
+
+def bounded_derivative(approximate, dense):
+    """accelerate the two pinned trf callbacks"""
+    import scipy
+    if (sys.platform != "emscripten" or scipy.__version__ != "1.12.0" or np.__version__ != "1.26.4"
+            or "_eps_for_method" not in approximate.__globals__):
+        return approximate
+    dtype = np.dtype(np.float64)
+    relative = float(approximate.__globals__["_eps_for_method"](dtype, dtype, "3-point"))
+    witness = with_globals(approximate, _dense_difference=lambda fun, x, f, h, side, method: (h, side))
+    verified = None
+
+    expected_keys = {"f0", "bounds", "method", "rel_step", "args", "kwargs", "sparsity"}
+
+    def derivative(fun, x0, *positional, **options):
+        nonlocal verified
+        f0 = options.get("f0")
+        if (verified is not False and not positional and options.keys() == expected_keys
+                and options["method"] == "3-point" and options["rel_step"] is options["sparsity"] is None
+                and type(options["args"]) is tuple and not options["args"]
+                and type(options["kwargs"]) is dict and not options["kwargs"]
+                and type(x0) is type(f0) is np.ndarray and x0.shape in ((5,), (7,)) and f0.ndim == 1
+                and x0.dtype == f0.dtype == dtype and np.geterr()["under"] == "ignore" and np.isfinite(f0).all()):
+            steps = _bounded_steps(x0, options["bounds"], relative)
+            if steps is not None:
+                if verified is None:
+                    #check the first actual difference
+                    expected = witness(fun, x0, **options)
+                    verified = all(a.dtype == b.dtype and a.tobytes() == b.tobytes()
+                                   for a, b in zip(expected, steps, strict=True))
+                if verified:
+                    return dense(fun, x0, f0, *steps, "3-point")
+        return approximate(fun, x0, *positional, **options)
+
+    return derivative
 
 
 def accelerated_transit(transit):
@@ -239,7 +315,7 @@ def accelerated_lm(fit_lm):
         if packed is None:
             return baseline(self)
         dense, transit = _candidate_derivative(self, packed, model.jacobian, original, baseline.__globals__["transit"])
-        approximate = with_globals(derivative, _dense_difference=dense)
+        approximate = bounded_derivative(derivative, dense)
         solver = with_globals(least_squares, approx_derivative=approximate)
         return with_globals(baseline, least_squares=solver, transit=transit)(self)
 

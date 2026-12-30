@@ -126,7 +126,7 @@ def accelerated_centroid(original):
         return original
     try:
         import scipy
-        from .exotic_claret import with_globals
+        from .exotic_claret import bounded_derivative, with_globals
         if (scipy.__version__ != "1.12.0" or original.__module__ != "exotic.exotic"
                 or original.__qualname__ != "fit_centroid" or original.__globals__.get("least_squares") is not least_squares):
             return original
@@ -173,7 +173,7 @@ def accelerated_centroid(original):
                     return expected
             return standard(fun, x0, f0, h, use_one_sided, method)
 
-        derivative = with_globals(approximate, _dense_difference=dense)
+        derivative = bounded_derivative(approximate, dense)
         solver = with_globals(least_squares, approx_derivative=derivative)
         return solver(fn, *args, **kwargs)
     return with_globals(original, least_squares=solve)

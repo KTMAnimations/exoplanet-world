@@ -40,6 +40,57 @@ with patch.object(exotic_claret_data, "SIMD_SHA256", "0" * 64):
 with patch.object(exotic_claret, "_simd_kernel", side_effect=RuntimeError("unavailable")):
     assert not exotic_claret.claret_kernel().simd
 
+def validate_steps():
+    eps = float(_numdiff._eps_for_method(np.dtype(float), np.dtype(float), "3-point"))
+    cases = np.random.default_rng(17)
+    captures = 0
+    def collect(fun, x, f, h, side, method):
+        return h.tobytes(), side.tobytes()
+    def record(*args):
+        nonlocal captures
+        captures += 1
+        return collect(*args)
+    reference = exotic_claret.with_globals(_numdiff.approx_derivative, _dense_difference=collect)
+    actual = exotic_claret.bounded_derivative(reference, record)
+    for n in (5, 7):
+        for i in range(1500):
+            x = cases.uniform(-5000., 5000., n)
+            x[:3] = -0., 0., 2460717.074
+            distance = eps * np.maximum(1., np.abs(x))
+            widths = cases.choice([0., .125, .5, .9, 1., 1.5, 2., 12.], size=(2, n)) * distance
+            widths[0, np.sum(widths, axis=0) == 0.] = 1.
+            lower, upper = x - widths[0], x + widths[1]
+            if i % 7 == 0:
+                lower[1], upper[1] = -np.finfo(float).tiny, np.finfo(float).tiny
+            if i % 11 == 0:
+                lower[2], upper[2] = np.nextafter(x[2], -np.inf), np.nextafter(x[2], np.inf)
+            if i % 13 == 0:
+                lower[3] = np.nextafter(x[3] - distance[3], x[3])
+                upper[3] = np.nextafter(x[3] + distance[3], np.inf)
+            bounds = [lower, upper] if i % 2 else [lower.tolist(), upper.tolist()]
+            options = dict(f0=np.ones(77), bounds=bounds, method="3-point", rel_step=None, sparsity=None,
+                           args=(), kwargs={})
+            assert actual(None, x, **options) == reference(None, x, **options)
+    assert captures == 3000
+    for unexpected in (np.nan, -np.inf, np.inf):
+        broken = x.copy()
+        broken[-1] = unexpected
+        assert exotic_claret._bounded_steps(broken, bounds, eps) is None
+        options["f0"][-1] = unexpected
+        assert actual(None, x, **options) == reference(None, x, **options)
+    options["f0"][-1] = 1.
+    for change in (dict(rel_step=1.e-6), dict(method="2-point"), dict(bounds=[-np.inf, np.inf])):
+        altered = dict(options, **change)
+        assert actual(None, x, **altered) == reference(None, x, **altered)
+    assert captures == 3000
+    with patch.object(exotic_claret, "_bounded_steps", return_value=(np.zeros(7), np.ones(7, bool))):
+        unchecked = exotic_claret.bounded_derivative(reference, record)
+        assert unchecked(None, x, **options) == reference(None, x, **options)
+    assert unchecked(None, x, **options) == reference(None, x, **options)
+    assert captures == 3000
+    print("Verified all 3,000 bounded finite-difference steps and scalar fallback.")
+validate_steps()
+
 match = exotic_claret._matching_angles
 def verify_angles(exports, sample):
     assert match(exports, sample)
