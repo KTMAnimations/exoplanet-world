@@ -15,7 +15,7 @@ import type { ReductionSelection } from "@/lib/reduction-selection";
 import { reductionProgress } from "@/lib/reduction-progress";
 import { saveExecutionChoice } from "@/lib/reduction-execution";
 import { navigateInPlace } from "@/lib/in-place-navigation";
-import { AUTO_IMPORT_ENDPOINT, autoOpenFailure, autoRetryLater, autoDiskBudget, autoDiskNeed, fitAutoDisk, autoDownloadAhead, appendAutoNote, autoOpeningMessage, withoutStallNote, autoQueueProgress, autoProgressTasks, autoCandidate, autoReclaims, autoImportOutcome, autoReady, autoStep, autoWeight, currentAutoItems, enqueueAuto, retryFailedAuto, retryFailedImports, reconcileAuto, removeAutoImport, retryStoppedAuto,
+import { AUTO_IMPORT_ENDPOINT, NOIRLAB_RETRY_VERSION, autoOpenFailure, autoRetryLater, autoDiskBudget, autoDiskNeed, fitAutoDisk, autoDownloadAhead, appendAutoNote, autoOpeningMessage, withoutStallNote, autoQueueProgress, autoProgressTasks, autoCandidate, autoReclaims, autoImportOutcome, autoReady, autoStep, autoWeight, currentAutoItems, enqueueAuto, retryFailedAuto, retryFailedImports, reconcileAuto, removeAutoImport, retryStoppedAuto,
   autoDownloadTurn, autoRetryPause, autoSavePending, autoImportReady, autoImportPause, remainingImportPause, settleCatalogCheck, recheckImports, settleAutoImport, updateAutoItem, type AutoFacts, type AutoImportProvider, type AutoQueueItem } from "@/lib/auto-queue";
 import { backgroundTimeout } from "@/lib/background-timer";
 import { noteAutoImported, reportAutoReview, useBrowserDevice, setAutoHost, setAutoImportStage, setAutoLaneStage, setAutoQueueStage, useAutoCapacity, useAutoHost, useAutoImports, useAutoLane, useAutoMode, useAutoQueue, useAutoMoving, useAutoReviewMessage, useAutoStage, useSiteUpdating } from "@/lib/auto-mode";
@@ -337,7 +337,9 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
     if (step.kind === "settle") {
       change(list => updateAutoItem(list, id, { state: step.state, note: step.state === "done" ? current.saving ? undefined : appendAutoNote(withoutStallNote(itemNote), step.note) : step.note ?? itemNote, bad: step.bad,
         ...(step.saving ? { saving: true, openAfter: Date.now() + 60_000 } : current.saving ? { saving: undefined, openAfter: undefined } : {}),
-        ...(step.bad === "Target lost" ? { rotationRecovery: "tried", iooRecovery: "tried", microRecovery: "tried", lcoMaskRecovery: "tried" } : {}) }));
+        ...(step.bad === "Unusable flat frames" ? { flatRecovery: "tried" } : {}),
+        ...(step.bad === "Target lost" ? { rotationRecovery: "tried", iooRecovery: "tried", microRecovery: "tried", lcoMaskRecovery: "tried",
+          noirlabRetryVersion: NOIRLAB_RETRY_VERSION } : {}) }));
       return;
     }
     if (step.kind === "again") {
@@ -349,7 +351,8 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
           const { job } = await readApiResponse<{ job?: JobRecord }>(await fetch(`/api/jobs/${id}/retry`, { method: "POST" }), "Could not retry this observation");
           if (job) onChanged(job);
           const count = step.delivery ? "deliveryAttempts" : "attempts";
-          change(list => updateAutoItem(list, id, { state: "waiting", [count]: (list.find(item => item.id === id)?.[count] ?? 0) + 1, retriedAt: Date.now() }));
+          change(list => updateAutoItem(list, id, { state: "waiting", [count]: (list.find(item => item.id === id)?.[count] ?? 0) + 1, retriedAt: Date.now(),
+            ...(current.flatRecovery === "pending" ? { flatRecovery: "tried" } : {}) }));
         } catch (reason) {
           //no answer keeps place and retries later
           const error = reason instanceof ApiResponseError ? reason : undefined;
@@ -462,7 +465,7 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
     }
     //step compared by value through stepKey
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, userId, stepKey, itemState, itemNote, execution, controlledState, held, acquire, change, restoreTry, current.rotationRecovery, current.iooRecovery, current.microRecovery, current.lcoMaskRecovery, current.saving]);
+  }, [id, userId, stepKey, itemState, itemNote, execution, controlledState, held, acquire, change, restoreTry, current.rotationRecovery, current.iooRecovery, current.microRecovery, current.lcoMaskRecovery, current.flatRecovery, current.saving]);
 
   const reviewJob = step.kind === "review" ? current.execution === "server" ? account : held ? controlled : undefined : undefined;
   const report = reviewJob?.sourceName.toLowerCase().endsWith(".txt");

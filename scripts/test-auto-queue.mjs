@@ -25,6 +25,14 @@ test("compressed imports interrupted by shared FITS settings retry once after an
     const exhausted = { ...retry, attempts: AUTO_RETRIES };
     const stop = autoStep(exhausted, undefined, account);
     assert.equal(stop.state, "failed");
+    const delivered = reconcileAuto([exhausted], () => ({ account: { ...account, state: "ready", error: null } }))[0];
+    assert.equal(delivered.attempts, undefined);
+    const restore = { ...account, inputs: { expired: true, restore: "archive" } };
+    const expired = { ...failed, note: "Source data expired and could not be fetched again. Tried 3 times." };
+    const [next] = reconcileAuto([expired], () => ({ account: restore }));
+    assert.equal(next.state, "waiting");
+    assert.equal(autoStep(next, undefined, restore).kind, "fetch");
+    assert.equal(reconcileAuto([expired], facts)[0].state, "failed");
     assert.equal(reconcileAuto(parseAutoQueue(JSON.stringify([{ ...exhausted, ...stop }])), facts)[0].state, "failed");
     for (const override of [{ stored: true }, { account: { ...account, progress: 19 } },
       { account: { ...account, state: "cancelled" } }, { account: { ...account, execution: { runtime: "browser" } } },
@@ -33,6 +41,53 @@ test("compressed imports interrupted by shared FITS settings retry once after an
     assert.equal(reconcileAuto([{ ...failed, bad: "Wrong filter" }], facts)[0].state, "failed");
     assert.equal(reconcileAuto([{ ...failed, note: "Different error" }], facts)[0].state, "failed");
   }
+});
+
+test("one prior calibration stop can search for matching dome flats before publication", () => {
+  const error = "A NOIRLab flat frame is saturated or underexposed. Choose another night.";
+  const account = { state: "failed", sourceName: "NOIRLab-night.zip", progress: 3, error };
+  const failed = item("old", { state: "failed", note: error, bad: "Unusable flat frames" });
+  const facts = () => ({ account, stored: false });
+  const [retry] = reconcileAuto([failed], facts);
+  assert.equal(retry.state, "waiting");
+  assert.equal(retry.flatRecovery, "pending");
+  assert.deepEqual(autoStep(retry, undefined, account), { kind: "again", delivery: true });
+  const tried = { ...retry, flatRecovery: "tried" };
+  const result = autoStep(tried, undefined, account);
+  assert.equal(result.bad, "Unusable flat frames");
+  assert.equal(reconcileAuto([{ ...tried, ...result }], facts)[0].state, "failed");
+  for (const change of [{ state: "cancelled" }, { reviewedBy: "person" }, { reviewedBy: "auto" }, { progress: 19 },
+    { inputs: { expired: true } }, { execution: { runtime: "browser" } }, { sourceName: "LCO-night.zip" }, { error: "Different" }])
+    assert.equal(reconcileAuto([failed], () => ({ account: { ...account, ...change } }))[0].state, "failed");
+  assert.equal(reconcileAuto([failed], () => ({ account, stored: true }))[0].state, "failed");
+  assert.equal(autoStep(retry, account, account, true).bad, "Unusable flat frames");
+});
+
+test("SOAR detector updates revisit only automatic tracking failures and missed targets", async () => {
+  const { NOIRLAB_RETRY_VERSION } = await import("../src/lib/auto-queue.ts");
+  const job = { state: "ready", sourceName: "NOIRLab-night.zip", telescope: "SOAR 4.1 m" };
+  const old = item("old", { state: "failed", noirlabRetryVersion: 5, bad: "Target star not found",
+    note: "The target star was not located on the solved image. Select it yourself." });
+  const error = "EXOTIC lost the target star in 19 of 189 frames. Check the target position and image alignment.";
+  const lost = { ...old, note: error, bad: "Target lost", rotationRecovery: "tried" };
+  const failed = { ...job, state: "failed", error, reviewedBy: "auto", execution: { runtime: "browser", deviceId: "here", attempt: "a" } };
+  for (const [item, account] of [[old, job], [lost, failed]]) {
+    const facts = () => ({ account, stored: true });
+    const [retry] = reconcileAuto([item], facts);
+    assert.equal(retry.state, "waiting");
+    assert.equal(retry.bad, undefined);
+    assert.equal(retry.noirlabRetryVersion, NOIRLAB_RETRY_VERSION);
+    assert.equal(autoStep(retry, account, account, true).kind, item === old ? "review" : "restore");
+    assert.equal(reconcileAuto([{ ...item, noirlabRetryVersion: NOIRLAB_RETRY_VERSION }], facts)[0].state, "failed");
+    for (const override of [{ telescope: "CTIO 0.9 m" }, { sourceName: "Liverpool-night" }, { reviewedBy: "person" }, { state: "cancelled" }])
+      assert.equal(reconcileAuto([item], () => ({ account: { ...account, ...override }, stored: true }))[0].state, "failed");
+    assert.equal(reconcileAuto([{ ...item, execution: "server" }], facts)[0].state, "failed");
+  }
+  const copy = { ...failed, inputs: { expired: false } };
+  const [reclaim] = reconcileAuto([lost], () => ({ account: copy, stored: false }), Date.now(), "here");
+  assert.equal(autoStep(reclaim, undefined, copy, false, "here").kind, "reclaim");
+  const timeout = { ...old, note: "Plate solving failed. Local Astrometry.net did not finish within its time limit.", bad: undefined };
+  assert.equal(reconcileAuto([timeout], () => ({ account: job, stored: true }))[0].state, "failed");
 });
 
 test("a confirmed missing browser archive is refetched without moving the reduction or retrying indefinitely", () => {

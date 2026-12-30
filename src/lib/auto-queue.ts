@@ -57,6 +57,8 @@ export type AutoQueueItem = {
   launcherRecovery?: boolean;
   //retry interrupted compressed imports once
   compressionRecovery?: boolean;
+  //allow one replacement calibration search
+  flatRecovery?: "pending" | "tried";
   //recheck older rotated soar fields
   rotationRecovery?: "pending" | "tried";
   //recheck automatic liverpool field registration
@@ -287,7 +289,8 @@ export function autoQueueSummary(items: AutoQueueItem[], imports: AutoImport[], 
 export const AUTO_RETRIES = 2;
 const NOIRLAB_MEMORY_VERSION = 2;
 const NOIRLAB_FIELD_VERSION = 4;
-export const NOIRLAB_RETRY_VERSION = 5;
+const NOIRLAB_PAIRED_VERSION = 5;
+export const NOIRLAB_RETRY_VERSION = 6;
 export const AUTO_MEMORY_STOP = "Not enough memory to finish this operation.";
 //max restores after reload
 export const AUTO_INTERRUPTIONS = 8;
@@ -551,10 +554,19 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
     const memoryStop = item.note === AUTO_MEMORY_STOP;
     const unmatched = SOLVE_UNMATCHED.test(item.note ?? "");
     const provider = archiveProviderOf(job.sourceName ?? known.account?.sourceName);
+    //delivery retries do not consume reductions
+    if (item.compressionRecovery && item.state === "waiting" && item.attempts !== undefined && !known.local
+        && job.state === "ready" && !job.execution && !job.reviewedBy && !expired(job)
+        && (provider === "noirlab" || provider === "eso")) {
+      changed = true;
+      return [{ ...item, attempts: undefined, retriedAt: undefined }];
+    }
     //older checksum reads disabled compressed images
     if (item.state === "failed" && !item.bad && !item.compressionRecovery && !known.local && !known.stored
         && job.state === "failed" && !job.execution && !job.reviewedBy && (job.progress ?? 19) < 19
-        && item.attempts === AUTO_RETRIES && item.note === `${job.error} Tried ${AUTO_RETRIES + 1} times.`
+        && item.attempts === AUTO_RETRIES && (item.note === `${job.error} Tried ${AUTO_RETRIES + 1} times.`
+          || expired(job) && job.inputs?.restore === "archive"
+          && item.note === `Source data expired and could not be fetched again. Tried ${AUTO_RETRIES + 1} times.`)
         && (provider === "noirlab" && (job.error === "This NOIRLab image geometry is not verified yet."
           || job.error === "Saved NOIRLab frame is unreadable. Start a new import."
           || job.error === "Lossless compression check failed for a NOIRLab frame.")
@@ -565,6 +577,33 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
     }
     const browserFailure = item.execution === "browser" && item.state === "failed"
       && !["succeeded", "cancelled"].includes(known.account?.state ?? "");
+    //unpublished flats may have matching alternatives
+    if (item.state === "failed" && !item.flatRecovery && !known.local && !known.stored && provider === "noirlab"
+        && !job.execution && !job.reviewedBy && !expired(job) && (job.progress ?? 19) < 19
+        && item.bad === "Unusable flat frames" && item.note === job.error && badDataReason(job) === item.bad) {
+      changed = true;
+      return [{ ...item, state: "waiting", note: undefined, bad: undefined, retriedAt: undefined, flatRecovery: "pending" }];
+    }
+    const soar = provider === "noirlab" && (known.account?.telescope ?? job.telescope) === "SOAR 4.1 m";
+    if (browserFailure && soar && (item.noirlabRetryVersion ?? 0) < NOIRLAB_RETRY_VERSION
+        && known.account?.reviewedBy !== "person" && job.reviewedBy !== "person") {
+      //check the other detector after solving
+      if (job.state === "ready" && item.bad === "Target star not found" && dataStop(item.note ?? "") === item.bad
+          && (known.stored || known.local || known.account?.state === "ready" && !known.account.execution && !expired(known.account))) {
+        changed = true;
+        return [{ ...item, state: "waiting", note: undefined, bad: undefined, stops: undefined, retriedAt: undefined,
+          noirlabRetryVersion: NOIRLAB_RETRY_VERSION }];
+      }
+      //verify alignment on both detectors
+      if (item.bad === "Target lost" && known.account?.reviewedBy === "auto" && known.account.execution?.runtime === "browser"
+          && badDataReason(known.account) === item.bad && badDataReason(job) === item.bad
+          && (known.local || known.stored || known.account.inputs?.expired === false
+            && autoReclaims(item) < AUTO_RECLAIMS && takeBack(known.account, device, now))) {
+        changed = true;
+        return [{ ...item, state: "waiting", note: undefined, bad: undefined, retriedAt: undefined,
+          rotationRecovery: "pending", noirlabRetryVersion: NOIRLAB_RETRY_VERSION }];
+      }
+    }
     //older opens lacked the source flag
     if (browserFailure && !item.bad && item.sourceAttempts === undefined && provider && job.state === "failed"
         && job.progress === 1 && job.message === "Could not open Local processing"
@@ -582,6 +621,7 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
         reviewRecovery: true, reindexed: true }];
     }
     if (browserFailure && !item.rotationRecovery && item.bad === "Target lost" && (known.stored || known.local)
+        && known.account?.reviewedBy !== "person" && job.reviewedBy !== "person"
         && provider === "noirlab" && (job.telescope ?? known.account?.telescope)?.startsWith("SOAR ")
         && badDataReason(job) === "Target lost") {
       changed = true;
@@ -611,7 +651,7 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
     }
     //recheck the paired detector match
     const paired = (known.account?.telescope ?? job.telescope) === "SOAR 4.1 m" && (unmatched || SOLVE_TIMEOUT.test(item.note ?? ""));
-    const revision = memoryStop ? NOIRLAB_MEMORY_VERSION : paired ? NOIRLAB_RETRY_VERSION : NOIRLAB_FIELD_VERSION;
+    const revision = memoryStop ? NOIRLAB_MEMORY_VERSION : paired ? NOIRLAB_PAIRED_VERSION : NOIRLAB_FIELD_VERSION;
     if (browserFailure
         && (!item.bad || (unmatched && item.bad === "Star field not recognised"))
         && (item.noirlabRetryVersion ?? 0) < revision
@@ -659,6 +699,9 @@ function expiredStep(item: AutoQueueItem, job: JobFacts): AutoStep {
 //retry unless data or person needed
 function failedStep(item: AutoQueueItem, job: JobFacts, where: "local" | "account"): AutoStep {
   const failure = autoFailure(job, item.note), note = job.error || job.message || (where === "account" && (job.progress ?? 0) < 19 ? "Import failed." : "The run failed.");
+  if (where === "account" && item.flatRecovery === "pending" && !job.execution && !job.reviewedBy
+      && archiveProviderOf(job.sourceName) === "noirlab" && (job.progress ?? 19) < 19
+      && failure.kind === "data" && failure.reason === "Unusable flat frames") return { kind: "again", delivery: true };
   if (where === "local" && (item.rotationRecovery === "pending" || item.iooRecovery === "pending"
       || item.microRecovery === "pending" || item.lcoMaskRecovery === "pending")
       && failure.kind === "data" && failure.reason === "Target lost")
