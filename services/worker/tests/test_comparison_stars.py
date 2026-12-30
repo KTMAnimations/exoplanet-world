@@ -10,7 +10,7 @@ import numpy as np
 from astropy.io import fits
 from astropy.wcs import WCS
 
-from app.comparison_stars import ComparisonSuggester, band_for_filter, candidate_identity, coordinate, measure_star, recommend, saturation_limit
+from app.comparison_stars import ComparisonSuggester, band_for_filter, candidate_identity, coordinate, measure_star, query_variables, recommend, saturation_limit
 from app.astrometry import plate_solver
 from app.models import ComparisonSuggestionRequest, ComparisonDiagnosticsRequest
 from app.comparison_diagnostics import cache_key, diagnostics
@@ -69,12 +69,32 @@ class ComparisonStarTests(unittest.TestCase):
         for point in positions:
             self.star(point)
         candidates = [self.candidate(point, name) for point, name in zip(positions, ["target", "good", "variable"])]
-        with patch("app.comparison_stars.query_vsp", return_value=candidates), patch("app.comparison_stars.query_variables", return_value=[candidates[-1]["sky"]]):
+        variable = {"RA2000": candidates[-1]["ra"], "Declination2000": candidates[-1]["dec"]}
+        vsx = json.dumps({"VSXObjects": {"VSXObject": variable}})
+        with patch("app.comparison_stars.query_vsp", return_value=candidates), patch("app.comparison_stars.download", return_value=vsx):
             result = recommend(self.data, self.data, self.header, self.wcs, self.target, "Johnson V", "aavso", Event(), lambda _: None)
         self.assertEqual([star["label"] for star in result["stars"]], ["good", "variable"])
         self.assertEqual(result["stars"][0]["pixel"], [120, 80])
         self.assertEqual({entry["reason"] for entry in result["rejected"]}, {"target position"})
         self.assertIn("Known variable star", result["stars"][1]["reasons"])
+
+    def test_empty_vsx_list_allows_comparison_suggestions(self):
+        self.star(self.target)
+        self.star((120, 80))
+        with patch("app.comparison_stars.query_gaia", return_value=[]), patch("app.comparison_stars.query_vsp", return_value=[]), \
+                patch("app.comparison_stars.download", return_value='{"VSXObjects":[]}'):
+            result = recommend(self.data, self.data, self.header, self.wcs, self.target, "Cousins R", "hybrid", Event(), lambda _: None)
+        self.assertEqual([star["pixel"] for star in result["stars"]], [[120, 80]])
+        self.assertFalse(any("VSX lookup failed" in warning for warning in result["warnings"]))
+
+    def test_vsx_lists_and_invalid_response(self):
+        center = coordinate(15, 20)
+        entries = [{"RA2000": 15, "Declination2000": 20}, {"RA2000": 15.01, "Declination2000": 20}]
+        for objects in [entries, {"VSXObject": entries}]:
+            with patch("app.comparison_stars.download", return_value=json.dumps({"VSXObjects": objects})):
+                self.assertEqual(len(query_variables(center, .1, Event())), 2)
+        with patch("app.comparison_stars.download", return_value='{"VSXObjects":null}'), self.assertRaises(ValueError):
+            query_variables(center, .1, Event())
 
     def test_catalog_position_is_retained_with_null_unmeasured_photometry(self):
         self.star(self.target)

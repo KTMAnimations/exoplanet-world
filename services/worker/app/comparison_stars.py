@@ -119,9 +119,13 @@ def query_vsp(center: SkyCoord, radius: float, band: str | None, event: Event) -
 def query_variables(center: SkyCoord, radius: float, event: Event) -> list[SkyCoord]:
     payload = json.loads(download("https://vsx.aavso.org/index.php", params={"view": "api.list",
         "ra": center.ra.deg, "dec": center.dec.deg, "radius": radius, "tomag": 20, "format": "json"}, event=event))
-    entries = payload.get("VSXObjects", {}).get("VSXObject", [])
+    objects = payload.get("VSXObjects") if isinstance(payload, dict) else None
+    #empty fields return an empty list
+    entries = objects.get("VSXObject") if isinstance(objects, dict) else objects
     if isinstance(entries, dict):
         entries = [entries]
+    if not isinstance(entries, list):
+        raise ValueError("Invalid VSX catalog response")
     result = []
     for star in entries:
         try:
