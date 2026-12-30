@@ -6,7 +6,33 @@ import astroalign
 import numpy as np
 from scipy.ndimage import shift
 
-from app.alignment_reference import ReferenceAlignment
+from app.alignment_reference import ReferenceAlignment, _plain_positions, _triangle_patterns
+
+
+class TrianglePatternsTests(unittest.TestCase):
+    def test_triangle_positions_order_ties_and_duplicate_removal_match_astroalign(self):
+        rng = np.random.default_rng(257)
+        fields = [rng.uniform(0., 16000., (n, 2)) for n in range(3, 51)]
+        fields.extend(np.indices((n, n)).reshape(2, -1).T.astype("float64") for n in (2, 3, 5, 7))
+        fields.extend([
+            np.column_stack((np.arange(50.), np.arange(50.))),
+            np.array([[1., 2.], [1., np.nextafter(2., 3.)], [2., 2.], [2., 4.]]),
+        ])
+        for field in fields:
+            with self.subTest(shape=field.shape):
+                self.assertTrue(_plain_positions(field))
+                expected = astroalign._generate_invariants(field)
+                actual = _triangle_patterns(field)
+                for result, upstream in zip(actual, expected):
+                    self.assertEqual(result.shape, upstream.shape)
+                    self.assertEqual(result.dtype, upstream.dtype)
+                    self.assertEqual(result.tobytes(), upstream.tobytes())
+
+    def test_special_inputs_keep_scalar_warning_and_error_paths(self):
+        field = np.arange(12.).reshape(6, 2)
+        for unsuitable in (field.astype(np.float32), field[:2], np.vstack([field, field]), -field,
+                           field + np.nan, field * 1e8, field * 1e-14, np.ma.array(field)):
+            self.assertFalse(_plain_positions(unsuitable))
 
 
 class ReferenceAlignmentTests(unittest.TestCase):
@@ -82,6 +108,15 @@ class ReferenceAlignmentTests(unittest.TestCase):
                 self.assertEqual(actual, expected[i])
             self.assertEqual(patterns.call_count, 3, 'One reference plus two readable target patterns')
             self.assertIs(astroalign._generate_invariants, patterns, 'Do not patch global Astroalign functions')
+
+    def test_batching_keeps_astroalign_matches_and_falls_back_on_memory_pressure(self):
+        target = shift(self.image, (.3,.7), order=1)
+        expected = self.signature(lambda: astroalign.find_transform(self.image, target), 17)
+        for failure in (None, MemoryError("test")):
+            with patch("app.alignment_reference._triangle_patterns", wraps=_triangle_patterns, side_effect=failure) as batch:
+                reference = ReferenceAlignment(self.image)
+                self.assertEqual(self.signature(lambda: reference.find(target), 17), expected)
+                self.assertEqual(batch.call_count, 2)
 
     def test_changed_pattern_settings_bypass_cached_patterns(self):
         reference = ReferenceAlignment(self.image)

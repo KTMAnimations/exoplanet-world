@@ -1,8 +1,40 @@
 """reuse astroalign reference detections"""
 import warnings
+from itertools import combinations
 from types import FunctionType
 
 import numpy as np
+
+
+def _plain_positions(points):
+    return (type(points) is np.ndarray and points.dtype == np.dtype("float64") and points.ndim == 2
+            and 3 <= len(points) <= 50 and points.shape[1] == 2 and np.isfinite(points).all()
+            and not np.any(points < 0) and not np.any(points > 1e6)
+            and not np.any((points != 0) & (points < 1e-10))
+            and len({tuple(row) for row in points}) == len(points))
+
+
+def _triangle_patterns(points):
+    """batch the pinned astroalign triangle operations"""
+    from scipy.spatial import KDTree
+    count = min(5, len(points))
+    _, neighbors = KDTree(points).query(points, count)
+    triples = neighbors[:, list(combinations(range(count), 3))].reshape(-1, 3)
+    vertices = points[triples]
+    delta = vertices - vertices[:, [1, 2, 0]]
+    #match the upstream dot product
+    squares = np.matmul(delta[..., None, :], delta[..., :, None])
+    lengths = np.sqrt(squares[:, :, 0, 0])
+    order = np.argsort(lengths, axis=1)
+    #opposite longest, shortest, then middle
+    opposite = (order[:, [2, 0, 1]] + 2) % 3
+    arranged = np.take_along_axis(triples, opposite, axis=1)
+    sides = np.take_along_axis(lengths, order, axis=1)
+    patterns = sides[:, [2, 1]] / sides[:, [1, 0]]
+    #retain last occurrences in original order
+    _, last = np.unique(patterns[::-1], axis=0, return_index=True)
+    keep = len(patterns) - 1 - np.sort(last)[::-1]
+    return patterns[keep], arranged[keep]
 
 
 class ReferenceAlignment:
@@ -31,20 +63,29 @@ class ReferenceAlignment:
             #scope cache to this reference
             if not isinstance(find, FunctionType) or find.__globals__.get("_generate_invariants") is not generate:
                 return
-            if (points.dtype != np.dtype("float64") or np.any(points < 0) or np.any(points > 1e6)
-                    or np.any((points != 0) & (points < 1e-10))
-                    or len({tuple(row) for row in points}) != len(points)):
+            if not _plain_positions(points):
                 return
             self._pattern_settings = self._settings()
             key = points.tobytes()
             cached = None
+            batch = (np.__version__ == "1.26.4" and astroalign.NUM_NEAREST_NEIGHBORS == 5
+                     and all(isinstance(fn, FunctionType) and fn.__globals__ is find.__globals__
+                             for fn in (generate, astroalign._arrangetriplet, astroalign._invariantfeatures)))
+
+            def patterns(control):
+                if batch and _plain_positions(control):
+                    try:
+                        return _triangle_patterns(control)
+                    except (MemoryError, ValueError, FloatingPointError):
+                        pass  #retry with upstream scalar implementation
+                return generate(control)
 
             def invariants(control):
                 nonlocal cached
                 if control.shape != points.shape or control.dtype != points.dtype or control.tobytes() != key:
-                    return generate(control)
+                    return patterns(control)
                 if cached is None:
-                    cached = tuple(value.copy() for value in generate(control))
+                    cached = tuple(value.copy() for value in patterns(control))
                 #private arrays for matching
                 return tuple(value.copy() for value in cached)
             self._find = FunctionType(find.__code__, {**find.__globals__, "_generate_invariants": invariants},
