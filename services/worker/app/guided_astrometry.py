@@ -145,12 +145,14 @@ def _soi_pair(points, coordinates, initial, width, height, event, progress):
     raise NoGuidedSolution("No independently verified catalog pattern was found.")
 
 
-def _soi_centroids(pixels, mask, noise, event, width, height):
+def _windowed_centroids(pixels, mask, noise, event, width, height, *, rise=False):
     """resolve close pairs in sparse fields"""
     import sep
     from scipy.ndimage import gaussian_filter
 
-    for sigma, threshold, window in ((1.5, 6., 2.4), (1.25, 8., 3.)):
+    settings = ((2., 5., 2.5), (1.25, 6., 2.), (2., 4., 2.5)) if rise else ((1.5, 6., 2.4), (1.25, 8., 3.))
+    minimum = 12 if rise else 14
+    for sigma, threshold, window in settings:
         if event.is_set():
             raise InterruptedError
         #filter only for initial detection
@@ -164,14 +166,14 @@ def _soi_centroids(pixels, mask, noise, event, width, height):
         del smoothed
         objects = objects[((objects['flag'] & ~int(sep.OBJ_MERGED)) == 0) & (objects['x'] > 5) & (objects['x'] < width-6)
                           & (objects['y'] > 5) & (objects['y'] < height-6)
-                          & (objects['b'] > .8) & (objects['a'] < 2.5 * objects['b'])]
+                          & (objects['b'] > (.7 if rise else .8)) & (objects['a'] < 2.5 * objects['b'])]
         objects = objects[np.argsort(objects['flux'])[::-1]][:120]
-        if len(objects) < 14:
+        if len(objects) < minimum:
             continue
         #measure centroids on original pixels
         x, y, flags = sep.winpos(pixels, objects['x'], objects['y'], window, mask=mask)
         good = (flags == 0) & (np.hypot(x - objects['x'], y - objects['y']) < 3)
-        if np.count_nonzero(good) >= 14:
+        if np.count_nonzero(good) >= minimum:
             yield np.column_stack((x[good], y[good]))
 
 
@@ -248,6 +250,8 @@ def solve(data, header, planet_name, event=None, *, hints=None, catalog=None, pr
     progress("Detecting reference stars…")
     height, width = data.shape
     soi = header.get("NLLAYOUT") in ("soi-563", "soi-568") and (width, height) == (2048, 2028)
+    rise = ((width, height) == (513, 513) and header.get("TELESCOP") == "Liverpool Telescope"
+            and header.get("INSTRUME") == "RISE" and header.get("CCDXBIN") == header.get("CCDYBIN") == 2)
     pixels = np.array(data, dtype=np.float64, order="C", copy=True)
     mask = ~np.isfinite(pixels)
     if mask.all():
@@ -267,9 +271,9 @@ def solve(data, header, planet_name, event=None, *, hints=None, catalog=None, pr
         return np.column_stack([objects['x'], objects['y']])
 
     points = detect(5.)
-    refined = _soi_centroids(pixels, mask, noise, event, width, height) if soi else iter(())
+    refined = _windowed_centroids(pixels, mask, noise, event, width, height, rise=rise) if soi or rise else iter(())
     sparse = soi and len(points) < 12
-    if sparse:
+    if len(points) < 12:
         points = next(refined, points)
     if not soi:
         del pixels, mask
@@ -296,6 +300,8 @@ def solve(data, header, planet_name, event=None, *, hints=None, catalog=None, pr
         rows = catalog
     elif soi:
         rows = query_gaia(center, float(radius * 1.65), event, deep=True)
+    elif rise:
+        rows = query_gaia(center, float(radius), event, deep=True)
     else:
         rows = query_gaia(center, float(radius), event)
     rows = [row for row in rows if number(row.get('ra')) is not None and number(row.get('dec')) is not None]
@@ -330,9 +336,19 @@ def solve(data, header, planet_name, event=None, *, hints=None, catalog=None, pr
     try:
         wcs, metrics = matcher(points, sky, initial, width, height, event, progress)
     except NoGuidedSolution:
-        if not soi:
+        if rise:
+            for centroids in refined:
+                try:
+                    wcs, metrics = match_field(centroids, sky, initial, width, height, event, progress)
+                    break
+                except NoGuidedSolution:
+                    continue
+            else:
+                raise
+        elif soi:
+            wcs, metrics = _soi_candidates(points, detect, sky, initial, width, height, event, progress, refined)
+        else:
             raise
-        wcs, metrics = _soi_candidates(points, detect, sky, initial, width, height, event, progress, refined)
     progress(f"Verified solution: {metrics['matched_stars']} stars; validation RMS {metrics['validation_rms_pixels']:.3f} pixels.")
     result = wcs.to_header()
     result['IMAGEW'], result['IMAGEH'] = width, height

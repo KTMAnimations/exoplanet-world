@@ -188,6 +188,38 @@ def test_sparse_soi_uses_unfiltered_centroids_and_rejects_wrong_fields():
         solve(image, header, "", event, hints=hints, catalog=catalog)
 
 
+def test_binned_rise_resolves_faint_defocused_stars_without_trusting_headers():
+    rng = np.random.default_rng(571)
+    reference = WCS(naxis=2)
+    reference.wcs.crpix = [257, 257]
+    reference.wcs.crval = [175.54, 26.73]
+    reference.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    reference.wcs.cdelt = [-1.0752 / 3600, 1.0752 / 3600]
+    points = rng.uniform(24, 489, (26, 2))
+    sky = reference.pixel_to_world(*points.T)
+    catalog = [dict(ra=p.ra.deg, dec=p.dec.deg, phot_g_mean_mag=15 + i / 8) for i, p in enumerate(sky)]
+    image = rng.normal(500, 1, (513, 513))
+    yy, xx = np.mgrid[:513, :513]
+    for i, (x, y) in enumerate(points):
+        image += (24 if i < 5 else 3.5) * np.exp(-((xx - x)**2 + (yy - y)**2) / 15)
+    header = dict(PIXSCALE=1.0752, TELESCOP="Liverpool Telescope", INSTRUME="RISE", CCDXBIN=2, CCDYBIN=2)
+    hints = dict(center_ra=175.54, center_dec=26.73)
+    event = Event()
+    original = image.copy()
+    with patch("app.comparison_stars.query_gaia", return_value=catalog) as query:
+        result, metrics = solve(image, header, "", event, hints=hints)
+        assert query.call_args.kwargs == {"deep": True}
+        assert metrics["matched_stars"] >= 12
+        assert metrics["validation_stars"] >= 4 and metrics["validation_rms_pixels"] <= .5
+        predicted = np.column_stack(WCS(result).world_to_pixel(sky))
+        assert np.linalg.norm(predicted - points, axis=1).max() < 1
+    np.testing.assert_array_equal(image, original)
+    with pytest.raises(NoGuidedSolution, match="Too few detected"):
+        solve(image, {**header, "INSTRUME": "OTHER"}, "", hints=hints, catalog=catalog)
+    with pytest.raises(NoGuidedSolution):
+        solve(image, header, "", hints=hints, catalog=[dict(row, dec=other["dec"]) for row, other in zip(catalog, reversed(catalog))])
+
+
 def test_microobservatory_timezone_timestamps_do_not_prevent_guided_solving():
     image, header, hints, catalog, points, coordinates = field()
     header.update({'DATE-OBS': '2026-10-22T00:48:32.511-0700',
