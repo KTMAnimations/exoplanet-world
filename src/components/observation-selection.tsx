@@ -19,7 +19,7 @@ import { exoticMidpoint, predictionOffsetMinutes, sequenceTooShort, siblingSumma
 import { mayPrefillPlanet, recommendPlanet, restoredPlanetChoice, type PlanetChoice, type PlanetRecommendation } from "@/lib/planet-recommendation";
 import type { PlanetIdentity } from "@/lib/planet-identity";
 import { planetCatalogKey } from "@/lib/finder-chart";
-import { catalogHost, plateSolveActive, type PlateSolution, type ReferenceActivity } from "@/lib/reference-aids";
+import { catalogHost, plateSolveActive, solvedTargetPixel, type PlateSolution, type ReferenceActivity } from "@/lib/reference-aids";
 import { FramePreviewCache, framePreviewKey } from "@/lib/frame-preview-cache";
 import { FramePreviewDiskStorage } from "@/lib/frame-preview-storage";
 import { backgroundTimeout } from "@/lib/background-timer";
@@ -62,6 +62,7 @@ type Props = {
   auto?: boolean;
   //auto queue runs hidden review
   headless?: boolean;
+  recoverLiverpool?: boolean;
   onAuto?: (status: AutoReviewStatus) => void;
 };
 
@@ -91,7 +92,7 @@ function riseReferenceAfterTwilight(frames: ObservationReview["frames"], timed: 
   return times.reduce((best, item) => Math.abs(item.ms - middle) < Math.abs(best.ms - middle) ? item : best).path;
 }
 
-export function ObservationSelection({ job, connected, disabled, onConnect, onStart, localHelper = false, auto = false, headless = false, onAuto }: Props) {
+export function ObservationSelection({ job, connected, disabled, onConnect, onStart, localHelper = false, auto = false, headless = false, recoverLiverpool = false, onAuto }: Props) {
   const fetch = useObservationFetch();
   const execution = useContext(ExecutionContext);
   const loadingMessage = useContext(ObservationLoadingContext);
@@ -574,12 +575,29 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       frame_review_revision: referencePreview.frame_review_revision, calibration: referencePreview.calibration } : null,
   [referencePreview, referencePath, review?.revision]);
   const receivePreview = useCallback((next: FramePreview | null) => setCalibrated(next), []);
-  const recoveryContext = useRef({ sourceName: job.sourceName, step, planetName, review, referencePath, targetInputs, comparisons, excluded, framePreparation });
+  const recoveryContext = useRef({ sourceName: job.sourceName, step, planetName, review, referencePath, targetInputs, comparisonInputs, comparisons, excluded, framePreparation });
   useLayoutEffect(() => { recoveryContext.current = { sourceName: job.sourceName, step, planetName, review, referencePath,
-    targetInputs, comparisons, excluded, framePreparation }; }, [job.sourceName, step, planetName, review, referencePath, targetInputs, comparisons, excluded, framePreparation]);
+    targetInputs, comparisonInputs, comparisons, excluded, framePreparation }; }, [job.sourceName, step, planetName, review, referencePath, targetInputs, comparisonInputs, comparisons, excluded, framePreparation]);
   const receiveSolution = useCallback((next: PlateSolution | null) => {
     const context = recoveryContext.current;
     if (next && (next.reference_file !== context.referencePath || next.frame_review_revision !== context.review?.revision || next.planet_name !== context.planetName)) return;
+    //replace only the superseded automatic selection
+    if (auto && headless && recoverLiverpool && execution === "browser" && context.sourceName?.startsWith("Liverpool-")
+        && next?.ioo_validation_version === 1 && next.solver === "gaia-pattern" && !next.superseded
+        && next.superseded_wcs_sha256 && next.wcs_sha256 && next.superseded_wcs_sha256 !== next.wcs_sha256
+        && next.superseded_target?.length === 2 && !context.comparisonInputs.some(Boolean)
+        && context.targetInputs.every((value, i) => value === String(next.superseded_target?.[i]))) {
+      const reference = context.review?.frames.find(frame => frame.path === context.referencePath);
+      const corrected = reference?.width === 2048 && reference.height === 2056 && solvedTargetPixel(next, {
+        reference_file: reference.path, frame_review_revision: context.review!.revision, width: reference.width, height: reference.height,
+      }, context.planetName);
+      if (corrected && corrected.some((value, i) => value !== next.superseded_target?.[i])) {
+        setTargetInputs([String(corrected[0]), String(corrected[1])]);
+        setComparisons([]); setComparisonLabels({}); setSuggestedMarkers([]);
+        setConfirmed(false); setMode("comparison"); setError("");
+        setReferenceActivity(null); setDiagnosticActivity(null);
+      }
+    }
     const liverpoolTimeout = auto && context.sourceName?.startsWith("Liverpool-")
       && !next?.submission_id && /did not finish within its time limit/i.test(next?.message ?? "");
     if ((context.sourceName?.startsWith("MicroObservatory-") || liverpoolTimeout) && context.step === "stars" && next?.state === "failed"
@@ -618,7 +636,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     } else {
       finderSolve.current = null;
     }
-  }, [auto, job.id]);
+  }, [auto, headless, recoverLiverpool, execution, job.id]);
   const receiveSuggestedMarkers = useCallback((next: SuggestedMarker[]) => setSuggestedMarkers(next), []);
   const receiveReferenceActivity = useCallback((next: ReferenceActivity | null) => setReferenceActivity(next), []);
   const receiveDiagnosticActivity = useCallback((next: ReferenceActivity | null) => setDiagnosticActivity(next), []);

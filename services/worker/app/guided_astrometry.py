@@ -236,7 +236,71 @@ def match_field(points, coordinates, initial, width, height, event, progress=lam
     raise NoGuidedSolution('No independently verified catalog pattern was found.')
 
 
-def solve(data, header, planet_name, event=None, *, hints=None, catalog=None, progress=lambda message: None):
+def ioo_conflict(header, shape, solution):
+    """check the binned camera before querying gaia"""
+    if (shape != (2056, 2048) or header.get('TELESCOP') != 'Liverpool Telescope'
+            or header.get('INSTRUME') != 'IO:O' or header.get('CCDXBIN') != 2 or header.get('CCDYBIN') != 2
+            or header.get('WCS_ERR') != 0 or not header.get('DATE-OBS')):
+        return False
+    try:
+        if not 10 <= float(header['WCSMATCH']) <= float(header['WCSNREF']):
+            return False
+        original = WCS(header).celestial
+        scale = np.asarray(proj_plane_pixel_scales(original)) * 3600
+        if not original.has_celestial or not np.all((scale > .29) & (scale < .32)):
+            return False
+        points = np.array([[1024., 1028.], [512., 514.], [1536., 514.], [512., 1542.], [1536., 1542.]])
+        projected = solution.all_world2pix(original.all_pix2world(points, 0), 0)
+        return bool(np.isfinite(projected).all() and np.median(np.linalg.norm(projected - points, axis=1)) > 6.)
+    except (KeyError, ValueError, TypeError, RuntimeError, np.linalg.LinAlgError):
+        return False
+
+
+def _ioo_centroids(pixels, mask, objects):
+    import sep
+    objects = objects[(objects['b'] > 1.) & (objects['a'] < 2.5 * objects['b'])]
+    if len(objects) < 12:
+        return np.empty((0, 2))
+    x, y, flags = sep.winpos(pixels, objects['x'], objects['y'], 4., mask=mask)
+    good = (flags == 0) & (np.hypot(x - objects['x'], y - objects['y']) < 5.)
+    return np.column_stack((x[good], y[good]))
+
+
+def _ioo_field(points, sky, original, existing, initial, width, height, progress):
+    """require independent catalog evidence across the detector"""
+    from scipy.spatial import cKDTree
+
+    predicted = np.column_stack(original.world_to_pixel(sky))
+    if len(points) < 12 or len(predicted) < 12 or not np.isfinite(predicted).all():
+        return None
+    #reject ambiguous pairs in either direction
+    distances, indices = cKDTree(points).query(predicted, k=2)
+    reverse, _ = cKDTree(predicted).query(points, k=2)
+    hits = (distances[:, 0] <= 6.) & (distances[:, 1] > 6.) & (reverse[indices[:, 0], 1] > 6.)
+    #avoid distortions near detector edges
+    nearby = points[indices[:, 0]]
+    hits &= ((nearby > np.array([width, height]) * .05) & (nearby < np.array([width, height]) * .95)).all(axis=1)
+    if hits.sum() < 12:
+        return None
+    matched, catalog = nearby[hits], sky[hits]
+    previous = np.column_stack(existing.world_to_pixel(catalog))
+    errors = np.linalg.norm(previous - matched, axis=1)
+    if (not np.isfinite(errors).all() or np.median(errors) <= 6.
+            or np.mean(errors > 3.) < .75 or np.mean(errors[::3] > 3.) < .75):
+        return None
+    #fit independently without reusing either solution
+    verified = _verify(matched, catalog, initial, width, height, progress)
+    if not verified:
+        return None
+    result, metrics = verified
+    residuals = np.linalg.norm(np.column_stack(result.world_to_pixel(catalog)) - matched, axis=1)
+    if not np.isfinite(residuals).all() or np.max(residuals) > 1.:
+        return None
+    return result, {**metrics, 'previous_median_error_pixels': float(np.median(errors))}
+
+
+def solve(data, header, planet_name, event=None, *, hints=None, catalog=None, progress=lambda message: None,
+          ioo_challenge=None):
     import sep
     from .image_scale import image_scale
     from .comparison_stars import number, query_gaia
@@ -249,6 +313,9 @@ def solve(data, header, planet_name, event=None, *, hints=None, catalog=None, pr
         raise NoGuidedSolution('A verified image-scale hint is needed for catalog-guided astrometry.')
     progress("Detecting reference stars…")
     height, width = data.shape
+    ioo = ioo_challenge is not None
+    if ioo and not ioo_conflict(header, data.shape, ioo_challenge):
+        raise NoGuidedSolution('No conflicting Liverpool IO:O solution to verify.')
     soi = header.get("NLLAYOUT") in ("soi-563", "soi-568") and (width, height) == (2048, 2028)
     rise = ((width, height) == (513, 513) and header.get("TELESCOP") == "Liverpool Telescope"
             and header.get("INSTRUME") == "RISE" and header.get("CCDXBIN") == header.get("CCDYBIN") == 2)
@@ -268,6 +335,8 @@ def solve(data, header, planet_name, event=None, *, hints=None, catalog=None, pr
         objects = objects[(objects['flag'] == 0) & (objects['x'] > 5) & (objects['x'] < width-6)
                           & (objects['y'] > 5) & (objects['y'] < height-6)]
         objects = objects[np.argsort(objects['flux'])[::-1]][:120 if soi else 60]
+        if ioo:
+            return _ioo_centroids(pixels, mask, objects)
         return np.column_stack([objects['x'], objects['y']])
 
     points = detect(5.)
@@ -300,13 +369,13 @@ def solve(data, header, planet_name, event=None, *, hints=None, catalog=None, pr
         rows = catalog
     elif soi:
         rows = query_gaia(center, float(radius * 1.65), event, deep=True)
-    elif rise:
+    elif rise or ioo:
         rows = query_gaia(center, float(radius), event, deep=True)
     else:
         rows = query_gaia(center, float(radius), event)
     rows = [row for row in rows if number(row.get('ra')) is not None and number(row.get('dec')) is not None]
     rows.sort(key=lambda row: number(row.get('phot_g_mean_mag'), 99))
-    rows = rows[:200 if soi else 100]
+    rows = rows[:2000 if ioo else 200 if soi else 100]
     if len(rows) < 12:
         raise NoGuidedSolution('Too few catalog stars for independently verified astrometry.')
     sky = SkyCoord([float(row['ra']) for row in rows]*u.deg, [float(row['dec']) for row in rows]*u.deg,
@@ -334,7 +403,13 @@ def solve(data, header, planet_name, event=None, *, hints=None, catalog=None, pr
     progress(f"Matching {len(points)} image stars to {len(rows)} catalog stars…")
     matcher = _soi_pair if sparse else _soi_field if soi else match_field
     try:
-        wcs, metrics = matcher(points, sky, initial, width, height, event, progress)
+        if ioo:
+            verified = _ioo_field(points, sky, WCS(header).celestial, ioo_challenge, initial, width, height, progress)
+            if not verified:
+                raise NoGuidedSolution('No independently verified Liverpool IO:O correction.')
+            wcs, metrics = verified
+        else:
+            wcs, metrics = matcher(points, sky, initial, width, height, event, progress)
     except NoGuidedSolution:
         if rise:
             for centroids in refined:

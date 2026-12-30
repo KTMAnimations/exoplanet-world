@@ -135,7 +135,7 @@ class ReviewControl {
 }
 
 //real review effects with image tools stubbed
-function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(selectionDraft)]]), { review = selectionReview, frameResponse, planetResponse, timingResponse, jobTarget, jobSourceName, execution = "server", autoTargetCheck = true, auto = false, headless = false, parallelSolve = false } = {}) {
+function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(selectionDraft)]]), { review = selectionReview, frameResponse, planetResponse, timingResponse, jobTarget, jobSourceName, execution = "server", autoTargetCheck = true, auto = false, headless = false, recoverLiverpool = false, parallelSolve = false } = {}) {
   const slots = [], effects = [], requests = [], starts = [], confirmations = [], timers = new Map();
   let now = 0, nextTimer = 0;
   let cursor = 0, dirty = true, tree, acceptReferenceChange = false;
@@ -233,7 +233,7 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
     mocks[`./${name}.ts`] = mocks[`@/lib/${name}`];
   }
   const Component = load('../src/components/observation-selection.tsx').ObservationSelection;
-  const props = { auto, headless, job: { id: 'job', target: jobTarget, sourceName: jobSourceName }, connected: true, disabled: false, onConnect() {}, onStart: async selection => starts.push(plain(selection)) };
+  const props = { auto, headless, recoverLiverpool, job: { id: 'job', target: jobTarget, sourceName: jobSourceName }, connected: true, disabled: false, onConnect() {}, onStart: async selection => starts.push(plain(selection)) };
   return {
     values, requests, starts, confirmations,
     pagehide() { globals.window.dispatchEvent(new Event("pagehide")); },
@@ -545,6 +545,33 @@ test('sky brightness alone does not interrupt review or disqualify the central M
   assert.equal(harness.node('ReferenceAids').props.reference.reference_file, 'b');
   assert.equal(harness.node('ReferenceAids').props.autoStart, true);
   harness.cleanup();
+});
+
+test('a corrected Liverpool field resets only a matching superseded Auto selection', async () => {
+  const review = { ...selectionReview, frames: selectionReview.frames.map(frame => ({ ...frame, width: 2048, height: 2056 })) };
+  const draft = { ...selectionDraft, targetInputs: ['1124', '879'], comparisonInputs: ['', ''],
+    comparisons: [[1120, 900], [200, 213]], comparisonLabels: { '1120,900': 'C6', '200,213': 'C2' } };
+  const solution = { state: 'succeeded', solver: 'gaia-pattern', reference_file: 'a', frame_review_revision: 'rev',
+    planet_name: 'K2-31 b', ioo_validation_version: 1, superseded_wcs_sha256: 'a'.repeat(64), wcs_sha256: 'b'.repeat(64),
+    width: 2048, height: 2056, superseded_target: [1124, 879], markers: [{ kind: 'catalog-target', pixel: [1121.2, 900.8] }] };
+  for (const [options, change, retry] of [
+    [{}, {}, true], [{ auto: false }, {}], [{ headless: false }, {}], [{ recoverLiverpool: false }, {}],
+    [{ execution: 'server' }, {}], [{ jobSourceName: 'other.zip' }, {}], [{}, { solver: 'astap' }],
+    [{}, { frame_review_revision: 'old' }], [{}, { reference_file: 'b' }], [{}, { height: 2048 }],
+    [{}, { wcs_sha256: 'a'.repeat(64) }], [{}, { superseded_target: [1125, 879] }],
+    [{}, { markers: [] }], [{}, { markers: [...solution.markers, ...solution.markers] }],
+  ]) {
+    const values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(draft)]]);
+    const harness = selectionHarness(values, { review, jobSourceName: 'Liverpool-night.zip', execution: 'browser',
+      auto: true, headless: true, recoverLiverpool: true, ...options });
+    await harness.settle();
+    harness.node('ReferenceAids').props.onSolution({ ...solution, ...change });
+    await harness.settle();
+    assert.deepEqual(harness.draft().targetInputs, retry ? ['1121', '901'] : draft.targetInputs);
+    assert.deepEqual(harness.draft().comparisons, retry ? [] : draft.comparisons);
+    assert.deepEqual(harness.draft().comparisonLabels, retry ? {} : draft.comparisonLabels);
+    harness.cleanup();
+  }
 });
 
 test('a failed solve on an empty MicroObservatory first frame retries from the central frame', async () => {

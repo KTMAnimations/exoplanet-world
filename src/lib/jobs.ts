@@ -105,6 +105,7 @@ export function submissionAttemptExpired(submission: AavsoSubmission | null | un
 
 export type JobRecord = {
   id: string;
+  reviewedBy?: "auto" | "person";
   sourceName: string;
   sourceSize: number;
   checksumSha256: string | null;
@@ -143,6 +144,7 @@ export function jobStatusLabel(job: Pick<JobRecord, "state" | "progress" | "sour
 
 export type JobRow = {
   id: string;
+  reviewed_by?: string | null;
   source_name: string;
   source_size: string | number;
   checksum_sha256: string | null;
@@ -175,6 +177,7 @@ export function serializeJob(row: JobRow): JobRecord {
     : submission;
   return {
     id: row.id,
+    ...(row.reviewed_by === "auto" || row.reviewed_by === "person" ? { reviewedBy: row.reviewed_by } : {}),
     sourceName: row.source_name,
     sourceSize: Number(row.source_size),
     checksumSha256: row.checksum_sha256,

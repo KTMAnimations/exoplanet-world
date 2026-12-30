@@ -2322,6 +2322,10 @@ export class BrowserWorkspace {
     const context = { reference_file: request.reference_file, revision: request.revision,
       planet_name: request.planet_name, calibrated: request.calibrated === true, attempt: job.attempt,
       solver: request.solver ?? "auto" };
+    const automaticIoo = context.solver === "auto" && request.force !== true
+      && (request.automatic_ioo === true || request.automatic_ioo === "true") && job.sourceName?.startsWith("Liverpool-");
+    //keep auto verification on this device
+    const localContext = automaticIoo ? { ...context, automatic_ioo: true } : context;
     const key = `${job.id}/plate:${canonical({ ...context, solver: undefined })}`;
     const pendingPlate = this.localPlates.get(key);
     //status and stop bypass running computation
@@ -2363,7 +2367,10 @@ export class BrowserWorkspace {
     controllers.add(controller); this.plateCancellations.set(key, controllers);
     const operation = previous.catch(() => ({})).then(async () => {
       signal?.throwIfAborted();
-      const cached = this.cache.get(key) as Json | undefined;
+      const previousSolve = this.cache.get(key) as Json | undefined;
+      const stale = automaticIoo ? previousSolve?.solver === "astap" && previousSolve.automatic_ioo !== true
+        : previousSolve?.ioo_validation_version !== undefined;
+      const cached = stale ? undefined : previousSolve;
       const quickStatus = method === "GET" && request.background === "true";
       if (method === "GET" && cached && (quickStatus || !cached.reference_status_only) && !["queued", "uploading", "solving"].includes(String(cached.state))) return cached;
       const matchScale = request.pixel_scale ?? job.pixelScale ?? null;
@@ -2385,7 +2392,7 @@ export class BrowserWorkspace {
             signal.throwIfAborted();
             if (this.active || this.mounted !== job.id || this.operation !== generation) return idle;
             if (solved.state === "succeeded") {
-              const result = await this.rpc<Json>("solve-adopt", job, { ...context, solution: solved, status_only: !idleReview });
+              const result = await this.rpc<Json>("solve-adopt", job, { ...localContext, solution: solved, status_only: !idleReview });
               signal.throwIfAborted();
               withSolverAvailability(result, cached);
               this.cache.set(key, result);
@@ -2421,7 +2428,7 @@ export class BrowserWorkspace {
           if (!idleReview && context.solver === "auto" && !nativeHeaderSolve && !alreadyMatched) {
             try {
               plate!.status = { ...plate!.status, state: "solving" };
-              const solved = await this.rpc<Json>("solve-local", job, { ...context, force: request.force === true,
+              const solved = await this.rpc<Json>("solve-local", job, { ...localContext, force: request.force === true,
                 ...(scale ? { pixel_scale: scale } : {}) });
               signal?.throwIfAborted();
               if (generation !== this.operation) throw new Error("Plate solving stopped.");
@@ -2454,7 +2461,7 @@ export class BrowserWorkspace {
           if (generation !== this.operation) throw new Error("Plate solving stopped.");
           if (result.state === "succeeded") {
             //installed solver can return existing wcs
-            const adopted = await this.rpc<Json>("solve-adopt", job, { ...context, solution: result, status_only: false });
+            const adopted = await this.rpc<Json>("solve-adopt", job, { ...localContext, solution: result, status_only: false });
             signal.throwIfAborted();
             if (generation !== this.operation) throw new Error("Plate solving stopped.");
             withSolverAvailability(adopted, result);
@@ -2485,11 +2492,11 @@ export class BrowserWorkspace {
       signal?.throwIfAborted(); await this.mount(job); signal?.throwIfAborted();
       let result: Json;
       if (remote?.state === "succeeded") {
-        result = await this.rpc<Json>("solve-adopt", job, { ...context, solution: remote, status_only: quickStatus });
+        result = await this.rpc<Json>("solve-adopt", job, { ...localContext, solution: remote, status_only: quickStatus });
         //invalidate image only candidate results
         for (const analysisKey of this.cache.keys()) if (analysisKey.startsWith(`${job.id}/selection/suggestions`)) this.cache.delete(analysisKey);
         await this.checkpoint(job);
-      } else result = await this.rpc<Json>("solve", job, { ...context, status_only: quickStatus });
+      } else result = await this.rpc<Json>("solve", job, { ...localContext, status_only: quickStatus });
       if (typeof result.pixel_scale === "number" && Number.isFinite(result.pixel_scale) && result.pixel_scale > 0 && result.pixel_scale < 1000 && job.pixelScaleSource !== "manual") {
         this.changed(job, { pixelScale: result.pixel_scale, pixelScaleSource: "solved" }); await this.save(job);
       }

@@ -641,6 +641,30 @@ test("older Liverpool stops get a single retry with restored reference recovery"
   }
 });
 
+test("only former Auto Liverpool target losses with local originals get one validation retry", () => {
+  const error = "EXOTIC lost the target star in 51 of 60 frames. Check the target position and image alignment.";
+  const account = { state: "failed", telescope: "Liverpool Telescope", sourceName: "Liverpool-night.zip", error,
+    reviewedBy: "auto", execution: { runtime: "browser" } };
+  const old = item("night", { state: "failed", note: error, bad: "Target lost", rotationRecovery: "tried" });
+  const facts = { account, stored: true };
+  const [next] = reconcileAuto([old], () => facts);
+  assert.equal(next.state, "waiting");
+  assert.equal(next.iooRecovery, "pending");
+  assert.equal(next.bad, undefined);
+  assert.equal(autoStep(next, undefined, account, true).kind, "open");
+  assert.deepEqual(autoStep(next, account, account, true), { kind: "restore", count: "attempts" });
+  for (const iooRecovery of ["review", "tried"]) {
+    assert.equal(autoStep({ ...next, iooRecovery }, account, account, true).bad, "Target lost");
+    assert.equal(reconcileAuto([{ ...old, iooRecovery }], () => facts)[0].state, "failed");
+  }
+  for (const changed of [{ reviewedBy: "person" }, { reviewedBy: undefined }, { state: "cancelled" },
+    { execution: null }, { sourceName: "uploaded.zip" }, { telescope: "other" }, { error: "Other failure" }]) {
+    assert.equal(reconcileAuto([old], () => ({ ...facts, account: { ...account, ...changed } }))[0].state, "failed");
+  }
+  assert.equal(reconcileAuto([old], () => ({ ...facts, stored: false }))[0].state, "failed");
+  assert.equal(reconcileAuto([{ ...old, execution: "server" }], () => facts)[0].state, "failed");
+});
+
 test("only an earlier stored SOAR target loss restarts with rotation correction", () => {
   const error = "EXOTIC lost the target star in 9 of 26 frames. Check the target position and image alignment.";
   const job = { state: "failed", sourceName: "NOIRLab-night", telescope: "SOAR 4.1 m", error };

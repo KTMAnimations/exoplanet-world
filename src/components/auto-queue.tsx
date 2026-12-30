@@ -321,7 +321,7 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
     if (step.kind === "settle") {
       change(list => updateAutoItem(list, id, { state: step.state, note: step.state === "done" ? current.saving ? undefined : appendAutoNote(withoutStallNote(itemNote), step.note) : step.note ?? itemNote, bad: step.bad,
         ...(step.saving ? { saving: true, openAfter: Date.now() + 60_000 } : current.saving ? { saving: undefined, openAfter: undefined } : {}),
-        ...(step.bad === "Target lost" ? { rotationRecovery: "tried" } : {}) }));
+        ...(step.bad === "Target lost" ? { rotationRecovery: "tried", iooRecovery: "tried" } : {}) }));
       return;
     }
     if (step.kind === "again") {
@@ -361,12 +361,14 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
     if (itemState === "waiting") change(list => updateAutoItem(list, id, { state: "working", note: withoutStallNote(itemNote) }));
     //count restores so failing runs give up
     const restored = restoring.current;
+    const recovered = current.iooRecovery === "pending" ? { iooRecovery: "review" as const }
+      : current.rotationRecovery === "pending" ? { rotationRecovery: "tried" as const } : null;
     if (restored && controlledState && controlledState !== "failed") {
       restoring.current = null;
       change(list => updateAutoItem(list, id, { [restored]: (list.find(item => item.id === id)?.[restored] ?? 0) + 1,
-        ...(current.rotationRecovery === "pending" ? { rotationRecovery: "tried" } : {}) }));
-    } else if (step.kind === "review" && current.rotationRecovery === "pending") {
-      change(list => updateAutoItem(list, id, { rotationRecovery: "tried" }));
+        ...recovered }));
+    } else if (step.kind === "review" && recovered) {
+      change(list => updateAutoItem(list, id, recovered));
     }
     if (execution !== "browser") return;
     if (step.kind === "reclaim") {
@@ -439,7 +441,7 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
     }
     //step compared by value through stepKey
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, userId, stepKey, itemState, itemNote, execution, controlledState, held, acquire, change, restoreTry, current.rotationRecovery, current.saving]);
+  }, [id, userId, stepKey, itemState, itemNote, execution, controlledState, held, acquire, change, restoreTry, current.rotationRecovery, current.iooRecovery, current.saving]);
 
   const reviewJob = step.kind === "review" ? current.execution === "server" ? account : held ? controlled : undefined : undefined;
   const report = reviewJob?.sourceName.toLowerCase().endsWith(".txt");
@@ -474,7 +476,8 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
     } catch (error) { stopFollowing(id); track("start_error"); throw error; }
     finally { setStarting(false); }
   };
-  const review = <ObservationSelection key={id} auto headless job={reviewJob} connected={connected} disabled={starting} onConnect={nothing} onStart={start} onAuto={receive} />;
+  const review = <ObservationSelection key={id} auto headless job={reviewJob} connected={connected} disabled={starting}
+    recoverLiverpool={current.iooRecovery === "review" || current.iooRecovery === "pending"} onConnect={nothing} onStart={start} onAuto={receive} />;
   return <div hidden>{current.execution === "browser" && held
     ? <ExecutionContext value="browser"><ObservationFetchContext value={held.fetch}><ObservationLoadingContext value={held.message}>{review}</ObservationLoadingContext></ObservationFetchContext></ExecutionContext>
     : review}</div>;

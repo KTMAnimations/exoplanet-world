@@ -36,6 +36,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, auto = f
   const fetch = useObservationFetch();
   const { spreadFrames } = useSpreadFrames(auto);
   const browser = useContext(ExecutionContext) === "browser";
+  const automaticIoo = browser && auto && reference.width === 2048 && reference.height === 2056;
   const lightweightStatus = browser && preparingDuringReview && !suggestDuringReview;
   const [calibrated, setCalibrated] = useState<CalibratedPreview | null>(null);
   const [showCalibrated, setShowCalibrated] = useState(false);
@@ -145,7 +146,8 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, auto = f
     const poll = async () => {
       try {
         const search = new URLSearchParams({ reference_file: reference.reference_file, revision: reference.frame_review_revision, planet_name: planetName,
-          ...(browser ? { calibrated: String(showCalibrated) } : {}), ...(lightweightStatus ? { background: "true" } : {}) });
+          ...(browser ? { calibrated: String(showCalibrated) } : {}), ...(lightweightStatus ? { background: "true" } : {}),
+          ...(automaticIoo ? { automatic_ioo: "true" } : {}) });
         const response = await fetch(`/api/jobs/${jobId}/selection/solve?${search}`, { cache: "no-store", signal: AbortSignal.any([abort.signal, AbortSignal.timeout(browser ? 90_000 : 20_000)]) });
         const next = await readApiResponse<PlateSolution>(response, "Could not check plate-solving status");
         validateAidReference(next, { ...reference, planet_name: planetName });
@@ -189,7 +191,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, auto = f
     };
     void poll();
     return () => { abort.abort(); cancelPoll?.(); };
-  }, [fetch, jobId, reference, planetName, onSolution, onPreview, starting, stopping, retryVersion, calibrationAvailable, browser, showCalibrated, lightweightStatus]);
+  }, [fetch, jobId, reference, planetName, onSolution, onPreview, starting, stopping, retryVersion, calibrationAvailable, browser, showCalibrated, lightweightStatus, automaticIoo]);
 
   useEffect(() => {
     if (disabled || calibrating || starting || !onApplyTarget || solvedX === undefined || solvedY === undefined
@@ -241,6 +243,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, auto = f
     try {
       const next = await send<PlateSolution>("solve", "POST", { reference_file: reference.reference_file, revision: reference.frame_review_revision,
         calibrated: showCalibrated, planet_name: planetName, solver: selectedSolver, force,
+        ...(automaticIoo && !force ? { automatic_ioo: true } : {}),
         ...(browser && background ? { background: true } : {}),
         ...(browser && idleReview ? { review_idle: true } : {}),
         ...(browser && pixelScale && Number.isFinite(pixelScale) && pixelScale > 0 && pixelScale < 1000 ? { pixel_scale: pixelScale } : {}) }, controller?.signal);
@@ -253,7 +256,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, auto = f
       //resume status checks after new request
       if (keepCurrent && generation === solveGeneration.current) setRetryVersion(value => value + 1);
     }
-  }, [solver, reference, showCalibrated, planetName, send, onSolution, browser, pixelScale]);
+  }, [solver, reference, showCalibrated, planetName, send, onSolution, browser, pixelScale, automaticIoo]);
   const needsSolve = currentSolution?.state === "idle" || currentSolution?.solver === "header" || currentSolution?.superseded === true
     || !!currentSolution && Boolean(currentSolution.calibrated) !== showCalibrated;
   const automaticIdentity = JSON.stringify([jobId, reference.reference_file, reference.frame_review_revision, planetName, showCalibrated, solver]);

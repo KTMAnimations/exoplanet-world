@@ -2296,6 +2296,35 @@ test('a previously completed installed solve returned on start is adopted with c
   h.workspace.dispose();
 });
 
+test('Liverpool Auto checks cached ASTAP guides locally and keeps manual guides separate', async () => {
+  const context = { reference_file: 'science/frame.fits', revision: 'rev', planet_name: 'TRAPPIST-1 f' };
+  const saved = { ...context, state: 'succeeded', solver: 'astap', wcs_sha256: 'original' };
+  const h = browserAdapter({ networkOverride: async path => {
+    if (!path.includes('/solve?')) return;
+    assert.equal(path.includes('automatic_ioo'), false);
+    return Response.json(saved);
+  } });
+  h.job.sourceName = 'Liverpool-night.zip';
+  const rpc = h.workspace.rpc.bind(h.workspace);
+  const requests = [];
+  h.workspace.rpc = (command, job, body) => {
+    if (command !== 'solve-adopt') return rpc(command, job, body);
+    requests.push(body.automatic_ioo);
+    assert.equal(body.solution.wcs_sha256, 'original');
+    return Promise.resolve(body.automatic_ioo ? { ...saved, automatic_ioo: true, solver: 'gaia-pattern',
+      ioo_validation_version: 1, superseded_target: [1124, 879], wcs_sha256: 'corrected' } : { ...saved });
+  };
+  const url = '/api/jobs/job/selection/solve?' + new URLSearchParams(context);
+  const manual = () => h.workspace.fetch(url).then(response => response.json());
+  const automatic = () => h.workspace.fetch(url + '&automatic_ioo=true').then(response => response.json());
+  assert.equal((await manual()).wcs_sha256, 'original');
+  assert.deepEqual((await automatic()).superseded_target, [1124, 879]);
+  assert.equal((await automatic()).wcs_sha256, 'corrected');
+  assert.equal((await manual()).wcs_sha256, 'original');
+  assert.deepEqual(requests, [undefined, true, undefined]);
+  h.workspace.dispose();
+});
+
 test('header-only previews use an available installed solver without waiting for browser matching', async () => {
   for (const [solver,native,localMatches] of [['header',true,0],['header',false,1],['gaia-pattern',true,1]]) {
     const h=browserAdapter({networkOverride:async(url,init)=>url.includes('/solve?')&&init.method==='GET'

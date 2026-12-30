@@ -324,6 +324,50 @@ def reference_wcs(root, reference, calibrated, header, shape=None):
     return WCS(fits.Header.fromstring(saved["wcs_header"]) if saved else header).celestial, saved
 
 
+IOO_VALIDATION_VERSION = 1
+
+
+def _ioo_guides(root, saved, reference, data, header, wcs, *, verify=False):
+    """keep verified auto guides separate from manual solves"""
+    from astropy.wcs import WCS
+    from app.execution_workspace import checked_wcs, write_json
+    from app.guided_astrometry import solve as guided_solve
+
+    if (not saved or saved.get("solver") != "astap" or saved.get("requested_solver") != "auto"
+            or saved.get("state") != "succeeded" or saved.get("reference_file") != reference["reference_file"]
+            or saved.get("frame_review_revision") != reference["revision"] or data.shape != (2056, 2048)):
+        return None
+    frame = {"width": data.shape[1], "height": data.shape[0]}
+    identity = {**frame, "reference_file": reference["reference_file"], "frame_review_revision": reference["revision"],
+                "calibrated": saved.get("calibrated"), "superseded_wcs_sha256": saved.get("wcs_sha256"),
+                "ioo_validation_version": IOO_VALIDATION_VERSION}
+    path = root / f"ioo-guides-{hashlib.sha256(json.dumps(identity).encode()).hexdigest()}.json"
+    try:
+        checked_wcs(saved, frame)
+    except (ValueError, TypeError, KeyError, RuntimeError):
+        return None
+    try:
+        cached = read_json(path)
+        if (isinstance(cached, dict) and cached.get("solver") == "gaia-pattern"
+                and all(cached.get(key) == value for key, value in identity.items())):
+            return WCS(checked_wcs(cached, frame)).celestial, cached
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+        pass
+    if not verify:
+        return None
+    try:
+        corrected, metrics = guided_solve(data, header, saved.get("planet_name"), ioo_challenge=wcs)
+        text = corrected.tostring()
+        solution = {**identity, **metrics, "solver": "gaia-pattern", "state": "succeeded",
+                    "geometry_preserved": True, "wcs_header": text, "wcs_sha256": hashlib.sha256(text.encode()).hexdigest()}
+        validated = WCS(checked_wcs(solution, frame)).celestial
+        write_json(path, solution)
+        return validated, solution
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError, np.linalg.LinAlgError):
+        #retain the reviewed solution on uncertainty
+        return None
+
+
 def solve(root, request):
     """project header or requested server solve"""
     from astropy.wcs.utils import proj_plane_pixel_scales
@@ -331,10 +375,18 @@ def solve(root, request):
     from app.image_orientation import image_chart_geometry
     reference, data, header = _reference_image(root, request)
     wcs, saved = reference_wcs(root, reference, request.get("calibrated"), header, data.shape)
+    original = None
+    if request.get("automatic_ioo") is True and saved and saved.get("solver") == "astap":
+        replacement = _ioo_guides(root, saved, reference, data, header, wcs, verify=True)
+        if replacement:
+            original = wcs
+            wcs, saved = replacement
     result = {**(saved or {}), "reference_file": reference["reference_file"], "frame_review_revision": reference["revision"],
         "planet_name": request["planet_name"], "catalog_host": request["planet_name"], "configured": True,
         "astap_configured": False, "local_astrometry_configured": False, "nova_configured": False,
         "width": data.shape[1], "height": data.shape[0], "calibrated": request.get("calibrated", False), "markers": []}
+    if request.get("automatic_ioo") is True:
+        result["automatic_ioo"] = True
     if not wcs.has_celestial:
         return {**result, "state": "idle", "message": "This frame has no celestial WCS. Plate solve this reference frame or select the target manually."}
     geometry = image_chart_geometry(wcs if saved else header, data.shape[1], data.shape[0])
@@ -351,6 +403,11 @@ def solve(root, request):
         guides = chart(root, request["planet_name"])
     except (OSError, ValueError, KeyError, TypeError):
         guides = {}
+    if original is not None:
+        previous = [marker["pixel"] for marker in project_chart(original, guides, data.shape[1], data.shape[0])
+                    if marker.get("kind") == "catalog-target"]
+        if len(previous) == 1:
+            result["superseded_target"] = [int(np.floor(value + .5)) for value in previous[0]]
     return {**result, "state": "succeeded", "solver": saved["solver"] if saved else "header", "configured": True,
         "message": "Plate solved." if saved
                    else "Catalog guides projected using the FITS header WCS. Verify them against the image; no new plate solve was performed.",
@@ -413,7 +470,11 @@ def suggestions(root, request):
     wcs, saved = reference_wcs(root, reference, parsed.calibrated, header, data.shape)
     digest = saved["wcs_sha256"] if saved else hashlib.sha256(wcs.to_header().tostring().encode()).hexdigest()
     if request.get("wcs_digest") and request["wcs_digest"] != digest:
-        raise ValueError("The plate solution changed. Check comparison stars on the current reference.")
+        replacement = _ioo_guides(root, saved, reference, data, header, wcs)
+        if not replacement or replacement[1]["wcs_sha256"] != request["wcs_digest"]:
+            raise ValueError("The plate solution changed. Check comparison stars on the current reference.")
+        wcs, saved = replacement
+        digest = saved["wcs_sha256"]
     def compute():
         if wcs.has_celestial:
             return recommend(data, raw, header, wcs, parsed.target, parsed.filter_name, parsed.method, event,
