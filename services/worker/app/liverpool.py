@@ -26,6 +26,7 @@ NAME = re.compile(r"[qh]_e_\d{8}_\d+_\d+_\d+_1\.fits(?:\.gz)?")
 #rise nights hold up to 18000 frames
 MAX_FRAMES = 20_000
 MAX_FILE = 96 * 1024**2
+MAX_HEADER_CARDS = 100_000
 LOCK = Lock()
 
 
@@ -362,6 +363,7 @@ def import_archive(root: Path, progress, cancelled):
         from .lco_resources import check_import_space
         cache = DownloadCache(root, manifest, provider="liverpool")
         provenance, total, shape, setup = [], 0, None, None
+        checks, remaining_cards = {}, MAX_HEADER_CARDS
         from .archive_downloads import ordered_downloads
         progress_lock = Lock()
 
@@ -432,12 +434,19 @@ def import_archive(root: Path, progress, cancelled):
                                    total_bytes=total, written_bytes=cache.written_bytes)
                 if saved_digest is None:
                     cache.write(frame, data, digest)
+                name = "science/" + frame["filename"]
+                #recheck identity before using validated headers
+                if header.get("SIMPLE") is True and len(header) <= remaining_cards:
+                    checks[cache.verified[name][0]] = (header, None)
+                    remaining_cards -= len(header)
                 provenance.append({**{k: v for k, v in frame.items() if k != "url"},
-                                   "path": "science/" + frame["filename"], "bytes": len(data), "sha256": digest})
+                                   "path": name, "bytes": len(data), "sha256": digest})
+                del data
                 report("Checking saved" if saved_digest else "Downloading")
         check_cancelled(cancelled)
         cache.publish({**{k: v for k, v in manifest.items() if k != "files"}, "files": provenance,
                        "imported_at": datetime.now(timezone.utc).isoformat()})
+        return checks
     except ArchiveUnavailable as error:
         raise ValueError(f"{error} Verified {len(provenance):,} of {len(files):,} frames. Retry; completed frames are saved.") from error
     finally:

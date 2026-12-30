@@ -2,11 +2,34 @@
 from collections import deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import ExitStack, contextmanager
-from threading import Event
+import re
+from threading import Event, Lock
+from time import monotonic
 
 from .executions import check_cancelled
 from .lco_prefetch import _Cancellation
 from .lco_resources import download_workers, overlap_downloads
+
+
+def import_progress(report, cancelled):
+    """Coalesce redundant writes while preserving progress transitions."""
+    lock = Lock()
+    previous, next_report = None, 0.
+
+    def update(percent, message):
+        nonlocal previous, next_report
+        with lock:
+            check_cancelled(cancelled)
+            frames = re.fullmatch(r"((?:Downloading|Checking saved) (?:\w+ )?FITS) (\d+) of (\d+)", message)
+            key = (percent, frames[1], frames[3]) if frames else (percent, message)
+            intermediate = 1 < int(frames[2]) < int(frames[3]) if frames else message.startswith("Waiting for another ")
+            now = monotonic()
+            if intermediate and previous == key and now < next_report:
+                return
+            report(percent, message)
+            previous, next_report = key, now + 1.
+
+    return update
 
 
 @contextmanager

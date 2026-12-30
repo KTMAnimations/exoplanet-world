@@ -1038,17 +1038,19 @@ def _inspect_job(request: ReductionRequest, cancelled: Event) -> None:
         previous = json.loads((root / "input-restore-state.json").read_text()) if restoring and (root / "input-restore-state.json").is_file() else {}
         if not restoring:
             input_retention.touch(root)
-        import_archive(root, lambda progress, message: store.update(request.job_id, progress=progress, message=message), cancelled)
-        lco_headers = import_lco(root, lambda progress, message: store.update(request.job_id, progress=progress, message=message), cancelled)
-        import_liverpool(root, lambda progress, message: store.update(request.job_id, progress=progress, message=message), cancelled)
-        raw_checks = raw_archives.import_archive(root, lambda progress, message: store.update(request.job_id, progress=progress, message=message), cancelled)
+        from .archive_downloads import import_progress
+        report = import_progress(lambda progress, message: store.update(request.job_id, progress=progress, message=message), cancelled)
+        import_archive(root, report, cancelled)
+        lco_headers = import_lco(root, report, cancelled)
+        liverpool_checks = import_liverpool(root, report, cancelled)
+        raw_checks = raw_archives.import_archive(root, report, cancelled)
         if (root / MANIFEST).is_file() or any((root / name).is_file() for name in input_retention.MANIFESTS):
             store.update(request.job_id, progress=16, message="Inspecting imported FITS")
         def inspection_progress(fraction, message):
             check_cancelled(cancelled)
             store.update(request.job_id, progress=16 + int(2 * fraction), message=message)
         metadata = inspect_observation(request, cancelled=cancelled, inspection_progress=inspection_progress,
-                                       lco_headers=lco_headers, raw_checks=raw_checks)
+                                       lco_headers=lco_headers, raw_checks=raw_checks or liverpool_checks)
         check_cancelled(cancelled)
         if restoring:
             input_retention.finish_restore(root, old_review)

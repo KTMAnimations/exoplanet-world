@@ -547,6 +547,58 @@ class LiverpoolTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 directory_members(root / "dataset/liverpool-provenance.json", root / "dataset")
 
+    def test_imported_headers_only_skip_rereads_of_unchanged_verified_originals(self):
+        from app import inspector, main
+        from app.models import JobState, ReductionStatus
+        from app.store import JobStore
+        run = liverpool.group_runs(liverpool.parse_listing(listing(), SEARCH)[0], SEARCH)[0]
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
+                "EXOPLANET_WORLD_WORK_ROOT": directory, "EXOPLANET_WORLD_DATA_ROOT": directory}):
+            job = str(uuid4())
+            root = Path(directory) / job
+            root.mkdir()
+            (root / liverpool.MANIFEST).write_text(json.dumps(run))
+            cache = DownloadCache(root, run, provider="liverpool")
+            pixels = np.zeros((2056, 2048), dtype=np.int16)
+            for frame in run["files"]:
+                header = fits.Header({k: v for k, v in HEADER.items() if not k.startswith("NAXIS")})
+                header["EXPID"] = frame["filename"].removesuffix("_1.fits.gz") + "_0"
+                header["DATE-OBS"] = frame["observed_at"].rstrip("Z")
+                stream = io.BytesIO()
+                fits.writeto(stream, pixels, header)
+                data = gzip.compress(stream.getvalue(), compresslevel=1)
+                cache.write(frame, data, hashlib.sha256(data).hexdigest())
+            store = JobStore()
+            store.create(ReductionStatus(job_id=job, state=JobState.QUEUED, progress=1, message="Queued"))
+            request = ReductionRequest(job_id=job, archive_path=f"{job}/input.zip", inspect_only=True)
+            cards = len(liverpool.validate_image(data, frame))
+            with patch.object(main, "store", store), patch.object(liverpool, "MAX_HEADER_CARDS", 11 * cards), \
+                    patch.object(liverpool.requests.Session, "get", side_effect=AssertionError("already saved")), \
+                    patch.object(main, "inspect_observation", wraps=main.inspect_observation) as inspect, \
+                    patch.object(inspector, "_image_header", wraps=inspector._image_header) as reread:
+                main._inspect_job(request, Event())
+                self.assertEqual(store.get(job).state, JobState.READY, store.get(job).error)
+                checks = inspect.call_args.kwargs["raw_checks"]
+                self.assertEqual(len(checks), 11)
+                self.assertEqual([call.args[0].name for call in reread.call_args_list], [run["files"][-1]["filename"]])
+            review = root / "observation-review.json"
+            expected = review.read_bytes()
+            main.inspect_observation(request)
+            self.assertEqual(review.read_bytes(), expected)
+            path = root / "dataset" / "science" / run["files"][0]["filename"]
+            original = path.read_bytes()
+            replacement = root / "replacement"
+            replacement.write_bytes(original)
+            replacement.replace(path)
+            with patch.object(inspector, "_image_header", wraps=inspector._image_header) as reread:
+                main.inspect_observation(request, raw_checks=checks)
+                self.assertCountEqual([call.args[0].name for call in reread.call_args_list],
+                                      [path.name, run["files"][-1]["filename"]])
+                self.assertEqual(review.read_bytes(), expected)
+            path.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
+            with self.assertRaisesRegex(ValueError, "integrity check"):
+                main.inspect_observation(request, raw_checks=checks)
+
     def test_serial_interrupted_import_never_publishes_a_partial_sequence_and_retry_reuses_originals(self):
         frames, _ = liverpool.parse_listing(listing(), SEARCH)
         run = liverpool.group_runs(frames, SEARCH)[0]

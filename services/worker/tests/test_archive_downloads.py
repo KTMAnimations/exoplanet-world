@@ -5,11 +5,48 @@ import time
 import unittest
 from unittest.mock import patch
 
-from app.archive_downloads import completed_downloads, ordered_downloads
+from app.archive_downloads import completed_downloads, import_progress, ordered_downloads
 from app.executions import ReductionCancelled
 
 
 class DownloadTests(unittest.TestCase):
+    def test_import_progress_keeps_first_last_percent_retry_and_heartbeat(self):
+        for label in ("Downloading Liverpool FITS", "Downloading NOIRLab FITS", "Checking saved ESO FITS", "Downloading FITS"):
+            updates, cancelled = [], Event()
+            report = import_progress(lambda percent, msg: updates.append((percent, msg)), cancelled)
+            with patch("app.archive_downloads.monotonic", return_value=100.) as clock:
+                def frame(index, percent=3):
+                    report(percent, f"{label} {index} of 500")
+
+                for index in range(5):
+                    frame(index)
+                self.assertEqual(updates, [(3, f"{label} {i} of 500") for i in (0, 1)])
+                clock.return_value += 1.
+                frame(5)
+                frame(6)
+                frame(42, 4)
+                report(4, "Retrying Liverpool FITS 42 of 500")
+                frame(43, 4)
+                frame(44, 4)
+                frame(500, 4)
+                self.assertEqual(updates[2:], [(3, f"{label} 5 of 500"), (4, f"{label} 42 of 500"),
+                    (4, "Retrying Liverpool FITS 42 of 500"), (4, f"{label} 43 of 500"), (4, f"{label} 500 of 500")])
+                cancelled.set()
+                with self.assertRaises(ReductionCancelled):
+                    frame(45, 4)
+
+    def test_wait_messages_remain_live_and_do_not_block_a_new_stage(self):
+        messages = []
+        report = import_progress(lambda _, message: messages.append(message), Event())
+        wait = "Waiting for another Liverpool import"
+        with patch("app.archive_downloads.monotonic", return_value=100.) as clock:
+            for _ in range(5):
+                report(3, wait)
+                clock.return_value += .25
+            report(3, "Downloading Liverpool FITS 0 of 5")
+            report(3, "Checking saved Liverpool FITS 2 of 5")
+        self.assertEqual(messages, [wait, wait, "Downloading Liverpool FITS 0 of 5", "Checking saved Liverpool FITS 2 of 5"])
+
     def test_completion_order_reuses_only_idle_sessions_and_closes_after_cancel(self):
         cancelled, blocked, stopped = Event(), Event(), Event()
         active, closed = set(), []
