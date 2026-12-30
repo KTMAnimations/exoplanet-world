@@ -46,7 +46,14 @@ def read_image(path: Path, *, calibrated: bool = False, keep_uint16: bool = Fals
         if is_banzai(hdu.header):
             data, header, _, _ = banzai_pixels(hdul)
             return data, header
-        data, header = hdu.data, hdu.header.copy()
+        #compressed decoding removes unsigned offsets
+        stored = hdu.header
+        unsigned = (isinstance(hdu, fits.CompImageHDU) and stored.get("BSCALE", 1) == 1
+                    and (stored.get("BITPIX"), stored.get("BZERO")) in ((16, 32768), (32, 2147483648)))
+        header = stored.copy() if unsigned else None
+        data = hdu.data
+        if header is None or data.dtype.kind != "u" or data.dtype.itemsize * 8 != header["BITPIX"]:
+            header = hdu.header.copy()
         if original is not None and hdu is next((item for item in hdul if item.header.get("NAXIS") == 2), None):
             #retain original dtype for frame warnings
             original.append((data, header))

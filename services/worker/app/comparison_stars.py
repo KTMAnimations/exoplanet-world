@@ -584,24 +584,31 @@ def recommend(data, raw, header, wcs, target, filter_name, method, event, progre
                 "No distinct in-frame candidates found. Choose comparison stars manually.", "target_color": target_color}
 
 
+def _scaling_identity(reference_file):
+    #recheck compressed detector saturation limits
+    return {"compressed_scaling": 1} if reference_file.lower().endswith(".fz") else {}
+
+
 def tracking_identity(dataset, reference_file, width, height):
+    scaling = _scaling_identity(reference_file)
     if (width, height) == (2048, 2056):
         from .inspector import _image_header
         from .ioo_registration import eligible, METHOD
         if eligible(_image_header(dataset / reference_file)):
-            return {"ioo_tracking": METHOD}
+            return {**scaling, "ioo_tracking": METHOD}
     if (width, height) == (513, 513):
         from .inspector import _image_header
         from .liverpool_metadata import is_rise
         from .rise_registration import METHOD
         if is_rise(_image_header(dataset / reference_file)):
-            return {"rise_tracking": METHOD}
-    return {}
+            return {**scaling, "rise_tracking": METHOD}
+    return scaling
 
 
 def candidate_identity(request, wcs_digest, image_digest=None):
     #candidates come from reference frame alone
-    return {**request.model_dump(exclude={"api_key", "spread_frames"}), "wcs_sha256": wcs_digest,
+    return {**request.model_dump(exclude={"api_key", "spread_frames"}), **_scaling_identity(request.reference_file),
+            "wcs_sha256": wcs_digest,
             "image_sha256": image_digest, "version": 8}
 
 
