@@ -1,12 +1,40 @@
 import type { TransitRow } from "./transit-window";
-const cache = new Map<string, { expires: number; rows: TransitRow[] }>();
-const pending = new Map<string, Promise<TransitRow[]>>();
+const cache = new Map<string, { expires: number; names: string[]; fit: boolean; rows: TransitRow[] }>();
+const pending = new Map<string, { names: string[]; fit: boolean; rows: Promise<TransitRow[]> }>();
 export async function transitEphemerides(names: string[], fit = false): Promise<TransitRow[]> {
   if (!names.length || names.length > 12 || names.some(name => name.length > 80 || /[\u0000-\u001f\u007f]/.test(name))) throw new Error("Invalid planet list");
-  const key = (fit ? "fit:" : "") + [...names].sort().join("\n");
+  const planets = JSON.stringify([...names].sort());
+  const key = (fit ? "fit:" : "timing:") + planets;
   const cached = cache.get(key);
   if (cached && cached.expires > Date.now()) return cached.rows;
-  if (pending.has(key)) return pending.get(key)!;
+  if (!fit && !pending.has(key)) {
+    //fit queries include every timing field
+    const full = cache.get("fit:" + planets);
+    if (full && full.expires > Date.now()) return full.rows;
+    const active = pending.get("fit:" + planets);
+    if (active) {
+      try { return await active.rows; }
+      catch { /*retry with just timing fields*/ }
+    }
+  }
+  if (pending.has(key)) return pending.get(key)!.rows;
+  //a verified system may have more planets
+  const missing = new Set(names);
+  const parts: Promise<TransitRow[]>[] = [];
+  const available = [...cache.values()].reverse();
+  for (const entry of fit ? [...available, ...pending.values()] : available) {
+    if (!entry.fit || "expires" in entry && entry.expires <= Date.now()) continue;
+    const matched = entry.names.filter(name => missing.delete(name));
+    if (matched.length) parts.push(Promise.resolve(entry.rows).then(rows =>
+      rows.filter(row => typeof row.pl_name === "string" && matched.includes(row.pl_name))));
+    if (!missing.size) break;
+  }
+  if (parts.length) {
+    if (missing.size) parts.push(transitEphemerides([...missing], fit));
+    const rows = (await Promise.all(parts)).flat();
+    if (rows.length >= 1000) throw new Error("Incomplete transit catalogue");
+    return rows;
+  }
   const request = (async () => {
     const fields = ["pl_name", "tran_flag", "ttv_flag", "pl_tsystemref", "pl_pubdate", "pl_refname", "default_flag", ...["pl_orbper", "pl_tranmid", "pl_trandur"].flatMap(field => [field, `${field}err1`, `${field}err2`, `${field}lim`])];
     if (fit) fields.push(...["st_teff", "st_logg", "st_rad", "st_mass", "pl_trandep", "pl_ratror", "pl_radj", "pl_ratdor"]
@@ -19,9 +47,9 @@ export async function transitEphemerides(names: string[], fit = false): Promise<
     const rows: unknown = await response.json();
     if (!Array.isArray(rows) || rows.length >= 1000 || rows.some(row => !row || typeof row !== "object" || !names.includes(row.pl_name))) throw new Error("Incomplete transit catalogue");
     if (cache.size >= 256) cache.delete(cache.keys().next().value!);
-    cache.set(key, { expires: Date.now() + 3600_000, rows });
+    cache.set(key, { expires: Date.now() + 3600_000, names: [...names], fit, rows });
     return rows;
   })();
-  pending.set(key, request);
+  pending.set(key, { names: [...names], fit, rows: request });
   try { return await request; } finally { pending.delete(key); }
 }

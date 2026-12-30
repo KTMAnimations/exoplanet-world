@@ -13,12 +13,13 @@ import { browseRawArchive, browseRecentRawArchive, createWorkerJob } from "@/lib
 import { archiveDatasetKey, isArchiveDataset, flagArchiveDataset, rememberArchiveImport, forgetArchiveImport, badArchiveDatasets, isBadArchiveDataset, knownSubmittedDatasets, rememberSubmittedDatasets } from "@/lib/archive-flags";
 import { aavsoObservations, recentAavsoObservations } from "@/lib/aavso-observations";
 import { archiveImportHistory } from "@/lib/observation-history";
-import { RAW_ARCHIVES, compareRawArchiveRuns, rawArchiveQuery, rawArchiveSourceName, type RawArchiveListing, type RawArchiveProvider } from "@/lib/raw-archives";
+import { RAW_ARCHIVES, compareRawArchiveRuns, rawArchiveQuery, rawArchiveSourceName, type RawArchiveListing, type RawArchiveProvider, type RawArchiveQuery } from "@/lib/raw-archives";
 
 const headers = { "Cache-Control": "private, no-store" };
 
 type Snapshot = { listing: RawArchiveListing; savedAt: number };
 const snapshots = new Map<RawArchiveProvider, Snapshot>();
+const indexLifetime = 5 * 60_000;
 const refreshes = new Map<RawArchiveProvider, Promise<RawArchiveListing>>();
 const nextRefresh = new Map<RawArchiveProvider, number>();
 
@@ -26,7 +27,7 @@ const nextRefresh = new Map<RawArchiveProvider, number>();
 async function recentIndex(provider: RawArchiveProvider) {
   const now = Date.now();
   const saved = snapshots.get(provider);
-  const usable = saved && now - saved.savedAt < 5 * 60_000 ? saved.listing : undefined;
+  const usable = saved && now - saved.savedAt < indexLifetime ? saved.listing : undefined;
   if (usable && now < (nextRefresh.get(provider) ?? 0)) return usable;
   let refreshing = refreshes.get(provider);
   if (!refreshing) {
@@ -48,6 +49,17 @@ async function recentIndex(provider: RawArchiveProvider) {
       throw new Response(`The ${RAW_ARCHIVES[provider].label} index took too long to load. Try again.`, { status: 504 });
     throw error instanceof Response ? error.clone() : error;
   }
+}
+
+function sameQuery(a: RawArchiveQuery, b: RawArchiveQuery) {
+  return a.target === b.target && a.night === b.night && a.instrument === b.instrument && a.telescope === b.telescope;
+}
+
+function indexedSelection(provider: RawArchiveProvider, id: string, search: RawArchiveQuery) {
+  const saved = snapshots.get(provider);
+  if (!saved || saved.listing.truncated || Date.now() - saved.savedAt >= indexLifetime) return;
+  return saved.listing.runs.find(run => run.id === id && run.provider === provider && !run.import_error
+    && run.query && sameQuery(run.query, search) && isArchiveDataset(run));
 }
 
 async function failure(error: unknown, fallback: string, label: string) {
@@ -107,9 +119,19 @@ export function rawArchiveRoutes(provider: RawArchiveProvider) {
       if (await siteUpdating()) return NextResponse.json({ error: SITE_UPDATING, updating: true }, { status: 503, headers });
       const over = await sourceAllowanceRefusal(user.id);
       if (over) return NextResponse.json({ error: over, storageLimit: true }, { status: 409, headers });
-      const [listing, bad, imports] = await Promise.all([
-        timing.measure("listing", browseRawArchive(provider, search, body.runId)), timing.measure("flags", badArchiveDatasets(user.id)),
-        body.confirmImport === true ? null : timing.measure("receipts", archiveImportHistory(user.id)),
+      const indexed = body.auto === true ? indexedSelection(provider, body.runId, search) : undefined;
+      let listed = false;
+      const [listing, { bad, imports, early }] = await Promise.all([
+        timing.measure("listing", browseRawArchive(provider, search, body.runId)).finally(() => { listed = true; }),
+        Promise.all([
+          timing.measure("flags", badArchiveDatasets(user.id)),
+          body.confirmImport === true ? null : timing.measure("receipts", archiveImportHistory(user.id)),
+        ]).then(([bad, imports]) => {
+          //overlap only known eligible public runs
+          const early = !listed && indexed && !isBadArchiveDataset(indexed, bad) && !imports?.get(archiveDatasetKey(indexed))?.length
+            ? timing.measure("preflight", autoImportCheck(indexed)).then(value => ({ value }), error => ({ error })) : null;
+          return { bad, imports, early };
+        }),
       ]);
       const run = listing.runs.find(item => item.id === body.runId);
       if (!run) throw new Response(`This ${label} sequence changed. Search again.`, { status: 409 });
@@ -118,7 +140,11 @@ export function rawArchiveRoutes(provider: RawArchiveProvider) {
       if (imports?.get(archiveDatasetKey(run))?.length)
         return NextResponse.json({ confirmationRequired: true }, { status: 409, headers });
       if (body.auto === true) {
-        const deferred = await autoImportCheck(run);
+        //the worker verifies every preflight input
+        const checked = early && indexed && run.provider === provider && run.query && sameQuery(indexed.query, run.query) && indexed.target === run.target
+          && indexed.host === run.host && indexed.start === run.start && indexed.end === run.end ? await early : null;
+        if (checked && "error" in checked) throw checked.error;
+        const deferred = checked ? checked.value : await timing.measure("preflight", autoImportCheck(run));
         if (deferred) return deferred;
       }
       const id = randomUUID();

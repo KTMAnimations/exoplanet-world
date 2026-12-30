@@ -8,6 +8,7 @@ type Run = { target: string; host?: string | null; start?: string; end?: string 
 const review = (error: string, temporary = false) => Response.json({ review: true, error, temporary },
   { status: 409, headers: { "Cache-Control": "private, no-store" } });
 const unavailable = () => review("Catalog lookup unavailable. Auto mode will retry.", true);
+let pendingFits = 0;
 
 function confirmedFit(rows: TransitRow[], name: string) {
   const measurements = rows.filter(row => row.pl_name === name && row.tran_flag === 1);
@@ -17,6 +18,21 @@ function confirmedFit(rows: TransitRow[], name: string) {
   return has("st_teff") && has("st_logg")
     && (has("pl_trandep") || has("pl_ratror") || has("pl_radj") && has("st_rad"))
     && (has("pl_ratdor") || has("st_mass") && has("st_rad"));
+}
+
+async function confirmedNames(query: string) {
+  let early: { names: string[]; rows: Promise<TransitRow[] | null> } | undefined;
+  const identities = await planetIdentities(query, names => {
+    if (!names.length || names.length > 12 || pendingFits >= 4) return;
+    pendingFits++;
+    const rows = transitEphemerides(names, true).catch(() => null).finally(() => { pendingFits--; });
+    early = { names, rows };
+  });
+  const planets = identities.map(planet => planet.name);
+  //use only the verified planet set
+  if (early && JSON.stringify([...early.names].sort()) === JSON.stringify([...planets].sort()))
+    return { planets, rows: await early.rows };
+  return { planets };
 }
 
 //check listing before reserving source storage
@@ -36,14 +52,14 @@ export async function autoImportCheck(run: Run) {
   }
 
   //confirmed aliases can resolve incomplete candidates
-  const names = async (query: string) => (await planetIdentities(query)).map(planet => planet.name);
   try {
-    const planets = await names(target).catch(async error => {
-      if (!incomplete && run.host && run.host !== target && !/[\d\s][b-z]$/.test(target)) return names(run.host);
+    const { planets, rows: early } = await confirmedNames(target).catch(async error => {
+      if (!incomplete && run.host && run.host !== target && !/[\d\s][b-z]$/.test(target)) return confirmedNames(run.host);
       throw error;
     });
     if (!planets.length) return incomplete ?? review("Planet not identified. Review the target name.");
-    const rows = await transitEphemerides(planets, true);
+    if (early === null) return unavailable();
+    const rows = early ?? await transitEphemerides(planets, true);
     const timed = planets.flatMap(name => {
       const timing = exoticEphemeris(rows, name);
       return timing ? [{ name, coverage: run.start && run.end ? archiveTransitCoverage(run.start, run.end, timing) : null }] : [];

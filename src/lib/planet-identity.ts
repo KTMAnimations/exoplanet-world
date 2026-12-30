@@ -18,9 +18,13 @@ function release() {
   if (next) next(); else activeRequests--;
 }
 
-function snapshotIdentities(name: string, anyAge = false): PlanetIdentity[] {
+function currentSnapshot(): boolean {
   const age = Date.now() - Date.parse(catalogSnapshot.retrieved);
-  if (!anyAge && (!Number.isFinite(age) || age < 0 || age > 30 * 86_400_000)) throw new Error("Saved NASA catalog is too old");
+  return Number.isFinite(age) && age >= 0 && age <= 30 * 86_400_000;
+}
+
+function snapshotIdentities(name: string, anyAge = false): PlanetIdentity[] {
+  if (!anyAge && !currentSnapshot()) throw new Error("Saved NASA catalog is too old");
   if (!snapshotIndexes) {
     snapshotIndexes = { planets: new Map(), hosts: new Map() };
     for (const [planet, host] of catalogSnapshot.planets) {
@@ -42,7 +46,7 @@ function snapshotIdentities(name: string, anyAge = false): PlanetIdentity[] {
 }
 
 //alias must belong to exactly one planet
-export async function planetIdentities(name: string): Promise<PlanetIdentity[]> {
+export async function planetIdentities(name: string, onSnapshot?: (names: string[]) => void): Promise<PlanetIdentity[]> {
   const key = `${catalogHost(name) || /[b-z]$/.test(name.trim()) ? "planet" : "host"}:${planetCatalogKey(name)}`;
   const saved = cache.get(key);
   if (saved && saved.expires > Date.now()) return saved.value;
@@ -54,6 +58,8 @@ export async function planetIdentities(name: string): Promise<PlanetIdentity[]> 
       let local: PlanetIdentity[] | undefined;
       //old snapshot still spells names
       try { local = snapshotIdentities(name, true); } catch { /*live lookup covers names missing from snapshot*/ }
+      //overlap public lookups within admission limits
+      if (onSnapshot && local && currentSnapshot()) onSnapshot(local.map(planet => planet.name));
       const localPlanet = local?.find(identity => identity.aliases.some(alias => planetCatalogKey(alias) === planetCatalogKey(name)));
       //nasa wants space before letter
       const queryName = localPlanet?.name ?? local?.[0]?.hosts[0]

@@ -1,6 +1,6 @@
 import type { ArchiveProvider } from "./archive-providers.ts";
 
-type Phase = "access" | "listing" | "flags" | "submitted" | "reviews" | "receipts" | "worker";
+type Phase = "access" | "listing" | "flags" | "submitted" | "reviews" | "receipts" | "preflight" | "worker";
 
 //measure elapsed time including failures
 export class ArchiveTiming {

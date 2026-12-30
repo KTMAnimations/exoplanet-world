@@ -59,7 +59,8 @@ test("source names carry the archive prefix the workspace recognises", () => {
 //compare sandbox responses as plain data
 const plain = response => JSON.parse(JSON.stringify(response));
 
-function routes(provider, { active = false, importError = null, history = [], workerFailure = false, nameless = false } = {}) {
+function routes(provider, { active = false, importError = null, history = [], workerFailure = false, nameless = false,
+  listingGate, changes = {}, preflight = async () => undefined } = {}) {
   const calls = [];
   const bad = new Set();
   const search = provider === "eso" ? esoSearch : noirSearch;
@@ -71,13 +72,18 @@ function routes(provider, { active = false, importError = null, history = [], wo
     "@/lib/source-allowance": { sourceAllowanceRefusal: async () => null },
     "@/lib/site-update": { SITE_UPDATING: "Updating", siteUpdating: async () => false },
     "@/lib/archive-timing": { ArchiveTiming },
+    "@/lib/auto-import-check": { autoImportCheck: async selected => { calls.push({ preflight: selected }); return preflight(selected); } },
     "@/lib/archive-candidates": { liverpoolTiming },
     "@/lib/request-body": { jsonBody: async request => request.json() },
     "@/lib/session": { requireUser: async () => ({ id: "owner", observerCode: "TEST" }), assertSameOrigin: () => {} },
     "@/lib/db": { query: async (sql, values) => { calls.push({ sql, values }); return { rows: sql.startsWith("SELECT id") ? active ? Array.from({ length: 10 }, (_, i) => ({ id: String(i) })) : [] : [{ id: "new-job" }] }; } },
     "@/lib/jobs": { serializeJob: job => job },
     "@/lib/worker": {
-      browseRawArchive: async (name, query, selected) => { calls.push({ browse: { name, query, selected } }); return { runs: [{ ...run, import_error: importError }], truncated: false }; },
+      browseRawArchive: async (name, query, selected) => {
+        calls.push({ browse: { name, query, selected } });
+        if (selected && listingGate) await listingGate;
+        return { runs: [{ ...run, import_error: importError, ...changes }], truncated: false };
+      },
       browseRecentRawArchive: async name => { calls.push({ recent: name }); return { runs: [run, { ...run, id: "0".repeat(64), timing: undefined, target: "Not-A-Planet-1", host: undefined },
         ...(nameless ? [{ ...run, id: "1".repeat(64), target: "" }] : [])], truncated: false }; },
       createWorkerJob: async input => { calls.push({ worker: input }); if (workerFailure) throw new Response("Archive unavailable", { status: 502 }); },
@@ -100,6 +106,62 @@ function routes(provider, { active = false, importError = null, history = [], wo
     post: body => handlers.POST(new Request(url, { method: "POST", body: JSON.stringify(body) })).then(plain),
     flag: body => handlers.PUT(new Request(url, { method: "PUT", body: JSON.stringify(body) })).then(plain) };
 }
+
+async function pendingSelection(options = {}, body = {}) {
+  let release;
+  const listingGate = new Promise(resolve => { release = resolve; });
+  const route = routes("noirlab", { ...options, listingGate });
+  await route.get();
+  if (options.bad) await route.flag({ runId: route.run.id, query: route.search, bad: true });
+  const selected = route.post({ runId: route.run.id, query: route.search, auto: true, ...body });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(!route.calls.some(call => call.sql?.startsWith("INSERT") || call.worker));
+  return { release, selected, calls: route.calls, checks: () => route.calls.filter(call => call.preflight) };
+}
+
+test("a matching public index starts one catalog check while the worker verifies the sequence", async () => {
+  const pending = await pendingSelection();
+  assert.equal(pending.checks().length, 1);
+  pending.release();
+  assert.equal((await pending.selected).status, 202);
+  assert.equal(pending.checks().length, 1);
+  assert.equal(pending.calls.filter(call => call.worker).length, 1);
+});
+
+test("the worker's verified run determines the final catalog check", async () => {
+  const pending = await pendingSelection({ changes: { host: "Changed" },
+    preflight: async run => run.host === "Changed" ? { status: 409, body: { review: true } } : undefined });
+  assert.equal(pending.checks().length, 1);
+  pending.release();
+  assert.deepEqual(await pending.selected, { status: 409, body: { review: true } });
+  assert.deepEqual(pending.checks().map(call => call.preflight.host), ["WASP-19", "Changed"]);
+  assert.ok(!pending.calls.some(call => call.sql?.startsWith("INSERT") || call.worker));
+});
+
+test("a discarded early catalog failure cannot supersede archive verification", async () => {
+  const pending = await pendingSelection({ importError: "Flats missing", preflight: async () => { throw Error("Offline"); } });
+  assert.equal(pending.checks().length, 1);
+  pending.release();
+  const response = await pending.selected;
+  assert.equal(response.status, 422);
+  assert.equal(response.body.error, "Flats missing");
+  assert.ok(!pending.calls.some(call => call.sql?.startsWith("INSERT") || call.worker));
+});
+
+test("account history and flags, manual mode and mismatched searches skip early catalog work", async () => {
+  for (const [options, body, status, checks] of [
+    [{ history: [{ id: "old", receiptId: null }] }, {}, 409, 0],
+    [{ bad: true }, {}, 409, 0],
+    [{}, { auto: false }, 202, 0],
+    [{}, { query: { ...noirSearch, night: "2018-01-07" } }, 202, 1],
+  ]) {
+    const pending = await pendingSelection(options, body);
+    assert.equal(pending.checks().length, 0);
+    pending.release();
+    assert.equal((await pending.selected).status, status);
+    assert.equal(pending.checks().length, checks);
+  }
+});
 
 for (const provider of ["eso", "noirlab"]) {
   test(`${provider} leaves out a night with no target name instead of failing the list`, async () => {

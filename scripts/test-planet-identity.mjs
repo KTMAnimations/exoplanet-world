@@ -325,6 +325,148 @@ test('catalogue reads are coalesced and cached by planet names, without observat
   assert.ok(query.includes("from ps where pl_name in"));assert.ok(!query.includes('2026-09-06'));
 });
 
+test('a full fit can serve timing but timing never replaces stellar measurements', async () => {
+  const queries = [];
+  let now = Date.now();
+  const api = load('../src/lib/transit-ephemerides.ts', {}, { URL, AbortSignal, Date: { now: () => now },
+    fetch: async url => {
+      const query = url.searchParams.get('query');
+      queries.push(query);
+      return { ok: true, json: async () => [{ ...timingRow('System b'), ...(query.includes('st_teff') && { st_teff: 6000 }) }] };
+    } });
+  const names = ['System b'];
+  const initial = await api.transitEphemerides(names);
+  assert.equal(initial[0].st_teff, undefined);
+  assert.equal((await api.transitEphemerides(names, true))[0].st_teff, 6000);
+  assert.equal(queries.length, 2);
+  for (const field of ['st_teff','st_logg','st_rad','st_mass','pl_trandep','pl_ratror','pl_radj','pl_ratdor']) {
+    assert.ok(queries[1].includes(field + ',' + field + 'lim'));
+  }
+  now += 3_600_001;
+  const [full, timing] = await Promise.all([api.transitEphemerides(names, true), api.transitEphemerides(names)]);
+  assert.equal(full, timing);
+  assert.equal(await api.transitEphemerides(names), full);
+  assert.equal(queries.length, 3);
+});
+
+test('an unavailable full fit does not block a narrower timing lookup', async () => {
+  const queries = [];
+  const api = load('../src/lib/transit-ephemerides.ts', {}, { URL, AbortSignal,
+    fetch: async url => {
+      const query = url.searchParams.get('query');
+      queries.push(query);
+      if (query.includes('st_teff')) throw Error('fit service unavailable');
+      return { ok: true, json: async () => [timingRow('System b')] };
+    } });
+  const names = ['System b'];
+  const fit = assert.rejects(api.transitEphemerides(names, true), /fit service unavailable/);
+  const [a, b] = await Promise.all([api.transitEphemerides(names), api.transitEphemerides(names)]);
+  await fit;
+  assert.equal(queries.length, 2);
+  assert.equal(a, b);
+  assert.equal(a[0].pl_name, 'System b');
+});
+
+test('partial fit reuse respects expiration, exact names and the combined row limit', async () => {
+  const queries = [];
+  let now = Date.now();
+  const api = load('../src/lib/transit-ephemerides.ts', {}, { URL, AbortSignal, Date: { now: () => now },
+    fetch: async url => {
+      const query = url.searchParams.get('query');
+      queries.push(query);
+      const names = [...query.matchAll(/'(System [a-z])'/g)].map(match => match[1]);
+      return { ok: true, json: async () => names.flatMap(name => Array(500).fill(timingRow(name))) };
+    } });
+  await api.transitEphemerides(['System b'], true);
+  now += 100;
+  await assert.rejects(api.transitEphemerides(['System b', 'System c'], true), /Incomplete/);
+  assert.match(queries[1], /in \('System c'\)/);
+  now += 3_599_900;
+  await assert.rejects(api.transitEphemerides(['System b', 'System c'], true), /Incomplete/);
+  assert.match(queries[2], /in \('System b'\)/);
+  await assert.rejects(api.transitEphemerides(Array(13).fill('System c'), true), /Invalid planet list/);
+});
+
+function preflight({ verified = ['System b'], predicted = ['System b'], stale = false, offline = false, firstFit } = {}) {
+  const queries = [];
+  const retrieved = new Date(Date.now() - (stale ? 31 : 1) * 86_400_000).toISOString();
+  const planets = Object.fromEntries(verified.map(name => [name, alias(name, [name])]));
+  let release;
+  const wait = new Promise(resolve => { release = resolve; });
+  const identities = load('../src/lib/planet-identity.ts', {
+    '@/lib/finder-chart': { planetCatalogKey }, '@/lib/reference-aids': { catalogHost },
+    '@/data/nasa-planet-names.json': { default: { retrieved, planets: predicted.map(name => [name, 'System']) } },
+  }, { URL, AbortSignal, fetch: async () => {
+    queries.push('alias');
+    await wait;
+    return { ok: true, json: async () => ({ manifest: { lookup_status: 'OK' }, system: { objects: { planet_set: { planets } } } }) };
+  } });
+  const transit = load('../src/lib/transit-ephemerides.ts', {}, { URL, AbortSignal, fetch: async url => {
+    const query = url.searchParams.get('query');
+    const names = [...query.matchAll(/'(System [a-z])'/g)].map(match => match[1]);
+    queries.push(names.join(','));
+    if (firstFit && names.includes('System b')) await firstFit;
+    if (offline) throw Error('TAP offline');
+    return { ok: true, json: async () => names.map(name => ({ ...timingRow(name), st_teff: 4500, st_logg: 4,
+      pl_ratdor: 10, pl_ratror: name === 'System b' ? .1 : null })) };
+  } });
+  const checker = load('../src/lib/auto-import-check.ts', {
+    '@/lib/candidate-catalog': {}, '@/lib/planet-parameters': { isCandidate: () => false },
+    '@/lib/transit-window': { exoticEphemeris, archiveTransitCoverage }, '@/lib/planet-identity': identities,
+    '@/lib/transit-ephemerides': transit,
+  }, { Response });
+  return { queries, release, check: () => checker.autoImportCheck({ target: 'System' }) };
+}
+
+test('concurrent preflight overlaps the fresh snapshot with authoritative identity verification', async () => {
+  const api = preflight({ verified: ['System b', 'System c'] });
+  const both = Promise.all([api.check(), api.check()]);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(api.queries.toSorted(), ['System b', 'alias']);
+  api.release();
+  assert.deepEqual(await both, [undefined, undefined]);
+  assert.equal(await api.check(), undefined);
+  assert.deepEqual(api.queries.toSorted(), ['System b', 'System c', 'alias']);
+});
+
+test('a slower early fit is shared while new verified planets load separately', async () => {
+  let finish;
+  const firstFit = new Promise(resolve => { finish = resolve; });
+  const api = preflight({ verified: ['System b', 'System c'], firstFit });
+  const both = Promise.all([api.check(), api.check()]);
+  api.release();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(api.queries.toSorted(), ['System b', 'System c', 'alias']);
+  finish();
+  assert.deepEqual(await both, [undefined, undefined]);
+  assert.equal(await api.check(), undefined);
+  assert.equal(api.queries.length, 3);
+});
+
+test('live names override provisional fits and outdated snapshots stay idle', async () => {
+  for (const stale of [false, true]) {
+    const api = preflight({ verified: ['System c'], stale });
+    const check = api.check();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(api.queries.includes('System b'), !stale);
+    api.release();
+    const result = await check;
+    assert.equal(result.status, 409);
+    assert.match((await result.json()).error, /missing/);
+    assert.equal(api.queries.at(-1), 'System c');
+  }
+});
+
+test('a rejected early lookup stays temporary and can be retried', async () => {
+  const api = preflight({ offline: true });
+  const first = api.check();
+  await new Promise(resolve => setImmediate(resolve));
+  api.release();
+  assert.equal((await (await first).json()).temporary, true);
+  assert.equal((await (await api.check()).json()).temporary, true);
+  assert.equal(api.queries.filter(name => name === 'System b').length, 2);
+});
+
 test('timing endpoint checks authentication and validates inputs before catalogue work',async()=>{
   let allowed=false,reads=0,planets,failCatalog=false;const identities=[];
   const route=load('../src/app/api/planet-transit-window/route.ts',{
