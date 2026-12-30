@@ -25,6 +25,11 @@ try {
     photometry = new SharedWasmPhotometry(runtime, cache, manifest.pythonSha256, message => process.stdout.write(`EXOPLANET_WORLD_STAGE: 30\t${message}\n`));
     python.globals.set("_host_photometry", (...args) => photometry.measure(...args));
     python.runPython("from app import exotic_host_photometry; exotic_host_photometry.host_measure = _host_photometry");
+    if (!photometry.disabled) {
+      python.globals.set("_host_candidates", (...args) => photometry.fit(...args));
+      python.globals.set("_close_candidates", () => { void photometry.close(); });
+      python.runPython("from app import exotic_fit_batches\nexotic_fit_batches.host_submit = _host_candidates\nexotic_fit_batches.host_close = _close_candidates");
+    }
   }
   const mount = directory => {
     python.FS.mkdirTree(directory);

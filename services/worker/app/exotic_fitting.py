@@ -11,6 +11,7 @@ from types import CodeType, FunctionType
 import numpy as np
 
 try:
+    from . import exotic_fit_batches
     from .exotic_alignment import registration_pair, registration_reference
     from .exotic_fit_rows import align_selected_fit, capture_fit_rows
     from .exotic_fit_validation import FitSetupError, guarded_fitter, validate_series
@@ -18,6 +19,7 @@ try:
     from .exotic_startup import registration_frames
     from .soi_registration import register
 except ImportError:
+    import exotic_fit_batches
     from exotic_alignment import registration_pair, registration_reference
     from exotic_fit_rows import align_selected_fit, capture_fit_rows
     from exotic_fit_validation import FitSetupError, guarded_fitter, validate_series
@@ -191,6 +193,7 @@ def guarded_entry(entry):
                      ast.Subscript(ast.Name("exotic_infoDict", ast.Load()), ast.Constant("comp_stars"), ast.Load())]
         call.func = ast.Name("_register_mosaic", ast.Load())
     guarded = guard_selection(ast.Module(body=[main], type_ignores=[]))
+    exotic_fit_batches.add_prefetch(guarded)
     if sum(isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_validate_final_series"
            for node in ast.walk(guarded)) != 1:
         raise RuntimeError("The final-fit guard does not match pinned EXOTIC 4.3.1.")
@@ -212,8 +215,9 @@ def guarded_fitting(namespace):
     candidate = capture_fit_rows(original, optimize=True) if isinstance(original, FunctionType) and "sigma_clip" in original.__code__.co_names else original
     if candidate is not original:
         candidate._validated_candidate = True
+    batches = exotic_fit_batches.schedule(candidate)
     namespace["fit_lightcurve"] = reporting_candidates(guarded_lightcurve(candidate, skipped))
-    helpers = {"_align_selected_fit": align_selected_fit, "_validate_final_series": validate_series,
+    helpers = {"_fit_batches": batches, "_align_selected_fit": align_selected_fit, "_validate_final_series": validate_series,
                "_registration_frames": registration_frames, "_registration_reference": registration_reference,
                "_registration_pair": registration_pair, "_register_mosaic": register}
     previous = {key: namespace.get(key) for key in helpers}
@@ -223,6 +227,8 @@ def guarded_fitting(namespace):
     try:
         yield
     finally:
+        if batches is not None:
+            batches.close()
         namespace["fit_lightcurve"] = original
         if callable(fitter):
             namespace["lc_fitter"] = fitter

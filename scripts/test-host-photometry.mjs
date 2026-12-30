@@ -68,8 +68,30 @@ assert grid(parallel, pixels.copy()).tobytes() == grid(serial, pixels).tobytes()
   assert.equal(batches, 5);
   assert.equal(reused, 4);
   assert.equal(pool.workers.length, 2);
+  python.globals.set("_fit_batch", (...args) => pool.fit(...args));
+  python.runPython(`
+import json
+from app.exotic_fit_batches import _packet, _pack, worker_kernel
+def pack_trial(index):
+    times = 2460717.074 + np.linspace(-.06, .08, 75 + index)
+    airmass = np.linspace(1.1, 1.55, len(times))
+    prior = dict(rprs=.13, ars=5.5, per=1.354, inc=87., u0=.45, u1=-.1, u2=.35, u3=-.08,
+                 ecc=.12 if index % 2 else 0., omega=26., tmid=np.float64(2460717.074), a1=np.float64(1.), a2=0)
+    bounds = dict(rprs=[0., .16], tmid=[2460717.070, 2460717.078], inc=[82., 90.], a1=[.5, 2.], a2=[-1, 1])
+    values = 1. - .013 * np.exp(-((times - 2460717.074) / .04) ** 2) + .0001 * np.sin(np.arange(len(times)))
+    return _pack(dict(time=times, data=values, dataerr=np.full(len(times), .003),
+                      airmass=airmass, prior=prior, bounds=bounds))
+rows = [pack_trial(i) for i in range(17)]
+payload, offsets = _packet(rows)
+expected = worker_kernel()(payload, len(rows), np.geterr())
+actual = _fit_batch(payload, offsets, json.dumps(np.geterr()))
+assert np.isfinite(expected).all() and bytes(actual.to_py()) == expected.tobytes()
+`);
+  assert.equal(pool.statistics.parallel_candidates, 17);
+  assert.equal(pool.workers.length, 2);
   await pool.close();
   assert.equal(pool.workers.length, 0);
+  assert.equal(pool.fit(null, null, "{}"), null);
   console.log("PASS: 1,140 trials per frame; native/big-endian pixels; warning fallback and recovery; bounded worker shutdown.");
 } finally {
   if (pool) await pool.close();

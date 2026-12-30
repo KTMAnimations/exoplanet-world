@@ -101,7 +101,10 @@ const workerData = `globalThis.browserRuntimeManifestURL = ${JSON.stringify(mani
   + new TextDecoder().decode(archiveProviders.outputFiles[0].contents) + await readFile("services/browser_runner/worker.js", "utf8");
 const alignmentBuild = await build({ entryPoints: ["services/worker/app/exotic_alignment_kernel.mjs"], bundle: true,
   minify: true, write: false, format: "iife", globalName: "AlignmentMedianKernel", platform: "browser", target: ["es2022"] });
-const workerWithKernel = workerData + "\n" + new TextDecoder().decode(alignmentBuild.outputFiles[0].contents);
+const fitBuild = await build({ entryPoints: ["services/browser_runner/candidate-fits.mjs"], bundle: true,
+  minify: true, write: false, format: "iife", globalName: "CandidateFitWorkers", platform: "browser", target: ["es2022"] });
+const workerWithKernel = workerData + "\n" + new TextDecoder().decode(alignmentBuild.outputFiles[0].contents)
+  + "\n" + new TextDecoder().decode(fitBuild.outputFiles[0].contents);
 const workerUrl = await asset("worker", "js", workerWithKernel);
 await writeFile("public/browser/worker.js", workerWithKernel);
 await writeFile("public/browser/bootstrap.json", JSON.stringify({ worker: workerUrl }) + "\n");

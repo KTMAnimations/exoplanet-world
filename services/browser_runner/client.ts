@@ -2109,7 +2109,7 @@ export class BrowserWorkspace {
     void (async () => {
       try {
         const result = await this.rpc<{ metadata: Json; artifacts: JobRecord["artifacts"]; quality: JobRow["quality"] }>("reduce", job,
-          { ...body, pixelScale: job.pixelScale, sourceSha256: job.checksumSha256, observerCode: this.user.observerCode, report: job.sourceName.toLowerCase().endsWith(".txt") });
+          { ...body, fitCores: coresPerObservation(), pixelScale: job.pixelScale, sourceSha256: job.checksumSha256, observerCode: this.user.observerCode, report: job.sourceName.toLowerCase().endsWith(".txt") });
         if (operation !== this.operation) return;
         this.metadata(job, result.metadata);
         this.changed(job, { state: "succeeded", progress: 100, message: "EXOTIC completed", artifacts: result.artifacts, quality: serializeQuality(result.quality) });

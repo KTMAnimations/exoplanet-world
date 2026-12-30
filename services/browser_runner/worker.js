@@ -19,6 +19,7 @@ function forgetBrowserVerifiedFrames() {
 let chain = Promise.resolve();
 let preparationInput = null;
 let preparationOnly = false;
+let candidateOnly = false;
 let fitReady = false;
 let needsPlotting = false;
 const send = value => globalThis.postMessage(value);
@@ -134,7 +135,7 @@ async function initialize(origin, framePreparationOnly = false, colorFrames = fa
   step(2, "Loading scientific libraries");
   //monochrome calibration skips plotting libraries
   needsPlotting = !framePreparationOnly && manifest.packages.includes("bokeh");
-  const packages = framePreparationOnly && !colorFrames
+  const packages = candidateOnly ? ["numpy", "scipy"] : framePreparationOnly && !colorFrames
     ? [...manifest.packages.filter(name => !['pandas', 'matplotlib', 'pillow', 'scikit-image', 'bokeh'].includes(name)), 'python-dateutil']
     : manifest.packages.filter(name => name !== "bokeh");
   const packageProgress = () => send({event:"progress",message:`Loading scientific libraries · ${packages.filter(name => Object.hasOwn(python.loadedPackages ?? {}, name)).length} of ${packages.length} packages`});
@@ -154,6 +155,11 @@ async function initialize(origin, framePreparationOnly = false, colorFrames = fa
     for (const request of previous.slice(0, -6)) await cache.delete(request).catch(() => {});
   }
   python.FS.mkdirTree("/science");
+  if (candidateOnly) {
+    globalThis.CandidateFitWorkers.initialize(python, data);
+    initialized = true;
+    return manifest.pythonSha256;
+  }
   python.unpackArchive(data, "zip", { extractDir: "/science" });
   step(5, "Loading frame analysis");
   python.globals.set("_origin", origin);
@@ -227,6 +233,15 @@ const DISK_RUNTIME_WAITS = [2, 5, 10, 20];
 async function execute(message) {
   const { id, command, jobId } = message;
   if (!/^[a-f0-9-]{36}$/.test(jobId)) throw new Error("Invalid browser observation");
+  if (command === "fit-candidates") {
+    if (message.origin !== location.origin || (boot && !candidateOnly)) throw new Error("Expected an isolated fitting worker.");
+    candidateOnly = true;
+    boot ??= initialize(message.origin, true);
+    if (await boot !== message.digest) throw new Error("Fit helper uses a different science bundle.");
+    const result = globalThis.CandidateFitWorkers.fit(python, message);
+    return globalThis.postMessage({ id, result }, [result.buffer]);
+  }
+  if (candidateOnly) throw new Error("This interpreter only fits candidates.");
   if (!boot) {
     preparationOnly = message.command === 'preparation-setup';
     boot = initialize(message.origin, preparationOnly, message.review?.frames?.some(frame => frame.bayer_pattern));
@@ -415,6 +430,7 @@ _warm_result
   }
   if (command === "prepare-reduce") return send({ id, result: true });
   const request = {...message};
+  delete request.fitCores;
   if (command === 'solve-copy-match') {
     if (diskStore || !(message.image instanceof Uint8Array)) throw new Error('Expected an isolated reference image.');
     python.FS.writeFile(`${root}/reference.fits`, message.image);
@@ -422,7 +438,9 @@ _warm_result
   }
   if (command.startsWith('preparation-')) for (const key of ['source','files','calibrations','review']) delete request[key];
   python.globals.set("_request_json", JSON.stringify(request));
-  const result = JSON.parse(python.runPython("json.dumps(engine.dispatch(json.loads(_request_json)), allow_nan=False)"));
+  const dispatch = "json.dumps(engine.dispatch(json.loads(_request_json)), allow_nan=False)";
+  const result = JSON.parse(command === "reduce" && globalThis.CandidateFitWorkers
+    ? await globalThis.CandidateFitWorkers.dispatch(python, message, dispatch) : python.runPython(dispatch));
   if (diskFailure) throw new Error(diskFailure);
   if (sourceReadFailure) throw new Error(sourceReadFailure);
   if (command === 'inspect' && diskStore && mountedZip && /^[a-f0-9]{64}$/.test(result.sourceSha256)) {
