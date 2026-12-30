@@ -4,6 +4,8 @@ from functools import lru_cache, wraps
 import importlib.util
 import logging
 from pathlib import Path
+import sys
+from types import FunctionType
 
 import numpy as np
 from scipy.optimize import least_squares
@@ -80,7 +82,106 @@ def reference_target_fitter(filename):
     return guarded_centroid(namespace["fit_centroid"], namespace["mesh_box"], status)
 
 
+def centroid_kernel():
+    """evaluate scipy differences using interpreter math"""
+    import base64
+    import hashlib
+    import js
+    from pyodide.ffi import to_js
+    from pyodide_js import _module
+    from .exotic_centroid_data import WASM, WASM_SHA256
+
+    binary = base64.b64decode(WASM, validate=True)
+    if hashlib.sha256(binary).hexdigest() != WASM_SHA256:
+        raise ValueError("Centroid kernel digest mismatch")
+    imports = js.Object.new()
+    imports.env = js.Object.new()
+    for name in ("pow", "exp", "sin", "cos"):
+        symbol = "_" + name
+        args = (1., 2.) if name == "pow" else (0.,)
+        getattr(_module, symbol)(*args)  #resolve lazy math binding
+        setattr(imports.env, "power" if name == "pow" else name, getattr(_module, symbol))
+    module = js.WebAssembly.Module.new(to_js(binary))
+    exports = js.WebAssembly.Instance.new(module, imports).exports
+    start = exports.__heap_base.value
+    exports.memory.grow(2)  #space for eleven pixel arrays
+    memory = exports.memory.buffer
+
+    def evaluate(packed, n):
+        if not 2 <= n <= 961 or packed.shape != (21 + 4 * n,) or packed.dtype != np.float64:
+            return None
+        out = start + packed.nbytes
+        js.Float64Array.new(memory, start, packed.size).assign(packed)
+        if exports.jacobian(start, n, out):
+            result = np.empty((7, n), dtype=np.float64)
+            js.Float64Array.new(memory, out, result.size).assign_to(result.ravel())
+            return result.T
+        return None
+    return evaluate
+
+
+def accelerated_centroid(original):
+    """leave weighting and all solver decisions upstream"""
+    if sys.platform != "emscripten" or not isinstance(original, FunctionType):
+        return original
+    try:
+        import scipy
+        from .exotic_claret import with_globals
+        if (scipy.__version__ != "1.12.0" or original.__module__ != "exotic.exotic"
+                or original.__qualname__ != "fit_centroid" or original.__globals__.get("least_squares") is not least_squares):
+            return original
+        psf = original.__defaults__[0]
+        if psf.__name__ != "gaussian_psf" or original.__globals__.get("gaussian_psf") is not psf:
+            return original
+        approximate = least_squares.__globals__["approx_derivative"]
+        standard = approximate.__globals__["_dense_difference"]
+        kernel = centroid_kernel()
+    except Exception:
+        return original
+    verified = False
+
+    def solve(fn, *args, **kwargs):
+        if (kernel is None or kwargs.get("method") != "trf" or np.geterr()["under"] != "ignore"
+                or fn.__code__.co_freevars != ("psf_function", "subarray", "xv", "yv")):
+            return least_squares(fn, *args, **kwargs)
+        model, data, xv, yv = (cell.cell_contents for cell in fn.__closure__)
+        n = data.size
+        if (model is not psf or not 2 <= n <= 961 or type(data) is not np.ndarray
+                or data.dtype not in (np.float32, np.float64) or xv.shape != data.shape or yv.shape != data.shape):
+            return least_squares(fn, *args, **kwargs)
+        packed = np.empty(21 + 4 * n, dtype=np.float64)
+        packed[21:-n].reshape(3, n)[:] = xv.ravel(), yv.ravel(), data.ravel()
+
+        def dense(fun, x0, f0, h, use_one_sided, method):
+            nonlocal kernel, verified
+            if (kernel is not None and method == "3-point" and x0.shape == h.shape == use_one_sided.shape == (7,)
+                    and f0.shape == (n,) and x0.dtype == h.dtype == f0.dtype == np.float64):
+                try:
+                    packed[:21].reshape(3, 7)[:] = x0, h, use_one_sided
+                    packed[-n:] = f0
+                    result = kernel(packed, n)
+                except Exception:
+                    kernel = result = None
+                if result is not None:
+                    if verified:
+                        return result
+                    #verify the first actual star
+                    expected = standard(fun, x0, f0, h, use_one_sided, method)
+                    verified = result.tobytes() == expected.tobytes()
+                    if not verified:
+                        kernel = None
+                    return expected
+            return standard(fun, x0, f0, h, use_one_sided, method)
+
+        derivative = with_globals(approximate, _dense_difference=dense)
+        solver = with_globals(least_squares, approx_derivative=derivative)
+        return solver(fn, *args, **kwargs)
+    return with_globals(original, least_squares=solve)
+
+
 def guarded_centroid(original, mesh_box, status):
+    measure = accelerated_centroid(original)
+
     @wraps(original)
     def fit(data, pos, starIndex, *args, **kwargs):
         #match upstream box argument
@@ -102,6 +203,6 @@ def guarded_centroid(original, mesh_box, status):
             if code not in status.statusByFilename.get(filename, {}):
                 status._logError(code, message)
             return np.full(7, np.nan)
-        return original(data, pos, starIndex, *args, **kwargs)
+        return measure(data, pos, starIndex, *args, **kwargs)
     fit.masked_fits = 0
     return fit
