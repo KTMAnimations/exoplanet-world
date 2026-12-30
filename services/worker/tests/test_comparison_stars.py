@@ -333,6 +333,47 @@ class ComparisonStarTests(unittest.TestCase):
                 measure.assert_called_once()
 
 
+class ImagePeakTests(unittest.TestCase):
+    def test_sparse_peak_order_matches_full_filter_on_each_detector(self):
+        from scipy.ndimage import maximum_filter
+        from app.comparison_stars import _brightest_image_peaks
+        rng = np.random.default_rng(42)
+        for dtype in (np.float64, np.uint16, np.float32):
+            data = np.rint(rng.normal(100., 2., (540, 640))).astype(dtype)
+            data[::9, ::10] = 500
+            data[::17, ::23] = 600
+            data[::27, 319:321] = [700, 900]
+            data[88:96, 190:198] = 800
+            if data.dtype.kind == "f":
+                data[::31, ::7] = np.nan
+                data[::59, 1::17] = np.inf
+                data[::67, 1::11] = -np.inf
+            before = data.copy()
+            for left, right in ((0, 640), (0, 320), (320, 640)):
+                finite = np.isfinite(data)
+                finite[:, :left] = finite[:, right:] = False
+                pixels = np.where(finite, data, -np.inf)
+                sky = float(np.median(data[finite]))
+                noise = max(.01, float(1.4826 * np.median(np.abs(data[finite] - sky))))
+                peaks = np.argwhere((pixels == maximum_filter(pixels, size=9)) & (pixels > sky + 5 * noise))
+                order = sorted(peaks, key=lambda point: pixels[tuple(point)], reverse=True)[:100]
+                expected = [(int(x), int(y)) for y, x in order]
+                self.assertEqual(_brightest_image_peaks(data, left, right, Event()), expected)
+            np.testing.assert_array_equal(data, before)
+
+    def test_dense_plateaus_blank_fields_and_cancellation(self):
+        from app.comparison_stars import _brightest_image_peaks
+        data = np.zeros((900, 1000))
+        data[300:, :500] = 200
+        self.assertEqual(_brightest_image_peaks(data, 0, 1000, Event()), [(x, 300) for x in range(100)])
+        blank = np.full((80, 100), np.nan)
+        self.assertEqual(_brightest_image_peaks(blank, 0, 100, Event()), [])
+        event = Event()
+        event.set()
+        with self.assertRaises(InterruptedError):
+            _brightest_image_peaks(data, 0, 1000, event)
+
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -320,22 +320,61 @@ def measure_star(data: np.ndarray, x: float, y: float, *, saturation=None, raw=N
             "snr": round(snr, 1), "flux": flux, "peak": peak}
 
 
+def _brightest_image_peaks(data, left, right, event):
+    """Find the 100 brightest 9x9 maxima, keeping scan order for ties."""
+    from .image_analysis import ImageAnalysis
+    if event.is_set():
+        raise InterruptedError
+    image = data[:, left:right]
+    analysis = ImageAnalysis(image)
+    if not analysis.finite.size:
+        return []
+    if image.dtype in (np.float64, np.uint16):
+        sky, noise = analysis.sky
+    else:
+        #preserve original deviation precision
+        sky = float(np.median(analysis.finite))
+        noise = float(1.4826 * np.median(np.abs(analysis.finite - sky)))
+    threshold = sky + 5 * max(.01, noise)
+    valid = analysis.finite.size == image.size
+    del analysis
+    above = image > threshold
+    if not valid:
+        above &= np.isfinite(image)
+    if image.dtype not in (np.float64, np.uint16) or np.count_nonzero(above) > 262144:
+        from scipy.ndimage import maximum_filter
+        pixels = np.where(np.isfinite(image), image, -np.inf)
+        indices = np.flatnonzero((pixels == maximum_filter(pixels, size=9)) & (pixels > threshold))
+        order = np.argsort(-pixels.ravel()[indices], kind="stable")[:100]
+        yy, xx = np.divmod(indices[order], image.shape[1])
+        return list(zip((xx + left).tolist(), yy.tolist()))
+    #test only bright pixels in batches
+    yy, xx = np.divmod(np.flatnonzero(above), image.shape[1])
+    values = image[yy, xx].astype(np.float64, copy=False)
+    order = np.argsort(-values, kind="stable")
+    offsets = np.arange(-4, 5)
+    peaks = []
+    for start in range(0, order.size, 2048):
+        if event.is_set():
+            raise InterruptedError
+        batch = order[start:start + 2048]
+        rows = np.clip(yy[batch, None] + offsets, 0, image.shape[0] - 1)
+        cols = np.clip(xx[batch, None] + offsets, 0, image.shape[1] - 1)
+        patches = image[rows[:, :, None], cols[:, None, :]]
+        if not valid:
+            patches[~np.isfinite(patches)] = -np.inf
+        maxima = batch[values[batch] == np.max(patches, axis=(1, 2))]
+        peaks.extend(zip((xx[maxima] + left).tolist(), yy[maxima].tolist()))
+        if len(peaks) >= 100:
+            break
+    return peaks[:100]
+
+
 def image_candidates(data, wcs, known, event):
     """back up incomplete catalogs with image peaks"""
-    from scipy.ndimage import maximum_filter
-    finite = np.isfinite(data)
     left, right = solved_columns(wcs, data.shape[1])
-    finite[:, :left] = False
-    finite[:, right:] = False
-    values = data[finite]
-    if not values.size:
-        return []
-    sky = float(np.median(values))
-    noise = max(.01, float(1.4826 * np.median(np.abs(values - sky))))
-    pixels = np.where(finite, data, -np.inf)
-    peaks = np.argwhere((pixels == maximum_filter(pixels, size=9)) & (pixels > sky + 5 * noise))
-    order = sorted(peaks, key=lambda point: pixels[tuple(point)], reverse=True)[:100]
-    points = [(int(x), int(y)) for y, x in order if left + 22 <= x < right - 22 and 22 <= y < data.shape[0] - 22]
+    order = _brightest_image_peaks(data, left, right, event)
+    points = [(x, y) for x, y in order if left + 22 <= x < right - 22 and 22 <= y < data.shape[0] - 22]
     if not points:
         return []
     positions = wcs.pixel_to_world(*zip(*points)).icrs
