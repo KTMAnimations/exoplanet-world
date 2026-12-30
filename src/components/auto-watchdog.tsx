@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { PAGE_BUILD, currentSiteBuild, reportAutoReview, setAutoMoving, setSiteBuild, siteOutdated, useAutoImports, useAutoMode, useAutoQueue, useAutoStage, useSiteUpdating } from "@/lib/auto-mode";
+import { PAGE_BUILD, currentSiteBuild, reportAutoReview, setAutoMoving, setSiteBuild, siteOutdated, useAutoImports, useAutoMode, useAutoMoving, useAutoQueue, useAutoStage, useSiteUpdating } from "@/lib/auto-mode";
 import { AUTO_MOVE_IDLE_MS, AUTO_UPDATE_ALLOWANCE_MS, WHOLE_QUEUE, autoFitting, autoMoveStep, autoStatusDue, autoStatusLine, autoStopNotes, autoStopped, autoWatchTick, parseAutoWatch,
   probeSite, watchedJob, type WatchedJob } from "@/lib/auto-watchdog";
 import { AUTO_STALL_NOTE, autoImportReady, autoStopPaused, canStartAutoImport } from "@/lib/auto-queue";
@@ -23,18 +23,30 @@ export function AutoWatchdog({ user, jobs, browserJobs }: { user: { id: string }
   const lanes = stage?.lanes.map(lane => lane.id).join() ?? "";
   const laneMessages = stage?.lanes.map(lane => `${lane.id.slice(0, 8)} ${lane.message}`).join(" ; ") ?? "";
   const laneProgress = new Map(stage?.lanes.map(lane => [lane.id, `${lane.message}|${lane.percent ?? ""}`]) ?? []);
-  const latest = useRef({ items, imports, jobs, browserJobs, updating, elsewhere: Boolean(stage?.elsewhere), lanes, laneMessages, laneProgress });
-  useEffect(() => { latest.current = { items, imports, jobs, browserJobs, updating, elsewhere: Boolean(stage?.elsewhere), lanes, laneMessages, laneProgress }; });
+  const moving = useAutoMoving(), occupied = Boolean(lanes || stage?.imports.importing || autoFitting(browserJobs));
+  const wake = useRef<(() => void) | null>(null);
+  const latest = useRef({ items, imports, jobs, browserJobs, updating, elsewhere: Boolean(stage?.elsewhere), lanes, laneMessages, laneProgress, occupied });
+  useEffect(() => { latest.current = { items, imports, jobs, browserJobs, updating, elsewhere: Boolean(stage?.elsewhere), lanes, laneMessages, laneProgress, occupied }; });
+  useEffect(() => {
+    if (moving && !occupied) wake.current?.();
+  }, [moving, occupied]);
   useEffect(() => {
     if (!on || !userId) return;
-    let stop = () => {}, ended = false, updatingSince = 0, acting = false, reported = 0, lastInput = Date.now();
+    let stop = () => {}, ended = false, updatingSince = 0, acting = false, checking = false, reported = 0, lastInput = Date.now();
     //never reload under active user
-    const touched = () => { lastInput = Date.now(); };
+    const touched = () => { lastInput = Date.now(); setAutoMoving(false); };
     const inputs = ["pointerdown", "keydown", "wheel", "touchstart"] as const;
     for (const name of inputs) window.addEventListener(name, touched, { passive: true, capture: true });
+    const movement = () => {
+      const current = latest.current;
+      if (current.elsewhere || current.updating || !canReloadForUpdate() || reloadClosesSomething()) return "stay";
+      return autoMoveStep({ outdated: siteOutdated(), fitting: current.occupied,
+        idle: document.visibilityState === "hidden" || Date.now() - lastInput >= AUTO_MOVE_IDLE_MS });
+    };
     const look = async () => {
       if (ended || acting) return;
-      const site = await probeSite();
+      checking = true;
+      const site = await probeSite().finally(() => { checking = false; });
       if (ended) return;
       if (site.up) setSiteBuild(site.build);
       const now = Date.now(), current = latest.current;
@@ -54,17 +66,18 @@ export function AutoWatchdog({ user, jobs, browserJobs }: { user: { id: string }
           context: { updating: current.updating, outdated: siteOutdated(), site: currentSiteBuild(), hidden: document.visibilityState === "hidden", stopped } });
       }
       //reload onto newer release when idle
-      const move = current.elsewhere || !canReloadForUpdate() || reloadClosesSomething() ? "stay" : autoMoveStep({ outdated: siteOutdated(), fitting: autoFitting(current.browserJobs) || current.lanes !== "",
-        idle: document.visibilityState === "hidden" || now - lastInput >= AUTO_MOVE_IDLE_MS });
+      const move = site.up ? movement() : "stay";
       setAutoMoving(move !== "stay");
       if (move === "reload") {
         acting = true;
         try {
-          if (!site.up) return;
           reportClientProblem({ kind: "auto-update", message: "Reloading onto the new release", detail: `${PAGE_BUILD} → ${currentSiteBuild()}`,
             context: { open: open.length, imports: waitingImports.length } });
-          await new Promise(resolve => setTimeout(resolve, 1500));
-          if (!ended && !reloadForUpdateOnce()) setAutoMoving(false);
+          await new Promise<void>(resolve => backgroundTimeout(resolve, 1500));
+          if (ended) return;
+          const next = movement();
+          if (next !== "reload") { setAutoMoving(next === "hold"); return; }
+          if (!reloadForUpdateOnce()) setAutoMoving(false);
         } finally { acting = false; }
         return;
       }
@@ -101,9 +114,15 @@ export function AutoWatchdog({ user, jobs, browserJobs }: { user: { id: string }
         if (!ended) window.location.reload();
       } finally { acting = false; }
     };
-    const again = () => { stop = backgroundTimeout(() => { void look().finally(() => { if (!ended) again(); }); }, 60_000); };
+    const again = (delay = 60_000) => { stop = backgroundTimeout(() => { void look().finally(() => { if (!ended) again(); }); }, delay); };
+    //resume immediately after the last lane
+    wake.current = () => {
+      if (ended || checking || acting) return;
+      stop();
+      again(0);
+    };
     again();
-    return () => { ended = true; stop(); setAutoMoving(false); for (const name of inputs) window.removeEventListener(name, touched, { capture: true }); };
+    return () => { ended = true; wake.current = null; stop(); setAutoMoving(false); for (const name of inputs) window.removeEventListener(name, touched, { capture: true }); };
   }, [on, userId]);
   return null;
 }

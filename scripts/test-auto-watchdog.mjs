@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import ts from "typescript";
+import * as watchdog from "../src/lib/auto-watchdog.ts";
+import * as queue from "../src/lib/auto-queue.ts";
 import { AUTO_STALL_MS, AUTO_WATCH_GAP_MS, WHOLE_QUEUE, autoFitting, autoMoveStep, autoStatusDue, autoStatusLine, autoStopNotes, autoStopped, autoWatchTick, parseAutoWatch, probeSite, watchedJob } from "../src/lib/auto-watchdog.ts";
 
 const MINUTE = 60_000;
@@ -112,6 +116,74 @@ test("a page moves onto a newer release only when nobody is using it, and not wh
   //fit would restart so hold then reload
   assert.equal(autoMoveStep({ outdated: true, idle: true, fitting: true }), "hold");
   assert.equal(autoMoveStep({ outdated: true, idle: true, fitting: false }), "reload");
+});
+
+test("a held unattended tab wakes on drain and rechecks work and input before reloading", async () => {
+  const code = ts.transpileModule(readFileSync(new URL("../src/components/auto-watchdog.tsx", import.meta.url), "utf8"), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  for (const interrupt of ["none", "input", "dialog", "fit", "offline", "elsewhere", "deployment"]) {
+    const stage = { lanes: [{ id: "one" }], imports: { importing: {} } };
+    const tab = new EventTarget(), page = { visibilityState: "hidden" };
+    const refs = [], effects = [], scheduled = new Map();
+    let moving = false, reloads = 0, cursor = 0, blocked = false, online = true, updating = false;
+    const user = { id: "user" }, browserJobs = [];
+    const mocks = {
+      react: {
+        useRef: initial => refs[cursor++] ??= { current: initial },
+        useEffect: (fn, deps) => {
+          const previous = effects[cursor];
+          if (!deps || !previous || deps.some((val, i) => val !== previous.deps[i])) {
+            previous?.clean?.();
+            effects[cursor] = { deps, clean: fn() };
+          }
+          cursor++;
+        },
+      },
+      "@/lib/auto-queue": queue,
+      "@/lib/auto-mode": { useAutoMode: () => ({ enabled: true }), useAutoStage: () => stage, useSiteUpdating: () => updating,
+        useAutoImports: () => ({ items: [] }), useAutoQueue: () => ({ items: [] }), useAutoMoving: () => moving,
+        setAutoMoving: value => { moving = value; }, setSiteBuild() {}, siteOutdated: () => true, currentSiteBuild: () => "next" },
+      "@/lib/auto-watchdog": { ...watchdog, probeSite: async () => ({ up: online, build: online ? "next" : null }) },
+      "@/lib/background-timer": { backgroundTimeout: (fn, delay) => { scheduled.set(fn, delay); return () => scheduled.delete(fn); } },
+      "@/lib/client-log": { canReloadForUpdate: () => true, reportClientProblem() {}, reloadForUpdateOnce: () => { reloads++; return true; } },
+      "@/lib/reload-holds": { reloadClosesSomething: () => blocked },
+    };
+    const exports = {};
+    vm.runInNewContext(code, { exports, require: name => mocks[name], window: tab, document: page });
+    const render = () => { cursor = 0; exports.AutoWatchdog({ user, jobs: [], browserJobs }); };
+    const fire = async delay => {
+      assert.deepEqual([...scheduled.values()], [delay], interrupt);
+      const fn = scheduled.keys().next().value;
+      scheduled.delete(fn);
+      fn();
+      await new Promise(resolve => setImmediate(resolve));
+      render();
+    };
+    render();
+    await fire(MINUTE);
+    assert.equal(moving, true);
+    stage.lanes = [];
+    render();
+    assert.deepEqual([...scheduled.values()], [MINUTE]);
+    stage.imports.importing = null;
+    render();
+    if (interrupt === "offline") online = false;
+    await fire(0);
+    if (online) {
+      if (interrupt === "input") { page.visibilityState = "visible"; tab.dispatchEvent(new Event("keydown")); }
+      if (interrupt === "dialog") blocked = true;
+      if (interrupt === "fit") browserJobs.push({ state: "running", progress: 30, controlledHere: true });
+      if (interrupt === "elsewhere") stage.elsewhere = true;
+      if (interrupt === "deployment") updating = true;
+      render();
+      await fire(1500);
+    }
+    assert.equal(reloads, Number(interrupt === "none"), interrupt);
+    assert.equal(moving, interrupt === "none" || interrupt === "fit", interrupt);
+    for (const entry of effects) entry?.clean?.();
+    assert.equal(scheduled.size, 0);
+  }
 });
 
 test("only a fit this tab runs holds the page back", () => {

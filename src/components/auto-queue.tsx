@@ -148,7 +148,7 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   const lanes = updating || moving ? chosen.filter(item => item.state === "working") : chosen;
 
   //archive picks imported one at time
-  const canImport = !updating && turn.canImport(lanes);
+  const canImport = !updating && (!moving || lanes.length > 0) && turn.canImport(lanes);
   const [importTick, setImportTick] = useState(0);
   const importing = useRef(false);
   const importAfter = useRef<ReturnType<typeof autoImportPause> | null>(null);
