@@ -31,6 +31,8 @@ NAME = re.compile(r"noirlab-[a-f0-9]{32}\.fits\.fz")
 MAX_FRAMES = 5000
 MAX_FILE = 64 * 1024**2          #unbinned y4kcam frames are 12 23 mb
 MAX_ROWS = 20_000                #one search response holds few thousand files
+#group rows for lossless browser reads
+RICE_TILE_ROWS = 128
 #share transfers and bound decoded images
 TRANSFER_LIMIT = 4
 TRANSFERS = BoundedSemaphore(TRANSFER_LIMIT)
@@ -463,7 +465,7 @@ def select(run_id_value, search, *, source=None, today=None):
         raise ValueError("Too many frames. Use the source archive for this night.")
     return {**{k: v for k, v in run.items() if k not in {"science_md5"}}, "files": files, "darks": len(chosen["dark"]),
             "calibration": {role: len(items) for role, items in chosen.items()}, "acknowledgement": ACKNOWLEDGEMENT,
-            "source_url": SOURCE + "/portal/search/"}
+            "rice_tile_rows": RICE_TILE_ROWS, "source_url": SOURCE + "/portal/search/"}
 
 
 def label_key(value):
@@ -537,12 +539,13 @@ def verify_checksums(data):
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            with fits.open(io.BytesIO(data), memmap=False, lazy_load_hdus=False) as hdus:
+            #verify stored tables without unpacking headers
+            with fits.open(io.BytesIO(data), memmap=False, lazy_load_hdus=False, disable_image_compression=True) as hdus:
                 last = hdus[-1].fileinfo()
                 if len(hdus) < 2 or len(data) < last["datLoc"] + last["datSpan"]:
                     raise DamagedImage("NOIRLab returned an incomplete image. Retry the import.")
                 for hdu in hdus:
-                    header = getattr(hdu, "_header", hdu.header)  #stored compressed header holds the sums
+                    header = hdu.header
                     if ("DATASUM" in header and hdu.verify_datasum() != 1) or ("CHECKSUM" in header and hdu.verify_checksum() != 1):
                         raise DamagedImage("NOIRLab returned a damaged image. Retry the import.")
     except DamagedImage:
@@ -644,7 +647,7 @@ def transcode(data, frame_entry, *, target=None, layout=None, host=None):
     return stored, header
 
 
-def _transcode_verified(data, frame_entry, target, layout, host, *, inspect):
+def _transcode_verified(data, frame_entry, target, layout, host, *, inspect, tile_rows=RICE_TILE_ROWS):
     role = frame_entry["role"]
     if role not in FOLDERS:
         raise ValueError("Unexpected NOIRLab calibration role.")
@@ -699,7 +702,10 @@ def _transcode_verified(data, frame_entry, target, layout, host, *, inspect):
     stored = io.BytesIO()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")  #long comments get shortened to fit
-        fits.HDUList([fits.PrimaryHDU(), fits.CompImageHDU(data=image, header=header, compression_type="RICE_1")]).writeto(
+        #preserve older archive checksums on restore
+        tile_shape = (tile_rows, image.shape[1]) if tile_rows else None
+        compressed = fits.CompImageHDU(data=image, header=header, compression_type="RICE_1", tile_shape=tile_shape)
+        fits.HDUList([fits.PrimaryHDU(), compressed]).writeto(
             stored, output_verify="silentfix")
     stored = stored.getvalue()
     with fits.open(io.BytesIO(stored), memmap=False) as check:
@@ -741,6 +747,8 @@ def damaged_limit(science_frames):
 
 def check_manifest(manifest):
     files, damaged = manifest.get("files"), manifest.get("damaged", [])
+    if "rice_tile_rows" in manifest and (type(manifest["rice_tile_rows"]) is not int or manifest["rice_tile_rows"] != RICE_TILE_ROWS):
+        raise ValueError("Unsupported NOIRLab compression layout.")
     if (not isinstance(files, list) or not files or len(files) > MAX_FRAMES or not isinstance(damaged, list)
             or any(not isinstance(item, dict) or item.get("role") != "science"
                    or not re.fullmatch(r"[a-f0-9]{32}", str(item.get("id"))) for item in damaged)):
@@ -830,7 +838,8 @@ def import_archive(root: Path, progress, cancelled):
         def convert(data, item, stopped):
             try:
                 with _slot(CONVERSIONS, stopped):
-                    stored, header, warning = _transcode_verified(data, item, target, layout, host, inspect=True)
+                    stored, header, warning = _transcode_verified(data, item, target, layout, host, inspect=True,
+                                                                tile_rows=manifest.get("rice_tile_rows"))
             except UnusableFrame as error:
                 #skip one bad calibration frame
                 return None, str(error), hashlib.sha256(data).hexdigest(), None, None

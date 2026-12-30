@@ -137,6 +137,21 @@ test('safe worker reads recover from a service blip and discard the failed respo
   assert.equal(calls, 2); assert.equal(cancelled, 1);
 });
 
+test('only confirmed unstarted archive imports take the busy retry path', async () => {
+  const request = { jobId: "night", archiveRun: "run", archiveProvider: "noirlab", inspectOnly: true };
+  const lookup = () => Response.json({detail: "Archive unavailable."}, {status: 503, headers: {"X-Archive-Retry": "lookup"}});
+  let calls = 0;
+  const first = worker(async () => { calls++; return lookup(); });
+  await assert.rejects(first.createWorkerJob(request), error => error instanceof Response && error.status === 409);
+  assert.equal(calls, 1);
+  const uncertain = worker(async () => {
+    if (++calls === 2) throw new TypeError("Connection closed");
+    return lookup();
+  });
+  await assert.rejects(uncertain.createWorkerJob(request), error => error instanceof Response && error.status === 502);
+  assert.equal(calls, 4);
+});
+
 test('worker mutations are not replayed after an uncertain response', async () => {
   let calls = 0;
   const api = worker(async () => { calls++; return new Response('<html>Unavailable</html>', { status: 503 }); });

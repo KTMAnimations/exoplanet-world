@@ -1405,7 +1405,13 @@ def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
         try:
             manifest = raw_archives.select(request.archive_provider, request.archive_run, request.archive_query) if request.archive_run else liverpool.select(request.liverpool_run, request.liverpool_query) if request.liverpool_run else lco.select(request.lco_run, request.lco_query) if request.lco_run else microobservatory.select(request.microobservatory_run)
         except ValueError as exc:
-            raise HTTPException(status_code=422, detail=str(exc)) from exc
+            from requests import RequestException
+            from .liverpool import ArchiveUnavailable
+            temporary = (raw_archives.unavailable(exc) or isinstance(exc, ArchiveUnavailable)
+                         or isinstance(exc.__cause__, (RequestException, json.JSONDecodeError)))
+            #only new selections have no job
+            headers = {"X-Archive-Retry": "lookup"} if temporary and known is None else None
+            raise HTTPException(status_code=503 if temporary else 422, detail=str(exc), headers=headers) from exc
     with job_lock:
         root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", "/work")).resolve(), request.job_id)
         importing = request.microobservatory_run is not None or request.lco_run is not None or request.liverpool_run is not None or request.archive_run is not None or any((root / name).is_file() for name in input_retention.MANIFESTS)

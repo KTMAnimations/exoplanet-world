@@ -204,6 +204,14 @@ class SearchTests(unittest.TestCase):
                                   (ValueError("Choose a NOIRLab sequence from the results."), 422)):
                 with patch.object(main.raw_archives, "listing", side_effect=error):
                     self.assertEqual(TestClient(main.app).get("/archives/noirlab", params=fields, headers=headers).status_code, status)
+                request = {"job_id": "test-night", "archive_path": "test-night/input.zip", "inspect_only": True,
+                           "archive_provider": "noirlab", "archive_run": "e"*64, "archive_query": fields}
+                with patch.object(main, "store", main.JobStore()), patch.object(main.raw_archives, "select", side_effect=error):
+                    response = TestClient(main.app).post("/jobs", headers=headers, json=request)
+                    self.assertEqual(response.status_code, status)
+                    self.assertEqual(response.headers.get("X-Archive-Retry"), "lookup" if status == 503 else None)
+                    self.assertEqual(response.json()["detail"], str(error))
+                    self.assertIsNone(main.store.get(request["job_id"]))
 
     def test_archive_errors_are_temporary_and_bad_searches_are_not(self):
         for status, error in ((503, noirlab.ArchiveUnavailable), (429, noirlab.ArchiveUnavailable), (400, ValueError)):
@@ -440,6 +448,7 @@ class CalibrationTests(unittest.TestCase):
         self.assertEqual(roles, ["science"] * 14 + ["bias"] * 7 + ["flat"] * 5)
         self.assertEqual(manifest["id"], self.run["id"])
         self.assertEqual(manifest["calibration"], {"bias": 7, "dark": 0, "flat": 5})
+        self.assertEqual(manifest["rice_tile_rows"], noirlab.RICE_TILE_ROWS)
         self.assertEqual(manifest["acknowledgement"], ACKNOWLEDGEMENT)
         self.assertNotIn("science_md5", manifest)
         self.assertEqual(noirlab.check_manifest(manifest), manifest["files"])
@@ -522,6 +531,7 @@ class TranscodeTests(unittest.TestCase):
             self.assertEqual(len(hdus), 2)
             self.assertIsInstance(hdus[1], fits.CompImageHDU)
             self.assertEqual(hdus[1].compression_type, "RICE_1")
+            self.assertEqual(hdus[1].tile_shape, (noirlab.RICE_TILE_ROWS, LAYOUTS[layout]["shape"][1]))
             pixels = hdus[1].data
         expected = expected_image(layout, arrays)
         self.assertEqual(pixels.shape, LAYOUTS[layout]["shape"])
@@ -1087,6 +1097,24 @@ class ImportTests(unittest.TestCase):
         FakeCache.saved = {first["filename"]: noirlab.transcode(self.bodies[self.manifest["files"][1]["url"]], self.manifest["files"][1])[0]}
         with self.assertRaisesRegex(ValueError, "Saved NOIRLab frames differ"):
             self.run_import()
+
+    def test_restore_retains_the_original_rice_tile_size(self):
+        frame = self.manifest["files"][0]
+        legacy = self.run_import().written[frame["filename"]]
+        with fits.open(io.BytesIO(legacy)) as hdus:
+            self.assertEqual(hdus[1].tile_shape, (1, 1024))
+            original, header = hdus[1].data.copy(), hdus[1].header.copy()
+        self.tearDown()
+        self.setUp()
+        updated = {**self.manifest, "rice_tile_rows": noirlab.RICE_TILE_ROWS}
+        (self.root / noirlab.MANIFEST).write_text(json.dumps(updated))
+        grouped = self.run_import().written[frame["filename"]]
+        with fits.open(io.BytesIO(grouped)) as hdus:
+            self.assertEqual(hdus[1].tile_shape, (noirlab.RICE_TILE_ROWS, 1024))
+            np.testing.assert_array_equal(hdus[1].data, original)
+            self.assertEqual(hdus[1].header.tostring(), header.tostring())
+        with self.assertRaisesRegex(ValueError, "compression layout"):
+            noirlab.check_manifest({**updated, "rice_tile_rows": 10000000})
 
     def test_cancellation_stops_before_publication(self):
         cancelled = threading.Event()
