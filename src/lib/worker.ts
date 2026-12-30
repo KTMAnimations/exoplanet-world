@@ -205,6 +205,10 @@ export async function createWorkerJob(input: {
   const payload = (await workerPayload(response, "Could not read the worker response")) as WorkerStatus | { detail?: string } | null;
   if (!response.ok) {
     const detail = payload && "detail" in payload ? payload.detail : null;
+    //retries reuse the existing archive manifest
+    if (input.inspectOnly && response.status === 409 && detail === "Waiting for your other download to finish.") {
+      throw new Response(detail, { status: 409 });
+    }
     if (archive) throw new Response(detail || "Could not start the archive import.", { status: response.status < 500 ? response.status : 502 });
     throw new Error(detail || `EXOTIC worker returned ${response.status}.`);
   }

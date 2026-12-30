@@ -290,6 +290,12 @@ const STORAGE_HICCUP = /^(Could not (save|read) browser data|Browser storage (is
 //server busy so retry later
 const SERVER_LATER = /^(Waiting for your other download to finish|The worker queue is full)/;
 export const autoRetryLater = (status: number, message: string) => [408, 429, 500, 502, 503, 504].includes(status) || status === 409 && SERVER_LATER.test(message);
+//busy slots did not attempt delivery
+export function autoRetryPause(status?: number, message = "", now = Date.now()): Partial<AutoQueueItem> {
+  return status === 409 && SERVER_LATER.test(message)
+    ? { state: "waiting", openAfter: now + 30_000 }
+    : { state: "waiting", retriedAt: now };
+}
 //server still preparing the night
 const MOVE_REFUSED = /^Only an observation waiting for review can move to this browser\./;
 const TRANSIENT_OPEN = /^(Could not open this observation\. Try again\.|Scientific runtime stopped\. Try again\.|The local filesystem encountered an I\/O error\.|Original file unavailable\. Reconnect it\.|Could not save the original input reference\.|An original frame failed its integrity check\.)/;
@@ -714,6 +720,30 @@ export function activeAutoDownload(jobs: readonly Pick<JobRecord, "state" | "pro
   const downloads = jobs.filter(job => !job.execution && (job.state === "running" || job.state === "queued")
     && job.progress < 19 && isArchiveSource(job.sourceName));
   return (downloads.find(job => job.state === "running") ?? downloads[0])?.id;
+}
+
+//share the account slot with retries
+export function autoDownloadTurn(items: AutoQueueItem[], jobs: readonly JobRecord[], stored: ReadonlySet<string>,
+  starting: boolean, now = Date.now()) {
+  const active = activeAutoDownload(jobs);
+  const updated = active && jobs.find(job => job.id === active)?.updatedAt;
+  //allow recovery from stale account status
+  const busy = starting || Boolean(updated && Math.abs(now - Date.parse(updated)) < 2 * RETRY_PAUSE);
+  let retry: string | undefined;
+  const candidates = items.filter(item => {
+    if (item.state !== "waiting" && item.state !== "working") return true;
+    if (item.execution === "browser" && stored.has(item.id)) return true;
+    const account = jobs.find(job => job.id === item.id);
+    if (!account || account.execution || !isArchiveSource(account.sourceName)
+        || (account.state !== "failed" && !expired(account))) return true;
+    const step = autoStep(item, undefined, account, false, undefined, now);
+    if (step.kind !== "again" && step.kind !== "fetch") return true;
+    if (busy || retry || (item.state === "waiting" && !autoReady(item, { account, stored: false }, undefined, now))) return false;
+    retry = item.id;
+    return true;
+  });
+  const canImport = (lanes: AutoQueueItem[]) => !busy && !lanes.some(item => item.id === retry) && canStartAutoImport(items, now);
+  return { active, candidates, canImport };
 }
 
 export function autoImportPause(message: string, download?: string, now = Date.now()) {

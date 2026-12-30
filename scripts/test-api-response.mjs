@@ -137,6 +137,15 @@ test('safe worker reads recover from a service blip and discard the failed respo
   assert.equal(calls, 2); assert.equal(cancelled, 1);
 });
 
+test('a retry using a saved manifest preserves a busy account response', async () => {
+  const detail = "Waiting for your other download to finish.";
+  const api = worker(async () => Response.json({ detail }, { status: 409 }));
+  const response = await api.createWorkerJob({ jobId: "night", inspectOnly: true }).catch(error => error);
+  assert.ok(response instanceof Response);
+  assert.equal(response.status, 409);
+  assert.equal(await response.text(), detail);
+});
+
 test('only confirmed unstarted archive imports take the busy retry path', async () => {
   const request = { jobId: "night", archiveRun: "run", archiveProvider: "noirlab", inspectOnly: true };
   const lookup = () => Response.json({detail: "Archive unavailable."}, {status: 503, headers: {"X-Archive-Retry": "lookup"}});

@@ -15,8 +15,8 @@ import type { ReductionSelection } from "@/lib/reduction-selection";
 import { reductionProgress } from "@/lib/reduction-progress";
 import { saveExecutionChoice } from "@/lib/reduction-execution";
 import { navigateInPlace } from "@/lib/in-place-navigation";
-import { canStartAutoImport, AUTO_IMPORT_ENDPOINT, autoOpenFailure, autoRetryLater, autoDiskBudget, autoDiskNeed, fitAutoDisk, autoDownloadAhead, appendAutoNote, autoOpeningMessage, withoutStallNote, autoQueueProgress, autoProgressTasks, autoCandidate, autoReclaims, autoImportOutcome, autoReady, autoStep, autoWeight, currentAutoItems, enqueueAuto, retryFailedAuto, retryFailedImports, reconcileAuto, removeAutoImport, retryStoppedAuto,
-  activeAutoDownload, autoSavePending, autoImportReady, autoImportPause, remainingImportPause, settleCatalogCheck, recheckImports, settleAutoImport, updateAutoItem, type AutoFacts, type AutoImportProvider, type AutoQueueItem } from "@/lib/auto-queue";
+import { AUTO_IMPORT_ENDPOINT, autoOpenFailure, autoRetryLater, autoDiskBudget, autoDiskNeed, fitAutoDisk, autoDownloadAhead, appendAutoNote, autoOpeningMessage, withoutStallNote, autoQueueProgress, autoProgressTasks, autoCandidate, autoReclaims, autoImportOutcome, autoReady, autoStep, autoWeight, currentAutoItems, enqueueAuto, retryFailedAuto, retryFailedImports, reconcileAuto, removeAutoImport, retryStoppedAuto,
+  autoDownloadTurn, autoRetryPause, autoSavePending, autoImportReady, autoImportPause, remainingImportPause, settleCatalogCheck, recheckImports, settleAutoImport, updateAutoItem, type AutoFacts, type AutoImportProvider, type AutoQueueItem } from "@/lib/auto-queue";
 import { backgroundTimeout } from "@/lib/background-timer";
 import { noteAutoImported, reportAutoReview, useBrowserDevice, setAutoHost, setAutoImportStage, setAutoLaneStage, setAutoQueueStage, useAutoCapacity, useAutoHost, useAutoImports, useAutoLane, useAutoMode, useAutoQueue, useAutoMoving, useAutoReviewMessage, useAutoStage, useSiteUpdating } from "@/lib/auto-mode";
 import { setConcurrentObservations } from "@/lib/local-compute-budget";
@@ -135,12 +135,24 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded, enabled, stale, candidateKey, change]);
 
+  const turn = autoDownloadTurn(items, jobs, stored, Boolean(stage?.userId === userId && stage?.imports.importing), now);
+  //take as many lanes as cores allow
+  const updating = useSiteUpdating(), moving = useAutoMoving();
+  const capacity = useAutoCapacity();
+  const weight = (item: AutoQueueItem) => autoWeight(jobs.find(job => job.id === item.id) ?? browserJobs.find(job => job.id === item.id));
+  const disk = useBrowserStorageUse();
+  const diskBudget = autoDiskBudget(disk?.quota, disk?.used);
+  const diskNeed = (item: AutoQueueItem) => autoDiskNeed(jobs.find(job => job.id === item.id) ?? browserJobs.find(job => job.id === item.id), stored.has(item.id));
+  const picked = owner ? currentAutoItems(turn.candidates, item => autoReady(item, facts(item.id), device, now), capacity, weight) : [];
+  const chosen = disk ? fitAutoDisk(picked, disk.used, diskBudget, diskNeed) : picked;
+  const lanes = updating || moving ? chosen.filter(item => item.state === "working") : chosen;
+
   //archive picks imported one at time
-  const canImport = canStartAutoImport(items, now);
+  const canImport = !updating && turn.canImport(lanes);
   const [importTick, setImportTick] = useState(0);
   const importing = useRef(false);
   const importAfter = useRef<ReturnType<typeof autoImportPause> | null>(null);
-  const activeDownload = activeAutoDownload(jobs);
+  const activeDownload = turn.active;
   const importKey = nextImport?.key;
   const changeImports = imports.change;
   const checkAt = Math.min(...imports.items.map(item => item.state !== "failed" ? item.checkAt ?? Infinity : Infinity));
@@ -185,16 +197,6 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [owner, enabled, loaded, importKey, canImport, activeDownload, importTick, changeImports]);
 
-  //take as many lanes as cores allow
-  const updating = useSiteUpdating(), moving = useAutoMoving();
-  const capacity = useAutoCapacity();
-  const weight = (item: AutoQueueItem) => autoWeight(jobs.find(job => job.id === item.id) ?? browserJobs.find(job => job.id === item.id));
-  const disk = useBrowserStorageUse();
-  const diskBudget = autoDiskBudget(disk?.quota, disk?.used);
-  const diskNeed = (item: AutoQueueItem) => autoDiskNeed(jobs.find(job => job.id === item.id) ?? browserJobs.find(job => job.id === item.id), stored.has(item.id));
-  const picked = owner ? currentAutoItems(items, item => autoReady(item, facts(item.id), device, now), capacity, weight) : [];
-  const chosen = disk ? fitAutoDisk(picked, disk.used, diskBudget, diskNeed) : picked;
-  const lanes = updating || moving ? chosen.filter(item => item.state === "working") : chosen;
   //extra interpreters judged against cores left
   const local = lanes.filter(item => item.execution === "browser").length;
   useEffect(() => { setConcurrentObservations(local); return () => setConcurrentObservations(1); }, [local]);
@@ -339,7 +341,10 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
           change(list => updateAutoItem(list, id, { state: "waiting", [count]: (list.find(item => item.id === id)?.[count] ?? 0) + 1, retriedAt: Date.now() }));
         } catch (reason) {
           //no answer keeps place and retries later
-          change(list => updateAutoItem(list, id, reason instanceof ApiResponseError && !autoRetryLater(reason.status, reason.message) ? { state: "failed", note: apiErrorMessage(reason, "Could not retry this observation") } : { state: "waiting", retriedAt: Date.now() }));
+          const error = reason instanceof ApiResponseError ? reason : undefined;
+          change(list => updateAutoItem(list, id, error && !autoRetryLater(error.status, error.message)
+            ? { state: "failed", note: apiErrorMessage(error, "Could not retry this observation") }
+            : autoRetryPause(error?.status, error?.message)));
         } finally { retrying.current = false; }
       })();
       return;

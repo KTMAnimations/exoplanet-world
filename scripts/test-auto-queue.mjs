@@ -393,6 +393,47 @@ test("any number of archive datasets can be picked, each once, without asking th
   assert.equal(full.length, AUTO_IMPORT_LIMIT);
 });
 
+test("an active archive download leaves reductions running and gives a due retry the next turn", async () => {
+  const { autoDownloadTurn, currentAutoItems } = await import("../src/lib/auto-queue.ts");
+  const now = Date.now();
+  const active = { id: "active", sourceName: "NOIRLab-test.zip", progress: 8, state: "running", updatedAt: new Date(now).toISOString() };
+  const failed = { id: "partial", sourceName: "ESO-test.zip", progress: 5, state: "failed",
+    error: "ESO could not deliver the next FITS frame. Verified 70 of 205 frames. Retry; completed frames are saved." };
+  const expired = { id: "expired", sourceName: "LCO-test.zip", state: "ready", inputs: { expired: true, restore: "archive" } };
+  const partial = item("partial"), restore = item("expired", { execution: "server" }), ready = item("ready"), working = item("working", { state: "working" });
+  const queue = [working, partial, restore, ready];
+  const select = turn => currentAutoItems(turn.candidates, () => true, { lanes: 3, memory: 10 });
+  for (const job of [active, { ...active, state: "queued" }]) {
+    const turn = autoDownloadTurn(queue, [job, failed, expired], new Set(), false, now);
+    assert.deepEqual(select(turn), [working, ready]);
+    assert.equal(autoDownloadTurn([], [job], new Set(), false, now).canImport([]), false);
+  }
+  const clear = [{ ...active, state: "ready" }, failed, expired];
+  const next = autoDownloadTurn(queue, clear, new Set(), false, now);
+  assert.deepEqual(select(next), [working, partial, ready]);
+  const retry = autoDownloadTurn([partial], clear, new Set(), false, now);
+  assert.equal(retry.canImport(select(retry)), false);
+  assert.equal(retry.canImport([]), true);
+  const delayed = autoDownloadTurn([{ ...partial, retriedAt: now - 1000 }, restore], clear, new Set(), false, now);
+  assert.deepEqual(select(delayed), [restore]);
+  assert.equal(delayed.canImport(select(delayed)), false);
+  assert.deepEqual(select(autoDownloadTurn(queue, clear, new Set(["partial"]), true, now)), [working, partial, ready]);
+  assert.deepEqual(select(autoDownloadTurn(queue, [active, failed, expired], new Set(), false, now + 121_000)), [working, partial, ready]);
+});
+
+test("a busy account does not restart the archive outage delay", async () => {
+  const { autoRetryPause } = await import("../src/lib/auto-queue.ts");
+  const now = Date.now();
+  const partial = item("night", { retriedAt: now - 610_000, deliveryAttempts: 3 });
+  const account = { state: "failed", sourceName: "ESO-test.zip", error: "ESO could not deliver the next FITS frame." };
+  const [waiting] = updateAutoItem([partial], partial.id, autoRetryPause(409, "Waiting for your other download to finish.", now));
+  assert.equal(waiting.retriedAt, partial.retriedAt);
+  assert.equal(waiting.deliveryAttempts, 3);
+  assert.equal(autoReady(waiting, { account }, undefined, now + 1000), false);
+  assert.equal(autoReady(waiting, { account }, undefined, now + 30_000), true);
+  assert.deepEqual(autoRetryPause(503, "Archive unavailable.", now), { state: "waiting", retriedAt: now });
+});
+
 test("the account download finishing wakes a waiting import without bypassing other limits", async () => {
   const { activeAutoDownload, autoImportPause, remainingImportPause } = await import("../src/lib/auto-queue.ts");
   const job = { id: "first", sourceName: "NOIRLab-WASP-4.zip", progress: 3, state: "running" };
