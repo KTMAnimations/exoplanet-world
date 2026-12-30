@@ -644,6 +644,45 @@ test('a solved target is selected automatically and requests frame-bound suggest
   harness.cleanup();
 });
 
+test('auto mode preserves a saved target when resuming an interrupted comparison check', async () => {
+  const Suggestions = () => {};
+  const props = { ...aidProps, auto: true, target: [343, 37], selectedComparisons: [],
+    onApplyTarget: () => assert.fail('The existing target must stay selected'), onApplySuggestions() {} };
+  const harness = hookHarness('../src/components/reference-aids.tsx', props, async () => Response.json({
+    ...solution('succeeded'), wcs_sha256: 'saved', chart_projection_version: 3,
+    markers: [{ kind: 'catalog-target', pixel: [344.3, 35.5] }],
+  }), { './comparison-suggestions': { ComparisonSuggestions: Suggestions } });
+  const tree = await harness.settle();
+  const request = nodes(tree).find(node => node.type === Suggestions).props.autoRequest;
+  assert.deepEqual(Array.from(request.target), props.target);
+  assert.equal(request.wcsDigest, 'saved');
+  harness.cleanup();
+});
+
+test('a target catalog outage retries once without restarting the plate solve or replacing a scheduled retry', async () => {
+  for (const [auto, scheduled, expected] of [[true, false, 1], [false, false, 0], [true, true, 0]]) {
+    const timers = [], posts = [];
+    const harness = hookHarness('../src/components/reference-aids.tsx', { ...aidProps, auto }, async (url, options) => {
+      if (options.method === 'POST') posts.push(url);
+      return Response.json({ ...solution('succeeded'), wcs_sha256: 'fixed', catalog_state: 'unavailable', chart_projection_version: 3,
+        catalog_retry_at: scheduled ? Date.now() / 1000 + 60 : 0 });
+    }, { '@/lib/background-timer': { backgroundTimeout(callback, delay) {
+      const timer = { callback, delay }; timers.push(timer); return () => { timer.cancelled = true; };
+    } } });
+    await harness.settle();
+    for (let i = 0; i < 3; i++) {
+      const timer = timers.find(row => !row.cancelled && !row.fired && row.delay === 3000);
+      if (!timer) break;
+      timer.fired = true;
+      timer.callback();
+      await harness.settle();
+    }
+    assert.equal(posts.length, expected);
+    if (expected) assert.match(posts[0], /selection\/catalog$/);
+    harness.cleanup();
+  }
+});
+
 test('reopening a saved target and comparisons does not automatically request suggestions again', async () => {
   const Suggestions = () => {};
   const harness = hookHarness('../src/components/reference-aids.tsx', {
@@ -1012,6 +1051,61 @@ test('opening Select stars joins or restores the warmed comparison check and app
     await harness.settle({ ...props, selectedComparisons: [[200, 100]] });
     assert.ok(calls.length > 0 && calls.every(([url, method]) => method === 'GET' && url.includes('wcs_digest=wcs')));
     assert.deepEqual(JSON.parse(JSON.stringify(applied)), [[[200, 100]]]);
+    harness.cleanup();
+  }
+});
+
+test('an unattended comparison check recovers a busy worker and applies passing stars once', async () => {
+  const timers = [], applied = [], activity = [];
+  let attempts = 0, state = 'idle';
+  const props = { ...suggestionProps, target: suggestionRequest.target, auto: true,
+    onApply: pixels => applied.push(pixels), onActivity: next => activity.push(next) };
+  const harness = hookHarness('../src/components/comparison-suggestions.tsx', props, async (_url, options) => {
+    if (options.method === 'POST') {
+      if (++attempts === 1) return Response.json({ error: 'Another browser operation is running.' }, { status: 409 });
+      state = 'succeeded';
+    }
+    return Response.json({ ...solution(state), target: props.target, filter_name: 'V', method: 'hybrid',
+      stars: state === 'succeeded' ? [{ pixel: [200, 100], label: '70', source: 'AAVSO', magnitude: null }] : [] });
+  }, { '@/lib/background-timer': { backgroundTimeout(callback, delay) {
+    const timer = { callback, delay }; timers.push(timer);
+    return () => { timer.cancelled = true; };
+  } } });
+  await harness.settle();
+  assert.equal(attempts, 1);
+  assert.match(activity.at(-1).message, /Retrying comparison/);
+  timers.find(timer => !timer.cancelled && timer.delay === 3000).callback();
+  await harness.settle();
+  assert.equal(attempts, 2);
+  assert.deepEqual(JSON.parse(JSON.stringify(applied)), [[[200, 100]]]);
+  harness.cleanup();
+});
+
+test('a failed comparison request never counts as a measured empty star field', async () => {
+  for (const [state, warnings, outcome] of [['failed', [], 'failed'], ['succeeded', [], 'empty'],
+    ['succeeded', ['Gaia lookup failed; Gaia color and quality checks are unavailable.'], 'failed']]) {
+    let posts = 0;
+    const timers = [], activity = [];
+    const props = { ...suggestionProps, target: suggestionRequest.target, auto: true,
+      onApply: () => assert.fail('No stars passed'), onActivity: next => activity.push(next) };
+    const harness = hookHarness('../src/components/comparison-suggestions.tsx', props, async (_url, options) => {
+      if (options.method === 'POST') posts++;
+      return Response.json({ ...solution(state), target: props.target, filter_name: 'V', method: 'hybrid', warnings,
+        message: state === 'failed' ? 'Worker stopped' : 'No stars passed', stars: [] });
+    }, { '@/lib/background-timer': { backgroundTimeout(callback, delay) {
+      const timer = { callback, delay }; timers.push(timer);
+      return () => { timer.cancelled = true; };
+    } } });
+    await harness.settle();
+    for (let i = 0; i < 4; i++) {
+      const timer = timers.find(row => !row.cancelled && !row.fired);
+      if (!timer) break;
+      timer.fired = true;
+      timer.callback();
+      await harness.settle();
+    }
+    assert.equal(posts, state === 'failed' ? 3 : 0);
+    assert.equal(activity.at(-1)?.comparison, outcome);
     harness.cleanup();
   }
 });

@@ -8,6 +8,7 @@ import type { Pixel } from "@/lib/reduction-selection";
 import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import { validateAidReference, type ReferenceActivity } from "@/lib/reference-aids";
 import { useSpreadFrames } from "@/lib/star-check-frames";
+import { backgroundTimeout } from "@/lib/background-timer";
 
 type SuggestedStar = { pixel: Pixel; label: string; source: string; fwhm: number | null; snr: number | null;
   magnitude: number | null; magnitude_band: string | null; reasons: string[] };
@@ -52,6 +53,7 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
   const [resultIdentity, setResultIdentity] = useState("");
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState("");
+  const [submission, setSubmission] = useState<{ key: string; attempts: number; problem?: string } | null>(null);
   const identity = JSON.stringify([jobId, reference.reference_file, reference.frame_review_revision, planetName, target, filterName, calibrated, method, wcsDigest, spreadFrames]);
   const currentIdentity = useRef(identity);
   const consumedRequest = useRef<SuggestionRequest | null>(null);
@@ -82,35 +84,36 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
   useEffect(() => {
     if (!ready || targetX === undefined || targetY === undefined || !filterName.trim()) return;
     const abort = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
+    let cancelPoll: (() => void) | undefined;
     const poll = async () => {
       try {
         const search = new URLSearchParams({ reference_file: reference.reference_file, revision: reference.frame_review_revision,
           planet_name: planetName, target_x: String(targetX), target_y: String(targetY), filter_name: filterName,
           calibrated: String(calibrated), method, ...(wcsDigest ? { wcs_digest: wcsDigest } : {}), ...(spreadFrames ? { spread_frames: "true" } : {}) });
-        const response = await fetch(`/api/jobs/${jobId}/selection/suggestions?${search}`, { cache: "no-store", signal: abort.signal });
+        const response = await fetch(`/api/jobs/${jobId}/selection/suggestions?${search}`, { cache: "no-store", signal: AbortSignal.any([abort.signal, AbortSignal.timeout(45_000)]) });
         const next = await readApiResponse<Suggestions>(response, "Could not check star suggestions");
         validateAidReference(next, { ...reference, planet_name: planetName });
         if (abort.signal.aborted || currentIdentity.current !== identity) return;
         setResult(next); setResultIdentity(identity); setError("");
         if (next.state === "queued" || next.state === "solving") {
           if (response.whenUpdated) response.whenUpdated(abort.signal, poll, 3000);
-          else timer = setTimeout(poll, 3000);
+          else cancelPoll = backgroundTimeout(poll, 3000);
         }
       } catch (reason) {
         if (!abort.signal.aborted) {
           setError(apiErrorMessage(reason, "Could not check star suggestions"));
-          timer = setTimeout(poll, 6000);
+          cancelPoll = backgroundTimeout(poll, 6000);
         }
       }
     };
     void poll();
-    return () => { abort.abort(); clearTimeout(timer); };
+    return () => { abort.abort(); cancelPoll?.(); };
   }, [fetch, jobId, reference, planetName, targetX, targetY, filterName, calibrated, method, wcsDigest, spreadFrames, ready, identity, active]);
 
   const suggest = useCallback(async () => {
     if (!canSuggest) return;
     pendingAcceptance.current = identity;
+    if (auto) setSubmission(previous => ({ key: identity, attempts: previous?.key === identity ? previous.attempts + 1 : 1 }));
     setStarting(true); setError("");
     try {
       const response = await fetch(`/api/jobs/${jobId}/selection/suggestions`, { method: "POST", headers: { "Content-Type": "application/json" },
@@ -120,9 +123,14 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
       validateAidReference(next, { ...reference, planet_name: planetName });
       if (currentIdentity.current === identity) { setResult(next); setResultIdentity(identity); }
     } catch (reason) {
-      if (currentIdentity.current === identity) { pendingAcceptance.current = null; setError(apiErrorMessage(reason, "Could not suggest comparison stars")); }
+      if (currentIdentity.current === identity) {
+        const message = apiErrorMessage(reason, "Could not suggest comparison stars");
+        if (auto) setSubmission(previous => previous?.key === identity ? { ...previous, problem: message } : previous);
+        else pendingAcceptance.current = null;
+        setError(message);
+      }
     } finally { setStarting(false); }
-  }, [fetch, canSuggest, jobId, reference, planetName, target, filterName, calibrated, method, wcsDigest, spreadFrames, identity]);
+  }, [auto, fetch, canSuggest, jobId, reference, planetName, target, filterName, calibrated, method, wcsDigest, spreadFrames, identity]);
 
   useEffect(() => {
     if (!autoRequest || consumedRequest.current === autoRequest || disabled || starting || !canSuggest || (!current && !error)
@@ -152,13 +160,34 @@ export function ComparisonSuggestions({ jobId, reference, planetName, target, fi
     if (pixels.length) onApply(pixels);
   }, [current, identity, starting, disabled, selectedComparisons, onApply, autoRequest]);
 
+  const requestMatches = auto && !!autoRequest && autoRequest.reference_file === reference.reference_file
+    && autoRequest.frame_review_revision === reference.frame_review_revision && autoRequest.planet_name === planetName
+    && autoRequest.calibrated === calibrated && autoRequest.wcsDigest === wcsDigest
+    && autoRequest.target[0] === targetX && autoRequest.target[1] === targetY;
+  const sent = submission?.key === identity ? submission : null;
+  const empty = requestMatches && current?.state === "succeeded" && !current.stars.length;
+  const catalogIssue = empty && current?.warnings?.find(text => /lookup failed|lookup is unavailable/i.test(text));
+  const failed = requestMatches && !active && !disabled && canSuggest && current?.state !== "cancelled"
+    && (current?.state === "failed" || current?.state !== "succeeded" && sent?.problem);
+  const attempts = sent?.attempts ?? 0;
+  const retry = Boolean(failed && attempts < 3);
+  useEffect(() => {
+    if (!retry || consumedRequest.current !== autoRequest) return;
+    return backgroundTimeout(() => {
+      if (currentIdentity.current === identity && consumedRequest.current === autoRequest) void suggest();
+    }, attempts < 2 ? 3000 : 10_000);
+  }, [retry, attempts, autoRequest, identity, suggest]);
   const completed = running?.completed_frames, total = running?.total_frames;
   const startedAt = running?.started_at === undefined ? undefined : running.started_at * 1000;
   const activityMessage = total && total > 0 && completed !== undefined ? "Checking comparison stars…"
     : running?.message || "Checking comparison stars…";
+  const problem = catalogIssue || (failed && !retry ? sent?.problem || current?.message || "Comparison-star check failed." : "");
   useEffect(() => {
-    onActivity?.(active ? { message: activityMessage, completed, total, blocking: false, startedAt } : null);
-  }, [onActivity, active, activityMessage, completed, total, startedAt]);
+    onActivity?.(active ? { message: activityMessage, completed, total, blocking: false, startedAt }
+      : retry ? { message: "Retrying comparison-star check…", blocking: false }
+      : problem ? { message: problem, comparison: "failed", blocking: false }
+      : empty ? { message: "No comparison stars passed the checks.", comparison: "empty", blocking: false } : null);
+  }, [onActivity, active, activityMessage, completed, total, startedAt, retry, problem, empty]);
   useEffect(() => () => onActivity?.(null), [onActivity]);
 
   //star caveats already shown on its row

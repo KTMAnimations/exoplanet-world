@@ -54,6 +54,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, auto = f
   const [suggestionRequest, setSuggestionRequest] = useState<SuggestionRequest | null>(null);
   const [suggestionActivity, setSuggestionActivity] = useState<ReferenceActivity | null>(null);
   const automaticAttempt = useRef<string | null>(null);
+  const catalogRetried = useRef<string | null>(null);
   const earlyRequest = useRef<AbortController | null>(null);
   const currentPlanet = useRef(planetName);
   const solveGeneration = useRef(0);
@@ -192,21 +193,21 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, auto = f
 
   useEffect(() => {
     if (disabled || calibrating || starting || !onApplyTarget || solvedX === undefined || solvedY === undefined
-      || (targetX !== undefined && (targetX !== solvedX || targetY !== solvedY))) return;
+      || (!auto && targetX !== undefined && (targetX !== solvedX || targetY !== solvedY))) return;
+    const pixel: Pixel = targetX !== undefined && targetY !== undefined ? [targetX, targetY] : [solvedX, solvedY];
     const key = JSON.stringify([jobId, reference.reference_file, reference.frame_review_revision, planetName, showCalibrated,
-      currentSolution?.wcs_sha256, solvedX, solvedY]);
+      currentSolution?.wcs_sha256, ...pixel]);
     if (adoptedTargets.current.has(key)) return;
     let cancelled = false;
     void Promise.resolve().then(() => {
       if (cancelled || adoptedTargets.current.has(key)) return;
       adoptedTargets.current.add(key);
-      const pixel: Pixel = [solvedX, solvedY];
       if (targetX === undefined) onApplyTarget(pixel);
       if (!selectedComparisons?.length) setSuggestionRequest({ reference_file: reference.reference_file, frame_review_revision: reference.frame_review_revision,
         planet_name: planetName, calibrated: showCalibrated, wcsDigest: currentSolution?.wcs_sha256, target: pixel });
     });
     return () => { cancelled = true; };
-  }, [disabled, calibrating, starting, onApplyTarget, solvedX, solvedY, targetX, targetY, selectedComparisons?.length, jobId, reference, planetName, showCalibrated, currentSolution?.wcs_sha256]);
+  }, [auto, disabled, calibrating, starting, onApplyTarget, solvedX, solvedY, targetX, targetY, selectedComparisons?.length, jobId, reference, planetName, showCalibrated, currentSolution?.wcs_sha256]);
 
   const send = useCallback(async <T,>(aid: string, method: "POST" | "DELETE", body?: unknown, signal?: AbortSignal): Promise<T> => {
     const search = method === "DELETE" ? `?${new URLSearchParams({ reference_file: reference.reference_file, revision: reference.frame_review_revision, planet_name: planetName,
@@ -289,15 +290,29 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, auto = f
     catch (reason) { setError({ action: "stop", message: apiErrorMessage(reason, "Could not stop plate solving") }); }
     finally { setStopping(false); setRetryVersion(value => value + 1); }
   };
-  const retryCatalog = async () => {
+  const retryCatalog = useCallback(async () => {
     setCatalogStarting(true); setError(current => current?.action === "catalog" ? null : current);
     try {
-      const next = await send<PlateSolution>("catalog", "POST", { ...body, planet_name: planetName });
+      const next = await send<PlateSolution>("catalog", "POST", { reference_file: reference.reference_file,
+        revision: reference.frame_review_revision, calibrated: showCalibrated, planet_name: planetName });
+      if (currentPlanet.current !== planetName || next.planet_name !== planetName) return;
       setSolution(next); onSolution(next); setRetryVersion((value) => value + 1);
       setError(current => current?.action === "catalog" ? null : current);
     } catch (reason) { setError({ action: "catalog", message: apiErrorMessage(reason, "Could not retry catalog lookup") }); }
     finally { setCatalogStarting(false); }
-  };
+  }, [send, reference, showCalibrated, planetName, onSolution]);
+  useEffect(() => {
+    if (!auto || preparingDuringReview || disabled || active || calibrating || catalogStarting || otherVersion
+      || target || solvedTarget || currentSolution?.state !== "succeeded" || currentSolution.solver === "header"
+      || currentSolution.catalog_state !== "unavailable" || currentSolution.catalog_retry_at) return;
+    const key = JSON.stringify([automaticIdentity, currentSolution.wcs_sha256]);
+    if (catalogRetried.current === key) return;
+    return backgroundTimeout(() => {
+      catalogRetried.current = key;
+      void retryCatalog();
+    }, 3000);
+  }, [auto, preparingDuringReview, disabled, active, calibrating, catalogStarting, otherVersion,
+    target, solvedTarget, currentSolution, automaticIdentity, retryCatalog]);
   const activityMessage = disabled ? "" : calibrating ? restoring ? "Restoring calibrated reference frame…" : "Calibrating reference frame…"
     : starting || active || headerSolvePending ? "Plate solving reference frame…"
       : catalogStarting || !statusError && currentSolution?.state === "succeeded" && currentSolution.catalog_state === "pending" ? solvedTarget ? "Loading comparison stars…" : "Looking up target and catalog stars…"
@@ -308,7 +323,9 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, auto = f
   //solve clock must not restart here
   const startedAt = activityMessage === suggestionActivity?.message ? suggestionActivity.startedAt
     : active && !calibrating && currentSolution?.started_at ? Math.round(currentSolution.started_at * 1000) : undefined;
-  useEffect(() => { onActivity?.(activityMessage ? { message: activityMessage, blocking: activityBlocking, completed, total, startedAt } : null); }, [onActivity, activityMessage, activityBlocking, completed, total, startedAt]);
+  const comparison = activityMessage === suggestionActivity?.message ? suggestionActivity.comparison : undefined;
+  useEffect(() => { onActivity?.(activityMessage ? { message: activityMessage, blocking: activityBlocking, completed, total, startedAt,
+    ...(comparison ? { comparison } : {}) } : null); }, [onActivity, activityMessage, activityBlocking, completed, total, startedAt, comparison]);
   useEffect(() => () => onActivity?.(null), [onActivity]);
   //warm the result select stars requests
   const earlySuggestions = useRef<string | null>(null);

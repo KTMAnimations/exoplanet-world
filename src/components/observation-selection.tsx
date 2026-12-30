@@ -1098,13 +1098,20 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       && solution.frame_review_revision === review.revision && solution.planet_name === planetName;
     if (!solved || !solution) {
       const idle = Boolean(solution && !plateSolveActive(solution.state));
-      return wait("Plate solving the reference frame", idle ? 2 * 60_000 : 30 * 60_000,
+      const stopped = solution?.state === "failed" && !solution.submission_id && !solution.superseded;
+      return wait("Plate solving the reference frame", stopped ? 6000 : idle ? 2 * 60_000 : 30 * 60_000,
         solution?.state === "failed" ? `Plate solving failed. ${solution.message ?? ""}`.trim() : "Plate solving did not finish. Select the target and comparison stars yourself.");
     }
     if (solution.catalog_state === "pending") return wait("Looking up the target and catalog stars", 10 * 60_000, "The catalog lookup did not finish.");
+    if (!target && (solution.catalog_state === "unavailable" || solution.catalog_retry_at)) {
+      return wait("Retrying target catalog lookup", 2 * 60_000, "Target catalog unavailable. Try again shortly.");
+    }
     if (!target) return wait("Locating the target star", 90_000, "The target star was not located on the solved image. Select it yourself.");
     if (!settings.filter_name.trim()) return stop("Choose the observation filter.");
-    if (!comparisons.length) return wait(referenceActivity?.message ?? "Choosing comparison stars", referenceActivity ? 30 * 60_000 : 2 * 60_000, "No comparison stars were suggested. Select them yourself.");
+    if (!comparisons.length && referenceActivity?.comparison === "empty") return unusable("No comparison stars", referenceActivity.message);
+    if (!comparisons.length && referenceActivity?.comparison === "failed") return stop(`Comparison-star check failed. ${referenceActivity.message}`);
+    if (!comparisons.length) return wait(referenceActivity?.message ?? "Choosing comparison stars", referenceActivity ? 30 * 60_000 : 2 * 60_000,
+      "Comparison-star checks did not finish. Try again shortly.");
     const running = referenceActivity ?? diagnosticActivity;
     if (running) return wait(running.message, 30 * 60_000);
     if (checkingTarget) return wait("Checking the target star", 10 * 60_000, "The target check did not finish.");

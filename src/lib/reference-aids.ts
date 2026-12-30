@@ -1,6 +1,7 @@
 import type { FramePreview } from "./frames";
 
-export type ReferenceActivity = { message: string; completed?: number; total?: number; blocking?: boolean; startedAt?: number };
+export type ReferenceActivity = { message: string; completed?: number; total?: number; blocking?: boolean; startedAt?: number;
+  comparison?: "failed" | "empty" };
 
 export type CalibrationReport = {
   engine: string; available: boolean; counts: { bias: number; dark: number; flat: number };
