@@ -13,9 +13,10 @@ try {
   const { python, manifest } = await loadRuntime(runtime, cache);
   pool = new SharedWasmPhotometry(runtime, cache, manifest.pythonSha256);
   pool.disabled = false; //explicitly exercises two workers in this test
-  let batches = 0, reused = 0;
+  let batches = 0, reused = 0, packed = 0;
   python.globals.set("_batch", (...args) => {
     batches++;
+    if (JSON.parse(args[3]).shape.length === 3) packed++;
     const result = pool.measure(...args);
     if (result) reused++;
     return result;
@@ -64,9 +65,15 @@ assert actual.tobytes() == expected.tobytes()
 assert [(type(w.message), str(w.message)) for w in actual_warnings] == [(type(w.message), str(w.message)) for w in expected_warnings]
 # A warned frame cannot poison the next valid frame or disable normal reuse.
 assert grid(parallel, pixels.copy()).tobytes() == grid(serial, pixels).tobytes()
+for dtype in ('<f8', '>f8'):
+    large = np.random.default_rng(509).normal(901, 15, (1024, 1120)).astype(dtype)
+    large[180, 200] = np.nan
+    assert grid(parallel, large).tobytes() == grid(serial, large).tobytes()
+    assert len(parallel.results) == 1140
 `);
-  assert.equal(batches, 5);
-  assert.equal(reused, 4);
+  assert.equal(batches, 7);
+  assert.equal(reused, 6);
+  assert.equal(packed, 2);
   assert.equal(pool.workers.length, 2);
   python.globals.set("_fit_batch", (...args) => pool.fit(...args));
   python.runPython(`

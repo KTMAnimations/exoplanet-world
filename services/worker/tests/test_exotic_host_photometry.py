@@ -80,6 +80,43 @@ def test_other_callers_mutable_images_and_unrecognized_grids_keep_upstream_behav
         assert grid(adapter, small, [(100., 100.), (150., 150.)]).tobytes() == grid(original, small, [(100., 100.), (150., 150.)]).tobytes()
 
 
+def test_large_star_crops_preserve_ties_neighbors_and_distinct_backgrounds():
+    original, adapter, _, _ = setup()
+    measure, events = host.worker_kernel()
+    centers = [(472.5, 651.5), (855.5, 110.5), (np.nextafter(523.5, np.inf), 193.75)]
+    data = np.random.default_rng(517).normal(155, 7, (1024, 1176))
+    data[:300] += 219
+    data[668, 472] = np.nan
+    sizes = []
+
+    def batch(pixels, coordinates, pairs, spec):
+        assert json.loads(spec)['shape'] == list(pixels.shape)
+        assert pixels.dtype.str == json.loads(spec)['dtype']
+        assert pixels.ndim == 3 and pixels.shape[0] == len(centers)
+        sizes.append(pixels.nbytes)
+        values = measure(pixels, coordinates, pairs)
+        assert not events.emitted
+        return values.tobytes()
+
+    with patch.object(host, 'host_measure', batch):
+        for frame in (data, data.astype('>f8')):
+            expected = grid(original, frame, centers)
+            actual = grid(adapter, frame, centers)
+            assert actual.tobytes() == expected.tobytes()
+            assert len(adapter.results) == 1140
+    assert len(sizes) == 2 and max(sizes) < data.nbytes // 100
+
+
+def test_full_frame_retained_for_edges_large_boxes_or_roundoff():
+    data = np.zeros((1024, 1024))
+    pairs = np.array([[1.5, 5.], [6., 22.]])
+    for x, radius in [(0., 2.), (1014., 3.), (411., 200.), (np.nan, 3.),
+                      (512.25, np.nextafter(5.25, np.inf) + 1e-14)]:
+        coords = np.array([[0., x, 512.75], [1., 64., 320.]])
+        trials = np.vstack((pairs, [radius, 2.]))
+        pixels, centers = host.star_windows(data, coords, trials)
+        assert pixels is data and centers is coords
+
 def test_actual_grid_and_parameter_bits_are_sent_without_rounding_or_json_numbers():
     _, adapter, pixels, centers = setup()
     centers[0] = (np.nextafter(230.125, np.inf), -0.)

@@ -173,7 +173,8 @@ coordinates = np.frombuffer(_stars.to_py(), dtype=np.float64).reshape(-1, 3)
 pairs = np.frombuffer(_grid.to_py(), dtype=np.float64).reshape(-1, 2)
 with warnings.catch_warnings(record=True) as caught:
     warnings.simplefilter('always')
-    values = _measure(pixels, coordinates[int(_index)::2], pairs)
+    frames = pixels[int(_index)::2] if pixels.ndim == 3 else pixels
+    values = _measure(frames, coordinates[int(_index)::2], pairs)
 None if caught or _events.emitted else values
 `);
         if (values === undefined || values === null) { Atomics.store(status, 0, 3); return; }

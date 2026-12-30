@@ -18,6 +18,43 @@ def key(index, xc, yc, r, dr):
     return (int(index), *(float(value).hex() for value in (xc, yc, r, dr)))
 
 
+def star_windows(data, coordinates, pairs):
+    """copy only verified interior aperture neighborhoods"""
+    if (type(data) is not np.ndarray or data.size < 1024 ** 2 or max(data.shape) > 65536
+            or np.__version__ != "1.26.4" or np.any(pairs <= 0) or not np.isfinite(pairs).all()):
+        return data, coordinates
+    outer = np.max(pairs[:, 0] + 2 + pairs[:, 1])
+    if not 0 < outer <= 128:
+        return data, coordinates
+    margin = int(np.ceil(outer)) + 2
+    size = 2 * margin + 2
+    xy = coordinates[:, 1:]
+    if (not np.isfinite(xy).all() or np.any(xy < margin) or np.any(xy >= data.shape[::-1])
+            or len(xy) * size ** 2 > data.size // 2):
+        return data, coordinates
+    #even origins preserve half pixel rounding
+    origins = 2 * np.floor((xy - margin) / 2)
+    if np.any(origins + size > data.shape[::-1]):
+        return data, coordinates
+    shifted = coordinates.copy()
+    shifted[:, 1:] -= origins
+    local = shifted[:, 1:]
+    if not np.array_equal(np.round(xy) - origins, np.round(local)):
+        return data, coordinates
+    #verify every photutils bounding edge
+    radii = np.unique(pairs[:, 0])[:, None, None]
+    for signed, rounding in ((-radii, np.floor), (radii, np.ceil)):
+        bounds = rounding(xy + signed + .5)
+        moved = rounding(local + signed + .5)
+        if (not np.array_equal(bounds - origins, moved)
+                or not np.array_equal(bounds - .5 - xy, moved - .5 - local)):
+            return data, coordinates
+    packed = np.empty((len(xy), size, size), dtype=data.dtype)
+    for tile, (x, y) in zip(packed, origins.astype(np.intp), strict=True):
+        tile[:] = data[y:y + size, x:x + size]
+    return packed, shifted
+
+
 class HostPhotometry:
     def __init__(self, original, caller_code):
         self.original = original
@@ -66,7 +103,8 @@ class HostPhotometry:
             return
         coordinates = np.asarray(positions, dtype=np.float64)
         try:
-            returned = host_measure(data, coordinates, pairs, json.dumps({'shape': list(data.shape), 'dtype': data.dtype.str, 'errors': errors}))
+            pixels, centers = star_windows(data, coordinates, pairs)
+            returned = host_measure(pixels, centers, pairs, json.dumps({'shape': list(pixels.shape), 'dtype': pixels.dtype.str, 'errors': errors}))
             if returned is None:
                 return
             #typed arrays own their result bytes
@@ -112,8 +150,9 @@ def worker_kernel():
         events.emitted = False
         values = np.empty((len(coordinates), len(pairs), 2), dtype=np.float64)
         for star, (index, xc, yc) in enumerate(coordinates):
+            frame = pixels[star] if pixels.ndim == 3 else pixels
             for trial, (r, dr) in enumerate(pairs):
-                values[star, trial] = kernel(pixels, int(index), xc, yc, r, dr)
+                values[star, trial] = kernel(frame, int(index), xc, yc, r, dr)
         return values
 
     kernel = cached_aperture_kernel(namespace['aperPhot'], caller_code=measure.__code__, batch_grid=True)
