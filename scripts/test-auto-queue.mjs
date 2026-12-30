@@ -737,7 +737,7 @@ test("a review that stops ends as bad data or as a failure, and waits for a pers
   assert.equal(autoStopPaused(first, 1_061_000), false);
   assert.equal(autoStopPaused({}, 1_000_000), false);
   assert.deepEqual(autoReviewStop({ message }, first, 1_100_000), { state: "failed", note: message });
-  //busy sites pass so retry four times
+  //known outages wait through longer interruptions
   const busy = "Could not download this original frame. Service unavailable. Try again shortly.";
   let entry1 = {}, at = 1_000_000;
   for (const [stops, pause] of [[1, 60_000], [2, 180_000], [3, 600_000], [4, 1_800_000]]) {
@@ -747,7 +747,8 @@ test("a review that stops ends as bad data or as a failure, and waits for a pers
     assert.equal(autoStopPaused(entry1, at + pause), false);
     at += pause;
   }
-  assert.deepEqual(autoReviewStop({ message: busy }, entry1, at), { state: "failed", note: busy });
+  assert.deepEqual(autoReviewStop({ message: busy }, entry1, at), { state: "waiting", note: busy, stops: 4, retriedAt: at });
+  assert.deepEqual(autoReviewStop({ message: "Try again shortly." }, entry1, at), { state: "failed", note: "Try again shortly." });
   //resume rows failed after old single rerun
   const older = [{ ...item("restart"), state: "failed", note: busy, stops: 1, retriedAt: 5 },
     { ...item("spent"), state: "failed", note: busy, stops: 4, retriedAt: 5 },
@@ -757,7 +758,7 @@ test("a review that stops ends as bad data or as a failure, and waits for a pers
     { ...item("dropped"), state: "failed", note: "Plate solving failed. Local computation failed. Check your connection." },
     { ...item("busy"), state: "failed", note: "Wait for the current calculation to finish before restoring an observation." }];
   assert.deepEqual(parseAutoQueue(JSON.stringify(older)).map(entry => [entry.id, entry.state, entry.stops]),
-    [["restart", "waiting", 1], ["spent", "failed", 4], ["bad", "failed", undefined], ["other", "failed", 1], ["dropped", "waiting", 1], ["busy", "waiting", 1]]);
+    [["restart", "waiting", 1], ["spent", "waiting", 4], ["bad", "failed", undefined], ["other", "failed", 1], ["dropped", "waiting", 1], ["busy", "waiting", 1]]);
   //paused entry waits then becomes pickable
   const entry = { ...item("night"), ...first }, facts = { stored: true, account: { state: "ready" } };
   assert.equal(autoReady(entry, facts, null, 1_030_000), false);
@@ -1001,6 +1002,75 @@ test("browser opens recover after an outage without spending EXOTIC retries or t
   assert.equal(reconcileAuto([failed], () => facts)[0].state, "failed");
   for (const status of [408, 429, 500, 502, 503, 504]) assert.equal(autoRetryLater(status, "Temporarily unavailable"), true);
   for (const status of [400, 401, 403, 404, 413]) assert.equal(autoRetryLater(status, "Refused"), false);
+});
+
+test("overnight connection losses resume on a bounded schedule and allow another import", async () => {
+  const { autoOpenFailure, canStartAutoImport, autoActivity } = await import("../src/lib/auto-queue.ts");
+  const now = 4_000_000;
+  const facts = { account: { state: "ready" }, stored: true };
+  const delayed = ["Could not open this observation. Check your connection.", "The site is updating.",
+    "Plate solving failed. Could not synchronize browser results. Your files remain in this browser."].map((message, index) => {
+    const previous = item(String(index), { openAttempts: 4, attempts: 1 });
+    const change = autoOpenFailure(previous, message, now);
+    assert.deepEqual(change, { state: "waiting", openAttempts: 4, openAfter: now + 1_800_000 });
+    const [entry] = parseAutoQueue(JSON.stringify([{ ...previous, ...change }]));
+    assert.equal(autoReady(entry, facts, null, now), false);
+    assert.equal(autoReady(entry, facts, null, now + 1_800_000), true);
+    assert.equal(entry.attempts, 1);
+    assert.equal(autoReviewStop({ message }, { stops: 4 }, now).state, "waiting");
+    return entry;
+  });
+  assert.equal(canStartAutoImport(delayed, now), true);
+  assert.equal(canStartAutoImport([...delayed, item("fresh")], now), false);
+  assert.equal(canStartAutoImport([...delayed, ...delayed], now), false);
+  assert.equal(canStartAutoImport(delayed, now + 1_800_000), false);
+  assert.equal(canStartAutoImport(delayed.slice(0, 2), now + 1_800_000), true);
+  const items = delayed.map(entry => ({ ...entry, openAfter: Date.now() + 60_000 }));
+  const summary = autoActivity({ items, imports: [], lanes: [], serverImports: [], importing: null,
+    importNote: null, updating: false, moving: false, elsewhere: false });
+  assert.equal(summary.line, "Waiting to retry observations");
+  assert.equal(summary.percent, 0);
+  assert.equal(autoOpenFailure({ openAttempts: 4 }, "Access denied. Reload and try again.", now).state, "failed");
+  assert.equal(autoOpenFailure({ openAttempts: 4 }, "Original file unavailable. Reconnect it.", now).state, "failed");
+});
+
+test("archive outages can recover after a whole night without weakening refusals or duplicate checks", () => {
+  const [first] = addAutoImport([], { provider: "lco", runId: "a", name: "A" });
+  for (const outcome of [autoImportOutcome(503, "Temporarily unavailable"), autoImportOutcome(429, ""),
+    { kind: "later", message: "Could not reach the server to start this import." }]) {
+    const [held] = settleAutoImport([{ ...first, refusals: 119 }], first.key, outcome, 1000);
+    assert.equal(held.state, "waiting");
+    assert.equal(held.checkAt, 301000);
+    assert.equal(held.bad, undefined);
+    assert.equal(recheckImports([held], 300999)[0].checkAt, 301000);
+    const [ready] = recheckImports([held], 301000);
+    assert.equal(ready.checkAt, undefined);
+    assert.deepEqual(settleAutoImport([ready], ready.key, autoImportOutcome(409, { confirmationRequired: true })), []);
+    assert.equal(settleAutoImport([ready], ready.key, autoImportOutcome(401, ""))[0].state, "failed");
+  }
+});
+
+test("verified partial imports retry delivery separately from reduction attempts", () => {
+  const job = { state: "failed", sourceName: "Liverpool-T1.zip", progress: 12, error: "Liverpool could not deliver the next FITS frame. Verified 17 of 90 frames. Retry; completed frames are saved." };
+  const facts = { account: job, stored: false };
+  const previous = item("night", { state: "failed", attempts: 2, retriedAt: 1000, note: job.error + " Tried 3 times." });
+  const [entry] = reconcileAuto([previous], () => facts);
+  assert.equal(entry.state, "waiting");
+  assert.equal(entry.attempts, undefined);
+  assert.equal(entry.deliveryAttempts, 2);
+  for (const [count, minutes] of [[1, 1], [2, 3], [3, 10], [5, 10], [60, 10]]) {
+    const next = { ...entry, deliveryAttempts: count };
+    const at = next.retriedAt + minutes * 60_000;
+    assert.equal(autoReady(next, facts, null, at - 1), false);
+    assert.equal(autoReady(next, facts, null, at), true);
+    assert.deepEqual(autoStep(next, undefined, job), { kind: "again", delivery: true });
+    assert.equal(autoReady(next, { ...facts, account: { ...job, state: "ready" } }, null, at - 1), true);
+    assert.deepEqual(autoStep(next, { state: "failed", error: "A reduction stopped." }, job), { kind: "restore", count: "attempts" });
+  }
+  for (const change of [{ progress: 19 }, { sourceName: "my-upload.zip" }, { error: "Liverpool refused the next FITS frame." },
+    { error: "NOIRLab returned an incomplete image. Retry the import." }]) {
+    assert.equal(autoStep({ ...previous, state: "waiting" }, undefined, { ...job, ...change }).state, "failed");
+  }
 });
 
 test("storage shortages allow time for cleanup and leave later observations runnable", () => {

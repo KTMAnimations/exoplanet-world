@@ -15,7 +15,7 @@ import type { ReductionSelection } from "@/lib/reduction-selection";
 import { reductionProgress } from "@/lib/reduction-progress";
 import { saveExecutionChoice } from "@/lib/reduction-execution";
 import { navigateInPlace } from "@/lib/in-place-navigation";
-import { AUTO_IMPORT_AHEAD, AUTO_IMPORT_ENDPOINT, autoOpenFailure, autoRetryLater, autoDiskBudget, autoDiskNeed, fitAutoDisk, autoDownloadAhead, appendAutoNote, autoOpeningMessage, withoutStallNote, autoQueueProgress, autoProgressTasks, autoCandidate, autoReclaims, autoImportOutcome, autoReady, autoStep, autoWeight, currentAutoItems, enqueueAuto, retryFailedAuto, retryFailedImports, reconcileAuto, removeAutoImport, retryStoppedAuto,
+import { canStartAutoImport, AUTO_IMPORT_ENDPOINT, autoOpenFailure, autoRetryLater, autoDiskBudget, autoDiskNeed, fitAutoDisk, autoDownloadAhead, appendAutoNote, autoOpeningMessage, withoutStallNote, autoQueueProgress, autoProgressTasks, autoCandidate, autoReclaims, autoImportOutcome, autoReady, autoStep, autoWeight, currentAutoItems, enqueueAuto, retryFailedAuto, retryFailedImports, reconcileAuto, removeAutoImport, retryStoppedAuto,
   activeAutoDownload, autoSavePending, autoImportReady, autoImportPause, remainingImportPause, settleCatalogCheck, recheckImports, settleAutoImport, updateAutoItem, type AutoFacts, type AutoImportProvider, type AutoQueueItem } from "@/lib/auto-queue";
 import { backgroundTimeout } from "@/lib/background-timer";
 import { noteAutoImported, reportAutoReview, useBrowserDevice, setAutoHost, setAutoImportStage, setAutoLaneStage, setAutoQueueStage, useAutoCapacity, useAutoHost, useAutoImports, useAutoLane, useAutoMode, useAutoQueue, useAutoMoving, useAutoReviewMessage, useAutoStage, useSiteUpdating } from "@/lib/auto-mode";
@@ -136,7 +136,7 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   }, [loaded, enabled, stale, candidateKey, change]);
 
   //archive picks imported one at time
-  const ahead = items.filter(item => item.state === "waiting" && item.checkAt === undefined).length;
+  const canImport = canStartAutoImport(items, now);
   const [importTick, setImportTick] = useState(0);
   const importing = useRef(false);
   const importAfter = useRef<ReturnType<typeof autoImportPause> | null>(null);
@@ -149,7 +149,7 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
     return backgroundTimeout(() => changeImports(list => recheckImports(list)), Math.max(0, checkAt - Date.now() + 50));
   }, [enabled, loaded, checkAt, changeImports]);
   useEffect(() => {
-    if (!owner || !enabled || !loaded || !nextImport || importing.current || ahead >= AUTO_IMPORT_AHEAD) return;
+    if (!owner || !enabled || !loaded || !nextImport || importing.current || !canImport) return;
     const wait = remainingImportPause(importAfter.current, activeDownload);
     if (wait > 0) return backgroundTimeout(() => setImportTick(tick => tick + 1), wait);
     importAfter.current = null;
@@ -183,7 +183,7 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
     })();
     //nextImport followed through its key
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [owner, enabled, loaded, importKey, ahead, activeDownload, importTick, changeImports]);
+  }, [owner, enabled, loaded, importKey, canImport, activeDownload, importTick, changeImports]);
 
   //take as many lanes as cores allow
   const updating = useSiteUpdating(), moving = useAutoMoving();
@@ -332,7 +332,8 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
         try {
           const { job } = await readApiResponse<{ job?: JobRecord }>(await fetch(`/api/jobs/${id}/retry`, { method: "POST" }), "Could not retry this observation");
           if (job) onChanged(job);
-          change(list => updateAutoItem(list, id, { state: "waiting", attempts: (list.find(item => item.id === id)?.attempts ?? 0) + 1, retriedAt: Date.now() }));
+          const count = step.delivery ? "deliveryAttempts" : "attempts";
+          change(list => updateAutoItem(list, id, { state: "waiting", [count]: (list.find(item => item.id === id)?.[count] ?? 0) + 1, retriedAt: Date.now() }));
         } catch (reason) {
           //no answer keeps place and retries later
           change(list => updateAutoItem(list, id, reason instanceof ApiResponseError && !autoRetryLater(reason.status, reason.message) ? { state: "failed", note: apiErrorMessage(reason, "Could not retry this observation") } : { state: "waiting", retriedAt: Date.now() }));
@@ -385,7 +386,7 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
           change(list => updateAutoItem(list, id, { reclaims: counted(list) }));
         } catch (reason) {
           //refusal counts as a try
-          change(list => updateAutoItem(list, id, reason instanceof ApiResponseError
+          change(list => updateAutoItem(list, id, reason instanceof ApiResponseError && !autoRetryLater(reason.status, reason.message)
             ? { state: "waiting", reclaims: counted(list), retriedAt: Date.now() } : { state: "waiting", retriedAt: Date.now() }));
         } finally { reclaiming.current = false; }
       })();
@@ -431,7 +432,9 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
             backgroundTimeout(() => { restoring.current = null; setRestoreTry(count => count + 1); }, 20_000);
             return;
           }
-          change(list => updateAutoItem(list, id, { state: "failed", note: apiErrorMessage(reason, "Could not restore this observation") }));
+          const message = apiErrorMessage(reason, "Could not restore this observation");
+          change(list => updateAutoItem(list, id, reason instanceof ApiResponseError && autoRetryLater(reason.status, message)
+            ? { state: "waiting", openAfter: Date.now() + 60_000 } : autoOpenFailure(list.find(item => item.id === id) ?? {}, message)));
         });
     }
     //step compared by value through stepKey

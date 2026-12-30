@@ -4,7 +4,7 @@ import { useEffect, useRef } from "react";
 import { PAGE_BUILD, currentSiteBuild, reportAutoReview, setAutoMoving, setSiteBuild, siteOutdated, useAutoImports, useAutoMode, useAutoQueue, useAutoStage, useSiteUpdating } from "@/lib/auto-mode";
 import { AUTO_MOVE_IDLE_MS, AUTO_UPDATE_ALLOWANCE_MS, WHOLE_QUEUE, autoFitting, autoMoveStep, autoStatusDue, autoStatusLine, autoStopNotes, autoStopped, autoWatchTick, parseAutoWatch,
   probeSite, watchedJob, type WatchedJob } from "@/lib/auto-watchdog";
-import { AUTO_STALL_NOTE, autoImportReady, autoStopPaused } from "@/lib/auto-queue";
+import { AUTO_STALL_NOTE, autoImportReady, autoStopPaused, canStartAutoImport } from "@/lib/auto-queue";
 import { backgroundTimeout } from "@/lib/background-timer";
 import { canReloadForUpdate, reloadForUpdateOnce, reportClientProblem } from "@/lib/client-log";
 import { reloadClosesSomething, reloadCutsWork } from "@/lib/reload-holds";
@@ -71,7 +71,7 @@ export function AutoWatchdog({ user, jobs, browserJobs }: { user: { id: string }
       const subjects = [
         //only browser runs need unsticking here
         ...open.filter(item => item.state === "working" && item.execution === "browser" && inHand.has(item.id)).map(item => ({ id: item.id, mark: `${item.state}|${item.note ?? ""}|${facts(item.id)}|${current.laneProgress.get(item.id) ?? ""}` })),
-        ...(open.some(item => item.state === "working" || !autoStopPaused(item, now)) || waitingImports.some(autoImportReady) ? [{ id: WHOLE_QUEUE,
+        ...(open.some(item => item.state === "working" || !autoStopPaused(item, now)) || waitingImports.some(autoImportReady) && canStartAutoImport(open, now) ? [{ id: WHOLE_QUEUE,
           mark: JSON.stringify([current.items.map(item => [item.id, item.state, item.note, item.attempts, item.interruptions]), current.imports.map(pick => [pick.key, pick.state, pick.note]), open.map(item => facts(item.id)), current.laneMessages]) }] : []),
       ];
       //expected waits are not stalls
