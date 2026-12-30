@@ -1,8 +1,7 @@
-import { spawnSync } from "node:child_process";
+import { hostReference } from "./exotic_reference.mjs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
-import { fileURLToPath } from "node:url";
 import { loadRuntime, mountLimbDarkeningCache } from "./exotic_runtime.mjs";
 import { configureFileIntegrityCache, flushFileIntegrityCache } from "./file_integrity.mjs";
 import { SharedWasmPhotometry } from "./exotic_photometry.mjs";
@@ -44,12 +43,7 @@ try {
   await mountLimbDarkeningCache(python, references);
   python.globals.set("_request_json", JSON.stringify(request));
   python.globals.set("_runtime_digest", manifest.pythonSha256);
-  python.globals.set("_reference_request", data => {
-    const result = spawnSync(process.execPath, [fileURLToPath(new URL("./exotic_reference.mjs", import.meta.url))],
-      { input: data, encoding: "utf8", maxBuffer: 180 * 1024 ** 2, timeout: 65_000 });
-    if (result.error || result.status !== 0) throw Error(result.error?.message || result.stderr || "Public reference download failed");
-    return result.stdout;
-  });
+  python.globals.set("_reference_request", hostReference);
   progress("Initializing EXOTIC and observation adapters");
   const result = python.runPython(`
 import sys, os, json

@@ -191,6 +191,27 @@ def install_reduction_adapters():
     exotic_process.parallel_photometry = serial_photometry
 
 
+class _KernelReader(io.RawIOBase):
+    """copy kernel bytes a block at a time"""
+    def __init__(self, data):
+        self.data, self.offset = data, 0
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        count = min(len(buffer), self.data.byteLength - self.offset)
+        if count:
+            end = self.offset + count
+            buffer[:count] = self.data.subarray(self.offset, end).to_py()
+            self.offset = end
+        return count
+
+    def close(self):
+        self.data = None
+        super().close()
+
+
 def install_host_transport(callback):
     """host downloads bytes wasm does the math"""
     import base64
@@ -207,16 +228,21 @@ def install_host_transport(callback):
             payload = {"url": url, "method": method.upper(), "body": body}
             if options.get("phoenix"):
                 payload["phoenix"] = options["phoenix"]
-            response = json.loads(callback(json.dumps(payload)))
+            reply = callback(json.dumps(payload))
+            response = json.loads(reply if isinstance(reply, str) else reply.metadata)
         except Exception as error:
             host = urllib.parse.urlsplit(url).hostname or "reference service"
             reason = (str(error) or type(error).__name__).splitlines()[0][:300]
             raise requests.ConnectionError(f"Public reference download failed from {host}: {reason}") from error
         result = requests.Response()
         result.status_code, result.url = response["status"], url
-        result._content = base64.b64decode(response["data"], validate=True)
-        result._content_consumed = True
-        result.encoding, result.raw = "utf-8", io.BytesIO(result._content)
+        result.encoding = "utf-8"
+        if isinstance(reply, str):
+            result._content = base64.b64decode(response["data"], validate=True)
+            result._content_consumed = True
+            result.raw = io.BytesIO(result._content)
+        else:
+            result.raw = io.BufferedReader(_KernelReader(reply.data), buffer_size=256 * 1024)
         result.headers.update(response["headers"])
         return result
 
@@ -232,14 +258,14 @@ def install_host_transport(callback):
         if not result.ok:
             from urllib.error import HTTPError
             raise HTTPError(address, result.status_code, "Public reference download failed", result.headers, None)
-        response = io.BytesIO(result.content)
+        response = result.raw
         from email.message import Message
         response.headers = Message()
         for key, value in result.headers.items():
             response.headers[key] = value
-        response.info = lambda: response.headers
+        response.info = lambda headers=response.headers: headers
         response.geturl = lambda: address
-        response.getcode = lambda: result.status_code
+        response.getcode = lambda status=result.status_code: status
         return response
 
     urllib.request.urlopen = urlopen

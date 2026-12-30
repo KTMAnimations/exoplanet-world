@@ -34,6 +34,40 @@ def transport(replies):
     return calls, js
 
 
+def test_host_kernel_stream_preserves_exact_bytes_and_headers_without_copying_the_entire_file():
+    import json
+    import urllib.request
+    from astropy.utils import data as astropy_data
+    address = 'https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de430.bsp'
+    payload = bytes(range(256)) * 3000 + b'\x00\xff'
+    reads = []
+
+    def subarray(start, stop):
+        reads.append((start, stop))
+        return SimpleNamespace(to_py=lambda: memoryview(payload)[start:stop])
+
+    def reply(message):
+        if json.loads(message)['url'] != address:
+            return json.dumps({'status': 200, 'headers': {}, 'data': 'YWJj'})
+        return SimpleNamespace(metadata=json.dumps({'status': 200, 'headers': {'content-length': str(len(payload))}}),
+                               data=SimpleNamespace(byteLength=len(payload), subarray=subarray))
+
+    with patch.object(requests.sessions.Session, 'request'), patch('urllib.request.urlopen'), \
+         patch.object(astropy_data, '_try_url_open'):
+        support.install_host_transport(reply)
+        with urllib.request.urlopen(address) as source:
+            assert source.getcode() == 200 and source.geturl() == address
+            assert int(source.info()['Content-Length']) == len(payload)
+            assert not reads
+            assert source.read(7) == payload[:7]
+            assert reads == [(0, 256 * 1024)]
+            assert source.read() == payload[7:]
+            assert source.read(1) == b''
+        assert source.closed
+        assert requests.get(address).content == payload
+        assert urllib.request.urlopen('https://example.test/ordinary').read() == b'abc'
+
+
 @pytest.mark.parametrize('failure', [ConnectionError('offline'), 502, 503, 504])
 def test_browser_reference_get_retries_transient_failure_with_one_deadline(failure):
     calls, js = transport([failure, 200])

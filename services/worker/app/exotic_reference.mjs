@@ -1,5 +1,6 @@
 //separate process keeps downloads from blocking fetch
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { spawnSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -8,6 +9,30 @@ import { downloadPhoenixBatch, PHOENIX_LIMIT } from "./phoenix_batch.mjs";
 
 //matches saved nasa ps table url
 export const SAVED_NASA_URL = "https://exoplanet.world/api/nasa-ps";
+
+function binaryKernel(request) {
+  return request.method === "GET" && request.body == null && request.phoenix === undefined
+    && /^https:\/\/naif\.jpl\.nasa\.gov\/pub\/naif\/generic_kernels\/spk\/planets\/de4(?:30|32s)\.bsp$/.test(request.url);
+}
+
+//pass large kernels without base64 in wasm
+export function hostReference(input) {
+  const binary = binaryKernel(JSON.parse(input));
+  const args = [fileURLToPath(import.meta.url)];
+  if (binary) args.push("--kernel-bytes");
+  const result = spawnSync(process.execPath, args, { input, encoding: binary ? undefined : "utf8",
+    maxBuffer: 180 * 1024 ** 2, timeout: 65_000 });
+  if (result.error || result.status !== 0)
+    throw Error(result.error?.message || result.stderr?.toString() || "Public reference download failed");
+  if (!binary) return result.stdout;
+  const output = result.stdout;
+  const end = output.indexOf(10);
+  if (end <= 0 || end > 65_536) throw Error("Invalid kernel response");
+  const metadata = output.toString("utf8", 0, end);
+  const data = new Uint8Array(output.buffer, output.byteOffset + end + 1, output.byteLength - end - 1);
+  if (JSON.parse(metadata).size !== data.byteLength) throw Error("Incomplete kernel response");
+  return { metadata, data };
+}
 
 export async function savedNasaCatalog(workRoot = process.env.EXOPLANET_WORLD_WORK_ROOT || "/work") {
   const folder = path.join(workRoot, "nasa-ps");
@@ -84,7 +109,14 @@ if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.ar
   let input = "";
   for await (const chunk of process.stdin) input += chunk;
   try {
-    process.stdout.write(JSON.stringify(await downloadReference(JSON.parse(input))));
+    const request = JSON.parse(input);
+    if (process.argv[2] === "--kernel-bytes") {
+      if (!binaryKernel(request)) throw Error("Invalid kernel request");
+      const { status, headers, data } = await downloadBytes(request, {});
+      if (status === 206 || "content-range" in headers) throw Error("Incomplete kernel response");
+      process.stdout.write(JSON.stringify({ status, headers, size: data.byteLength }) + "\n");
+      process.stdout.write(data);
+    } else process.stdout.write(JSON.stringify(await downloadReference(request)));
   } catch (error) {
     process.stderr.write(`${error.message}\n`);
     process.exitCode = 1;

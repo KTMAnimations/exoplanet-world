@@ -6,10 +6,49 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
+import { createServer } from "node:http";
+import { promisify } from "node:util";
 
 const request = { url: "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de430.bsp", method: "GET" };
 const sleep = async () => {};
+
+test("only public JPL kernels cross the host bridge as raw bytes and partial files fail", async () => {
+  const bytes = Buffer.alloc(65537);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = i % 256;
+  const seen = [];
+  const upstream = createServer((req, res) => {
+    const address = new URL(req.url, "http://localhost").searchParams.get("url");
+    seen.push(address);
+    res.writeHead(address.endsWith("de432s.bsp") ? 206 : 200, { "Content-Length": bytes.length, "X-Source": "test" });
+    res.end(bytes);
+  });
+  await new Promise(resolve => upstream.listen(0, "127.0.0.1", resolve));
+  try {
+    const source = new URL("../services/worker/app/exotic_reference.mjs", import.meta.url);
+    const kernel = request.url, partial = kernel.replace("de430", "de432s"), other = kernel + "?query=1";
+    const script = `import { hostReference } from ${JSON.stringify(source.href)};
+      import { createHash } from "node:crypto";
+      import assert from "node:assert/strict";
+      const read = url => hostReference(JSON.stringify({url,method:"GET"}));
+      const kernel = read(${JSON.stringify(kernel)});
+      assert.ok(kernel.data instanceof Uint8Array);
+      assert.throws(() => read(${JSON.stringify(partial)}), /Incomplete kernel/);
+      const json = JSON.parse(read(${JSON.stringify(other)}));
+      assert.deepEqual(Buffer.from(json.data,"base64"),Buffer.from(kernel.data));
+      console.log(JSON.stringify({ ...JSON.parse(kernel.metadata), digest: createHash("sha256").update(kernel.data).digest("hex") }));`;
+    const { stdout } = await promisify(execFile)(process.execPath, ["--input-type=module", "-e", script],
+      { env: { ...process.env, EXOPLANET_WORLD_SCIENCE_REFERENCE_PROXY: "http://127.0.0.1:" + upstream.address().port } });
+    const result = JSON.parse(stdout);
+    assert.equal(result.status, 200);
+    assert.equal(result.headers["x-source"], "test");
+    assert.equal(result.size, bytes.length);
+    assert.equal(result.digest, createHash("sha256").update(bytes).digest("hex"));
+    assert.deepEqual(seen, [kernel, partial, other]);
+  } finally {
+    await new Promise(resolve => upstream.close(resolve));
+  }
+});
 
 const phoenixLibrary = "https://ftp.gwdg.de/pub/misc/phoenix/SpecInt50FITS/PHOENIX-ACES-AGSS-COND-SPECINT-2011/";
 const spectrum = temperature => phoenixLibrary + "Z-0.0/lte0" + temperature + "-4.50-0.0.PHOENIX-ACES-AGSS-COND-SPECINT-2011.fits";
