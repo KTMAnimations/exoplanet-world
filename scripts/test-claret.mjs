@@ -6,6 +6,8 @@ const { python } = await loadRuntime(path.resolve(process.argv[2] ?? "public/bro
   path.resolve(".browser-build/bytecode-runtime"), undefined, { bytecodeCache: false });
 python.runPython(`
 import copy, runpy
+from types import SimpleNamespace
+from unittest.mock import patch
 import numpy as np
 from browser_support import initialize, install_host_transport
 
@@ -19,7 +21,9 @@ from app.exotic_candidates import candidate_fitter
 from app.exotic_fit_rows import capture_fit_rows
 from app.exotic_fitting import guarded_fitting
 from app.exotic_transit_cache import cached_transit_models
-from pylightcurve.models.exoplanet_lc import transit_flux_drop
+from exotic.api import elca
+from pylightcurve.models.exoplanet_lc import transit as pytransit, transit_flux_drop
+from scipy.optimize import _numdiff
 
 kernel = exotic_claret.claret_kernel()
 rng = np.random.default_rng(203)
@@ -42,6 +46,61 @@ for i in range(1000):
     assert actual is not None and actual.tobytes() == expected.tobytes(), (i, p)
     assert z.tobytes() == before
 
+probe = np.random.default_rng(91)
+verified = 0
+for i in range(1000):
+    p = np.float64(probe.uniform(.0001, .49999))
+    period, ars = probe.uniform(.25, 42., 2)
+    ecc = 0. if i % 3 == 0 else probe.uniform(1e-8, .85)
+    orbit = period, ars, ecc, probe.uniform(80., 90.), probe.uniform(-360., 720.), 2460821.5001
+    span = .12 if i % 2 else 20.
+    t = orbit[-1] + period * probe.uniform(-span, span, probe.integers(30, 540))
+    ld = probe.uniform(-.5, .5, 4).tolist()
+    before = t.tobytes()
+    expected = pytransit(ld, p, *orbit, t)
+    actual = kernel(ld, p, t, orbit)
+    assert t.tobytes() == before
+    if actual is not None:
+        assert actual.tobytes() == expected.tobytes(), (i, p, orbit)
+        verified += 1
+assert verified > 900
+
+names = ("rprs", "tmid", "inc", "a1", "a2")
+checked = 0
+for i in range(250):
+    n = probe.integers(6, 382)
+    t = 2460717.074 + probe.uniform(-.13, .12, n)
+    x0 = np.array([probe.uniform(.001, .46), 2460717.074, probe.uniform(72., 90.),
+                   probe.uniform(.15, 200.), probe.uniform(-1., 1.)])
+    prior = dict(per=probe.uniform(.9, 4.2), ars=probe.uniform(3., 14.), omega=probe.uniform(-360., 720.),
+                 ecc=0. if i % 3 == 0 else probe.uniform(1e-8, .84), u0=.34, u1=.07, u2=-.32, u3=.29)
+    prior.update(zip(names, x0))
+    sample = SimpleNamespace(prior=prior, bounds=dict.fromkeys(names), time=t, airmass=probe.uniform(1., 2., n),
+                             data=probe.uniform(.8, 1.2, n), dataerr=probe.uniform(.001, .005, n))
+    def residual(x):
+        values = dict(prior, **dict(zip(names, x)))
+        model = elca.transit(t, values)
+        model *= values["a1"] * np.exp(values["a2"] * sample.airmass)
+        return ((sample.data - model) / sample.dataerr) ** 2
+
+    h = probe.uniform(1.e-6, .00002, 5) * probe.choice([-1., 1.], size=5)
+    side = probe.choice([False, True], size=5)
+    args = residual, x0, residual(x0), h, side, "3-point"
+    expected = _numdiff._dense_difference(*args)
+    packed = exotic_claret._candidate_inputs(sample)
+    dense, remember = exotic_claret._candidate_derivative(sample, packed, kernel.jacobian,
+                                                         lambda *args: None, elca.transit)
+    assert dense(*args) is None
+    remember(t, sample.prior)
+    actual = dense(*args)
+    if actual is not None:
+        assert actual.tobytes() == expected.tobytes() and actual.strides == expected.strides
+        last = x0 + (2 if side[-1] else 1) * np.diag(h)[-1]
+        assert np.array([sample.prior[k] for k in names]).tobytes() == last.tobytes()
+        checked += 1
+assert checked > 230
+print(f"Verified {verified} orbits and {checked} central and one-sided three-point Jacobians.")
+
 fitter = cli["lc_fitter"]
 assert candidate_fitter(fitter).fit_LM is not fitter.fit_LM
 original = cli["fit_lightcurve"]
@@ -61,8 +120,10 @@ for ecc in (0., .12):
         expected, t1, c1 = baseline(*args)
         state = np.random.bytes(4096)
         np.random.seed(42)
-        with guarded_fitting(cli), cached_transit_models():
+        with (patch.object(exotic_claret, "_candidate_derivative", wraps=exotic_claret._candidate_derivative) as setup,
+              guarded_fitting(cli), cached_transit_models()):
             trial, t2, c2 = cli["fit_lightcurve"](*args)
+            assert setup.called
             assert "transit_upsample" not in vars(trial)
             actual = copy.deepcopy(trial)
             # The same clipped measurements again are not fitted a second time.
@@ -85,7 +146,6 @@ for ecc in (0., .12):
 print("Verified 1000 Claret geometries, clipping, retained rows, reused fits and full circular and eccentric fits.")
 
 from app.exotic_sampling import reproducible_sampling
-from exotic.api import elca
 import random
 def nested(optimized):
     prior = dict(rprs=.1, per=3., ars=12., ecc=0., inc=88.5, omega=90., tmid=2460641.5,

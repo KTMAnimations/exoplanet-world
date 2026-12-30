@@ -24,7 +24,8 @@ if args.build:
         output = Path(folder) / "flux.wasm"
         subprocess.run([args.clang, "--target=wasm32", "-O3", "-ffp-contract=off", "-ffreestanding",
                         "-nostdlib", "-c", source, "-o", obj], check=True)
-        subprocess.run([args.linker, "--no-entry", "--strip-all", "--export=claret", "--export=__heap_base",
+        subprocess.run([args.linker, "--no-entry", "--strip-all", "--export=claret", "--export=transit",
+                        "--export=jacobian", "--export=__heap_base",
                         "--export-memory", "--max-memory=8388608", "--allow-undefined", obj, "-o", output], check=True)
         binary = output.read_bytes()
 else:

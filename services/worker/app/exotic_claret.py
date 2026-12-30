@@ -20,10 +20,13 @@ def claret_kernel():
         raise ValueError("Claret kernel digest mismatch")
     imports = js.Object.new()
     imports.env = js.Object.new()
-    for name in ("acos", "asin", "sin", "cos"):
+    for name in ("acos", "asin", "atan", "exp", "sin", "cos", "tan"):
         symbol = "_" + name
         getattr(_module, symbol)(0.)  #resolve lazy binding once
         setattr(imports.env, name, getattr(_module, symbol))
+    sample = np.linspace(-2., 2., 17)
+    if np.exp(sample).tobytes() != np.array([_module._exp(float(v)) for v in sample]).tobytes():
+        raise ValueError("Unexpected NumPy exponential implementation")
     module = js.WebAssembly.Module.new(to_js(binary))
     exports = js.WebAssembly.Instance.new(module, imports).exports
     memory = exports.memory
@@ -34,18 +37,37 @@ def claret_kernel():
     js.Float64Array.new(memory.buffer, pos, table.size).assign(table.ravel())
     start = pos + table.nbytes
 
-    def evaluate(u, p, z):
-        needed = start + z.nbytes - memory.buffer.byteLength
+    def evaluate(u, p, z, orbit=None):
+        needed = start + (2 if orbit else 1) * z.nbytes - memory.buffer.byteLength
         if needed > 0:
             memory.grow((needed + 65535) // 65536)
         view = js.Float64Array.new(memory.buffer, start, len(z))
         view.assign(z)
-        if exports.claret(start, len(z), pos, float(p), float(p ** 2), *map(float, u)):
+        args = (start, len(z), pos, float(p), float(p ** 2), *map(float, u))
+        if orbit:
+            period, ars, ecc, inc, omega, mid = map(float, orbit)
+            ok = exports.transit(*args, period, ars, ecc, ecc ** 2, inc, omega, mid)
+        else:
+            ok = exports.claret(*args)
+        if ok:
             result = np.empty_like(z)
             view.assign_to(result)
             return result
         return None
 
+    def jacobian(packed, n):
+        out = start + packed.nbytes
+        needed = out + 7 * n * 8 - memory.buffer.byteLength
+        if needed > 0:
+            memory.grow((needed + 65535) // 65536)
+        js.Float64Array.new(memory.buffer, start, packed.size).assign(packed)
+        if exports.jacobian(start, n, pos, out):
+            result = np.empty((5, n), dtype=np.float64)
+            js.Float64Array.new(memory.buffer, out, result.size).assign_to(result.ravel())
+            return result.T
+        return None
+
+    evaluate.jacobian = jacobian
     return evaluate
 
 
@@ -67,26 +89,99 @@ def accelerated_transit(transit):
         u = [.4, -.15, .35, -.1]
         if kernel(u, .13, z).tobytes() != original(u, .13, z).tobytes():
             return transit
+        t = 2460717.074 + np.linspace(-.1, .1, 137)
+        for ecc in (0., .13):
+            orbit = (1.354, 5.5, ecc, 87., 114., 2460717.074)
+            if kernel(u, .13, t, orbit).tobytes() != pytransit(u, .13, *orbit, t).tobytes():
+                return transit
     except Exception:
         return transit
 
-    def flux(u, p, z, method="claret", precision=3):
+    def model(u, p, period, ars, ecc, inc, omega, mid, t, method="claret", precision=3):
         nonlocal kernel
+        orbit = (period, ars, ecc, inc, omega, mid)
         if (kernel is not None and method == "claret" and precision == 3
-                and type(z) is np.ndarray and z.ndim == 1 and z.dtype == np.float64
-                and z.flags.c_contiguous and 1 < len(z) <= 100_000
+                and type(t) is np.ndarray and t.ndim == 1 and t.dtype == np.float64
+                and t.flags.c_contiguous and 1 < len(t) <= 100_000
                 and type(p) in (float, np.float64) and 1e-8 < p < .5
+                and all(type(v) in (float, np.float64) or type(v) is int and v == 0 for v in orbit)
+                and period > 0 and ars > 0 and 0 <= ecc < 1
                 and len(u) == 4 and all(type(v) in (float, np.float64) for v in u)):
             try:
-                result = kernel(u, p, z)
+                result = kernel(u, p, t, orbit)
                 if result is not None:
                     return result
             except Exception:
                 kernel = None
-        return original(u, p, z, method=method, precision=precision)
+        return pytransit(u, p, *orbit, t, method=method, precision=precision)
 
-    orbit = with_globals(pytransit, transit_flux_drop=flux)
-    return with_globals(transit, pytransit=orbit)
+    accelerated = with_globals(transit, pytransit=model)
+    accelerated.jacobian = kernel.jacobian
+    return accelerated
+
+
+_FREE_KEYS = ("rprs", "tmid", "inc", "a1", "a2")
+
+
+def _candidate_inputs(fit):
+    """pack inputs for this candidate only"""
+    if (type(fit.bounds) is not dict or tuple(fit.bounds) != _FREE_KEYS or type(fit.prior) is not dict
+            or type(fit.time) is not np.ndarray or fit.time.ndim != 1 or np.geterr()["under"] != "ignore"):
+        return None
+    n = len(fit.time)
+    fields = (fit.time, fit.data, fit.dataerr, fit.airmass)
+    if not 5 < n <= 50_000 or any(
+            type(v) is not np.ndarray or v.shape != (n,) or v.dtype != np.float64 for v in fields):
+        return None
+    fixed = [fit.prior[name] for name in ("u0", "u1", "u2", "u3", "per", "ars", "ecc", "omega")]
+    if not all(type(v) in (float, np.float64) or type(v) is int and v == 0 for v in fixed):
+        return None
+    if not (fixed[4] > 0 and fixed[5] > 0 and 0 <= fixed[6] < 1):
+        return None
+    packed = np.empty(27 + 6 * n, dtype=np.float64)
+    packed[:9] = (*fixed[:7], fixed[6] ** 2, fixed[7])
+    packed[9:14] = np.nan
+    packed[27 + n:-n].reshape(4, n)[:] = fields
+    return packed
+
+
+def _candidate_derivative(fit, packed, jacobian, original, transit):
+    n = len(fit.time)
+
+    def remember(times, values):
+        model = transit(times, values)
+        if times is fit.time and values is fit.prior:
+            packed[9:14] = [values[name] for name in _FREE_KEYS]
+            packed[-n:] = model
+        else:
+            packed[9:14] = np.nan
+        return model
+
+    def dense(fun, x0, f0, h, use_one_sided, method):
+        nonlocal jacobian
+        if (jacobian is not None and method == "3-point" and x0.shape == (5,)
+                and h.shape == (5,) and f0.shape == (n,) and use_one_sided.shape == (5,)
+                and x0.dtype == h.dtype == f0.dtype == np.float64
+                and packed[9:14].tobytes() == x0.tobytes()):
+            try:
+                packed[14:19] = h
+                packed[19:24] = use_one_sided
+                p, step = x0[0], h[0]
+                p1, p2 = (p + step, p + 2 * step) if use_one_sided[0] else (p - step, p + step)
+                packed[24:27] = p1 ** 2, p2 ** 2, p ** 2
+                packed[27:27 + n] = f0
+                result = jacobian(packed, n)
+            except Exception:
+                jacobian = result = None
+            if result is not None:
+                #retain final perturbed parameters like exotic
+                last = x0 + 0.
+                last[-1] += (2 if use_one_sided[-1] else 1) * h[-1]
+                fit.prior.update(zip(_FREE_KEYS, last))
+                return result
+        return original(fun, x0, f0, h, use_one_sided, method)
+
+    return dense, remember
 
 
 def accelerated_lm(fit_lm):
@@ -96,4 +191,24 @@ def accelerated_lm(fit_lm):
     if model is transit:
         return fit_lm
     from .exotic_transit_cache import ExactTransitModels
-    return with_globals(fit_lm, transit=ExactTransitModels(model))
+    baseline = with_globals(fit_lm, transit=ExactTransitModels(model))
+    import scipy
+    from scipy.optimize import least_squares
+    if (scipy.__version__ != "1.12.0" or fit_lm.__globals__.get("least_squares") is not least_squares
+            or fit_lm.__qualname__ != "lc_fitter.fit_LM"):
+        return baseline
+    derivative = least_squares.__globals__.get("approx_derivative")
+    if not isinstance(derivative, FunctionType) or "_dense_difference" not in derivative.__globals__:
+        return baseline
+    original = derivative.__globals__["_dense_difference"]
+
+    def fit(self):
+        packed = _candidate_inputs(self)
+        if packed is None:
+            return baseline(self)
+        dense, transit = _candidate_derivative(self, packed, model.jacobian, original, baseline.__globals__["transit"])
+        approximate = with_globals(derivative, _dense_difference=dense)
+        solver = with_globals(least_squares, approx_derivative=approximate)
+        return with_globals(baseline, least_squares=solver, transit=transit)(self)
+
+    return fit

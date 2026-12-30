@@ -1,10 +1,12 @@
 import copy
+from types import SimpleNamespace
 import warnings
 
 import numpy as np
 import pytest
 from exotic.api import elca
 
+from app.exotic_claret import _candidate_derivative, _candidate_inputs
 from app.exotic_transit_cache import ExactTransitModels, PARAMETERS, cached_transit_models
 
 
@@ -12,6 +14,54 @@ def fixture():
     values = dict(u0=.4, u1=.2, u2=.1, u3=.05, rprs=.1, per=3., ars=12.,
                   ecc=0., inc=88.5, omega=90., tmid=2460641.5, a1=1., a2=0.)
     return np.linspace(values['tmid']-.08, values['tmid']+.08, 60), values
+
+
+def candidate():
+    times, values = fixture()
+    return SimpleNamespace(time=times, prior=values, data=np.ones_like(times), dataerr=np.full_like(times, .003),
+                           airmass=np.ones_like(times), bounds=dict.fromkeys(("rprs", "tmid", "inc", "a1", "a2")))
+
+
+def test_jacobian_requires_pinned_order_shape_and_precision():
+    trial = candidate()
+    assert _candidate_inputs(trial) is not None
+    with np.errstate(under="raise"):
+        assert _candidate_inputs(trial) is None
+    for name, unsupported in (("bounds", dict.fromkeys(reversed(trial.bounds))),
+                              ("prior", dict(trial.prior, ecc=np.float32(0))),
+                              ("data", trial.data.astype(np.float32)),
+                              ("airmass", trial.airmass[:, None]), ("dataerr", trial.dataerr[:-1])):
+        assert _candidate_inputs(SimpleNamespace(**dict(vars(trial), **{name: unsupported}))) is None
+
+
+def test_unsupported_jacobian_reverts_to_scipy_with_original_inputs():
+    trial = candidate()
+    n = len(trial.time)
+    x = np.array([trial.prior[k] for k in trial.bounds])
+    args = object(), x, np.ones(n), np.full(5, .001), np.zeros(5, dtype=bool), "3-point"
+    original = object()
+    attempted = []
+
+    def fallback(*actual):
+        assert all(got is expected for got, expected in zip(actual, args, strict=True))
+        return original
+
+    def failed(packed, size):
+        attempted.append(packed[-size:].copy())
+        raise RuntimeError("Unavailable kernel")
+
+    dense, remember = _candidate_derivative(trial, _candidate_inputs(trial), failed, fallback, elca.transit)
+    assert dense(*args) is original
+    remember(trial.time.copy(), trial.prior)
+    assert dense(*args) is original
+    result = remember(trial.time, trial.prior)
+    expected = result.tobytes()
+    result *= 2
+    x[-1] = -0.
+    assert dense(*args) is original and not attempted
+    x[-1] = 0.
+    assert dense(*args) is original and dense(*args) is original
+    assert len(attempted) == 1 and attempted[0].tobytes() == expected
 
 
 def test_airmass_changes_reuse_the_model_without_mutating_saved_values():
