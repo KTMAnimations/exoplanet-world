@@ -826,6 +826,35 @@ class TransferTests(unittest.TestCase):
         response.status_code = 403
         self.assertFalse(noirlab_transfers.shareable(response, url))
 
+    def test_archive_vary_requires_identical_anonymous_requests(self):
+        url = noirlab.retrieve_url("c" * 32)
+        response = requests.Response()
+        response.status_code = 200
+        with requests.Session() as session:
+            session.trust_env = False
+            response.request = session.prepare_request(requests.Request("GET", url))
+            for vary in ("Accept, Cookie, origin", " ORIGIN,cookie, Accept , Accept-Encoding ", "Accept-Encoding"):
+                response.headers["Vary"] = vary
+                self.assertTrue(noirlab_transfers.shareable(response, url, session=session))
+                self.assertTrue(noirlab_transfers.public_request(session, url))
+            for vary in ("Accept, *, Cookie", "X-Account", "Cookie, ", "Origin,Authorization"):
+                response.headers["Vary"] = vary
+                self.assertFalse(noirlab_transfers.shareable(response, url, session=session))
+            response.headers["Vary"] = "Accept, Cookie, origin"
+            for name, value in (("Origin", "https://example.org"), ("Cookie", "a=1"),
+                                ("Accept", "image/fits"), ("Accept-Encoding", "identity")):
+                with patch.dict(session.headers, {name: value}):
+                    response.request = session.prepare_request(requests.Request("GET", url))
+                    self.assertFalse(noirlab_transfers.shareable(response, url, session=session))
+                    self.assertFalse(noirlab_transfers.public_request(session, url))
+            response.request = session.prepare_request(requests.Request("GET", url))
+            session.cert = "private"
+            self.assertFalse(noirlab_transfers.shareable(response, url, session=session))
+            self.assertFalse(noirlab_transfers.public_request(session, url))
+            session.cert = None
+            session.cookies.set("id", "private")
+            self.assertFalse(noirlab_transfers.public_request(session, url))
+
     @patch("app.noirlab_transfers.available_memory", return_value=8 * 1024**3)
     def test_matching_pending_files_only_and_single_use(self, memory):
         pool = noirlab_transfers.PublicTransfers()
@@ -1145,16 +1174,31 @@ class ImportTests(unittest.TestCase):
         pool = noirlab_transfers.PublicTransfers()
         original = FakeSession.get
         private = self.manifest["files"][1]["url"]
+        cookie = self.manifest["files"][2]["url"]
+        recipient = False
+
+        class Session(requests.sessions.Session):
+            def __init__(self):
+                super().__init__()
+                self.trust_env = False
+
+            def prepare_request(self, request):
+                prepared = super().prepare_request(request)
+                if recipient and request.url == cookie:
+                    prepared.headers["Cookie"] = "id=private"
+                return prepared
 
         def anonymous(session, url, **kwargs):
             response = original(session, url, **kwargs)
-            response.request = requests.Request("GET", url).prepare()
+            response.request = session.prepare_request(requests.Request("GET", url))
+            response.headers["Vary"] = "Accept, Cookie, origin"
             response.history = []
             if url == private:
                 response.headers["Cache-Control"] = "private"
             return response
 
-        with tempfile.TemporaryDirectory() as tmp, patch.object(FakeSession, "get", anonymous), \
+        with tempfile.TemporaryDirectory() as tmp, patch.object(Session, "get", anonymous), \
+                patch("app.noirlab.requests.Session", Session), \
                 patch.object(noirlab_transfers, "transfers", pool), \
                 patch.object(noirlab_transfers, "available_memory", return_value=8 * 1024**3):
             other = Path(tmp)
@@ -1163,13 +1207,14 @@ class ImportTests(unittest.TestCase):
             first = self.run_import()
             self.assertGreater(pool.used, 0)
             FakeSession.requested.clear()
+            recipient = True
             with patch.object(noirlab, "verify_checksums", wraps=noirlab.verify_checksums) as checks, \
                     self.assertLogs("uvicorn.error", level="INFO") as log:
                 noirlab.import_archive(other, lambda *_: None, threading.Event())
-            reused = sum(len(data) for url, data in self.bodies.items() if url != private)
-            self.assertEqual(log.records[-1].getMessage(), f"NOIRLab reused 13 public frames ({reused} bytes)")
+            reused = sum(len(data) for url, data in self.bodies.items() if url not in (private, cookie))
+            self.assertEqual(log.records[-1].getMessage(), f"NOIRLab reused 12 public frames ({reused} bytes)")
             self.assertEqual(checks.call_count, len(self.bodies))
-            self.assertEqual(FakeSession.requested, [private])
+            self.assertEqual(FakeSession.requested, [private, cookie])
             self.assertEqual(first.published["files"], FakeCache.last.published["files"])
             self.assertEqual(first.written, FakeCache.last.written)
             self.assertEqual(pool.used, 0)

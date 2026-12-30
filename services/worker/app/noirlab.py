@@ -846,7 +846,7 @@ def import_archive(root: Path, progress, cancelled):
         return
     check_cancelled(cancelled)
     from .archive_downloads import completed_downloads, remember_retry_warnings
-    from .noirlab_transfers import shareable, transfers
+    from .noirlab_transfers import public_request, shareable, transfers
     provenance, files, damaged, unusable = [], [], [], []
     checks, remaining_cards = {}, 100_000
     try:
@@ -888,7 +888,7 @@ def import_archive(root: Path, progress, cancelled):
                         #md5sum predates header updates so check size
                         raise DamagedImage("NOIRLab returned an incomplete image. Retry the import.")
                     verify_checksums(data)
-                    return data, shareable(response, item["url"])
+                    return data, shareable(response, item["url"], session=session)
                 except (requests.RequestException, ArchiveUnavailable, DamagedImage) as error:
                     status = getattr(getattr(error, "response", None), "status_code", None)
                     if status is not None and 400 <= status < 500 and status not in (408, 429):
@@ -924,6 +924,8 @@ def import_archive(root: Path, progress, cancelled):
                     header, warning = _inspect_saved(stored, item, layout, receipt)
                 return stored, header, text(header["NLSRCSHA"]), digest, warning
             can_share = False
+            if shared is not None and not public_request(session, item["url"]):
+                shared = None
             if shared is None:
                 data, can_share = download(item, session, stopped)
             else:

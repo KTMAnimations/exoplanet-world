@@ -2,22 +2,46 @@
 from threading import Lock
 from time import monotonic
 
+import requests
+
 from .lco_resources import GIB, available_memory
 
 MAX_AGE = 30 * 60
+DEFAULT_HEADERS = requests.utils.default_headers()
 
 
-def shareable(response, url):
+def _anonymous(request, url):
+    return (request is not None and request.method == "GET" and request.url == url and
+            all(key in DEFAULT_HEADERS and value == DEFAULT_HEADERS[key] for key, value in request.headers.items()))
+
+
+def public_request(session, url):
+    """check anonymous request headers"""
+    if session.cert or session.auth:
+        return False
+    try:
+        request = session.prepare_request(requests.Request("GET", url))
+    except (OSError, ValueError, requests.RequestException):
+        return False
+    return _anonymous(request, url) and request.headers == DEFAULT_HEADERS
+
+
+def shareable(response, url, *, session=None):
     request = getattr(response, "request", None)
-    if (request is None or request.method != "GET" or request.url != url or response.status_code != 200
-            or response.history or any(key.lower() not in {"user-agent", "accept", "accept-encoding", "connection"}
-                                       for key in request.headers)):
+    if (not _anonymous(request, url) or response.status_code != 200 or response.history
+            or session is not None and (session.cert or session.auth)):
         return False
     headers = response.headers
     if any(key in headers for key in ("Set-Cookie", "Pragma", "Expires", "Content-Range", "Age")):
         return False
-    return (headers.get("Vary", "").lower().strip() in ("", "accept-encoding")
-            and headers.get("Cache-Control", "").lower().strip() in ("", "public"))
+    #archive varies on absent credentials
+    vary = headers.get("Vary", "").strip().lower()
+    if vary:
+        fields = {name.strip() for name in vary.split(",")}
+        if (not fields <= {"accept", "accept-encoding", "cookie", "origin"}
+                or any(request.headers.get(key) != DEFAULT_HEADERS.get(key) for key in fields)):
+            return False
+    return headers.get("Cache-Control", "").lower().strip() in ("", "public")
 
 
 def _key(item):
