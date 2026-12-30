@@ -34,9 +34,12 @@ def transport(replies):
     return calls, js
 
 
-def test_host_kernel_stream_preserves_exact_bytes_and_headers_without_copying_the_entire_file():
+@pytest.mark.parametrize('browser', [False, True])
+def test_kernel_stream_preserves_exact_bytes_and_headers_without_copying_the_entire_file(browser, monkeypatch):
     import json
+    import sys
     import urllib.request
+    from urllib.parse import parse_qs, urlsplit
     from astropy.utils import data as astropy_data
     address = 'https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de430.bsp'
     payload = bytes(range(256)) * 3000 + b'\x00\xff'
@@ -46,17 +49,36 @@ def test_host_kernel_stream_preserves_exact_bytes_and_headers_without_copying_th
         reads.append((start, stop))
         return SimpleNamespace(to_py=lambda: memoryview(payload)[start:stop])
 
+    array = SimpleNamespace(byteLength=len(payload), subarray=subarray)
+
     def reply(message):
         if json.loads(message)['url'] != address:
             return json.dumps({'status': 200, 'headers': {}, 'data': 'YWJj'})
         return SimpleNamespace(metadata=json.dumps({'status': 200, 'headers': {'content-length': str(len(payload))}}),
-                               data=SimpleNamespace(byteLength=len(payload), subarray=subarray))
+                               data=array)
+
+    class XHR:
+        def open(self, method, relay, asynchronous):
+            self.kernel = parse_qs(urlsplit(relay).query)['url'][0] == address
+
+        def send(self, data):
+            self.status = 200
+            self.response = array if self.kernel else SimpleNamespace(to_py=lambda: b'abc')
+
+        def getAllResponseHeaders(self):
+            return f'Content-Length: {len(payload)}' if self.kernel else ''
 
     with patch.object(requests.sessions.Session, 'request'), patch('urllib.request.urlopen'), \
          patch.object(astropy_data, '_try_url_open'):
-        support.install_host_transport(reply)
+        if browser:
+            js = SimpleNamespace(XMLHttpRequest=SimpleNamespace(new=XHR), Uint8Array=SimpleNamespace(new=lambda data: data))
+            monkeypatch.setitem(sys.modules, 'js', js)
+            support.install_transport('https://example.test')
+        else:
+            support.install_host_transport(reply)
         with urllib.request.urlopen(address) as source:
             assert source.getcode() == 200 and source.geturl() == address
+            assert source.status == 200 and source.url == address
             assert int(source.info()['Content-Length']) == len(payload)
             assert not reads
             assert source.read(7) == payload[:7]

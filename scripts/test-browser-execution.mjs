@@ -243,6 +243,17 @@ function catalogRelay(reply = () => new Response(gaiaCSV)) {
       { method: "POST", body, headers: { "Content-Type": "application/x-www-form-urlencoded" } })) };
 }
 
+test("the catalogue relay never presents a partial ephemeris kernel as a complete private download", async () => {
+  const url = "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de430.bsp";
+  const replies = [{ status: 206 }, { headers: { "content-range": "bytes 0-25/412" } }, {}];
+  const relay = catalogRelay(() => new Response("kernel", replies.shift()));
+  assert.equal((await relay.get([url])).status, 502);
+  assert.equal((await relay.get([url])).status, 502);
+  const complete = await relay.get([url]);
+  assert.equal(complete.headers.get("cache-control"), "private, max-age=86400");
+  assert.equal(await complete.text(), "kernel");
+});
+
 test("PHOENIX groups charge each file against account quotas and keep the listings in order", async () => {
   const root = "https://ftp.gwdg.de/pub/misc/phoenix/SpecInt50FITS/PHOENIX-ACES-AGSS-COND-SPECINT-2011/";
   const urls = ["Z-1.0/", "Z+0.5/", "Z-0.0/"].map(path => root + path);

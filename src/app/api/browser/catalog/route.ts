@@ -54,8 +54,12 @@ async function relay(request: Request) {
     }
     const upstream = await fetch(url, { method: request.method, body, redirect: "error", signal: AbortSignal.timeout(60_000),
       headers: { Accept: "*/*", ...(body ? { "Content-Type": "application/x-www-form-urlencoded" } : {}) } });
-    if (!upstream.ok || !upstream.body) return new Response("Catalogue or model download failed", { status: upstream.status === 404 ? 404 : 502 });
-    const max = url.hostname === "naif.jpl.nasa.gov" ? 128 * 1024**2 : 32 * 1024**2;
+    const kernel = url.hostname === "naif.jpl.nasa.gov";
+    if (!upstream.ok || !upstream.body || kernel && (upstream.status !== 200 || upstream.headers.has("content-range"))) {
+      await upstream.body?.cancel();
+      return new Response("Catalogue or model download failed", { status: upstream.status === 404 ? 404 : 502 });
+    }
+    const max = kernel ? 128 * 1024**2 : 32 * 1024**2;
     if (Number(upstream.headers.get("content-length")) > max) { await upstream.body.cancel(); return new Response("Catalogue download exceeds its limit", { status: 413 }); }
     let bytes = 0;
     const reader = upstream.body.getReader();

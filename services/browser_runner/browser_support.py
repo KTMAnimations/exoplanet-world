@@ -51,6 +51,7 @@ def serial_photometry(namespace, _entry):
 
 
 REFUSAL_RETRIES = 6
+KERNELS = {f"https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/{name}.bsp" for name in ("de430", "de432s")}
 
 
 def install_transport(origin):
@@ -109,37 +110,26 @@ def install_transport(origin):
         result = requests.Response()
         result.status_code = int(xhr.status)
         result.url = url
-        result._content = bytes(js.Uint8Array.new(xhr.response).to_py())
         result.encoding = "utf-8"
-        result.raw = io.BytesIO(result._content)
         for line in str(xhr.getAllResponseHeaders()).splitlines():
             if ":" in line:
                 key, value = line.split(":", 1)
                 result.headers[key.strip()] = value.strip()
-        result._content_consumed = True
+        kernel = method == "GET" and url in KERNELS
+        if kernel and (result.status_code == 206 or "Content-Range" in result.headers):
+            raise requests.RequestException("Incomplete kernel response.")
+        contents = js.Uint8Array.new(xhr.response)
+        if kernel and result.status_code == 200:
+            result.raw = io.BufferedReader(_KernelReader(contents), buffer_size=256 * 1024)
+        else:
+            result._content = bytes(contents.to_py())
+            result.raw = io.BytesIO(result._content)
+            result._content_consumed = True
         return result
 
     request.phoenix_batches = True
     requests.sessions.Session.request = request
     previous_open = urllib.request.urlopen
-
-    class Response(io.BytesIO):
-        def __init__(self, result):
-            super().__init__(result.content)
-            from email.message import Message
-            self.headers = Message()
-            for key, value in result.headers.items():
-                self.headers[key] = value
-            self.status, self.url = result.status_code, result.url
-
-        def info(self):
-            return self.headers
-
-        def geturl(self):
-            return self.url
-
-        def getcode(self):
-            return self.status
 
     def urlopen(url, data=None, *args, **kwargs):
         address = url.full_url if isinstance(url, urllib.request.Request) else str(url)
@@ -149,7 +139,7 @@ def install_transport(origin):
         if not result.ok:
             from urllib.error import HTTPError
             raise HTTPError(address, result.status_code, "Catalogue/model download failed", result.headers, None)
-        return Response(result)
+        return _reference_file(result)
 
     urllib.request.urlopen = urlopen
     #route astropy downloads through browser transport
@@ -189,6 +179,19 @@ def install_reduction_adapters():
     #keep bounded median windows in wasm
     exotic_process.accelerated_alignment = lambda namespace: accelerated_alignment(namespace, workers=1)
     exotic_process.parallel_photometry = serial_photometry
+
+
+def _reference_file(result):
+    from email.message import Message
+    response = result.raw
+    response.status, response.url = result.status_code, result.url
+    response.headers = Message()
+    for key, value in result.headers.items():
+        response.headers[key] = value
+    response.info = lambda headers=response.headers: headers
+    response.geturl = lambda url=response.url: url
+    response.getcode = lambda status=response.status: status
+    return response
 
 
 class _KernelReader(io.RawIOBase):
@@ -258,15 +261,7 @@ def install_host_transport(callback):
         if not result.ok:
             from urllib.error import HTTPError
             raise HTTPError(address, result.status_code, "Public reference download failed", result.headers, None)
-        response = result.raw
-        from email.message import Message
-        response.headers = Message()
-        for key, value in result.headers.items():
-            response.headers[key] = value
-        response.info = lambda headers=response.headers: headers
-        response.geturl = lambda: address
-        response.getcode = lambda status=result.status_code: status
-        return response
+        return _reference_file(result)
 
     urllib.request.urlopen = urlopen
     from astropy.utils import data as astropy_data
