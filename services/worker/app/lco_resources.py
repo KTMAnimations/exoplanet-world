@@ -117,6 +117,9 @@ def initial_import_bytes(manifest, first=None):
     elif manifest.get("provider") == "eso":
         from .eso_metadata import TRIMMED_SHAPE
         width, height = TRIMMED_SHAPE
+        #eso advertises kilobytes before conversion
+        known = sum(frame["estsize"] * 1000 for frame in files if isinstance(frame, dict)
+                    and type(frame.get("estsize")) is int and frame["estsize"] > 0)
     return sum(import_bytes(len(files), width, height, len(files), known))
 
 

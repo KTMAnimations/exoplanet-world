@@ -1,5 +1,7 @@
 """public speculoos frames from eso archive"""
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 import csv
 import hashlib
@@ -11,7 +13,7 @@ import re
 import shutil
 import statistics
 import subprocess
-from threading import BoundedSemaphore, Lock, Thread
+from threading import BoundedSemaphore, Condition, Lock, Thread
 import time
 import warnings
 
@@ -54,9 +56,12 @@ SCIENCE_COLUMNS = ("dp_id, object, instrument, filter_path, exposure, mjd_obs, p
                    "tel_airm_start, tel_ambi_fwhm_start, access_estsize, ra, dec")
 CALIBRATION_COLUMNS = "dp_id, instrument, dp_type, filter_path, exposure, mjd_obs, release_date, access_estsize"
 LAT, LON = math.radians(-24.6161111111), -70.3905555556
-LOCK = Lock()
+_turns = Condition()
+_active_imports: set[Path] = set()
 #shared by all concurrent eso imports
-DOWNLOADS = BoundedSemaphore(5)
+TRANSFER_LIMIT = 5
+DOWNLOADS = BoundedSemaphore(TRANSFER_LIMIT)
+_frame_pool = ThreadPoolExecutor(max_workers=TRANSFER_LIMIT, thread_name_prefix="eso-frame")
 GZIP = shutil.which("gzip", path="/usr/bin:/bin")
 
 
@@ -612,12 +617,36 @@ def _acquire(semaphore, cancelled):
         check_cancelled(cancelled)
 
 
+@contextmanager
+def _import_turn(root, progress, cancelled):
+    from .lco_resources import overlap_downloads
+    while True:
+        check_cancelled(cancelled)
+        with _turns:
+            if not _active_imports or (len(_active_imports) == 1 and root not in _active_imports
+                                      and overlap_downloads(TRANSFER_LIMIT - 1)):
+                _active_imports.add(root)
+                break
+            _turns.wait(.25)
+        progress(3, "Waiting for another ESO import")
+    try:
+        yield
+    finally:
+        with _turns:
+            _active_imports.remove(root)
+            _turns.notify_all()
+
+
 def import_archive(root: Path, progress, cancelled):
     if not (root / MANIFEST).is_file() or (root / "dataset" / PROVENANCE).is_file():
         return
-    while not LOCK.acquire(timeout=.25):
-        check_cancelled(cancelled)
-        progress(3, "Waiting for another ESO import")
+    with _import_turn(root.resolve(), progress, cancelled):
+        #recheck publication after waiting
+        if not (root / "dataset" / PROVENANCE).is_file():
+            return _import_archive(root, progress, cancelled)
+
+
+def _import_archive(root, progress, cancelled):
     provenance, files = {}, []
     try:
         manifest = json.loads((root / MANIFEST).read_text())
@@ -671,7 +700,7 @@ def import_archive(root: Path, progress, cancelled):
                 attempt += 1
 
         report("Downloading")
-        with completed_downloads(len(files), fetch, requests.Session, cancelled, check_first=True) as downloads:
+        with completed_downloads(len(files), fetch, requests.Session, cancelled, _frame_pool, check_first=True) as downloads:
             for index, (data, saved_digest, source_digest, header, warning) in downloads:
                 check_cancelled(cancelled)
                 frame = files[index]
@@ -708,5 +737,3 @@ def import_archive(root: Path, progress, cancelled):
         return checks
     except ArchiveUnavailable as error:
         raise ValueError(f"{error} Verified {len(provenance):,} of {len(files):,} frames. Retry; completed frames are saved.") from error
-    finally:
-        LOCK.release()

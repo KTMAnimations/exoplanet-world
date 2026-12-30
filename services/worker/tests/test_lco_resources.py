@@ -31,6 +31,9 @@ class ResourceTests(unittest.TestCase):
                          base + 4058 * 4064 * 16)
         self.assertEqual(initial_import_bytes({"provider": "eso", "files": [{}]}),
                          initial_import_bytes({"files": [{}]}) + 2048 * 2048 * 16)
+        estimates = [{"estsize": 5986}, {"estsize": 4700}, {}, {"estsize": 0}, {"estsize": -1}]
+        self.assertEqual(initial_import_bytes({"provider": "eso", "files": estimates}),
+                         initial_import_bytes({"files": estimates}) + 2048 * 2048 * 16 + 10_686_000)
 
     def test_overlapping_downloads_cannot_both_claim_the_same_space(self):
         from app.lco_resources import import_budget, import_written, pending_import_bytes
@@ -134,6 +137,18 @@ class ResourceTests(unittest.TestCase):
                     self.assertEqual(response.headers.get("X-Archive-Retry"), "capacity")
                     self.assertIsNone(main.store.get("night-1"))
                     self.assertFalse((main.store.path.parent / "night-1").exists())
+                    submit.assert_not_called()
+                eso_request = {"job_id": "eso-night", "archive_path": "eso-night/input.zip", "inspect_only": True,
+                               "archive_provider": "eso", "archive_run": "e" * 64,
+                               "archive_query": {"target": "WASP-163", "night": "2021-07-06", "instrument": "SPECULOOS3"}}
+                manifest = {"provider": "eso", "files": [{"estsize": 5000}] * 220}
+                with patch.object(main.raw_archives, "select", return_value=manifest):
+                    usage.return_value.free = 2 * GIB
+                    response = client.post("/jobs", headers=headers, json=eso_request)
+                    self.assertEqual(response.status_code, 503)
+                    self.assertEqual(response.headers.get("X-Archive-Retry"), "capacity")
+                    self.assertIsNone(main.store.get("eso-night"))
+                    self.assertFalse((main.store.path.parent / "eso-night").exists())
                     submit.assert_not_called()
                 usage.return_value.free = 6 * GIB
                 other = main.store.path.parent.resolve() / "other"

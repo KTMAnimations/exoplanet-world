@@ -1,4 +1,5 @@
 import copy
+from concurrent.futures import ThreadPoolExecutor
 import csv
 from datetime import datetime, timezone
 import hashlib
@@ -610,10 +611,20 @@ class ImportTests(unittest.TestCase):
 
     def test_a_waiting_import_can_be_cancelled(self):
         cancelled = Event()
-        with eso.LOCK:
+        with eso._import_turn(self.root.resolve(), lambda *_: None, Event()):
             with self.assertRaises(ReductionCancelled):
                 eso.import_archive(self.root, lambda _, message: cancelled.set(), cancelled)
         self.assertEqual(Session.calls, [])
+
+    def test_second_sequence_waits_when_memory_is_low(self):
+        cancelled = Event()
+        with patch("app.lco_resources.available_memory", return_value=4 * 1024**3), \
+                eso._import_turn(self.root / "other", lambda *_: None, Event()):
+            with self.assertRaises(ReductionCancelled):
+                eso.import_archive(self.root, lambda *_: cancelled.set(), cancelled)
+        self.assertEqual(Session.calls, [])
+        self.run_import()
+        self.assertEqual(len(Session.calls), len(self.manifest["files"]))
 
     def test_mixed_detector_configurations_are_rejected(self):
         def mixed(data, expected, **options):
@@ -648,6 +659,48 @@ class ImportTests(unittest.TestCase):
             self.run_import()
         self.assertEqual(peak[0], 2)
         self.assertEqual([f["id"] for f in self.published()["files"]], [f["id"] for f in self.manifest["files"]])
+
+    def test_another_observer_finishes_while_a_frame_is_stalled(self):
+        stalled, resume, lock = Event(), Event(), Lock()
+        first = self.manifest["files"][1]["url"]
+        active = peak = 0
+
+        class SlowSession(Session):
+            def get(self, url, **options):
+                nonlocal active, peak
+                with lock:
+                    active += 1
+                    peak = max(peak, active)
+                    block = url == first and not stalled.is_set()
+                    if block:
+                        stalled.set()
+                try:
+                    if block and not resume.wait(6):
+                        raise AssertionError("second import did not finish")
+                    time.sleep(.005)
+                    return super().get(url, **options)
+                finally:
+                    with lock:
+                        active -= 1
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(eso.requests, "Session", SlowSession), \
+                patch("app.archive_downloads.download_workers", return_value=4), \
+                patch("app.lco_resources.available_memory", return_value=8 * 1024**3), ThreadPoolExecutor(2) as pool:
+            other = Path(directory)
+            (other / eso.MANIFEST).write_text(json.dumps(self.manifest))
+            earlier = pool.submit(self.run_import)
+            try:
+                self.assertTrue(stalled.wait(3))
+                later = pool.submit(eso.import_archive, other, lambda *_: None, Event())
+                later.result(timeout=3)
+                self.assertFalse((self.root / "dataset").exists())
+                self.assertTrue((other / "dataset" / eso.PROVENANCE).is_file())
+            finally:
+                resume.set()
+            earlier.result(timeout=3)
+            self.assertLessEqual(peak, 5)
+            self.assertGreater(peak, 1)
+            self.assertEqual(self.published()["files"], json.loads((other / "dataset" / eso.PROVENANCE).read_text())["files"])
 
     def test_tampered_manifests_are_rejected_before_any_download(self):
         files = self.manifest["files"]
