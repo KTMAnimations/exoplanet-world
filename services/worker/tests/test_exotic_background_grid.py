@@ -1,6 +1,8 @@
+import gc
 import unittest
 from unittest.mock import patch
 import warnings
+import weakref
 
 import numpy as np
 from app.exotic_aperture_cache import cached_aperture_kernel
@@ -54,6 +56,41 @@ class BackgroundGridTests(unittest.TestCase):
             pixels[48, 48] = -0.
             self.compare(pixels, {0: (48.25, 48.75)})
             self.assertEqual(self.background.grid.hits, 0)
+
+    def test_annulus_counts_prove_modes_and_reuse_sums_without_holding_frame(self):
+        for dtype in ("<f8", ">f8"):
+            pixels = np.random.default_rng(930).normal(100., 1., (96, 97)).astype(dtype)
+            pixels[45:52, 45:52] = 100.7
+            reference = weakref.ref(pixels)
+            self.compare(pixels, {0: (48.25, 48.75)})
+            self.assertEqual(self.background.grid.hits, 380)
+            self.assertEqual(self.background.grid.reused_sums, 360)
+            del pixels
+            gc.collect()
+            self.assertIsNone(reference())
+
+    def test_masked_centers_and_changed_modes_preserve_each_individual_sum(self):
+        pixels = np.random.default_rng(327).poisson(100, (128, 129)).astype(float)
+        self.compare(pixels, {0: (54.2, 54.25), 1: (54.2000000001, 54.25)})
+        self.assertGreater(self.background.grid.reused_sums, 0)
+        self.assertLess(self.background.grid.reused_sums, 720)
+        pixels = pixels.copy()
+        pixels[54, 54] = np.nan
+        self.compare(pixels, {0: (54.2, 54.25)})
+        self.assertEqual(self.background.grid.reused_sums, 0)
+
+    def test_full_frame_scatter_bounds_only_run_for_unproven_backgrounds(self):
+        pixels = np.random.default_rng(713).normal(500., 3., (96, 97))
+        scatter = self.background.scatter
+        with patch.object(scatter, "prepare", wraps=scatter.prepare) as check:
+            pixels[0, 0] = np.inf
+            self.compare(pixels, {0: (48.25, 48.75)})
+            check.assert_not_called()
+            pixels = pixels.copy()
+            pixels[48, 48] = np.inf
+            self.compare(pixels, {0: (48.25, 48.75)})
+            check.assert_called_once()
+            self.assertFalse(scatter.safe_source)
 
     def test_outside_pinned_loop_and_nonstandard_grid_use_original(self):
         pixels = np.ones((96, 96))

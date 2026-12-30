@@ -14,6 +14,7 @@ class FrameBackground:
     def __init__(self, original, caller_code, *, discard_scatter=False, reuse_sorted_boxes=False, batch_grid=False):
         self.original, self.caller_code = original, caller_code
         self.batch_grid = batch_grid
+        self.adapter_code = None
         self.grid = None
         self.mode = original.__globals__['mode']
         self.result_type = type(self.mode(np.array([1.]), nan_policy='omit', keepdims=True))
@@ -22,6 +23,7 @@ class FrameBackground:
         self.cache = OrderedDict()
         self.cache_bytes = 0
         self.scatter = None
+        self.check_scatter = False
         self.percentile = np.nanpercentile
         self.percentile_hits = 0
         self.early_hits = 0
@@ -47,11 +49,7 @@ class FrameBackground:
                                    original.__name__, original.__defaults__, original.__closure__)
         self.kernel.__kwdefaults__ = original.__kwdefaults__
 
-    def __call__(self, data, *args, **kwargs):
-        #guard limits use to aperphot calls
-        caller = sys._getframe(1).f_back
-        if caller is None or caller.f_code is not self.caller_code:
-            return self.original(data, *args, **kwargs)
+    def _prepare(self, data, caller):
         if self.data_ref is None or self.data_ref() is not data:
             self.data_ref = weakref.ref(data)
             self.cache.clear()
@@ -59,13 +57,16 @@ class FrameBackground:
             if self.sorted_boxes is not None:
                 self.sorted_boxes.clear()
             if self.scatter is not None:
-                self.scatter.prepare(data)
+                self.scatter.safe_source = False
+                self.check_scatter = True
             if self.geometry is not None:
                 self.geometry.clear()
             if self.prefixes is not None:
                 self.prefixes.clear()
             self.grid = None
-            if (self.batch_grid and self.geometry is not None and self.scatter.safe_source
+            if (self.batch_grid and self.geometry is not None and self.scatter is not None
+                    and type(data) is np.ndarray and data.dtype.kind == "f" and data.dtype.itemsize == 8
+                    and data.flags.c_contiguous
                     and np.__version__ == "1.26.4" and data.ndim == 2 and max(data.shape) <= 65536
                     and np.geterr() == _DEFAULT_ERRORS):
                 from .exotic_background_grid import FrameGrid
@@ -73,10 +74,32 @@ class FrameBackground:
                     self.grid = FrameGrid.from_frame(self.geometry.mesh, caller.f_locals)
                 except MemoryError:
                     pass  #optional cache, fall back to annulus calculation
+
+    def aperture(self, data, xc, yc, r, dr, factory):
+        caller = sys._getframe(1).f_back
+        if caller is None or caller.f_code is not self.caller_code:
+            return None
+        self._prepare(data, caller)
+        if self.grid is not None and np.geterr() == _DEFAULT_ERRORS:
+            return self.grid.aperture(data, xc, yc, r, dr, factory)
+        return None
+
+    def __call__(self, data, *args, **kwargs):
+        #guard limits use to aperphot calls
+        caller = sys._getframe(1).f_back
+        if caller is not None and caller.f_code is self.adapter_code:
+            caller = caller.f_back
+        if caller is None or caller.f_code is not self.caller_code:
+            return self.original(data, *args, **kwargs)
+        self._prepare(data, caller)
         if self.grid is not None and not kwargs and len(args) == 5 and np.geterr() == _DEFAULT_ERRORS:
             result = self.grid.get(data, *args)
             if result is not None:
                 return result
+        #grid bounds already check local pixels
+        if self.check_scatter:
+            self.scatter.prepare(data)
+            self.check_scatter = False
         self.active = True
         try:
             retained = self.retained_mode(data, *args, **kwargs)

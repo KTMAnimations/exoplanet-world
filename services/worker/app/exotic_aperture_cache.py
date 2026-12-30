@@ -39,6 +39,18 @@ class ExactApertureMasks:
         return self.cache[key]
 
 
+def _grid_kernel(kernel, background, factory):
+    def aperture(data, starIndex, xc, yc, r=5, dr=5):
+        result = background.aperture(data, xc, yc, r, dr, factory)
+        if result is not None:
+            return result
+        return kernel(data, starIndex, xc, yc, r, dr)
+
+    background.adapter_code = aperture.__code__
+    return FunctionType(aperture.__code__, kernel.__globals__, kernel.__name__,
+                        kernel.__defaults__, aperture.__closure__)
+
+
 def cached_aperture_kernel(original, *, caller_code=None, batch_grid=False):
     """scope geometry reuse to aperphot body"""
     factory = ExactApertureMasks(original.__globals__["CircularAperture"])
@@ -54,6 +66,8 @@ def cached_aperture_kernel(original, *, caller_code=None, batch_grid=False):
                                                  reuse_sorted_boxes=verified_pair, batch_grid=batch_grid)
     kernel = FunctionType(original.__code__, namespace, original.__name__,
                           original.__defaults__, original.__closure__)
+    if caller_code is not None and batch_grid and verified_pair:
+        kernel = _grid_kernel(kernel, namespace["skybg_phot"], factory)
     kernel.__kwdefaults__ = original.__kwdefaults__
     update_wrapper(kernel, original)
     return kernel

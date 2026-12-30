@@ -4,6 +4,9 @@ import numpy as np
 from .exotic_background_prefixes import PrefixStatistics
 
 
+_SCALARS = (float, np.float64)
+
+
 class FrameGrid:
     """one image with radii from exotic loop"""
     def __init__(self, mesh, radii, widths):
@@ -14,6 +17,41 @@ class FrameGrid:
         self.capacity = int(self.boxes.max())
         self.stars = {}
         self.hits = 0
+        self.apertures = {}
+        self.reused_sums = 0
+
+    def aperture(self, data, xc, yc, radius, width, factory):
+        if type(radius) not in _SCALARS or not 0 < radius <= 128:
+            return None
+        background = self._background(data, xc, yc, radius + 2, width)
+        if background is None or xc == 0 or yc == 0:
+            return None
+        key = (xc, yc)
+        row = self.apertures.get(key)
+        if row is None or row[0] != radius:
+            if row is None and len(self.apertures) >= 16:
+                return None
+            mask = factory(positions=[key], r=radius).to_mask(method="exact")[0]
+            cutout = mask.cutout(data)
+            if cutout is None:
+                return 0, background[0]
+            try:
+                #never retain the original science frame
+                pixels = cutout.copy() if np.isfinite(cutout).all() else None
+            except MemoryError:
+                pixels = None
+            row = self.apertures[key] = (radius, mask.data, pixels, {})
+        _, weights, pixels, sums = row
+        if pixels is None:
+            return None
+        mode = background[0]
+        if mode not in sums:
+            #preserve exact upstream arithmetic
+            sums[mode] = (weights * (pixels - mode)).sum()
+        else:
+            self.reused_sums += 1
+        self.hits += 1
+        return sums[mode], mode
 
     @classmethod
     def from_frame(cls, mesh, local):
@@ -32,7 +70,14 @@ class FrameGrid:
         return cls(mesh, radii, widths) if radii.max() + 2 + widths.max() <= 128 else None
 
     def get(self, data, star, xc, yc, r, dr):
-        if (any(type(v) not in (float, np.float64) for v in (xc, yc, r, dr))
+        value = self._background(data, xc, yc, r, dr)
+        if value is not None:
+            self.hits += 1
+        return value
+
+    def _background(self, data, xc, yc, r, dr):
+        if (type(xc) not in _SCALARS or type(yc) not in _SCALARS
+                or type(r) not in _SCALARS or type(dr) not in _SCALARS
                 or not 0 <= xc < data.shape[1] or not 0 <= yc < data.shape[0]):
             return None
         key = (xc, yc)
@@ -43,16 +88,14 @@ class FrameGrid:
                 self.stars[key] = self._measure(data, xc, yc)
             except MemoryError:
                 self.stars[key] = {}
-        value = self.stars[key].get((r, dr))
-        if value is not None:
-            self.hits += 1
-        return value
+        return self.stars[key].get((r, dr))
 
     def _measure(self, data, xc, yc):
         xv, yv = self.mesh([xc, yc], self.capacity, maxx=data.shape[1], maxy=data.shape[0])
         rv = ((xv - xc) ** 2 + (yv - yc) ** 2) ** 0.5
         #only finite samples used for mode
-        valid = ~np.isnan(data[yv, xv])
+        pixels = data[yv, xv]
+        valid = ~np.isnan(pixels)
         stats = PrefixStatistics.build(data, xc, yc, self.capacity, xv[valid], yv[valid])
         if stats is None:
             return {}
@@ -72,6 +115,10 @@ class FrameGrid:
         modes, _, below = stats[self.boxes].T
         #same rank bound as retained_mode
         rank = np.maximum(0, (99 * (finite - 1)) // 100 - 1)
-        proven = ((self.outer <= outside[self.boxes + 1]) & (finite > 0)
-                  & np.isfinite(modes) & (below <= rank))
+        bounded = (self.outer <= outside[self.boxes + 1]) & (finite > 0) & np.isfinite(modes)
+        proven = bounded & (below <= rank)
+        #retry uncertain boxes with annulus counts
+        for i in np.flatnonzero(bounded & ~proven):
+            mask = valid & (rv > self.inner[i]) & (rv < self.outer[i])
+            proven[i] = np.count_nonzero(pixels[mask] < modes[i] + 2**-18) <= rank[i]
         return {(self.inner[i], self.widths[i]): (modes[i], 0., total[i]) for i in np.flatnonzero(proven)}
