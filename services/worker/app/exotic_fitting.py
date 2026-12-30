@@ -137,6 +137,13 @@ def guard_reference_comparisons(main):
     if len(loops) != 1:
         raise RuntimeError("The reference comparison guard does not match pinned EXOTIC 4.3.1.")
     loop = loops[0]
+    #skip comparisons outside the rotated detectors
+    unavailable = ast.parse("""
+if j in getattr(tform, "_soi_unavailable", ()):
+    psf_data[ckey][i] = np.nan
+    continue
+""").body[0]
+    loop.body.insert(-2, ast.increment_lineno(unavailable, loop.lineno - 1))
     #missing reference distance stays missing
     missing = ast.parse("""
 if not np.isfinite(psf_data[ckey][0, :2]).all():

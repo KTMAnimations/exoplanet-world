@@ -112,7 +112,10 @@ def register(ordinary, images, filename, first_header, header, x, y, comparisons
                 if len(solutions) == 1:
                     solved = solutions[0]
                     mapped = solved([[x, y], *comparisons])
-                    if np.all((mapped >= 0) & (mapped < [2048, 2028])):
+                    visible = np.all((mapped >= 0) & (mapped < [2048, 2028]), axis=1)
+                    if visible[0] and (len(visible) == 1 or visible[1:].any()):
+                        #keep original comparison indices across frames
+                        solved._soi_unavailable = frozenset(np.flatnonzero(~visible[1:]))
                         return solved
         except (ValueError, TypeError, KeyError, RuntimeError, np.linalg.LinAlgError, FloatingPointError, MemoryError):
             pass
