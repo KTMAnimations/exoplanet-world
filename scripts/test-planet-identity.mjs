@@ -619,6 +619,26 @@ test('the published-transit endpoint reports a transit EXOTIC would search away 
   assert.deepEqual(forecast.events, [{ midpoint: 2457634.577744, uncertainty: 0.00043249 }]); assert.equal(forecast.paired, null); assert.equal(reads, before);
 });
 
+test('a cloud gap can remove a transit despite coverage on both sides', async () => {
+  const { transitLostToGap } = await import('../src/lib/transit-window.ts');
+  const stamp = time => '2026-12-22T' + time + 'Z';
+  const times = ['07:36:46','07:39:46','07:42:46','07:45:46','07:48:46','08:06:46','08:09:46',
+    '08:15:45','08:18:45','08:27:45','08:30:45','08:33:45','12:18:45','12:21:45','12:24:45','12:27:45','12:30:45','12:33:46'].map(stamp);
+  const ephemeris = { period: 1.09141866569, tranmid: 2459550.24314946, duration: 3.001,
+    periodUncertainty: 1.659e-8, tranmidUncertainty: 4.447e-5 };
+  const mid = ephemeris.tranmid + 1692 * ephemeris.period;
+  const candidate = { status: 'overlap', windows: [[mid - 111/1440, mid + 111/1440]] };
+  assert.equal(transitLostToGap(times, ephemeris, candidate), true);
+  for (const extra of ['08:57:00', '10:08:51', '11:21:32'])
+    assert.equal(transitLostToGap([...times, stamp(extra)], ephemeris, candidate), false);
+  for (const changed of [{ status: 'uncertain' }, { windows: null }, { windows: [candidate.windows[0], candidate.windows[0]] },
+    { windows: [[mid - 140/1440, mid + 140/1440]] }])
+    assert.equal(transitLostToGap(times, ephemeris, { ...candidate, ...changed }), false);
+  for (const changed of [{ duration: null }, { periodUncertainty: 0 }, { tranmidUncertainty: 0.02 }, { published: null }])
+    assert.equal(transitLostToGap(times, { ...ephemeris, ...changed }, candidate), false);
+  assert.equal(transitLostToGap([...times, 'invalid'], ephemeris, candidate), false);
+});
+
 test('frames holding only part of a transit are told apart from frames with none', () => {
   const times = Array.from({ length: 60 }, (_, i) => new Date(Date.parse('2026-10-01T03:00:00Z') + i * 60000).toISOString());
   const first = Date.parse(times[0]) / 86400000 + 2440587.5, last = Date.parse(times.at(-1)) / 86400000 + 2440587.5;

@@ -663,6 +663,24 @@ test("an old server launcher failure gets one automatic recovery with available 
     assert.equal(reconcileAuto([{ ...old, ...override }], () => ({ account }))[0].state, "failed");
 });
 
+test("restored MicroObservatory target losses recheck cloud flags only once in Auto", () => {
+  const error = "EXOTIC lost the target star in 50 of 60 frames. Check the target position and image alignment.";
+  const account = { state: "failed", sourceName: "MicroObservatory-night.zip", error, reviewedBy: "auto", execution: { runtime: "browser" } };
+  const old = item("night", { state: "failed", note: error, bad: "Target lost", rotationRecovery: "tried", iooRecovery: "tried" });
+  const facts = { account, stored: true };
+  const [next] = reconcileAuto([old], () => facts);
+  assert.equal(next.state, "waiting");
+  assert.equal(next.microRecovery, "pending");
+  assert.equal(autoStep(next, account, account, true).kind, "restore");
+  for (const microRecovery of ["review", "tried"]) {
+    assert.equal(autoStep({ ...next, microRecovery }, account, account, true).bad, "Target lost");
+    assert.equal(reconcileAuto([{ ...old, microRecovery }], () => facts)[0].state, "failed");
+  }
+  for (const override of [{ reviewedBy: "person" }, { execution: null }, { sourceName: "night.zip" }])
+    assert.equal(reconcileAuto([old], () => ({ ...facts, account: { ...account, ...override } }))[0].state, "failed");
+  assert.equal(reconcileAuto([old], () => ({ account, stored: false }))[0].state, "failed");
+});
+
 test("only former Auto Liverpool target losses with local originals get one validation retry", () => {
   const error = "EXOTIC lost the target star in 51 of 60 frames. Check the target position and image alignment.";
   const account = { state: "failed", telescope: "Liverpool Telescope", sourceName: "Liverpool-night.zip", error,

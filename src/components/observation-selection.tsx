@@ -15,7 +15,7 @@ import { ArrowLeft, ArrowRight, FlaskConical, LoaderCircle, Radio, Trash2 } from
 import type { JobRecord } from "@/lib/jobs";
 import type { FramePreparation, ObservationReview, ObservationSettings, Pixel, ReductionSelection } from "@/lib/reduction-selection";
 import type { FramePreview } from "@/lib/frames";
-import { exoticMidpoint, predictionOffsetMinutes, sequenceTooShort, siblingSummary, siblingTransits, siblingWarning, type TransitWindowMatch } from "@/lib/transit-window";
+import { exoticMidpoint, predictionOffsetMinutes, sequenceTooShort, siblingSummary, siblingTransits, siblingWarning, transitLostToGap, type TransitWindowMatch } from "@/lib/transit-window";
 import { mayPrefillPlanet, recommendPlanet, restoredPlanetChoice, type PlanetChoice, type PlanetRecommendation } from "@/lib/planet-recommendation";
 import type { PlanetIdentity } from "@/lib/planet-identity";
 import { planetCatalogKey } from "@/lib/finder-chart";
@@ -63,6 +63,7 @@ type Props = {
   //auto queue runs hidden review
   headless?: boolean;
   recoverLiverpool?: boolean;
+  recheckFrames?: boolean;
   onAuto?: (status: AutoReviewStatus) => void;
 };
 
@@ -92,7 +93,7 @@ function riseReferenceAfterTwilight(frames: ObservationReview["frames"], timed: 
   return times.reduce((best, item) => Math.abs(item.ms - middle) < Math.abs(best.ms - middle) ? item : best).path;
 }
 
-export function ObservationSelection({ job, connected, disabled, onConnect, onStart, localHelper = false, auto = false, headless = false, recoverLiverpool = false, onAuto }: Props) {
+export function ObservationSelection({ job, connected, disabled, onConnect, onStart, localHelper = false, auto = false, headless = false, recoverLiverpool = false, recheckFrames = false, onAuto }: Props) {
   const fetch = useObservationFetch();
   const execution = useContext(ExecutionContext);
   const loadingMessage = useContext(ObservationLoadingContext);
@@ -1106,6 +1107,16 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     }
     //close too short sequences before frame checks
     if (tooShort && transitUnusable) return unusable(transitUnusable.bad, transitUnusable.note);
+    if (headless && job.sourceName?.startsWith("MicroObservatory-") && excluded.length && keptTimes.length === retained.length
+        && !ownParameters && !chosenMidTransit && !pairedTransit && siblingTiming?.revision === review.revision
+        && transitLostToGap(keptTimes, catalogEphemeris, siblingTiming.match.candidates.find(candidate => planetCatalogKey(candidate.name) === planetCatalogKey(planetName)))) {
+      return unusable("Too little transit coverage", "A gap in the retained frames covers nearly the entire predicted transit.");
+    }
+    //restored stars may predate cloud screening
+    if (step === "stars" && headless && recheckFrames && execution === "browser"
+        && job.sourceName?.startsWith("MicroObservatory-") && (frameChecksIncomplete || retainedWarnings.length)) {
+      return { kind: "act", step: "frames", key: `screen:${excluded.length}`, message: "Rechecking frames" };
+    }
     if (step === "frames") {
       if (review.frame_preparation && framePreparation?.state !== "succeeded") {
         if (framePreparation?.state === "failed") return stop(framePreparation.message || preparationError || "Frame checks failed.");

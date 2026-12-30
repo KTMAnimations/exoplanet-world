@@ -59,6 +59,8 @@ export type AutoQueueItem = {
   rotationRecovery?: "pending" | "tried";
   //recheck automatic liverpool field registration
   iooRecovery?: "pending" | "review" | "tried";
+  //screen restored microobservatory drafts again
+  microRecovery?: "pending" | "review" | "tried";
   //isolate recovery after memory pressure
   memoryRetry?: boolean;
   //count of restarts from non person stops
@@ -565,6 +567,13 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
       changed = true;
       return [{ ...item, state: "waiting", note: undefined, bad: undefined, iooRecovery: "pending" }];
     }
+    if (browserFailure && !item.microRecovery && item.bad === "Target lost" && (known.stored || known.local)
+        && provider === "microobservatory" && known.account?.reviewedBy === "auto"
+        && known.account.execution?.runtime === "browser" && badDataReason(known.account) === "Target lost"
+        && badDataReason(job) === "Target lost") {
+      changed = true;
+      return [{ ...item, state: "waiting", note: undefined, bad: undefined, microRecovery: "pending" }];
+    }
     if (item.execution === "browser" && item.state === "failed"
         && (!item.bad || (unmatched && item.bad === "Star field not recognised"))
         && (item.noirlabRetryVersion ?? 0) < (memoryStop ? NOIRLAB_MEMORY_VERSION : NOIRLAB_RETRY_VERSION)
@@ -611,7 +620,7 @@ function expiredStep(item: AutoQueueItem, job: JobFacts): AutoStep {
 //retry unless data or person needed
 function failedStep(item: AutoQueueItem, job: JobFacts, where: "local" | "account"): AutoStep {
   const failure = autoFailure(job, item.note), note = job.error || job.message || (where === "account" && (job.progress ?? 0) < 19 ? "Import failed." : "The run failed.");
-  if (where === "local" && (item.rotationRecovery === "pending" || item.iooRecovery === "pending")
+  if (where === "local" && (item.rotationRecovery === "pending" || item.iooRecovery === "pending" || item.microRecovery === "pending")
       && failure.kind === "data" && failure.reason === "Target lost")
     return { kind: "restore", count: "attempts" };
   if (failure.kind === "data") return { kind: "settle", state: "failed", note, bad: failure.reason };

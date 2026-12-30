@@ -282,6 +282,32 @@ export function exoticMidpoint(times: string[], ephemeris: ExoticEphemeris | nul
 
 //frames under a tenth of transit unusable
 export const TOO_SHORT_FRACTION = 0.1;
+//bound coverage after cloudy frames disappear
+export function transitLostToGap(times: string[], ephemeris: ExoticEphemeris | null, candidate?: TransitCandidate): boolean {
+  if (candidate?.status !== "overlap" || candidate.windows?.length !== 1 || !Array.isArray(candidate.windows[0]) || !ephemeris
+      || ephemeris.published !== undefined || !positive(ephemeris.period) || !positive(ephemeris.tranmid)
+      || !positive(ephemeris.duration) || !positive(ephemeris.periodUncertainty) || !positive(ephemeris.tranmidUncertainty)) return false;
+  const observed = coverage(times);
+  if (!observed || observed.windows.length < 2) return false;
+  const first = observed.points[0], last = observed.points.at(-1)!;
+  const { mid, halfWidth } = exoticSearch(ephemeris, first, last);
+  const [start, end] = candidate.windows[0];
+  if (!finite(start) || !finite(end) || !(start < mid && mid < end && first < mid && mid < last) || mid < ephemeris.tranmid) return false;
+  const duration = ephemeris.duration / 24;
+  const padding = duration / 2 + CLOCK_ALLOWANCE_DAYS + halfWidth;
+  const earliest = Math.min(start, mid - padding), latest = Math.max(end, mid + padding);
+  let before = -Infinity, after = Infinity;
+  //include isolated exposures between observing blocks
+  for (const time of times) {
+    const point = julian(Date.parse(time));
+    if (point <= latest - ephemeris.period || point >= earliest + ephemeris.period) return false;
+    if (point <= mid) before = Math.max(before, point);
+    if (point >= mid) after = Math.min(after, point);
+  }
+  const overlap = Math.max(0, before - earliest) + Math.max(0, latest - after);
+  return overlap < duration * TOO_SHORT_FRACTION;
+}
+
 export function sequenceTooShort(times: string[], ephemeris: Pick<ExoticEphemeris, "duration"> | null | undefined): { span: number; duration: number } | null {
   const observed = coverage(times), duration = ephemeris?.duration;
   if (!observed || !positive(duration)) return null;

@@ -135,7 +135,7 @@ class ReviewControl {
 }
 
 //real review effects with image tools stubbed
-function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(selectionDraft)]]), { review = selectionReview, frameResponse, planetResponse, timingResponse, jobTarget, jobSourceName, execution = "server", autoTargetCheck = true, auto = false, headless = false, recoverLiverpool = false, parallelSolve = false } = {}) {
+function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(selectionDraft)]]), { review = selectionReview, frameResponse, planetResponse, timingResponse, jobTarget, jobSourceName, execution = "server", autoTargetCheck = true, auto = false, headless = false, recoverLiverpool = false, recheckFrames = false, parallelSolve = false } = {}) {
   const slots = [], effects = [], requests = [], starts = [], confirmations = [], timers = new Map();
   let now = 0, nextTimer = 0;
   let cursor = 0, dirty = true, tree, acceptReferenceChange = false;
@@ -233,7 +233,7 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
     mocks[`./${name}.ts`] = mocks[`@/lib/${name}`];
   }
   const Component = load('../src/components/observation-selection.tsx').ObservationSelection;
-  const props = { auto, headless, recoverLiverpool, job: { id: 'job', target: jobTarget, sourceName: jobSourceName }, connected: true, disabled: false, onConnect() {}, onStart: async selection => starts.push(plain(selection)) };
+  const props = { auto, headless, recoverLiverpool, recheckFrames, job: { id: 'job', target: jobTarget, sourceName: jobSourceName }, connected: true, disabled: false, onConnect() {}, onStart: async selection => starts.push(plain(selection)) };
   return {
     values, requests, starts, confirmations,
     pagehide() { globals.window.dispatchEvent(new Event("pagehide")); },
@@ -601,6 +601,56 @@ test('Liverpool retries a timed out first reference once only during unattended 
       assert.equal(harness.node('ReferenceAids').props.reference.reference_file, expected);
     }
     harness.cleanup();
+  }
+});
+
+test('restored MicroObservatory Auto stars return to updated frame checks before reduction', async () => {
+  const review = { ...selectionReview, frames: selectionReview.frames.map(frame => frame.path === 'c'
+    ? { ...frame, screening: { star_warning: 'Stars 99% fainter' } } : frame) };
+  const opts = { auto: true, execution: 'browser', headless: true, recheckFrames: true, jobSourceName: 'MicroObservatory-night.zip', review,
+    planetResponse: () => Response.json({ planets: [{ name: 'K2-31 b' }] }) };
+  const ui = selectionHarness(undefined, opts);
+  const driver = () => ui.node('AutoReview').props;
+  await ui.settle();
+  await ui.tick(250);
+  assert.equal(driver().decision.step, 'frames', JSON.stringify(driver().decision));
+  driver().onStep('frames');
+  await ui.settle();
+  assert.equal(driver().decision.step, 'exclude', JSON.stringify(driver().decision));
+  driver().onStep('exclude');
+  await ui.settle();
+  assert.equal(driver().decision.step, 'stars', JSON.stringify(driver().decision));
+  driver().onStep('stars');
+  await ui.settle();
+  assert.notEqual(driver().decision.step, 'frames');
+  assert.deepEqual(ui.starts, []);
+  ui.cleanup();
+  for (const override of [{ headless: false }, { recheckFrames: false }, { jobSourceName: 'LCO-night.zip' }, { review: selectionReview }]) {
+    const untouched = selectionHarness(undefined, { ...opts, ...override });
+    await untouched.settle();
+    await untouched.tick(250);
+    assert.notEqual(untouched.node('AutoReview').props.decision.step, 'frames');
+    untouched.cleanup();
+  }
+});
+
+test('Auto distinguishes a screened transit gap from uncertain timing and usable partial coverage', async () => {
+  const name = 'K2-31 b', center = Date.parse('2026-12-22T10:00:00Z'), mid = center / 86400000 + 2440587.5;
+  const ephemeris = { period: 1.09, tranmid: mid - 109, duration: 3, periodUncertainty: 1e-8, tranmidUncertainty: 0.00004 };
+  for (const [status, keep, blocked] of [['overlap', false, true], ['uncertain', false, false], ['overlap', true, false]]) {
+    const frames = Array.from({ length: 101 }, (_, i) => ({ ...selectionReview.frames[0], path: 's' + i,
+      observed_at: new Date(center + (i - 50) * 180000).toISOString() }));
+    const review = { ...selectionReview, frames, excluded_frames: frames.slice(11, keep ? 70 : 90).map(f => f.path) };
+    const ui = selectionHarness(new Map(), { auto: true, execution: 'browser', headless: true, jobSourceName: 'MicroObservatory-night.zip', review,
+      planetResponse: () => Response.json({ planets: [{ name }] }),
+      timingResponse: () => Response.json({ planet: name, candidates: [{ name, status, windows: [[mid - .078, mid + .078]] }],
+        ephemerides: { [name]: ephemeris } }) });
+    await ui.settle();
+    await ui.tick(1000);
+    const { decision } = ui.node('AutoReview').props;
+    assert.equal(decision.bad, blocked ? 'Too little transit coverage' : undefined, JSON.stringify(decision));
+    if (!blocked) assert.equal(decision.kind, 'act', JSON.stringify(decision));
+    ui.cleanup();
   }
 });
 
