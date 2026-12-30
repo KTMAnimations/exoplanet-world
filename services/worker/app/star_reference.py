@@ -19,9 +19,19 @@ def reduction_coordinates(dataset: Path, selection: ReductionSelection, first: d
         import astroalign
         try:
             from .color_camera import read_identification_image
-            source = read_identification_image(dataset / selection.reference_frame)[0]
-            destination = read_identification_image(dataset / first["path"])[0]
-            transform, _ = astroalign.find_transform(source, destination)
+            source, reference_header = read_identification_image(dataset / selection.reference_frame)
+            destination, first_header = read_identification_image(dataset / first["path"])
+            try:
+                transform, _ = astroalign.find_transform(source, destination)
+            except Exception:
+                from .rise_registration import registration as rise_registration
+                recovered = rise_registration(source, destination, reference_header, first_header,
+                                              selection.target, selection.comparisons)
+                if recovered is None:
+                    raise
+                transform, details = recovered
+                if registration is not None:
+                    registration.update(details)
             coordinates = np.asarray(transform(coordinates), dtype=float)
         except Exception as exc:
             raise ValueError("Could not align the star-selection frame with the earliest retained frame. Choose another frame or exclude the earliest frame.") from exc

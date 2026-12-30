@@ -13,7 +13,7 @@ import numpy as np
 from .calibration import CalibrationSession, read_image
 from .frame_checks import FRAME_CHECKS_VERSION, frame_warning, image_statistics, image_warning
 from .image_analysis import ImageAnalysis
-from .sequence_screening import VERSION as SCREENING_VERSION, measure_background, measure_background_pixels, screen_sequence
+from .sequence_screening import VERSION as SCREENING_VERSION, current_screening, measure_background, measure_background_pixels, screen_sequence
 
 #v4 flags lco frames with failed astrometry
 VERSION = 4
@@ -27,6 +27,7 @@ def _read_preparation(path, identity):
     if (not isinstance(saved, dict) or not isinstance(saved.get("state"), str)
             or saved["state"] not in {"queued", "preparing", "succeeded", "failed"}
             or not isinstance(saved.get("frames"), dict)
+            or not current_screening(saved)
             or any(not isinstance(frame, dict) for frame in saved["frames"].values())):
         raise ValueError("Invalid frame preparation checkpoint")
     return saved
@@ -108,7 +109,7 @@ class FramePreparation:
                                                  stat.st_mtime_ns, stat.st_ctime_ns))
             except (OSError, ValueError):
                 return {"state": "idle", "revision": revision, "completed": 0, "total": 0, "frames": {}}
-            if saved.get("revision") != revision or saved.get("version") != VERSION or saved.get("screening_version") != SCREENING_VERSION:
+            if saved.get("revision") != revision or saved.get("version") != VERSION:
                 return {"state": "idle", "revision": revision, "completed": 0, "total": 0, "frames": {}}
             if saved["state"] == "succeeded":
                 #navigation needs selected frame cache only

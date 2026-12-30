@@ -631,6 +631,12 @@ def prepare_observation(
             timing = timings.pop(frame["path"], None) if original else None
             timing = timing or exposure_midpoint(source_header)
             staged_header = without_keys(midpoint_header(calibration_header(source_header, report), timing), frozen_airmass)
+            if index == 0 and is_rise(reference):
+                from .rise_registration import METHOD
+                #mark only recovered private copies
+                staged_header.pop("EWRISERG", None)
+                if registration.get("method") == METHOD:
+                    staged_header["EWRISERG"] = METHOD
             from .storage import require_space
             shape = (frame["height"], frame["width"])
             linked = _stage_archive_input(prepared, staged / name, report, staged_header, shape, lazy_inputs, liverpool_budget)

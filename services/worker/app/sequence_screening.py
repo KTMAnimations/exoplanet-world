@@ -7,10 +7,39 @@ import numpy as np
 from .image_analysis import _median, image_too_large
 
 VERSION = 6
+RISE_VERSION = 1
 #flag only pronounced background outliers
 FLAG_SIGMA = 8.0
 #cloud dims all stars together
 FAINT_FRACTION = 0.25
+
+
+def stale_rise_measurement(row):
+    if not isinstance(row, dict) or row.get("rise_screening") == RISE_VERSION:
+        return False
+    group = str(row.get("group", "")).upper()
+    if "LIVERPOOL TELESCOPE" not in group or "RISE" not in group:
+        return False
+    try:
+        settings = json.loads(row["group"])
+        if len(settings) == 2:
+            settings = json.loads(settings[0])
+        return (settings[:2] == [513, 513] and str(settings[4]).strip().upper() == "LIVERPOOL TELESCOPE"
+                and str(settings[5]).strip().upper() == "RISE")
+    except (TypeError, ValueError, IndexError, KeyError):
+        return False
+
+
+def current_screening(saved):
+    if saved.get("screening_version") != VERSION:
+        return False
+    #older rise checks lack stellar profiles
+    measurements = saved.get("_measurements")
+    if isinstance(measurements, dict) and any(map(stale_rise_measurement, measurements.values())):
+        return False
+    frames = saved.get("frames", {})
+    return isinstance(frames, dict) and not any(stale_rise_measurement(frame.get("screening")) for frame in frames.values()
+                   if isinstance(frame, dict))
 
 
 def star_signal(data) -> float | None:
@@ -66,15 +95,23 @@ def measure_background_pixels(data, header) -> dict:
         exposure = None
     unit = str(header.get("BUNIT", "")).strip() or "image units"
     group = [header.get(key) for key in ("TELESCOP", "INSTRUME", "FILTER", "XBINNING", "YBINNING", "CCDSUM", "GAIN", "BAYERPAT", "XBAYROFF", "YBAYROFF")]
+    rise = {}
+    if (data.shape == (513, 513) and str(header.get("INSTRUME", "")).strip().upper() == "RISE"
+            and str(header.get("TELESCOP", "")).strip().upper() == "LIVERPOOL TELESCOPE"):
+        from .rise_registration import field_warning
+        rise["rise_screening"] = RISE_VERSION
+        warning = field_warning(data, header)
+        if warning:
+            rise["rise_warning"] = warning
     return {"background_adu": background, "background_noise_adu": noise, "star_signal_adu": stars,
-            "unit": unit,
+            "unit": unit, **rise,
             "sample_count": len(sample), "exposure_seconds": exposure,
             "group": json.dumps([header["NAXIS1"], header["NAXIS2"], exposure, unit, *group], default=str)}
 
 
 def screen_sequence(measurements: dict) -> dict:
     groups = {}
-    results = {name: {**value, "sequence_warning": None, "star_warning": None, "background_deviation": None,
+    results = {name: {**value, "sequence_warning": None, "star_warning": value.get("rise_warning"), "background_deviation": None,
                       "background_group_count": 0} for name, value in measurements.items()}
     for name, value in measurements.items():
         if value.get("exposure_seconds") is not None and value.get("group"):
@@ -84,7 +121,9 @@ def screen_sequence(measurements: dict) -> dict:
         median = _upper_median(values)
         #group comparison with conservative threshold
         spread = max(1.4826 * _upper_median(np.abs(values - median)), 1.)
-        stars = np.array([measurements[name].get("star_signal_adu") or np.nan for name in names], dtype=float)
+        #failed profiles cannot set stellar baseline
+        stars = np.array([np.nan if measurements[name].get("rise_warning") else measurements[name].get("star_signal_adu") or np.nan
+                          for name in names], dtype=float)
         #clearest tenth sets reference brightness
         clearest = float(np.nanpercentile(stars, 90)) if len(names) >= 5 and np.isfinite(stars).sum() >= 5 else 0.
         noise = float(np.median([measurements[name]["background_noise_adu"] for name in names]))

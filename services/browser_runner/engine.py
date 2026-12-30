@@ -71,7 +71,7 @@ def observation_review(root):
     from app.inspector import calibration_review, refresh_review_settings
     from app.reduction_filters import standard_passbands
     from app.frame_preparation import VERSION as PREPARATION_VERSION
-    from app.sequence_screening import VERSION as SCREENING_VERSION
+    from app.sequence_screening import current_screening
     review = read_json(root / "observation-review.json")
     if not review:
         raise ValueError("Inspect this observation first")
@@ -83,7 +83,7 @@ def observation_review(root):
     preparation = read_json(root / "frame-preparation.json")
     if (preparation and preparation.get("revision") == revision
             and preparation.get("version") == PREPARATION_VERSION
-            and preparation.get("screening_version") == SCREENING_VERSION):
+            and current_screening(preparation)):
         preparation = {key: value for key, value in preparation.items() if key != "_measurements"}
         review = {**review, "frame_preparation": preparation, "frames": [
             {**frame, **preparation.get("frames", {}).get(frame["path"], {})} for frame in review["frames"]]}
@@ -183,14 +183,14 @@ def prepare_frames(root, *, incremental=False):
     from app.reference_context import review_revision
     from app.calibration import CalibrationSession
     from app.frame_preparation import FramePreparation, VERSION
-    from app.sequence_screening import VERSION as SCREENING_VERSION
+    from app.sequence_screening import VERSION as SCREENING_VERSION, current_screening
     review = read_json(root / "observation-review.json")
     revision = review_revision(review)
     manager = FramePreparation()
     payload = {"version": VERSION, "screening_version": SCREENING_VERSION, "revision": revision,
         "state": "preparing", "completed": 0, "total": len(review["frames"]), "frames": {}}
     saved = read_json(root / "frame-preparation.json", {})
-    if incremental and all(saved.get(key) == payload[key] for key in ("version", "screening_version", "revision")):
+    if incremental and all(saved.get(key) == payload[key] for key in ("version", "revision")) and current_screening(saved):
         if saved.get("state") == "succeeded":
             return saved
         payload = saved

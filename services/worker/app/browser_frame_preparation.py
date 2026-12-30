@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from app.calibration import CalibrationSession
 from app.frame_preparation import FramePreparation, VERSION
 from app.reference_context import review_revision
-from app.sequence_screening import VERSION as SCREENING_VERSION, screen_sequence
+from app.sequence_screening import VERSION as SCREENING_VERSION, current_screening, screen_sequence, stale_rise_measurement
 from app.image_preview_cache import MAX_BYTES, preview_cache_path, read_preview, save_preview
 from app.science_protocol import calibration_runtime
 
@@ -61,6 +61,8 @@ def read_archive_preview(file, *, playback=True):
     except (OSError, ValueError, EOFError, zlib.error):
         return None
     if not isinstance(saved, dict) or not isinstance(saved.get("info"), dict) or not isinstance(saved.get("measurement"), dict):
+        return None
+    if stale_rise_measurement(saved["measurement"]):
         return None
     if saved.get("resolution") != "preview" and saved.get("checks_only") is not True:
         return None
@@ -130,7 +132,7 @@ class Preparation:
             manager.pool.shutdown(wait=False)
         saved = read_json(FramePreparation.path(self.dataset), {})
         compatible = (saved.get("revision") == revision and saved.get("version") == VERSION
-                      and saved.get("screening_version") == SCREENING_VERSION and saved.get("identity") == identity)
+                      and current_screening(saved) and saved.get("identity") == identity)
         completed = compatible and saved.get("state") == "succeeded"
         measurements = saved.get("_measurements", {}) if compatible else {}
         frames = {frame["path"]: saved["frames"][frame["path"]] for frame in self.review["frames"]
