@@ -588,23 +588,16 @@ SITE_KEYS = {"LATITUDE", "LATITIDE", "LONGITUD", "LONGITUDE", "ALTITUDE", "HEIGH
 
 def verify_checksums(data):
     """open file and check fits checksums"""
+    from .noirlab_checksums import verify_tables
     if len(data) > MAX_FILE:
         raise ValueError("NOIRLab image exceeds the supported size.")
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            #verify stored tables without unpacking headers
-            with fits.open(io.BytesIO(data), memmap=False, lazy_load_hdus=False, disable_image_compression=True) as hdus:
-                last = hdus[-1].fileinfo()
-                if len(hdus) < 2 or len(data) < last["datLoc"] + last["datSpan"]:
-                    raise DamagedImage("NOIRLab returned an incomplete image. Retry the import.")
-                for hdu in hdus:
-                    header = hdu.header
-                    if ("DATASUM" in header and hdu.verify_datasum() != 1) or ("CHECKSUM" in header and hdu.verify_checksum() != 1):
-                        raise DamagedImage("NOIRLab returned a damaged image. Retry the import.")
+            verify_tables(data, DamagedImage)
     except DamagedImage:
         raise
-    except (OSError, ValueError, TypeError, IndexError) as error:
+    except (OSError, ValueError, TypeError, IndexError, KeyError) as error:
         raise DamagedImage("NOIRLab returned an unreadable FITS image. Retry the import.") from error
 
 
