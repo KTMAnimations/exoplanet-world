@@ -662,6 +662,25 @@ test('the published-transit endpoint reports a transit EXOTIC would search away 
   assert.deepEqual(forecast.events, [{ midpoint: 2457634.577744, uncertainty: 0.00043249 }]); assert.equal(forecast.paired, null); assert.equal(reads, before);
 });
 
+test('a transit between disconnected visits must miss every exposure despite timing uncertainty', async () => {
+  const { transitBetweenVisits } = await import('../src/lib/transit-window.ts');
+  const stamp = value => '2010-11-25T' + value + 'Z';
+  const times = ['01:03:54.900', '01:04:06.700', '01:04:18.500', '01:08:03.100',
+    '06:42:46.700', '06:48:28.600', '06:49:28.400', '06:50:19.500'].map(stamp);
+  const ephemeris = { period: 3.53272912, tranmid: 2456850.43601, duration: 3.44312,
+    periodUncertainty: 4.5e-7, tranmidUncertainty: 0.00015 };
+  const candidate = { status: 'outside', windows: [] };
+  assert.equal(transitBetweenVisits(times, ephemeris, candidate), true);
+  for (const extra of ['01:40:00', '03:54:00', '06:10:00'])
+    assert.equal(transitBetweenVisits([...times, stamp(extra)], ephemeris, candidate), false);
+  for (const changed of [{ status: 'uncertain' }, { status: 'overlap' }, { windows: null }, { windows: [[2455525.54, 2455525.79]] }])
+    assert.equal(transitBetweenVisits(times, ephemeris, { ...candidate, ...changed }), false);
+  for (const changed of [{ duration: null }, { periodUncertainty: 0 }, { periodUncertainty: 0.000005 }, { published: null }])
+    assert.equal(transitBetweenVisits(times, { ...ephemeris, ...changed }, candidate), false);
+  assert.equal(transitBetweenVisits(times.slice(0, 3), ephemeris, candidate), false);
+  assert.equal(transitBetweenVisits([...times, 'invalid'], ephemeris, candidate), false);
+});
+
 test('a cloud gap can remove a transit despite coverage on both sides', async () => {
   const { transitLostToGap } = await import('../src/lib/transit-window.ts');
   const stamp = time => '2026-12-22T' + time + 'Z';

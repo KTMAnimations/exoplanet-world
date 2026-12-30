@@ -282,6 +282,28 @@ export function exoticMidpoint(times: string[], ephemeris: ExoticEphemeris | nul
 
 //frames under a tenth of transit unusable
 export const TOO_SHORT_FRACTION = 0.1;
+
+//require an entirely unobserved transit
+export function transitBetweenVisits(times: string[], ephemeris: ExoticEphemeris | null, candidate?: TransitCandidate): boolean {
+  if (candidate?.status !== "outside" || candidate.windows?.length !== 0 || !ephemeris
+      || ephemeris.published !== undefined || !positive(ephemeris.period) || !positive(ephemeris.tranmid)
+      || !positive(ephemeris.duration) || !positive(ephemeris.periodUncertainty) || !positive(ephemeris.tranmidUncertainty)) return false;
+  const observed = coverage(times);
+  if (!observed || observed.windows.length < 2) return false;
+  const first = observed.points[0], last = observed.points.at(-1)!;
+  const { mid } = exoticSearch(ephemeris, first, last);
+  if (mid <= first || mid >= last) return false;
+  //uncertainties grow in both time directions
+  const cycles = Math.abs(Math.round((mid - ephemeris.tranmid) / ephemeris.period));
+  const margin = ephemeris.duration / 48 + CLOCK_ALLOWANCE_DAYS
+    + 35 * (ephemeris.tranmidUncertainty + cycles * ephemeris.periodUncertainty);
+  //check isolated exposures and adjacent transits
+  return times.every(time => {
+    const separation = Math.abs(julian(Date.parse(time)) - mid);
+    return separation > margin && separation < ephemeris.period - margin;
+  });
+}
+
 //bound coverage after cloudy frames disappear
 export function transitLostToGap(times: string[], ephemeris: ExoticEphemeris | null, candidate?: TransitCandidate): boolean {
   if (candidate?.status !== "overlap" || candidate.windows?.length !== 1 || !Array.isArray(candidate.windows[0]) || !ephemeris

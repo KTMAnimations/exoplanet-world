@@ -15,7 +15,8 @@ import { ArrowLeft, ArrowRight, FlaskConical, LoaderCircle, Radio, Trash2 } from
 import type { JobRecord } from "@/lib/jobs";
 import type { FramePreparation, ObservationReview, ObservationSettings, Pixel, ReductionSelection } from "@/lib/reduction-selection";
 import type { FramePreview } from "@/lib/frames";
-import { exoticMidpoint, predictionOffsetMinutes, sequenceTooShort, siblingSummary, siblingTransits, siblingWarning, transitLostToGap, type TransitWindowMatch } from "@/lib/transit-window";
+import { exoticMidpoint, predictionOffsetMinutes, sequenceTooShort, siblingSummary, siblingTransits, siblingWarning, transitBetweenVisits, transitLostToGap, type TransitWindowMatch } from "@/lib/transit-window";
+import { isArchiveSource } from "@/lib/archive-providers";
 import { mayPrefillPlanet, recommendPlanet, restoredPlanetChoice, type PlanetChoice, type PlanetRecommendation } from "@/lib/planet-recommendation";
 import type { PlanetIdentity } from "@/lib/planet-identity";
 import { planetCatalogKey } from "@/lib/finder-chart";
@@ -1113,10 +1114,16 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     }
     //close too short sequences before frame checks
     if (tooShort && transitUnusable) return unusable(transitUnusable.bad, transitUnusable.note);
-    if (headless && job.sourceName?.startsWith("MicroObservatory-") && excluded.length && keptTimes.length === retained.length
-        && !ownParameters && !chosenMidTransit && !pairedTransit && siblingTiming?.revision === review.revision
-        && transitLostToGap(keptTimes, catalogEphemeris, siblingTiming.match.candidates.find(candidate => planetCatalogKey(candidate.name) === planetCatalogKey(planetName)))) {
-      return unusable("Too little transit coverage", "A gap in the retained frames covers nearly the entire predicted transit.");
+    if (headless && isArchiveSource(job.sourceName) && keptTimes.length === retained.length
+        && !ownParameters && !chosenMidTransit && !pairedTransit && siblingTiming?.revision === review.revision) {
+      const candidate = siblingTiming.match.candidates.find(candidate => planetCatalogKey(candidate.name) === planetCatalogKey(planetName));
+      if (publishedKey && publishedTransit?.key === publishedKey && !forecastTransit
+          && transitBetweenVisits(keptTimes, catalogEphemeris, candidate)) {
+        return unusable("Too little transit coverage", "The predicted transit falls entirely between observing blocks.");
+      }
+      if (job.sourceName?.startsWith("MicroObservatory-") && excluded.length && transitLostToGap(keptTimes, catalogEphemeris, candidate)) {
+        return unusable("Too little transit coverage", "A gap in the retained frames covers nearly the entire predicted transit.");
+      }
     }
     //restored stars may predate cloud screening
     if (step === "stars" && headless && recheckFrames && execution === "browser"

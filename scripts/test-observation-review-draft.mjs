@@ -228,7 +228,7 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
     return exports;
   };
   mocks['../../services/worker/app/planet-parameter-fields.json'] = { default: JSON.parse(readFileSync(new URL('../services/worker/app/planet-parameter-fields.json', import.meta.url))) };
-  for (const name of ['draft-storage', 'api-response', 'frame-preview-cache', 'frame-exclusion-draft', 'frame-review', 'reference-aids', 'finder-chart', 'planet-parameters', 'observation-review-draft', 'target-check', 'transit-window', 'planet-recommendation']) {
+  for (const name of ['draft-storage', 'api-response', 'frame-preview-cache', 'frame-exclusion-draft', 'frame-review', 'reference-aids', 'finder-chart', 'planet-parameters', 'observation-review-draft', 'target-check', 'transit-window', 'planet-recommendation', 'archive-providers']) {
     mocks[`@/lib/${name}`] = load(`../src/lib/${name}.ts`);
     mocks[`./${name}.ts`] = mocks[`@/lib/${name}`];
   }
@@ -663,6 +663,25 @@ test('restored MicroObservatory Auto stars return to updated frame checks before
     await untouched.tick(250);
     assert.notEqual(untouched.node('AutoReview').props.decision.step, 'frames');
     untouched.cleanup();
+  }
+});
+
+test('Auto skips confirmed empty transit windows for archive observations only', async () => {
+  const name = 'K2-31 b', center = Date.parse('2010-11-25T03:54:08Z'), mid = center / 86400000 + 2440587.5;
+  const ephemeris = { period: 3, tranmid: mid + 1200, duration: 3.5, periodUncertainty: 4.5e-7, tranmidUncertainty: 0.00015 };
+  for (const source of ['NOIRLab', 'LCO', 'ESO', 'MicroObservatory', 'Liverpool', 'uploaded']) {
+    const frames = [-170, -169, -168, 169, 170, 171].map((offset, i) => ({ ...selectionReview.frames[0], path: 's' + i,
+      observed_at: new Date(center + offset * 60000).toISOString() }));
+    const review = { ...selectionReview, frames, excluded_frames: [] };
+    const ui = selectionHarness(new Map(), { auto: true, execution: 'browser', headless: true, jobSourceName: source + '-night.zip', review,
+      planetResponse: () => Response.json({ planets: [{ name }] }),
+      timingResponse: () => Response.json({ planet: null, candidates: [{ name, status: 'outside', windows: [] }],
+        ephemerides: { [name]: ephemeris } }) });
+    await ui.settle();
+    await ui.tick(1000);
+    const { decision } = ui.node('AutoReview').props;
+    assert.equal(decision.bad, source === 'uploaded' ? undefined : 'Too little transit coverage', JSON.stringify(decision));
+    ui.cleanup();
   }
 });
 
