@@ -140,6 +140,37 @@ class CandidateFittingTests(unittest.TestCase):
         finally:
             np.random.set_state(state)
 
+    def test_nonfinite_bootstrap_preserves_warnings_and_draws(self):
+        from app import exotic_candidates as candidates
+        native = native_fit().__globals__["sigma_clip"]
+        assert not candidates._quiet_arithmetic()
+        state = np.random.get_state()
+        series = np.ones(77)
+        mixed = np.linspace(-1., 1., 77)
+        mixed[0], mixed[3], mixed[7] = np.inf, -np.inf, np.nan
+
+        def clipped(clip):
+            np.random.seed(97)
+            with warnings.catch_warnings(record=True) as records:
+                warnings.simplefilter("always")
+                mask = clip(series, dt=9)
+            messages = [(w.category, str(w.message), w.filename, w.lineno) for w in records]
+            return mask.tobytes(), np.random.bytes(4096), messages
+
+        try:
+            for residuals, calls in [(mixed, 1), (np.full(77, np.nan), 101)]:
+                with (patch.dict(native.__globals__, savgol_filter=lambda *a, **kw: residuals),
+                      patch.object(candidates, "_quiet_arithmetic", return_value=True), np.errstate(all="ignore")):
+                    actual = candidate_clip(ast.parse(SOURCE.read_text()), native)
+                    expected = clipped(native)
+                    with patch.object(np.random, "choice", wraps=np.random.choice) as draw:
+                        self.assertEqual(clipped(actual), expected)
+                        self.assertEqual(draw.call_count, calls)
+            with np.errstate(invalid="raise"):
+                self.assertIsNone(candidates._bootstrap_widths(mixed))
+        finally:
+            np.random.set_state(state)
+
     def test_search_defers_diagnostics_and_retains_native_objects(self):
         times = 2459928.8 + np.linspace(-.07, .07, 80)
         params = dict(rprs=.15, aRs=6., pPer=2.15, inc=88., ecc=0., omega=90.,

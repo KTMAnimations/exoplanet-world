@@ -1,6 +1,7 @@
 """speed up preliminary aperture search only"""
 import ast
 import copy
+import sys
 from types import CodeType, FunctionType
 
 import numpy as np
@@ -9,6 +10,35 @@ try:
     from .exotic_claret import accelerated_lm
 except ImportError:
     from exotic_claret import accelerated_lm
+
+
+def _quiet_arithmetic():
+    """exclude platforms that signal invalid reductions"""
+    if sys.platform != "emscripten" or np.__version__ != "1.26.4":
+        return False
+    try:
+        rows = np.array([[np.inf, -np.inf, 0.], [np.inf, np.nan, 1.]])
+        with np.errstate(all="raise"):
+            return bool(np.isnan(np.nanstd(rows, axis=1)).all())
+    except (FloatingPointError, ValueError):
+        return False
+
+
+def _bootstrap_widths(res):
+    if np.isfinite(res).all():
+        return np.nanstd(np.random.choice(res, (100, 25)), axis=1)
+    if any(mode not in ("warn", "ignore") for mode in np.geterr().values()):
+        return None
+    state = np.random.get_state()
+    try:
+        samples = np.random.choice(res, (100, 25))
+        #empty rows warn individually in numpy
+        if not np.isnan(samples).all(axis=1).any():
+            return np.nanstd(samples, axis=1)
+    except (ValueError, MemoryError, FloatingPointError):
+        pass
+    np.random.set_state(state)
+    return None
 
 
 def candidate_clip(tree, original):
@@ -24,16 +54,22 @@ def candidate_clip(tree, original):
     if len(matches) != 1:
         return original
     assignment = matches[0]
+    namespace = original.__globals__
+    width = "np.nanstd(np.random.choice(res, (100, 25)), axis=1)"
+    condition = "np.isfinite(res).all()"
+    if namespace.get("np") is np and _quiet_arithmetic():
+        namespace = dict(namespace, _bootstrap_widths=_bootstrap_widths)
+        width = "_widths"
+        condition = "(_widths := _bootstrap_widths(res)) is not None"
     fast = ast.parse(
-        "np.nanmedian(np.nanstd(np.random.choice(res, (100, 25)), axis=1)) "
-        "if type(res) is np.ndarray and res.ndim == 1 and res.dtype == np.float64 and np.isfinite(res).all() "
-        "else None", mode="eval").body
+        f"np.nanmedian({width}) if type(res) is np.ndarray and res.ndim == 1 "
+        f"and res.dtype == np.float64 and {condition} else None", mode="eval").body
     fast = ast.increment_lineno(fast, assignment.lineno - 1)
     fast.orelse = assignment.value
     assignment.value = fast
     compiled = compile(ast.Module(body=[function], type_ignores=[]), original.__code__.co_filename, "exec")
     code = next(item for item in compiled.co_consts if isinstance(item, CodeType) and item.co_name == original.__name__)
-    return FunctionType(code, original.__globals__, original.__name__, original.__defaults__)
+    return FunctionType(code, namespace, original.__name__, original.__defaults__)
 
 
 def candidate_fitter(fitter):

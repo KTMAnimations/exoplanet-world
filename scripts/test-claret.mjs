@@ -40,6 +40,50 @@ with patch.object(exotic_claret_data, "SIMD_SHA256", "0" * 64):
 with patch.object(exotic_claret, "_simd_kernel", side_effect=RuntimeError("unavailable")):
     assert not exotic_claret.claret_kernel().simd
 
+def validate_clipping():
+    import ast, warnings
+    from pathlib import Path
+    from app import exotic_candidates as candidates
+    assert candidates._quiet_arithmetic()
+    original = cli["sigma_clip"]
+    source = Path(original.__code__.co_filename).read_text()
+    fast = candidates.candidate_clip(ast.parse(source), original)
+    assert fast.__globals__["_bootstrap_widths"] is candidates._bootstrap_widths
+    probe = np.random.default_rng(9307)
+
+    def clipped(run, data, seed, dt):
+        np.random.seed(seed)
+        with warnings.catch_warnings(record=True) as records:
+            warnings.simplefilter("always")
+            mask = run(data, dt=dt)
+        messages = [(w.category, str(w.message), w.filename, w.lineno) for w in records]
+        return mask.tobytes(), np.random.bytes(4096), messages
+
+    checked = 0
+    for i in range(96):
+        n = int(probe.integers(41, 300))
+        res = probe.normal(0., .002, n)
+        res[0], res[-1], res[7] = np.inf, -np.inf, np.nan
+        res[13::17] = np.nan
+        np.random.seed(i)
+        expected = np.array([np.nanstd(np.random.choice(res, 25)) for _ in range(100)])
+        rng_after = np.random.bytes(4096)
+        np.random.seed(i)
+        widths = candidates._bootstrap_widths(res)
+        assert widths is not None and widths.tobytes() == expected.tobytes()
+        assert np.random.bytes(4096) == rng_after
+        series = 1. + probe.normal(0., .001, n)
+        series[i % n] = np.inf if i % 2 else -np.inf
+        if i % 4 == 0:
+            series[n // 2] = -np.inf
+        if i % 9 == 0:
+            series[:] = np.inf
+        dt = 9 if i % 3 else 41
+        assert clipped(fast, series, i, dt) == clipped(original, series, i, dt), i
+        checked += 1
+    print(f"Verified all {100 * checked} bootstrap widths, clipping masks, warnings and random draws.")
+validate_clipping()
+
 def validate_steps():
     eps = float(_numdiff._eps_for_method(np.dtype(float), np.dtype(float), "3-point"))
     cases = np.random.default_rng(17)
