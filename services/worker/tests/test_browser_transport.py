@@ -102,3 +102,79 @@ def test_relay_refusals_end_after_a_few_tries_and_do_not_use_up_the_retry_for_a_
     #waits stop at the deadline
     calls, response, waits = refused('GET', [429, 200], [100, 100, 164.5, 164.5])
     assert response.status_code == 200 and waits == [0.5]
+
+
+@pytest.mark.parametrize('mode', ['grouped', 'previous', 'short'])
+def test_phoenix_transport_keeps_selected_models_and_handles_an_older_relay(tmp_path, mode, monkeypatch):
+    import io
+    import sys
+    from urllib.parse import parse_qs, urlsplit
+    from astropy.io import fits
+    import ldtk.client as ldtk
+    import numpy as np
+    root = 'https://ftp.gwdg.de/pub/misc/phoenix/' + ldtk.edir_lowres_vis + '/'
+    folders = ['Z-1.0', 'Z+0.5', 'Z-0.0']
+    names = [f'lte0{temperature}-4.50-0.0.PHOENIX-ACES-AGSS-COND-SPECINT-2011.fits'
+             for temperature in range(6000, 6500, 100)]
+    models = [root + 'Z-0.0/' + name for name in names]
+    resources = {root: ''.join(f'<a href="{folder}/">folder</a>' for folder in folders).encode()}
+    for folder in folders:
+        resources[root + folder + '/'] = ''.join(f'<a href="{name}">file</a>' for name in names).encode()
+    for index, url in enumerate(models):
+        output = io.BytesIO()
+        fits.PrimaryHDU(np.full((2, 2), index)).writeto(output)
+        resources[url] = output.getvalue()
+    cached = tmp_path / 'Z-0.0' / names[1]
+    cached.parent.mkdir()
+    cached.write_bytes(resources[models[1]])
+    groups = []
+
+    class XHR:
+        def open(self, method, address, asynchronous):
+            assert method == 'GET' and asynchronous is False
+            query = parse_qs(urlsplit(address).query)
+            self.urls = query['url'] + query.get('phoenix', [])
+            groups.append(self.urls)
+
+        def send(self, data):
+            assert data is None
+            self.status = 200
+            self.batch = len(self.urls) > 1 and mode != 'previous'
+            if self.batch:
+                self.response = b''.join(len(resources[url]).to_bytes(4, 'big') + resources[url] for url in self.urls)
+                if mode == 'short':
+                    self.response = self.response[:-1]
+            else:
+                self.response = resources[self.urls[0]]
+
+        def getAllResponseHeaders(self):
+            return f'X-Phoenix-Files: {len(self.urls)}' if self.batch else ''
+
+    js = SimpleNamespace(XMLHttpRequest=SimpleNamespace(new=XHR),
+                         Uint8Array=SimpleNamespace(new=lambda data: SimpleNamespace(to_py=lambda: data)))
+    monkeypatch.setitem(sys.modules, 'js', js)
+    with patch.object(requests.sessions.Session, 'request'), patch('urllib.request.urlopen'), patch.object(ldtk, 'FTP'), \
+         patch.object(ldtk.Client, 'download_uncached_files', ldtk.Client.download_uncached_files):
+        support.install_transport('https://example.test')
+        support.install_phoenix_transport()
+        support.install_phoenix_transport()
+        limits = ((6000, 6400), (4.5, 4.5), (-0., -0.))
+        if mode == 'short':
+            with pytest.raises(ValueError, match='Incomplete PHOENIX'):
+                ldtk.Client(limits=limits, cache=str(tmp_path))
+            assert not list(tmp_path.glob('*.pkl'))
+            return
+        client = ldtk.Client(limits=limits, cache=str(tmp_path))
+        assert client.not_cached == 4
+        assert not client.download_uncached_files()
+        assert [Path(path).read_bytes() for path in client.local_filenames] == [resources[url] for url in models]
+        assert models[1] not in [url for group in groups for url in group]
+        if mode == 'grouped':
+            assert groups == [[root], [root + folder + '/' for folder in sorted(folders)],
+                              [models[0], models[2], models[3]], [models[4]]]
+        else:
+            assert [len(group) for group in groups] == [1, 3, 1, 1, 1, 1, 1, 1]
+            assert [group[0] for group in groups[-4:]] == [models[0], *models[2:]]
+        groups.clear()
+        assert not ldtk.Client(limits=limits, cache=str(tmp_path)).download_uncached_files()
+        assert groups == []

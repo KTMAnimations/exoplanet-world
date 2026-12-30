@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { assertSameOrigin, requireUser } from "@/lib/session";
-import { allowedBrowserCatalog, browserCatalogCacheControl, validBrowserCatalogQuery } from "@/lib/browser-catalog";
+import { allowedBrowserCatalog, browserCatalogCacheControl, downloadPhoenixBatch, validBrowserCatalogQuery, validPhoenixBatch } from "@/lib/browser-catalog";
 import { browserGaiaField } from "@/lib/browser-gaia";
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -11,17 +11,29 @@ async function relay(request: Request) {
   try {
     const user = await requireUser();
     if (request.method === "POST") assertSameOrigin(request);
-    const url = allowedBrowserCatalog(new URL(request.url).searchParams.get("url") ?? "", request.method);
+    const params = new URL(request.url).searchParams;
+    const url = allowedBrowserCatalog(params.get("url") ?? "", request.method);
     if (!url) return NextResponse.json({ error: "This catalogue or model address is not allowed." }, { status: 400 });
+    const group = [url.href, ...params.getAll("phoenix")];
+    if (group.length > 1 && (request.method !== "GET" || !validPhoenixBatch(group)
+      || !group.every(address => allowedBrowserCatalog(address, "GET"))))
+      return new Response("Invalid model request", { status: 400 });
     const now = Date.now();
     for (const [key, item] of limits) if (now - item.at > 60_000 && !item.active) limits.delete(key);
     const limit = limits.get(user.id) ?? { at: now, count: 0, active: 0 };
     //per minute count with concurrent download limit
     if (now - limit.at > 60_000) { limit.at = now; limit.count = 0; }
-    if (limit.active >= 12 || ++limit.count > 480 || limits.size > 10000) return NextResponse.json({ error: "Catalogue download limit reached. Try again shortly." }, { status: 429 });
-    limit.active++; limits.set(user.id, limit); release = () => { limit.active--; };
+    if (limit.active + group.length > 12 || (limit.count += group.length) > 480 || limits.size > 10000) return NextResponse.json({ error: "Catalogue download limit reached. Try again shortly." }, { status: 429 });
+    limit.active += group.length; limits.set(user.id, limit); release = () => { limit.active -= group.length; };
     const length = Number(request.headers.get("content-length") ?? 0);
     if (length > 16000) return new Response("Catalogue query is too large", { status: 413 });
+    if (group.length > 1) {
+      const signal = AbortSignal.timeout(60_000);
+      const batch = await downloadPhoenixBatch(group, (address: string) =>
+        fetch(address, { redirect: "error", cache: "no-store", signal }));
+      return new Response(batch.data, { headers: { ...batch.headers, "Content-Type": "application/octet-stream",
+        "Content-Disposition": 'attachment; filename="public-science-data"', "X-Content-Type-Options": "nosniff" } });
+    }
     let body: string | undefined;
     if (request.method === "POST") {
       if (!request.headers.get("content-type")?.startsWith("application/x-www-form-urlencoded")) return new Response("Use a catalogue query form", { status: 415 });

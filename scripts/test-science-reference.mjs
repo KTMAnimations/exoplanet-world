@@ -11,6 +11,63 @@ import { spawnSync } from "node:child_process";
 const request = { url: "https://naif.jpl.nasa.gov/pub/naif/generic_kernels/spk/planets/de430.bsp", method: "GET" };
 const sleep = async () => {};
 
+const phoenixLibrary = "https://ftp.gwdg.de/pub/misc/phoenix/SpecInt50FITS/PHOENIX-ACES-AGSS-COND-SPECINT-2011/";
+const spectrum = temperature => phoenixLibrary + "Z-0.0/lte0" + temperature + "-4.50-0.0.PHOENIX-ACES-AGSS-COND-SPECINT-2011.fits";
+function spectrumBytes(temperature) {
+  const bytes = Buffer.alloc(334080, " ");
+  bytes.write(["SIMPLE  =                    T", "NAXIS1  =                  510", "NAXIS2  =                   78",
+    "PHXTEFF =               " + temperature + ".0", "PHXLOGG =                  4.5", "PHXM_H  =                 -0.0"]
+    .map(card => card.padEnd(80)).join(""));
+  return bytes;
+}
+
+test("three selected PHOENIX spectra overlap and arrive in requested order with individual retry", async () => {
+  const models = [6400, 6100, 6300];
+  const calls = [], gates = [];
+  const batch = downloadReference({ method: "GET", url: spectrum(models[0]), phoenix: models.slice(1).map(spectrum) }, {
+    sleep, fetchImpl: async (url, options) => {
+      const i = models.map(spectrum).indexOf(url.href);
+      calls.push(i);
+      assert.equal(options.redirect, "error");
+      if (calls.length <= 3) await new Promise(resolve => { gates[i] = resolve; });
+      if (i === 1 && calls.filter(index => index === i).length === 1) return new Response("", { status: 503 });
+      return new Response(spectrumBytes(models[i]), { headers: { "content-length": "334080" } });
+    },
+  });
+  assert.deepEqual(calls, [0, 1, 2]);
+  for (const release of gates.reverse()) release();
+  const result = await batch;
+  assert.deepEqual(calls, [0, 1, 2, 1]);
+  assert.equal(result.headers["x-phoenix-files"], "3");
+  assert.equal(result.headers["cache-control"], "private, max-age=31536000, immutable");
+  const data = Buffer.from(result.data, "base64");
+  for (const [index, temperature] of models.entries()) {
+    const offset = index * 334084;
+    assert.equal(data.readUInt32BE(offset), 334080);
+    assert.deepEqual(data.subarray(offset + 4, offset + 334084), spectrumBytes(temperature));
+  }
+});
+
+test("only small, matching PHOENIX requests reach the network and every reply must match", async () => {
+  const pair = { method: "GET", url: spectrum(6000), phoenix: [spectrum(6200)] };
+  let calls = 0;
+  for (const changed of [
+    { method: "POST" }, { body: "model=1" }, { phoenix: [request.url] }, { phoenix: [pair.url] },
+    { phoenix: [spectrum(6200).replace("Z-0.0", "Z+0.5")] }, { phoenix: [phoenixLibrary + "Z-0.0/"] },
+    { phoenix: [6100, 6200, 6300].map(spectrum) }, { url: pair.url + "?query=x" },
+  ]) await assert.rejects(downloadReference({ ...pair, ...changed }, { fetchImpl: async () => { calls++; } }), /Invalid PHOENIX/);
+  assert.equal(calls, 0);
+  for (const wrong of [
+    () => new Response(spectrumBytes(6000)), () => new Response("Not found"), () => new Response(spectrumBytes(6200), { status: 206 }),
+    () => new Response(spectrumBytes(6200), { headers: { "content-range": "bytes 1-2/3" } }),
+    () => new Response(spectrumBytes(6200), { headers: { "content-length": "1" } }),
+    () => new Response(new Uint8Array(512001)),
+  ]) {
+    await assert.rejects(downloadReference(pair, { sleep, fetchImpl: async url =>
+      url.href === pair.url ? new Response(spectrumBytes(6000)) : wrong() }), /PHOENIX|exceeds/);
+  }
+});
+
 test("a transient reference connection failure retries and returns the exact upstream bytes", async () => {
   let calls = 0;
   const bytes = new Uint8Array([0, 255, 4, 127]);

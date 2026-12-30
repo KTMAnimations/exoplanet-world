@@ -1,3 +1,5 @@
+export { downloadPhoenixBatch, validPhoenixBatch } from "../../services/worker/app/phoenix_batch.mjs";
+
 //read only relay for catalogue bytes
 export function validBrowserCatalogQuery(body: string): boolean {
   const form = new URLSearchParams(body);

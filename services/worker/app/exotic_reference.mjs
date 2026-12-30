@@ -4,6 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
+import { downloadPhoenixBatch, PHOENIX_LIMIT } from "./phoenix_batch.mjs";
 
 //matches saved nasa ps table url
 export const SAVED_NASA_URL = "https://exoplanet.world/api/nasa-ps";
@@ -24,15 +25,28 @@ export async function savedNasaCatalog(workRoot = process.env.EXOPLANET_WORLD_WO
   }
 }
 
-export async function downloadReference(request, { fetchImpl = fetch, sleep = delay, timeoutMs = 60_000 } = {}) {
+export async function downloadReference(request, options = {}) {
+  if (request.phoenix !== undefined) {
+    if (request.method !== "GET" || request.body != null || !Array.isArray(request.phoenix)) throw Error("Invalid PHOENIX request");
+    const result = await downloadPhoenixBatch([request.url, ...request.phoenix], async url => {
+      const item = await downloadBytes({ url, method: "GET" }, options, PHOENIX_LIMIT);
+      return new Response(item.data, { status: item.status, headers: item.headers });
+    });
+    return { status: 200, headers: result.headers, data: result.data.toString("base64") };
+  }
   if (request.url === SAVED_NASA_URL && request.method === "GET") return savedNasaCatalog();
+  const item = await downloadBytes(request, options);
+  return { ...item, data: item.data.toString("base64") };
+}
+
+async function downloadBytes(request, { fetchImpl = fetch, sleep = delay, timeoutMs = 60_000 }, maxBytes = Infinity) {
   const url = new URL(request.url);
   if (!["https:", "http:"].includes(url.protocol) || url.username || url.password
       || !["GET", "POST"].includes(request.method)) throw Error("Invalid public reference request");
   const address = process.env.EXOPLANET_WORLD_SCIENCE_REFERENCE_PROXY
     ? `${process.env.EXOPLANET_WORLD_SCIENCE_REFERENCE_PROXY}?${new URLSearchParams({ url: url.href })}` : url;
   const signal = AbortSignal.timeout(timeoutMs);
-  const limit = url.hostname === "naif.jpl.nasa.gov" ? 128 * 1024 ** 2 : 32 * 1024 ** 2;
+  const limit = Math.min(maxBytes, url.hostname === "naif.jpl.nasa.gov" ? 128 * 1024 ** 2 : 32 * 1024 ** 2);
   for (let attempt = 0; ; attempt++) {
     try {
       const response = await fetchImpl(address, { method: request.method, body: request.body ?? undefined,
@@ -53,8 +67,7 @@ export async function downloadReference(request, { fetchImpl = fetch, sleep = de
         if (size > limit) throw Object.assign(Error("Public reference download exceeds its limit"), { permanent: true });
         chunks.push(chunk);
       }
-      return { status: response.status, headers: Object.fromEntries(response.headers),
-        data: Buffer.concat(chunks).toString("base64") };
+      return { status: response.status, headers: Object.fromEntries(response.headers), data: Buffer.concat(chunks) };
     } catch (error) {
       if (request.method === "GET" && attempt === 0 && !signal.aborted && !error.permanent) {
         await sleep(500, undefined, { signal });

@@ -69,6 +69,8 @@ def install_transport(origin):
         method = method.upper()
         #nasa table served by this site
         address = origin + "/api/nasa-ps" if url == SAVED_URL else origin + "/api/browser/catalog?" + urllib.parse.urlencode({"url": url})
+        if options.get("phoenix"):
+            address += "&" + urllib.parse.urlencode({"phoenix": options["phoenix"]}, doseq=True)
         data = options.get("data")
         if isinstance(data, dict):
             data = urllib.parse.urlencode(data)
@@ -117,6 +119,7 @@ def install_transport(origin):
         result._content_consumed = True
         return result
 
+    request.phoenix_batches = True
     requests.sessions.Session.request = request
     previous_open = urllib.request.urlopen
 
@@ -201,7 +204,10 @@ def install_host_transport(callback):
         if isinstance(body, dict):
             body = urllib.parse.urlencode(body)
         try:
-            response = json.loads(callback(json.dumps({"url": url, "method": method.upper(), "body": body})))
+            payload = {"url": url, "method": method.upper(), "body": body}
+            if options.get("phoenix"):
+                payload["phoenix"] = options["phoenix"]
+            response = json.loads(callback(json.dumps(payload)))
         except Exception as error:
             host = urllib.parse.urlsplit(url).hostname or "reference service"
             reason = (str(error) or type(error).__name__).splitlines()[0][:300]
@@ -214,6 +220,7 @@ def install_host_transport(callback):
         result.headers.update(response["headers"])
         return result
 
+    request.phoenix_batches = True
     requests.sessions.Session.request = request
     previous = urllib.request.urlopen
 
@@ -242,16 +249,40 @@ def install_host_transport(callback):
 
 def install_phoenix_transport():
     """https mirror serves phoenix fits"""
+    from contextvars import ContextVar
     import requests
     import tqdm
     tqdm.tqdm.monitor_interval = 0
     import ldtk.client
+    if getattr(ldtk.client.Client.download_uncached_files, "phoenix_batches", False):
+        return
+    origin = "https://ftp.gwdg.de/pub/misc/phoenix/"
+    library = ldtk.client.edir_lowres_vis
+    planned = ContextVar("phoenix_spectra", default={})
+
+    def groups(urls):
+        return {urls[i]: urls[i + 1:i + 3] for i in range(0, len(urls) - 1, 3)}
+
+    original = ldtk.client.Client.download_uncached_files
+
+    def download(client, force=False):
+        #only prefetch spectra selected by ldtk
+        if client.edir != library or not (force or client.not_cached):
+            return original(client, force=force)
+        urls = [f"{origin}{library}/{item._zstr}/{item.name}" for item in client.files if force or not item.local_exists]
+        token = planned.set(groups(urls))
+        try:
+            return original(client, force=force)
+        finally:
+            planned.reset(token)
 
     class PhoenixHTTPS:
         def __init__(self, host):
             if host != "phoenix.astro.physik.uni-goettingen.de":
                 raise ValueError("Unrecognized spectral library")
             self.directory = ""
+            self.groups = planned.get()
+            self.pending = {}
 
         def login(self):
             return None
@@ -267,26 +298,64 @@ def install_phoenix_transport():
                 raise ValueError("Invalid spectral library directory")
 
         def _get(self, suffix=""):
-            response = requests.get("https://ftp.gwdg.de/pub/misc/phoenix/" + self.directory + "/" + suffix)
+            url = origin + self.directory + "/" + suffix
+            if url in self.pending:
+                return self.pending.pop(url)
+            transport = requests.sessions.Session.request
+            more = self.groups.get(url) if getattr(transport, "phoenix_batches", False) else None
+            response = requests.get(url, phoenix=more) if more else requests.get(url)
             response.raise_for_status()
-            return response
+            if response.status_code != 200 or not response.content or "Content-Range" in response.headers:
+                raise ValueError("Incomplete PHOENIX response.")
+            if not more:
+                return response.content
+            count = response.headers.get("x-phoenix-files")
+            if count is None and response.content[0] != 0:
+                #older relays serve the first file
+                transport.phoenix_batches = False
+                return response.content
+            if count != str(len(more) + 1):
+                raise ValueError("Unexpected PHOENIX batch size.")
+            offset = 0
+            files = {}
+            for address in [url, *more]:
+                size = int.from_bytes(response.content[offset:offset + 4], "big")
+                offset += 4
+                if not 0 < size <= 512_000 or offset + size > len(response.content):
+                    raise ValueError("Incomplete PHOENIX model.")
+                files[address] = response.content[offset:offset + size]
+                offset += size
+            if offset != len(response.content):
+                raise ValueError("Unexpected PHOENIX data.")
+            self.pending = files
+            return self.pending.pop(url)
 
         def nlst(self):
             from bs4 import BeautifulSoup
-            page = BeautifulSoup(self._get().text, "html.parser")
+            page = BeautifulSoup(self._get().decode("utf-8"), "html.parser")
             names = [urllib.parse.unquote(link.get("href", "")).rstrip("/").rsplit("/", 1)[-1]
                      for link in page.find_all("a")]
-            return [name for name in names if re.fullmatch(r"Z[+-]\d\.\d|lte[\w.+-]+\.fits", name)]
+            names = [name for name in names if re.fullmatch(r"Z[+-]\d\.\d|lte[\w.+-]+\.fits", name)]
+            if not names:
+                raise ValueError("Incomplete PHOENIX listing.")
+            if self.directory == library:
+                self.groups = groups([f"{origin}{library}/{name}/" for name in sorted(names) if name.startswith("Z")])
+            return names
 
         def retrbinary(self, command, callback):
             name = command.removeprefix("RETR ")
             if not re.fullmatch(r"lte[\w.+-]+\.fits", name):
                 raise ValueError("Invalid spectral library file")
-            callback(self._get(name).content)
+            contents = self._get(name)
+            if not contents.startswith(b"SIMPLE  =") or len(contents) % 2880:
+                raise ValueError("Incomplete PHOENIX spectrum.")
+            callback(contents)
 
         def close(self):
             return None
 
+    download.phoenix_batches = True
+    ldtk.client.Client.download_uncached_files = download
     ldtk.client.FTP = PhoenixHTTPS
 
 

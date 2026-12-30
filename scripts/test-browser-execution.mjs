@@ -2,7 +2,7 @@ import * as reloadHolds from "../src/lib/reload-holds.ts";
 import { downloadDirectoryFrames, frameTransferReport, ORIGINAL_DOWNLOAD_CONCURRENCY, passingTransferFailure } from "../src/lib/browser-directory-transfer.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
-import { allowedBrowserCatalog, browserCatalogCacheControl, validBrowserCatalogQuery } from "../src/lib/browser-catalog.ts";
+import { allowedBrowserCatalog, browserCatalogCacheControl, downloadPhoenixBatch, validBrowserCatalogQuery, validPhoenixBatch } from "../src/lib/browser-catalog.ts";
 import { solvedTargetPixel } from "../src/lib/reference-aids.ts";
 import { archiveImportNeedsServer, DEFAULT_REDUCTION_EXECUTION, requestedExecution } from "../src/lib/reduction-execution.ts";
 import { readFileSync } from "node:fs";
@@ -213,7 +213,7 @@ function gaiaBody(radius = .1, depth = 17, ra = 359.99) {
   return new URLSearchParams({ REQUEST: "doQuery", LANG: "ADQL", FORMAT: "csv", MAXREC: "2000", QUERY: query }).toString();
 }
 
-function gaiaRelay(reply = () => new Response(gaiaCSV)) {
+function catalogRelay(reply = () => new Response(gaiaCSV)) {
   const calls = [], deadlines = [];
   let now = 100, user = "one", sameOrigin = true;
   const mocks = {
@@ -222,7 +222,7 @@ function gaiaRelay(reply = () => new Response(gaiaCSV)) {
       requireUser: async () => { if (!user) throw new Response("", { status: 401 }); return { id: user }; },
       assertSameOrigin: () => { if (!sameOrigin) throw new Response("", { status: 403 }); },
     },
-    "@/lib/browser-catalog": { allowedBrowserCatalog, browserCatalogCacheControl, validBrowserCatalogQuery },
+    "@/lib/browser-catalog": { allowedBrowserCatalog, browserCatalogCacheControl, downloadPhoenixBatch, validBrowserCatalogQuery, validPhoenixBatch },
   };
   function load(name) {
     const exports = {};
@@ -230,21 +230,66 @@ function gaiaRelay(reply = () => new Response(gaiaCSV)) {
       { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText, {
       exports, require: key => mocks[key], Buffer, URL, URLSearchParams, ReadableStream, Response, TextDecoder, Date: { now: () => now },
       AbortSignal: { timeout: ms => { deadlines.push(ms); return AbortSignal.timeout(ms); } },
-      fetch: async (url, options) => { calls.push({ url: url.href, options }); return reply(url, options); },
+      fetch: async (url, options) => { calls.push({ url: String(url), options }); return reply(new URL(url), options); },
     });
     return exports;
   }
   mocks["@/lib/browser-gaia"] = load("../src/lib/browser-gaia.ts");
   const route = load("../src/app/api/browser/catalog/route.ts");
   return { calls, deadlines, advance: ms => { now += ms; }, account: (id, origin = true) => { user = id; sameOrigin = origin; },
+    get: urls => route.GET(new Request("https://example.test/api/browser/catalog?" +
+      new URLSearchParams(urls.map((url, i) => [i ? "phoenix" : "url", url])))),
     post: (body = gaiaBody(), address = gaiaMirrors[0]) => route.POST(new Request("https://example.test/api/browser/catalog?url=" + encodeURIComponent(address),
       { method: "POST", body, headers: { "Content-Type": "application/x-www-form-urlencoded" } })) };
 }
 
+test("PHOENIX groups charge each file against account quotas and keep the listings in order", async () => {
+  const root = "https://ftp.gwdg.de/pub/misc/phoenix/SpecInt50FITS/PHOENIX-ACES-AGSS-COND-SPECINT-2011/";
+  const urls = ["Z-1.0/", "Z+0.5/", "Z-0.0/"].map(path => root + path);
+  const listing = url => '<html>Index of ' + new URL(url).pathname + '<a href="lte06000.fits">file</a></html>';
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const relay = catalogRelay(async url => { await gate; return new Response(listing(url)); });
+  relay.account(null);
+  assert.equal((await relay.get(urls)).status, 401);
+  relay.account("first");
+  for (const group of [[urls[0], gaiaMirrors[0]], [urls[0], "http://localhost/"], [urls[0], urls[0]], [...urls, root + "Z-3.0/"]])
+    assert.equal((await relay.get(group)).status, 400);
+  assert.equal(relay.calls.length, 0);
+  const busy = Promise.all(Array.from({ length: 4 }, () => relay.get(urls)));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal((await relay.get(urls)).status, 429);
+  assert.equal(relay.calls.length, 12);
+  release();
+  for (const response of await busy) {
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("cache-control"), "private, max-age=86400");
+    assert.equal(response.headers.get("x-phoenix-files"), "3");
+    const bytes = Buffer.from(await response.arrayBuffer());
+    let offset = 0;
+    for (const url of urls) {
+      const length = bytes.readUInt32BE(offset);
+      assert.equal(bytes.toString("utf8", offset + 4, offset + 4 + length), listing(url));
+      offset += 4 + length;
+    }
+    assert.equal(offset, bytes.length);
+  }
+  for (let i = 4; i < 160; i++) assert.equal((await relay.get(urls)).status, 200);
+  assert.equal((await relay.get(urls)).status, 429);
+  assert.equal(relay.calls.length, 480);
+  relay.account("second");
+  assert.equal((await relay.get(urls)).status, 200);
+  relay.account("first");
+  relay.advance(60001);
+  assert.equal((await relay.get(urls)).status, 200);
+  const mismatched = catalogRelay(() => new Response(listing(urls[0])));
+  assert.equal((await mismatched.get(urls)).status, 502);
+});
+
 test("concurrent public Gaia cones share bytes after account and origin checks, including across RA zero", async () => {
   let release;
   const gate = new Promise(resolve => { release = resolve; });
-  const relay = gaiaRelay(async () => { await gate; return new Response(gaiaCSV); });
+  const relay = catalogRelay(async () => { await gate; return new Response(gaiaCSV); });
   const pending = Promise.all(Array.from({ length: 12 }, () => relay.post()));
   await new Promise(resolve => setImmediate(resolve));
   assert.equal((await relay.post()).status, 429);
@@ -269,7 +314,7 @@ test("concurrent public Gaia cones share bytes after account and origin checks, 
 
 test("the Gaia relay never serves or stores partial, empty, unrelated, malformed or failed fields", async () => {
   let current;
-  const relay = gaiaRelay(() => current());
+  const relay = catalogRelay(() => current());
   for (const failure of [
     () => { throw Error("offline"); },
     () => new Response(gaiaCSV, { status: 206 }),
@@ -298,7 +343,7 @@ test("the Gaia relay never serves or stores partial, empty, unrelated, malformed
 });
 
 test("only identical worker cones share recent DR3 data and the cache is bounded", async () => {
-  const relay = gaiaRelay();
+  const relay = catalogRelay();
   for (const body of [gaiaBody(), gaiaBody(.2), gaiaBody(.2, 21), gaiaBody(.2, 21, .01), gaiaBody()])
     assert.equal(await (await relay.post(body)).text(), gaiaCSV);
   assert.equal(relay.calls.length, 4);
