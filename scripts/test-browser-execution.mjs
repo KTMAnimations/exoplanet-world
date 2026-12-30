@@ -1247,6 +1247,32 @@ test('missing stored originals are retried with fresh handles without interpreti
   await assert.rejects(readLocalSource({...source,size:4}),LocalSourceUnavailable);
 });
 
+test('concurrent frame reads share only the current observation directory lookup', async t => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  let opens = 0, files = 0;
+  const directory = key => ({
+    async getDirectoryHandle(name) { return directory(name === 'sources' ? key : name); },
+    async getFileHandle(file) {
+      files++;
+      return {async getFile() { return new File([key], file); }};
+    },
+  });
+  Object.defineProperty(globalThis, 'navigator', {configurable:true, value:{storage:{
+    async getDirectory() { opens++; return directory(); },
+  }}});
+  t.after(() => { if (previous) Object.defineProperty(globalThis, 'navigator', previous); else delete globalThis.navigator; });
+  const sources = ['a', 'a', 'b', 'a'].map((id, index) => ({
+    key:id.repeat(64), file:crypto.randomUUID(), name:`frame-${index}.fits`, size:64,
+  }));
+  const read = await Promise.all(sources.map(readLocalSource));
+  assert.deepEqual(await Promise.all(read.map(file => file.text())), sources.map(source => source.key));
+  assert.deepEqual(read.map(file => file.name), sources.map(source => source.name));
+  assert.equal(opens, 2);
+  assert.equal(files, 4);
+  await readLocalSource(sources[0]);
+  assert.equal(opens, 3);
+});
+
 test('persistent original read failures mark only the current ZIP or frame run as recoverable', async () => {
   for (const directory of [true,false]) {
     const h = browserAdapter({disk:{readLocalSource:async()=>{throw new LocalSourceUnavailable('Original unavailable');}}});
@@ -4105,6 +4131,45 @@ test('Local source copies report actual streamed bytes while preserving checksum
   assert.deepEqual(removed,[]);
   await assert.rejects(writeLocalSource('a'.repeat(64),'original.zip',stream(),6,undefined,'b'.repeat(64)),/integrity check/);
   assert.equal(removed.length,1);
+});
+
+test('verified frame copies group small packets, retain byte order and discard aborted tails', async t => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const writes = [], removed = [];
+  const directory = {
+    async getDirectoryHandle() { return directory; },
+    async getFileHandle() { return {
+      async createWritable() { return new WritableStream({write(bytes) { writes.push(bytes); }}); },
+      async getFile() { return new File(writes, 'frame.fits'); },
+    }; },
+    async removeEntry(name) { removed.push(name); },
+  };
+  Object.defineProperty(globalThis, 'navigator', {configurable:true, value:{storage:{getDirectory:async () => directory}}});
+  t.after(() => { if (previous) Object.defineProperty(globalThis, 'navigator', previous); else delete globalThis.navigator; });
+  const packets = Array.from({length:301}, (_, i) => new Uint8Array(1536).fill(i));
+  packets.push(new Uint8Array(300_000).fill(71), new Uint8Array(0), new Uint8Array([5, 6, 7]));
+  const input = Buffer.concat(packets);
+  const hash = createHash('sha256').update(input).digest('hex');
+  const stream = () => new ReadableStream({start(controller) {
+    for (const chunk of packets) controller.enqueue(chunk);
+    controller.close();
+  }});
+  const received = [], key = 'c'.repeat(64);
+  const file = await writeLocalSource(key, 'frame.fits', stream(), input.length, undefined, hash, true,
+    bytes => received.push(bytes));
+  assert.equal(file.sha256, hash);
+  assert.equal(file.size, input.length);
+  assert.equal(received.length, packets.length);
+  assert.equal(received.at(-1), input.length);
+  assert.ok(writes.length <= 5);
+  assert.deepEqual(Buffer.concat(writes), input);
+  assert.deepEqual(removed, []);
+  writes.length = 0;
+  const stop = new AbortController();
+  await assert.rejects(writeLocalSource(key, 'frame.fits', stream(), input.length, stop.signal, hash, true,
+    () => stop.abort()), {name:'AbortError'});
+  assert.equal(removed.length, 1);
+  assert.equal(writes.length, 0);
 });
 
 test("frame transfer progress is one count of finished frames", () => {

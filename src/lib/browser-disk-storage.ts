@@ -30,6 +30,9 @@ async function sourceDirectory(key: string, create = false) {
   return observation.getDirectoryHandle("sources", { create });
 }
 
+//combine small packets before disk writes
+const SOURCE_WRITE_BYTES = 256 * 1024;
+
 export async function writeLocalSource(key: string, name: string, stream: ReadableStream<Uint8Array>, expectedSize?: number, signal?: AbortSignal, expectedSha256?: string, recordHash = false, onProgress?: (received: number) => void): Promise<LocalSource> {
   const directory = await sourceDirectory(key, true);
   const file = crypto.randomUUID();
@@ -38,9 +41,32 @@ export async function writeLocalSource(key: string, name: string, stream: Readab
     const writable = await handle.createWritable();
     const hash = expectedSha256 || recordHash ? await createSHA256() : null;
     hash?.init();
-    let received = 0;
+    const limit = expectedSize && expectedSize > 0 ? Math.min(expectedSize, SOURCE_WRITE_BYTES) : SOURCE_WRITE_BYTES;
+    let received = 0, used = 0, pending: Uint8Array | undefined;
+    const flush = (controller: TransformStreamDefaultController<Uint8Array>) => {
+      if (!pending) return;
+      const bytes = pending.subarray(0, used);
+      hash?.update(bytes);
+      controller.enqueue(bytes);
+      pending = undefined;
+      used = 0;
+    };
     const verified = hash || onProgress ? stream.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
-      transform(chunk, controller) { hash?.update(chunk); received += chunk.byteLength; onProgress?.(received); controller.enqueue(chunk); },
+      transform(chunk, controller) {
+        received += chunk.byteLength;
+        onProgress?.(received);
+        if (used + chunk.byteLength > limit) flush(controller);
+        if (chunk.byteLength >= limit) {
+          hash?.update(chunk);
+          controller.enqueue(chunk);
+        } else if (chunk.byteLength) {
+          pending ??= new Uint8Array(limit);
+          pending.set(chunk, used);
+          used += chunk.byteLength;
+          if (used === limit) flush(controller);
+        }
+      },
+      flush,
     })) : stream;
     await verified.pipeTo(writable, { signal });
     const digest = hash?.digest("hex");
@@ -53,11 +79,23 @@ export async function writeLocalSource(key: string, name: string, stream: Readab
 
 export class LocalSourceUnavailable extends Error {}
 
+//share only concurrent directory lookups
+const opening = new Map<string, Promise<FileSystemDirectoryHandle>>();
+function openingDirectory(key: string) {
+  let directory = opening.get(key);
+  if (!directory) {
+    directory = sourceDirectory(key).finally(() => opening.delete(key));
+    opening.set(key, directory);
+  }
+  return directory;
+}
+
 export async function readLocalSource(source: LocalSource): Promise<File> {
   if (!/^[a-f0-9-]{36}$/.test(source.file)) throw new Error("Invalid original file reference");
   for (let attempt = 0; ; attempt++) {
     try {
-      const handle = await (await sourceDirectory(source.key)).getFileHandle(source.file);
+      const directory = await (attempt ? sourceDirectory(source.key) : openingDirectory(source.key));
+      const handle = await directory.getFileHandle(source.file);
       const file = await handle.getFile();
       if (file.size !== source.size) throw new LocalSourceUnavailable("The saved original file is incomplete. Reconnect the original file.");
       return new File([file], source.name, { lastModified: file.lastModified });
