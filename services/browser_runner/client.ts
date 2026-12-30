@@ -1287,7 +1287,8 @@ export class BrowserWorkspace {
       void this.save(job);
       if (!job.pendingInspection && job.checksumSha256) void this.register(job).catch(() => {});
     }
-    if (job.pendingInspection && !this.active) void this.inspect(job);
+    if (job.state === "succeeded" && !job.synced && !job.accountResults && !this.active) void this.saveFinished(job);
+    else if (job.pendingInspection && !this.active) void this.inspect(job);
   }
 
   //warm during transfer inspect when published
@@ -2052,10 +2053,10 @@ export class BrowserWorkspace {
         if (current()) this.changed(job, { syncError: saveDetail(error) });
       }
       //load previews after first save attempt
-      if (round === 0) await this.loadArtifacts(job).catch(() => {});
+      if (round === 0) void this.loadArtifacts(job).catch(() => {});
       if (!current() || job.synced || job.accountResults || round >= SAVE_RETRY_SECONDS.length) return;
       this.onChange();
-      await new Promise(resolve => setTimeout(resolve, SAVE_RETRY_SECONDS[round] * 1000));
+      await new Promise<void>(resolve => backgroundTimeout(resolve, SAVE_RETRY_SECONDS[round] * 1000));
     }
   }
 

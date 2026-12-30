@@ -282,6 +282,11 @@ function browserAdapter({ storage, diagnosticsStatus = { state: "idle" }, timers
   vm.runInNewContext(source + '\nexports.currentRecord = currentRecord; exports.encodedRecord = encodedRecord; exports.observationStore = observationStore; exports.restoredBrowserJob = restoredBrowserJob; exports.useSavedRecords = records => { stored = async (_mode, operation, name = "observations") => name === "observations" && records ? operation({get: id => records.find(row => row.id === id), index: () => ({getAll: () => records})}) : undefined; };', { exports, require: name => ({
     '@/lib/jobs': { serializeQuality },
     './frame-preparation': preparation,
+    '@/lib/background-timer': { backgroundTimeout(callback, delay) {
+      const timer = timers.setTimeout(callback, delay);
+      timer?.unref?.();
+      return () => timers.clearTimeout(timer);
+    } },
     '@/lib/local-compute-budget': {claimBackgroundComputation: async () => () => {}, watchForegroundComputation: () => () => {}, coresPerObservation: () => 8},
     '@/lib/api-response': { apiErrorMessage: error => String(error.message), readApiResponse: async response => {
       const data = await response.json(); if (!response.ok) throw new ApiResponseError(response.status,data.error); return data;
@@ -450,6 +455,45 @@ test('automatic Local result sync and a Submit click share one bundle and upload
   await h.workspace.syncResults(h.job);
   assert.equal(uploads, 2);
   assert.equal(h.commands.filter(c => c.command === 'bundle').length, 2);
+  h.workspace.dispose();
+});
+
+test('a reopened local fit immediately resumes its failed upload without a second reduction', { timeout: 10_000 }, async () => {
+  let uploads = 0;
+  const h = browserAdapter({ networkOverride: async url => {
+    if (url.endsWith('/results')) return ++uploads === 1 ? Response.json({ error: 'offline' }, { status: 503 }) : Response.json({});
+  } });
+  Object.assign(h.job, { state: 'succeeded', progress: 100, synced: false });
+  await h.workspace.syncResults(h.job);
+  assert.equal(h.job.synced, false);
+  h.workspace.startStaged(h.job);
+  h.workspace.startStaged(h.job);
+  for (let i = 0; i < 100 && !h.job.synced; i++) await new Promise(setImmediate);
+  assert.equal(h.job.synced, true);
+  assert.equal(h.job.syncError, '');
+  assert.equal(uploads, 2);
+  assert.equal(h.commands.some(call => ['inspect', 'reduce'].includes(call.command)), false);
+  h.workspace.dispose();
+});
+
+test('a hidden page retries an interrupted upload even while its preview is unavailable', { timeout: 10_000 }, async () => {
+  const timers = [];
+  let uploads = 0;
+  const h = browserAdapter({ timers: { setTimeout(callback, delay) { timers.push({ callback, delay }); }, clearTimeout() {} },
+    networkOverride: async url => {
+      if (url.endsWith('/results')) return ++uploads === 1 ? Response.json({ error: 'offline' }, { status: 503 }) : Response.json({});
+    } });
+  const preview = Promise.withResolvers();
+  h.workspace.loadArtifacts = () => preview.promise;
+  Object.assign(h.job, { state: 'succeeded', synced: false });
+  h.workspace.startStaged(h.job);
+  for (let i = 0; i < 100 && !timers.some(timer => timer.delay === 10_000); i++) await new Promise(setImmediate);
+  assert.equal(uploads, 1);
+  timers.find(timer => timer.delay === 10_000).callback();
+  for (let i = 0; i < 100 && !h.job.synced; i++) await new Promise(setImmediate);
+  assert.equal(h.job.synced, true);
+  assert.equal(uploads, 2);
+  preview.resolve();
   h.workspace.dispose();
 });
 

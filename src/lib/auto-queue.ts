@@ -21,6 +21,8 @@ export type AutoQueueItem = {
   //browser opening retries precede reduction
   openAttempts?: number;
   openAfter?: number;
+  //finished fit awaiting account storage
+  saving?: boolean;
   //restores after reload or closed tab
   interruptions?: number;
   //short reason data failed
@@ -359,7 +361,7 @@ export function parseAutoQueue(text: string | null): AutoQueueItem[] {
 }
 
 //set while a browser holds the observation
-export type JobFacts = { state: string; progress?: number; message?: string | null; error?: string | null; synced?: boolean; syncError?: string; sourceName?: string; telescope?: string | null;
+export type JobFacts = { state: string; progress?: number; message?: string | null; error?: string | null; synced?: boolean; syncError?: string; accountResults?: boolean; sourceName?: string; telescope?: string | null;
   execution?: { runtime?: string; deviceId?: string; attempt?: string; lastSeenAt?: string } | null;
   //whether account holds frames and restore path
   inputs?: { expired?: boolean; restore?: string } | null };
@@ -379,7 +381,8 @@ const takeBack = (account: JobFacts | undefined, device: string | null | undefin
   return Number.isFinite(seen) && now - seen >= (idle ? AUTO_HOLDER_SILENT_MS : AUTO_RUNNING_SILENT_MS);
 };
 //known facts about a queued observation
-export type AutoFacts = { local?: JobFacts; account?: JobFacts; stored: boolean };
+export type AutoFacts = { local?: JobFacts; account?: JobFacts; stored: boolean; unsaved?: boolean };
+export const autoSavePending = (job: JobFacts) => job.state === "succeeded" && job.synced === false && !job.accountResults;
 
 //account dropped unused frames
 const expired = (job: JobFacts | undefined) => Boolean(job?.inputs?.expired && ["ready", "failed"].includes(job.state) && !job.execution);
@@ -412,6 +415,7 @@ export function autoReady(item: AutoQueueItem, facts: AutoFacts | undefined, dev
 
 //observation auto mode can take
 export function autoCandidate(job: JobFacts, stored: boolean, device?: string | null, now = Date.now()): boolean {
+  if (stored && autoSavePending(job)) return true;
   if (job.sourceName?.toLowerCase().endsWith(".txt")) return false;
   //non data failures deserve another try
   if (job.state === "failed" && (stored || !job.execution)) return ["retry", "interrupted"].includes(autoFailure(job).kind);
@@ -426,11 +430,25 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
     const known = facts(item.id);
     //new entry may not be listed yet
     if (!known) { if (now - item.addedAt < 60_000) return [item]; changed = true; return []; }
-    if (item.state === "working" || item.state === "done") return [item];
+    if (item.state === "working") return [item];
+    //resume interrupted uploads without refitting
+    if (item.execution === "browser" && (known.unsaved || known.local && autoSavePending(known.local))
+        && !["succeeded", "cancelled"].includes(known.account?.state ?? "")) {
+      if (item.state === "waiting" || item.state === "review") return [item];
+      changed = true;
+      return [{ ...item, state: "waiting", saving: true, bad: undefined, note: undefined, checkAt: undefined }];
+    }
+    if (item.state === "done") return [item];
     const job = known.local ?? known.account;
     if (!job) return [item];
     const settle = (state: AutoQueueState, note?: string): AutoQueueItem[] => { changed = true; return [{ ...item, state, note }]; };
-    if (job.state === "succeeded") return settle("done", item.state === "waiting" ? undefined : item.note);
+    if (job.state === "succeeded") {
+      if (item.saving) {
+        changed = true;
+        return [{ ...item, state: "done", saving: undefined, note: undefined, openAfter: undefined }];
+      }
+      return settle("done", item.state === "waiting" ? undefined : item.note);
+    }
     //person started it so queue lets go
     if (reducing(job) && (item.state === "waiting" || known.local || !known.stored)) { changed = true; return []; }
     //recover older interrupted opens once
@@ -494,7 +512,7 @@ export type AutoStep =
   | { kind: "again" }                     //ask account to retry failed run
   | { kind: "fetch" }                     //redownload night from archive
   | { kind: "reclaim"; attempt: string }  //release stale assignment then reopen
-  | { kind: "settle"; state: "done" | "review" | "failed" | "waiting"; note?: string; bad?: string };
+  | { kind: "settle"; state: "done" | "review" | "failed" | "waiting"; note?: string; bad?: string; saving?: boolean };
 
 //redownload expired archive frames a few times
 function expiredStep(item: AutoQueueItem, job: JobFacts): AutoStep {
@@ -547,8 +565,10 @@ export function autoStep(item: AutoQueueItem, local: JobFacts | undefined, accou
   if (job.state === "ready") return { kind: "review" };
   if (job.state === "succeeded") {
     //keep lane until results saved
-    if (item.execution === "browser" && !job.synced && !job.syncError) return { kind: "wait", message: "Saving results" };
-    return { kind: "settle", state: "done", ...(job.syncError ? { note: `Results not saved to the account: ${job.syncError}` } : {}) };
+    if (item.execution === "browser" && !job.synced && !job.accountResults && account?.state !== "succeeded") {
+      return job.syncError ? { kind: "settle", state: "waiting", saving: true, note: job.syncError } : { kind: "wait", message: "Saving results" };
+    }
+    return { kind: "settle", state: "done" };
   }
   if (job.state === "failed") return failedStep(item, job, item.execution === "browser" ? "local" : "account");
   if (job.state === "cancelled") return { kind: "settle", state: "review", note: "Stopped." };

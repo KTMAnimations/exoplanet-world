@@ -173,8 +173,32 @@ test("a browser observation is reviewed when ready and finished only once its re
   assert.deepEqual(autoStep(working, { state: "succeeded", progress: 100, synced: false, syncError: "" }, undefined), { kind: "wait", message: "Saving results" });
   assert.deepEqual(autoStep(working, { state: "succeeded", progress: 100, synced: true, syncError: "" }, undefined), { kind: "settle", state: "done" });
   assert.deepEqual(autoStep(working, { state: "succeeded", progress: 100, synced: false, syncError: "offline" }, undefined),
-    { kind: "settle", state: "done", note: "Results not saved to the account: offline" });
+    { kind: "settle", state: "waiting", saving: true, note: "offline" });
   assert.deepEqual(autoStep(working, { state: "cancelled", progress: 40 }, undefined), { kind: "settle", state: "review", note: "Stopped." });
+});
+
+test("a saved fit reopens for upload only and stays unfinished until the account has it", () => {
+  const local = { state: "succeeded", synced: false, syncError: "offline" };
+  const old = item("night", { state: "done", note: "Results not saved to the account: offline" });
+  const known = { account: { state: "ready" }, stored: true, unsaved: true };
+  assert.equal(autoCandidate(local, true), true);
+  assert.equal(autoCandidate({ ...local, accountResults: true }, true), false);
+  assert.equal(autoCandidate(local, false), false);
+  const [pending] = reconcileAuto([old], () => known);
+  assert.equal(pending.state, "waiting");
+  assert.equal(pending.saving, true);
+  assert.equal(autoStep(pending, undefined, known.account, true).kind, "open");
+  assert.equal(autoStep(pending, local, known.account, true).saving, true);
+  assert.equal(autoStep(pending, { ...local, syncError: "" }, known.account, true).message, "Saving results");
+  const inProgress = [{ ...pending, openAfter: 60000, note: "offline" }];
+  assert.equal(reconcileAuto(inProgress, () => ({ ...known, local })), inProgress);
+  assert.equal(autoReady(inProgress[0], known, null, 12000), false);
+  const [saved] = reconcileAuto(inProgress, () => ({ ...known, unsaved: false, local: { ...local, synced: true } }));
+  assert.equal(saved.state, "done");
+  assert.equal(saved.note, undefined);
+  assert.equal(saved.saving, undefined);
+  assert.equal(autoStep(pending, local, { state: "succeeded" }, true).state, "done");
+  assert.equal(reconcileAuto([old], () => ({ ...known, account: { state: "cancelled" } }))[0].state, "done");
 });
 
 test("a run cut off by a reload is restored each time, and a failed run is run again unless its data is the reason", () => {

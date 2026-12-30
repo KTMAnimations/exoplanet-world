@@ -16,7 +16,7 @@ import { reductionProgress } from "@/lib/reduction-progress";
 import { saveExecutionChoice } from "@/lib/reduction-execution";
 import { navigateInPlace } from "@/lib/in-place-navigation";
 import { AUTO_IMPORT_AHEAD, AUTO_IMPORT_ENDPOINT, autoOpenFailure, autoRetryLater, autoDiskBudget, autoDiskNeed, fitAutoDisk, autoDownloadAhead, appendAutoNote, autoOpeningMessage, withoutStallNote, autoQueueProgress, autoProgressTasks, autoCandidate, autoReclaims, autoImportOutcome, autoReady, autoStep, autoWeight, currentAutoItems, enqueueAuto, retryFailedAuto, retryFailedImports, reconcileAuto, removeAutoImport, retryStoppedAuto,
-  activeAutoDownload, autoImportReady, autoImportPause, remainingImportPause, settleCatalogCheck, recheckImports, settleAutoImport, updateAutoItem, type AutoFacts, type AutoImportProvider, type AutoQueueItem } from "@/lib/auto-queue";
+  activeAutoDownload, autoSavePending, autoImportReady, autoImportPause, remainingImportPause, settleCatalogCheck, recheckImports, settleAutoImport, updateAutoItem, type AutoFacts, type AutoImportProvider, type AutoQueueItem } from "@/lib/auto-queue";
 import { backgroundTimeout } from "@/lib/background-timer";
 import { noteAutoImported, reportAutoReview, useBrowserDevice, setAutoHost, setAutoImportStage, setAutoLaneStage, setAutoQueueStage, useAutoCapacity, useAutoHost, useAutoImports, useAutoLane, useAutoMode, useAutoQueue, useAutoMoving, useAutoReviewMessage, useAutoStage, useSiteUpdating } from "@/lib/auto-mode";
 import { setConcurrentObservations } from "@/lib/local-compute-budget";
@@ -109,7 +109,7 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   const facts = (jobId: string): AutoFacts | undefined => {
     const saved = browserJobs.filter(job => job.id === jobId && !job.serverMode);
     const account = jobs.find(job => job.id === jobId);
-    return saved.length || account ? { local: saved.find(job => job.controlledHere), account, stored: saved.length > 0 } : undefined;
+    return saved.length || account ? { local: saved.find(job => job.controlledHere), account, stored: saved.length > 0, unsaved: saved.some(autoSavePending) } : undefined;
   };
   //observations with data join queue oldest first
   const stored = new Set(browserJobs.filter(job => !job.serverMode).map(job => job.id));
@@ -319,7 +319,8 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
   const controlledState = controlled?.state;
   useEffect(() => {
     if (step.kind === "settle") {
-      change(list => updateAutoItem(list, id, { state: step.state, note: step.state === "done" ? appendAutoNote(withoutStallNote(itemNote), step.note) : step.note ?? itemNote, bad: step.bad,
+      change(list => updateAutoItem(list, id, { state: step.state, note: step.state === "done" ? current.saving ? undefined : appendAutoNote(withoutStallNote(itemNote), step.note) : step.note ?? itemNote, bad: step.bad,
+        ...(step.saving ? { saving: true, openAfter: Date.now() + 60_000 } : current.saving ? { saving: undefined, openAfter: undefined } : {}),
         ...(step.bad === "Target lost" ? { rotationRecovery: "tried" } : {}) }));
       return;
     }
@@ -420,7 +421,7 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
     }
     //step compared by value through stepKey
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, userId, stepKey, itemState, itemNote, execution, controlledState, held, acquire, change, restoreTry, current.rotationRecovery]);
+  }, [id, userId, stepKey, itemState, itemNote, execution, controlledState, held, acquire, change, restoreTry, current.rotationRecovery, current.saving]);
 
   const reviewJob = step.kind === "review" ? current.execution === "server" ? account : held ? controlled : undefined : undefined;
   const report = reviewJob?.sourceName.toLowerCase().endsWith(".txt");
@@ -555,7 +556,7 @@ export function AutoQueueRow({ userId, id, bad }: { userId: string; id: string; 
   const item = items.find(entry => entry.id === id);
   if (!item || item.state === "done") return bad ? <small className="auto-queue-line auto-queue-line--stopped">{bad}</small> : null;
   const live = item.state === "working" ? stage?.lanes.find(lane => lane.id === id) ?? null : null;
-  if (item.state === "waiting") return <small className="auto-queue-line">{item.checkAt ? "Waiting for catalog data" : "In the auto queue"}</small>;
+  if (item.state === "waiting") return <small className="auto-queue-line">{item.saving ? `Saving results to your account${item.note ? `. Last try: ${item.note}` : ""}` : item.checkAt ? "Waiting for catalog data" : "In the auto queue"}</small>;
   if (item.state === "working" && !enabled) return <small className="auto-queue-line">Auto mode paused</small>;
   //started run waits for runs beside it
   const held = !live && stage && !stage.elsewhere && stage.lanes.length > 0;
