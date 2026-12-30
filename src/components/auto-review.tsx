@@ -31,9 +31,9 @@ function decisionKey(decision: AutoDecision) {
 export function AutoReview<Step extends string>({ decision: asked, onStep, onStatus }: {
   decision: AutoDecision<Step>; onStep?: (step: Step) => void; onStatus?: (status: AutoReviewStatus) => void;
 }) {
-  //no new steps during deployment
+  //pause deadlines while services drain
   const updating = useSiteUpdating();
-  const decision: AutoDecision<Step> = updating && asked.kind === "act"
+  const decision: AutoDecision<Step> = updating && asked.kind !== "blocked"
     ? { kind: "wait", message: "Waiting for a site update", patience: 90 * 60_000, giveUp: "The site update did not finish." } : asked;
   const latest = useRef(decision);
   const take = useRef(onStep);

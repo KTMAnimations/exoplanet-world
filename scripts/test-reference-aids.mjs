@@ -257,6 +257,36 @@ const aidProps = { jobId: 'job', reference: aidReference, planetName: 'K2-31 b',
 const solution = state => ({ ...aidReference, state, planet_name: aidProps.planetName, configured: true, calibrated: false });
 const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === 'object' ? [tree, ...nodes(tree.props?.children)] : [];
 
+test('a service update pauses Auto review deadlines and leaves real data decisions intact', async () => {
+  const timers = [], statuses = [];
+  let updating = false;
+  const props = { onStatus: status => statuses.push(status), decision: {
+    kind: 'wait', message: 'Locating the target star', patience: 90_000, giveUp: 'Target not found' } };
+  const harness = hookHarness('../src/components/auto-review.tsx', props, undefined, {
+    '@/lib/auto-mode': { useSiteUpdating: () => updating },
+    '@/lib/background-timer': { backgroundTimeout(callback, delay) {
+      const timer = { callback, delay }; timers.push(timer);
+      return () => { timer.cancelled = true; };
+    } },
+  });
+  await harness.settle();
+  updating = true;
+  await harness.settle({ ...props });
+  assert.ok(timers[0].cancelled);
+  timers[0].callback();
+  assert.equal(statuses.at(-1).message, 'Waiting for a site update');
+  assert.equal(statuses.at(-1).state, 'working');
+  updating = false;
+  await harness.settle({ ...props });
+  assert.ok(timers[1].cancelled);
+  assert.equal(timers.at(-1).delay, 90_000);
+  updating = true;
+  await harness.settle({ ...props, decision: { kind: 'blocked', bad: 'Too few usable frames', message: 'No usable frames' } });
+  assert.equal(statuses.at(-1).bad, 'Too few usable frames');
+  assert.equal(statuses.at(-1).state, 'blocked');
+  harness.cleanup();
+});
+
 test('Auto gives an active solve its full time and reports only the current failure', async () => {
   const timers = [], statuses = [];
   const wait = (patience, giveUp) => ({
