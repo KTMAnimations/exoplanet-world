@@ -153,6 +153,12 @@ for p in [.0001, .13, .49999]:
     # Single-column NumPy sums have a different evaluation order.
     assert kernel(u, p, np.array([.51, 3.])) is None
     assert kernel(u, p, np.array([np.nan, 1.])) is None
+    #straddle both inverse cosine paths
+    switch = 2 * p / np.sqrt(3.)
+    z = np.concatenate([p * np.linspace(1., 1.4, 401),
+                        [np.nextafter(switch, 0.), switch, np.nextafter(switch, np.inf)]])
+    expected = transit_flux_drop(u, p, z)
+    assert kernel(u, p, z).tobytes() == legacy(u, p, z).tobytes() == expected.tobytes()
 assert kernel(u, .6, np.array([.21, .7])) is None
 for i in range(1000):
     p = np.float64(rng.uniform(.0001, .49999))
@@ -191,14 +197,21 @@ assert verified > 900
 
 names = ("rprs", "tmid", "inc", "a1", "a2")
 checked = 0
-for i in range(350):
+long_cases = [(3000, 0., 89.1, -0.), (3158, .21, 85., -.16), (4096, 0., 70., .17)]
+for i in range(350 + len(long_cases)):
     n = probe.integers(6, 382)
     t = 2460717.074 + probe.uniform(-.13, .12, n)
     x0 = np.array([probe.uniform(.001, .46), 2460717.074, probe.uniform(72., 90.),
                    probe.uniform(.15, 200.), probe.uniform(-1., 1.)])
     prior = dict(per=probe.uniform(.9, 4.2), ars=probe.uniform(3., 14.), omega=probe.uniform(-360., 720.),
                  ecc=0. if i % 3 == 0 else probe.uniform(1e-8, .84), u0=.34, u1=.07, u2=-.32, u3=.29)
-    if i >= 250:
+    if i >= 350:
+        #exercise scratch growth and repeated exponentials
+        n, ecc, inc, a2 = long_cases[i - 350]
+        x0 = np.array([.13, 2460717.074, inc, 1.12, a2])
+        prior.update(per=2.57, ars=8.4, ecc=ecc, omega=90.)
+        t = x0[1] + np.linspace(-.115, .09, n)
+    elif i >= 250:
         t = x0[1] + prior["per"] * probe.uniform(-3., 3., n)
         if i % 3 == 0:
             x0[2] = probe.uniform(0., 1.e-5)
@@ -223,6 +236,8 @@ for i in range(350):
     actual = dense(*args)
     reference = legacy.jacobian(packed, n)
     assert (actual is None) == (reference is None)
+    if i >= 350:
+        assert actual is not None
     if actual is not None:
         assert actual.tobytes() == reference.tobytes() == expected.tobytes() and actual.strides == expected.strides
         last = x0 + (2 if side[-1] else 1) * np.diag(h)[-1]

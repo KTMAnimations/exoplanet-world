@@ -89,7 +89,7 @@ def claret_kernel():
 
     def jacobian(packed, n):
         out = start + packed.nbytes
-        needed = out + 7 * n * 8 - memory.buffer.byteLength
+        needed = out + 8 * n * 8 - memory.buffer.byteLength
         if needed > 0:
             memory.grow((needed + 65535) // 65536)
         js.Float64Array.new(memory.buffer, start, packed.size).assign(packed)

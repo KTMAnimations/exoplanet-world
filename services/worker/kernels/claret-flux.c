@@ -62,40 +62,82 @@ static inline double radial(double r, const double *u) {
            - (2.0 * u[4] / 8) * mu44 * mu44;
 }
 
-static inline double boundary(double z, double p2, double angle, int plus) {
-    double s = z * sin(angle);
-    double offset = __builtin_sqrt(larger(p2 - s * s, 0.0));
-    double center = z * cos(angle);
+static inline double clip_radius(double center, double offset, int plus) {
     double r = plus ? center + offset : center - offset;
     return smaller(1.0, larger(0.0, r));
 }
 
-static inline double core(double z, double p2, double a, double b, int plus,
-                          const double *u, const double *table) {
-    double ra = boundary(z, p2, a, plus), rb = boundary(z, p2, b, plus);
+static inline double boundary(double z, double p2, double angle, int plus) {
+    double s = z * sin(angle);
+    double offset = __builtin_sqrt(larger(p2 - s * s, 0.0));
+    return clip_radius(z * cos(angle), offset, plus);
+}
+
+typedef struct { double part, half, mid; } Segment;
+
+static inline Segment segment(double ra, double rb, double a, double b, int plus, const double *u) {
     double r1 = smaller(ra, rb), r2 = larger(ra, rb);
     double w1 = smaller(a, b), w2 = larger(a, b);
     double part = radial(0.0, u) * (w1 - w2)
                 + radial(r1, u) * (plus ? w2 : -w1)
                 + radial(r2, u) * (plus ? -w1 : w2);
-    double half = (r2 - r1) / 2.0, mid = (r2 + r1) / 2.0;
-    double sum = 0;
+    return (Segment){part, (r2 - r1) / 2.0, (r2 + r1) / 2.0};
+}
+
 #ifdef __wasm_simd128__
-    for (int j = 0; j < 30; j += 2) {
-        Pair r = half * *((const Pair *)(table + 30 + j)) + mid;
-        Pair rsq = r * r, mu44 = 1.0 - rsq;
-        Pair mu24 = __builtin_wasm_sqrt_f64x2(mu44), mu14 = __builtin_wasm_sqrt_f64x2(mu24);
-        Pair brightness = u[0] + u[1] * mu14 + u[2] * mu24 + u[3] * mu24 * mu14 + u[4] * mu44;
-        Pair angle = (-p2 + z * z + rsq) / (2.0 * z * r);
-        if (angle[0] >= .5 && angle[0] < 1. && angle[1] >= .5 && angle[1] < 1.) {
-            angle = high_acos(angle);
-        } else {
-            for (int lane = 0; lane < 2; ++lane) {
-                if (!__builtin_isfinite(angle[lane]) || angle[lane] < -1.0) return __builtin_nan("");
-                angle[lane] = acos(smaller(angle[lane], 1.0));
-            }
+static inline int integrand(Pair r, double z, double p2, const double *u, Pair *value, int paired) {
+    Pair rsq = r * r, mu44 = 1.0 - rsq;
+    Pair mu24 = __builtin_wasm_sqrt_f64x2(mu44), mu14 = __builtin_wasm_sqrt_f64x2(mu24);
+    Pair brightness = u[0] + u[1] * mu14 + u[2] * mu24 + u[3] * mu24 * mu14 + u[4] * mu44;
+    Pair angle = (-p2 + z * z + rsq) / (2.0 * z * r);
+    if (angle[0] >= .5 && angle[0] < 1. && angle[1] >= .5 && angle[1] < 1.) {
+        angle = high_acos(angle);
+    } else {
+        //keep each scalar fallback branch unchanged
+        if (paired) return 0;
+        for (int lane = 0; lane < 2; ++lane) {
+            if (!__builtin_isfinite(angle[lane]) || angle[lane] < -1.0) return 0;
+            angle[lane] = acos(smaller(angle[lane], 1.0));
         }
-        Pair term = *((const Pair *)(table + j)) * (brightness * r * angle);
+    }
+    *value = brightness * r * angle;
+    return 1;
+}
+
+//each lane retains its summation order
+static inline int paired_cores(double z, double p2, double phi, double theta, const double *u,
+                               const double *table, double *upper, double *lower) {
+    double sine = z * sin(theta), center = z * cos(theta);
+    double offset = __builtin_sqrt(larger(p2 - sine * sine, 0.0));
+    double width = __builtin_sqrt(larger(p2, 0.0));
+    double start = phi == 0.0 ? clip_radius(z, width, 1) : boundary(z, p2, phi, 1);
+    Segment plus = segment(start, clip_radius(center, offset, 1), phi, theta, 1, u);
+    Segment minus = segment(clip_radius(z, width, 0), clip_radius(center, offset, 0), 0., theta, 0, u);
+    Pair mid = {plus.mid, minus.mid}, half = {plus.half, minus.half};
+    Pair sum = {0., 0.};
+#pragma clang loop unroll_count(2)
+    for (int j = 0; j < 30; ++j) {
+        Pair value;
+        if (!integrand(half * table[30 + j] + mid, z, p2, u, &value, 1)) return 0;
+        sum += table[j] * value;
+    }
+    *upper = plus.part + plus.half * sum[0];
+    *lower = minus.part - minus.half * sum[1];
+    return 1;
+}
+#endif
+
+static inline double core(double z, double p2, double a, double b, int plus,
+                          const double *u, const double *table) {
+    double ra = boundary(z, p2, a, plus), rb = boundary(z, p2, b, plus);
+    Segment interval = segment(ra, rb, a, b, plus, u);
+    double half = interval.half, mid = interval.mid, sum = 0.;
+#ifdef __wasm_simd128__
+#pragma clang loop unroll_count(2)
+    for (int j = 0; j < 30; j += 2) {
+        Pair r = half * *((const Pair *)(table + 30 + j)) + mid, value;
+        if (!integrand(r, z, p2, u, &value, 0)) return __builtin_nan("");
+        Pair term = *((const Pair *)(table + j)) * value;
         sum += term[0];
         sum += term[1];
     }
@@ -110,7 +152,7 @@ static inline double core(double z, double p2, double a, double b, int plus,
         sum += table[j] * (brightness * r * acos(smaller(angle, 1.0)));
     }
 #endif
-    return plus ? part + half * sum : part - half * sum;
+    return plus ? interval.part + half * sum : interval.part - half * sum;
 }
 
 // Reuse the input buffer in this private instance. Any unsupported geometry
@@ -141,8 +183,14 @@ int claret(double *distance, int n, const double *table, double p, double p2,
         double phi = star ? acos(larger(-1.0, smaller(1.0,
                                       (1.0 - p2 + z * z) / (2.0 * z)))) : 0.0;
         double theta = z < p ? pi : z == p ? pi / 2.0 : !plus && diff2 > 1 ? phi : asin(p / z);
-        double upper = plus ? core(z, p2, phi, theta, 1, u, table) : 0.0;
-        double lower = minus ? core(z, p2, 0.0, theta, 0, u, table) : 0.0;
+        double upper, lower;
+#ifdef __wasm_simd128__
+        if (!plus || !minus || !paired_cores(z, p2, phi, theta, u, table, &upper, &lower))
+#endif
+        {
+            upper = plus ? core(z, p2, phi, theta, 1, u, table) : 0.0;
+            lower = minus ? core(z, p2, 0.0, theta, 0, u, table) : 0.0;
+        }
         double flux = 1.0 - scale * (upper + area * phi - lower);
         if (!__builtin_isfinite(flux)) return 0;
         distance[i] = flux;
@@ -227,7 +275,13 @@ int jacobian(const double *packed, int n, const double *table, double *out) {
     const double *x = packed + 9, *h = x + 5, *side = h + 5, *squares = side + 5;
     const double *f0 = squares + 3, *time = f0 + n, *data = time + n;
     const double *error = data + n, *airmass = error + n, *base = airmass + n;
-    double *temp = out + 5 * n;
+    double *temp = out + 5 * n, *exponential = out + 7 * n;
+    //airmass exponent stays fixed through amplitude
+    for (int i = 0; i < n; ++i) {
+        double arg = x[4] * airmass[i];
+        if (!(__builtin_fabs(arg) < 700.0)) return 0;
+        exponential[i] = exp(arg);
+    }
 #ifdef __wasm_simd128__
     //reuse pending jacobian rows as scratch
     Alternatives alt = { .projected = out + 2 * n, .radius = x[0],
@@ -277,9 +331,13 @@ int jacobian(const double *packed, int n, const double *table, double *out) {
             const double *light = k < 3 ? temp : base;
 #endif
             for (int i = 0; i < n; ++i) {
-                double arg = p[4] * airmass[i];
-                if (!(__builtin_fabs(arg) < 700.0)) return 0;
-                double model = light[i] * (p[3] * exp(arg));
+                double factor = exponential[i];
+                if (k == 4) {
+                    double arg = p[4] * airmass[i];
+                    if (!(__builtin_fabs(arg) < 700.0)) return 0;
+                    factor = exp(arg);
+                }
+                double model = light[i] * (p[3] * factor);
                 double residual = (data[i] - model) / error[i];
                 double f = residual * residual;
                 int index = k * n + i;
