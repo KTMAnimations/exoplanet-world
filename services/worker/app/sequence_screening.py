@@ -14,12 +14,19 @@ FAINT_FRACTION = 0.25
 def star_signal(data) -> float | None:
     """mean of brightest pixels above typical"""
     height, width = data.shape[0] // 2 * 2, data.shape[1] // 2 * 2
-    low = data[:height, :width].reshape(height // 2, 2, width // 2, 2).min(axis=(1, 3)).ravel().astype(float)
-    low = low[np.isfinite(low)]
+    #compare adjacent pixels without reshaping
+    pairs = data[:height, :width]
+    low = np.minimum(pairs[::2, ::2], pairs[::2, 1::2])
+    np.minimum(low, pairs[1::2, ::2], out=low)
+    np.minimum(low, pairs[1::2, 1::2], out=low)
+    low = low.ravel().astype(float, copy=False)
+    valid = np.isfinite(low)
+    if not valid.all():
+        low = low[valid]
     if len(low) < 1000:
         return None
     count = max(50, len(low) // 5000)
-    return float(np.partition(low, len(low) - count)[-count:].mean() - np.median(low))
+    return float(np.partition(low, len(low) - count)[-count:].mean() - np.median(low, overwrite_input=True))
 
 
 def _upper_median(values: np.ndarray) -> float:

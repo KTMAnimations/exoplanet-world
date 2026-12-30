@@ -2,6 +2,7 @@
 import hashlib
 import json
 from pathlib import Path
+from types import SimpleNamespace
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -46,6 +47,51 @@ def regression(root, bias):
 
 
 class CalibrationStorageTests(unittest.TestCase):
+    def test_browser_stack_matches_native_pixels_masks_and_reports(self):
+        for bias in (False, True):
+            with self.subTest(bias=bias), tempfile.TemporaryDirectory() as temporary:
+                dataset = calibration_fixture(Path(temporary), bias)
+                reference = {"reference_file": "science/0.fits", "revision": "fixture"}
+                expected, _, report, masters = CalibrationSession(dataset).calibrate(reference)
+                with patch("app.calibration.sys", SimpleNamespace(platform="emscripten")), \
+                        patch("app.calibration_storage.STRIP_ROWS", 5), \
+                        patch("ccdproc.combine", side_effect=AssertionError("unexpected disk stack")):
+                    session = CalibrationSession(dataset)
+                    result, _, actual_report, actual = session.calibrate(reference)
+                self.assertEqual(result.tobytes(), expected.tobytes())
+                self.assertEqual(actual_report, report)
+                for name, image in actual.items():
+                    self.assertEqual(image.data.tobytes(), masters[name].data.tobytes())
+                    np.testing.assert_array_equal(image.mask, masters[name].mask)
+                    self.assertIsNone(image.uncertainty)
+                self.assertEqual(session.read.cache_info().currsize, 0)
+
+    def test_science_strips_match_ccdproc_without_changing_inputs(self):
+        import astropy.units as u
+        import ccdproc
+        from app.calibration import _science_pixels
+        rng = np.random.default_rng(104)
+        shape = (263, 61)
+        values = rng.normal(1300., 21., shape)
+        values[128, 12] = np.inf
+        values[129, 23] = np.nan
+        science = CCDData(values.copy(), unit=u.adu, mask=~np.isfinite(values))
+        def master(level):
+            return CCDData(rng.normal(level, 1., shape), unit=u.adu, mask=rng.random(shape) < .01,
+                           uncertainty=StdDevUncertainty(rng.random(shape)))
+        bias, dark, flat = master(105.), master(7.), master(12000.)
+        flat.data[flat.mask] = np.nan
+        normalization = float(np.mean(flat.data[~flat.mask]))
+        inputs = [values, bias.data, dark.data, flat.data]
+        originals = [array.tobytes() for array in inputs]
+        expected = ccdproc.subtract_bias(science, bias)
+        expected = ccdproc.subtract_dark(expected, dark, data_exposure=57.3*u.s, dark_exposure=1*u.s, scale=True)
+        expected = ccdproc.flat_correct(expected, flat, norm_value=normalization)
+        expected.data[expected.mask] = np.nan
+        result = _science_pixels(values, bias, dark, 57.3, flat, normalization)
+        self.assertEqual(result.tobytes(), expected.data.tobytes())
+        self.assertEqual(originals, [array.tobytes() for array in inputs])
+
     def test_decoded_frame_matches_saved_product_and_releases_masters(self):
         from app.calibration import read_image
         with tempfile.TemporaryDirectory() as temporary:

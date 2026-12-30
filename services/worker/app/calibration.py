@@ -209,12 +209,16 @@ class CalibrationSession:
             key += self.digest(self.dataset / file)
         if self._masters is not None and self._masters[0] == key:
             return self._masters[1]
+        self.release_images()
         built = _build_masters(self, frames, images)
-        self._masters = (key, built) if frames.get("bias") else None
+        self._masters = (key, built) if frames.get("bias") or not built["darks"] else None
+        if images.browser_stack:
+            self.read.cache_clear()
         return built
 
-    def calibrate(self, reference: dict):
-        inventory = calibration_inventory(self.dataset, reference, session=self)
+    def calibrate(self, reference: dict, *, inventory=None):
+        if inventory is None:
+            inventory = calibration_inventory(self.dataset, reference, session=self)
         source = self.dataset / reference["reference_file"]
         header = self.header(source)
         from .lco_pixels import is_banzai
@@ -339,12 +343,43 @@ def _calibrate(session: CalibrationSession, data, header, inventory):
     from .calibration_storage import CalibrationImages
     if str(header.get("ORIGIN", "")).upper() == "LCOGT" and header.get("RLEVEL") == 91:
         return _calibrate_stored(session, data, header, inventory, None)
-    with CalibrationImages(session.dataset.parent) as images:
+    #limit all retained browser calibration inputs
+    browser_stack = (sys.platform == "emscripten" and len(session.files) <= 128
+                     and len(session.files) * data.size <= 64_000_000)
+    with CalibrationImages(session.dataset.parent, browser_stack=browser_stack) as images:
         return _calibrate_stored(session, data, header, inventory, images)
 
 
+def _science_pixels(data, bias, dark, exposure, flat, normalization):
+    """apply ccdproc masters without unused uncertainties"""
+    masters = [image for image in (bias, dark, flat) if image is not None]
+    if any(image.shape != data.shape or image.unit != u.adu for image in masters):
+        raise ValueError("Incompatible calibration image shape or units.")
+    #preserve ccdproc operation order and masks
+    result = np.empty(data.shape, dtype=np.float64)
+    for start in range(0, data.shape[0], 128):
+        rows = slice(start, start + 128)
+        output = result[rows]
+        invalid = ~np.isfinite(data[rows])
+        for image in masters:
+            if image.mask is not None:
+                invalid |= image.mask[rows]
+        if bias is not None:
+            np.subtract(data[rows], bias.data[rows], out=output)
+        else:
+            output[:] = data[rows]
+        if dark is not None:
+            correction = dark.data[rows]
+            if exposure is not None:
+                correction = correction * exposure
+            np.subtract(output, correction, out=output)
+        if flat is not None:
+            np.divide(output, flat.data[rows] / normalization, out=output)
+        output[invalid] = np.nan
+    return result
+
+
 def _calibrate_stored(session: CalibrationSession, data, header, inventory, images):
-    import ccdproc
     from .liverpool_metadata import is_liverpool, validate_header
     if is_liverpool(header):
         validate_header(header)
@@ -368,14 +403,12 @@ def _calibrate_stored(session: CalibrationSession, data, header, inventory, imag
     for group in inventory["frames"].values():
         if len(group) * data.size > 32_000_000:
             raise ValueError("Calibration stack exceeds the worker memory limit.")
-    science = _ccd(data)
     frames = inventory["frames"]
     warnings = list(inventory["warnings"])
     steps, masters = [], {}
     built = session.masters(frames, data.shape, images)
     bias, darks, dark_rate = built["bias"], built["darks"], built["dark_rate"]
     if bias is not None:
-        science = process_strips(ccdproc.subtract_bias, science, bias)
         steps.append("bias")
         masters["bias"] = bias
     warnings += built["dark_warnings"]
@@ -384,44 +417,31 @@ def _calibrate_stored(session: CalibrationSession, data, header, inventory, imag
     if dark_rate is not None:
         masters["dark-1s"] = dark_rate
 
-    def subtract_dark(ccd: CCDData, exposure: float | None, destination: str) -> tuple[CCDData, bool]:
-        if not darks or exposure is None:
-            if darks:
-                warnings.append(f"{destination}: dark subtraction skipped because exposure time is missing.")
-            return ccd, False
-        if dark_rate is not None:
-            return process_strips(ccdproc.subtract_dark, ccd, dark_rate, dark_exposure=1 * u.s,
-                                        data_exposure=exposure * u.s, scale=True), True
+    exposure = _exposure(header)
+    dark = None
+    if darks and exposure is None:
+        warnings.append("Reference: dark subtraction skipped because exposure time is missing.")
+    elif dark_rate is not None:
+        dark = dark_rate
+    elif darks:
         #same exposure raw dark removes bias too
-        matching = [dark for dark, seconds, _ in darks if np.isclose(seconds, exposure, rtol=0, atol=0.001)]
+        matching = [image for image, seconds, _ in darks if np.isclose(seconds, exposure, rtol=0, atol=0.001)]
         if not matching:
-            warnings.append(f"{destination}: no same-exposure dark; scaling requires a master bias.")
-            return ccd, False
-        master = images.average(matching)
-        if destination == "Reference":
-            masters["dark"] = master
-        return process_strips(ccdproc.subtract_dark, ccd, master, dark_exposure=exposure * u.s,
-                                    data_exposure=exposure * u.s, scale=False), True
-
-    science, dark_applied = subtract_dark(science, _exposure(header), "Reference")
-    if dark_applied:
+            warnings.append("Reference: no same-exposure dark; scaling requires a master bias.")
+        else:
+            dark = masters["dark"] = images.average(matching)
+    if dark is not None:
         steps.append("dark")
     warnings += built["flat_warnings"]
     inventory["approximate"] |= built["flat_approximate"]
     flat_reports = deepcopy(built["flat_reports"])
     if built["flat"] is not None:
-        master, normalization = built["flat"], built["flat_normalization"]
-        science = process_strips(ccdproc.flat_correct, science, master, norm_value=normalization)
         if built["flat_normalized"] is not None:
             masters["flat-normalized"] = built["flat_normalized"]
         steps.append("flat")
-        inventory["flat_normalization"] = normalization
-    #only reuse fresh correction output
-    calibrated = np.asarray(science.data, dtype=np.float64)
-    if not calibrated.flags.writeable or np.shares_memory(calibrated, data):
-        calibrated = calibrated.copy()
-    if science.mask is not None:
-        calibrated[science.mask] = np.nan
+        inventory["flat_normalization"] = built["flat_normalization"]
+    calibrated = _science_pixels(data, bias, dark, exposure if dark_rate is not None else None,
+                                 built["flat"], built["flat_normalization"])
     if not np.isfinite(calibrated).any():
         raise ValueError("Calibration produced no finite pixels. Continue with the raw image.")
     inventory.update(applied=steps, full_calibration=steps == ["bias", "dark", "flat"],
@@ -476,7 +496,7 @@ def prepare_frame(dataset: Path, reference: dict, *, session=None, decoded=None)
             inventory["warnings"] = ["LCO BANZAI calibration preserved; no bias, dark or flat correction was repeated."]
             masters = {}
         else:
-            calibrated, header, inventory, masters = session.calibrate(reference)
+            calibrated, header, inventory, masters = session.calibrate(reference, inventory=inventory)
         inventory["numerical_runtime"] = calibration_runtime()
         inventory["existing_steps"] = inventory.get("existing_steps", [step for step, key in (("bias", "BIASSUB"), ("dark", "DARKSUB"), ("flat", "FLATCOR")) if _flag(header, key)])
         inventory["source_sha256"] = session.digest(source)

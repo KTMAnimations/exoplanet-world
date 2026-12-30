@@ -34,6 +34,22 @@ class SequenceScreeningTests(unittest.TestCase):
         image[50:54, 50:54] = 4000.
         self.assertGreater(star_signal(image), 100.)
 
+    def test_adjacent_pixel_minima_match_original_block_reduction(self):
+        from app.sequence_screening import star_signal
+        for dtype in (np.uint16, np.float32, np.float64):
+            image = np.random.default_rng(88).normal(100, 15, (513, 515)).astype(dtype)
+            if np.issubdtype(dtype, np.floating):
+                image[::34, ::17] = np.nan
+                image[::56, ::29] = np.inf
+            image = image[:, ::-1]
+            original = image.copy()
+            low = image[:512, :514].reshape(256, 2, 257, 2).min(axis=(1, 3)).ravel().astype(float)
+            low = low[np.isfinite(low)]
+            count = max(50, len(low) // 5000)
+            expected = np.partition(low, len(low) - count)[-count:].mean() - np.median(low)
+            self.assertEqual(star_signal(image), expected)
+            np.testing.assert_array_equal(image, original)
+
     def test_conservative_rule_for_odd_even_and_quantized_sequences(self):
         for values in [[100.] * 8 + [150., 300.], [100., 101., 102., 103., 104., 105., 110.],
                        [100.] * 52 + [103., 103.01, 90.], [10., 20., 30., 40., 50., 100.]]:

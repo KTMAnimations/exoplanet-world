@@ -14,21 +14,25 @@ class CalibrationImage:
 
 
 class CalibrationImages:
-    """retain one processed image at a time"""
-    def __init__(self, root):
+    """bound scratch space for calibration groups"""
+    def __init__(self, root, *, browser_stack=False):
+        self.count = 0
+        self.browser_stack = browser_stack
+        if browser_stack:
+            return
         directory = Path(root) / 'calibration-input'
         directory.mkdir(parents=True, exist_ok=True)
         self.directory = tempfile.TemporaryDirectory(prefix='.masters-', dir=directory)
-        self.count = 0
 
     def __enter__(self):
         return self
 
     def __exit__(self, *_):
-        self.directory.cleanup()
+        if not self.browser_stack:
+            self.directory.cleanup()
 
     def save(self, image):
-        if isinstance(image, CalibrationImage):
+        if self.browser_stack or isinstance(image, CalibrationImage):
             return image
         file = Path(self.directory.name) / f'{self.count:06d}.fits'
         self.count += 1
@@ -37,6 +41,10 @@ class CalibrationImages:
 
     def average(self, images):
         import ccdproc
+        if self.browser_stack:
+            #only pixels and masks reach wasm
+            return process_strips(lambda *group: ccdproc.Combiner(group).average_combine(),
+                                  *images, average=True, keep_uncertainty=False)
         if isinstance(images, list) and len(images) == 1 and not isinstance(images[0], CalibrationImage):
             return process_strips(lambda image: ccdproc.Combiner([image]).average_combine(),
                                   images[0], average=True)
@@ -53,7 +61,7 @@ STRIP_THRESHOLD = 4_000_000
 STRIP_ROWS = 128
 
 
-def process_strips(operation, *images, average=False, **options):
+def process_strips(operation, *images, average=False, keep_uncertainty=True, **options):
     """bound temporary ccdproc arrays by row count"""
     import numpy as np
     from astropy.nddata import CCDData, StdDevUncertainty
@@ -63,13 +71,15 @@ def process_strips(operation, *images, average=False, **options):
     shape = first.shape
     data = np.empty(shape, dtype=np.float64)
     mask = uncertainty = None
-    for start in range(0, shape[0], STRIP_ROWS):
-        rows = slice(start, start + STRIP_ROWS)
+    #bound total pixels per strip
+    step = max(1, min(STRIP_ROWS, 2_000_000 // (shape[1] * len(images))))
+    for start in range(0, shape[0], step):
+        rows = slice(start, start + step)
         part = operation(*(image[rows] for image in images), **options)
         if start == 0:
             if part.mask is not None:
                 mask = np.empty(shape, dtype=bool)
-            if part.uncertainty is not None:
+            if keep_uncertainty and part.uncertainty is not None:
                 uncertainty = np.empty_like(data)
         data[rows] = part.data
         if mask is not None:
