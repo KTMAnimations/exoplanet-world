@@ -356,7 +356,7 @@ def native_build_archive(sha, source_archive):
         def execute(command):
             run(command, cwd=source, env=env, stdout=sys.stderr)
         science_key = inputs_digest(source, ['services/browser_runner', 'services/worker/app',
-            'services/worker/kernels', 'scripts/generate-claret.py',
+            'services/worker/kernels', 'scripts/generate-claret.py', 'scripts/generate-frame-statistics.py',
             'scripts/build-browser-runner.mjs', 'scripts/package-browser-python.py',
             'scripts/generate-alignment-median.py', 'scripts/build-science-bytecode.mjs'], dependency_key)
         cached_stage(source, cache/'science', science_key, ['public/browser'],

@@ -81,6 +81,20 @@ class ImageAnalysis:
         return self.data[valid]
 
     @cached_property
+    def counts(self):
+        """finite pixels and observed maximum count"""
+        if "finite" not in self.__dict__:
+            from .frame_statistics import frame_statistics
+            summary = frame_statistics(self.data)
+            if summary is not None:
+                count, low, high, peaks, median, sigma = summary
+                self.limits = (low, high)
+                self.sky = (median, sigma)
+                return count, peaks
+        finite = self.finite
+        return finite.size, int(np.count_nonzero(finite == self.limits[1])) if finite.size else 0
+
+    @cached_property
     def limits(self):
         return float(self.finite.min()), float(self.finite.max())
 

@@ -43,16 +43,12 @@ def _sparse_peak_indices(data, center, peaks):
         return None
 
 
-def _single_pixel_warning(data: np.ndarray, finite: np.ndarray, *, sky=None) -> str | None:
+def _single_pixel_warning(data: np.ndarray, *, sky) -> str | None:
     """warn about spikes when no source found"""
     data = np.asarray(data)
     if data.ndim != 2 or min(data.shape) < 7:
         return None
-    if sky is None:
-        background = float(np.median(finite))
-        noise = float(1.4826 * np.median(np.abs(finite.astype(float) - background)))
-    else:
-        background, noise = sky
+    background, noise = sky
     noise = max(noise, np.finfo(float).eps * max(1., abs(background)) * 32)
     center = data[3:-3, 3:-3]
     threshold = background + 8 * noise
@@ -99,19 +95,19 @@ def _single_pixel_warning(data: np.ndarray, finite: np.ndarray, *, sky=None) -> 
 
 def image_statistics(data: np.ndarray, *, analysis=None) -> dict:
     analysis = analysis or ImageAnalysis(data)
-    finite = analysis.finite
-    if not finite.size:
+    count, peaks = analysis.counts
+    if not count:
         return {"minimum": None, "maximum": None, "constant": False, "maximum_percent": 0,
                 "warning": "No finite image pixels.", "overexposed_percent": None}
     low, high = analysis.limits
-    maximum_percent = float(np.count_nonzero(finite == high) / finite.size * 100)
+    maximum_percent = float(peaks / count * 100)
     warning = None
     if low == high:
         warning = "All finite pixels have the same value; no star field is visible."
     elif maximum_percent >= 95:
         warning = f"{maximum_percent:.1f}% of finite pixels share the image's maximum value; check the star field."
     else:
-        warning = _single_pixel_warning(data, finite, sky=analysis.sky)
+        warning = _single_pixel_warning(data, sky=analysis.sky)
     #observed peak is not saturation limit
     return {"minimum": low, "maximum": high, "constant": low == high,
             "maximum_percent": maximum_percent, "warning": warning, "overexposed_percent": None}

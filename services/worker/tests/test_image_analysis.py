@@ -11,6 +11,22 @@ from app.preview import _overview_pixels, _pixel_preview
 
 
 class SharedImageAnalysisTests(unittest.TestCase):
+    def test_browser_counts_reuse_exact_sky_without_eager_finite_copy(self):
+        data = np.random.default_rng(84).normal(100, 3, (128, 129))
+        data[2, :3] = np.nan, np.inf, -np.inf
+        data[5:10, 8:10] = 500.
+        baseline = ImageAnalysis(data)
+        expected = image_statistics(data, analysis=baseline)
+        overview = _pixel_preview(data, fits.Header(), max_size=16, statistics=expected, analysis=baseline)
+        summary = (baseline.finite.size, *baseline.limits, 10, *baseline.sky)
+        analysis = ImageAnalysis(data)
+        with patch("app.frame_statistics.frame_statistics", return_value=summary) as measure:
+            actual = image_statistics(data, analysis=analysis)
+            self.assertEqual(actual, expected)
+            self.assertNotIn("finite", vars(analysis))
+            self.assertEqual(_pixel_preview(data, fits.Header(), max_size=16, statistics=actual, analysis=analysis), overview)
+            measure.assert_called_once_with(data)
+
     def test_exact_sky_even_when_regular_sampling_misses_the_median(self):
         rng = np.random.default_rng(1357)
         aliased = rng.normal(400., 2., (512, 512))
