@@ -81,9 +81,13 @@ class LiverpoolTests(unittest.TestCase):
             prepare_observation(**args)
             staged = sorted((root / "science-input").glob("*.fits"))
             expected = [fits.getdata(path, header=True) for path in staged]
+            configuration = (root / "reduction-selection.json").read_bytes()
             with patch("app.inspector.sys", SimpleNamespace(platform="emscripten")), \
+                    patch("app.inspector.exposure_midpoint", wraps=exposure_midpoint) as midpoint, \
                     patch("app.calibration._image_header", side_effect=AssertionError("repeated science header")):
                 prepare_observation(**args)
+            self.assertEqual(midpoint.call_count, len(received))
+            self.assertEqual((root / "reduction-selection.json").read_bytes(), configuration)
             self.assertEqual(len(staged), 3)
             empty = io.BytesIO()
             fits.PrimaryHDU().writeto(empty)
@@ -163,6 +167,44 @@ class LiverpoolTests(unittest.TestCase):
             self.assertEqual(header, original[1])
             with patch("app.lco_inputs.MAX_LIVERPOOL_FRAME_BYTES", 1000), self.assertRaisesRegex(ValueError, "supported size"):
                 read_image(path)
+
+    def test_browser_header_reuse_requires_verified_unchanged_file_and_returns_independent_copies(self):
+        from app import inspector, file_integrity
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            path = root / "dataset/science/h_e_20190125_44_286_1_1.fits.gz"
+            path.parent.mkdir(parents=True)
+            (root / "liverpool-source.json").write_text("{}")
+            (root / "dataset/liverpool-provenance.json").write_text("{}")
+            header = fits.Header({k: v for k, v in HEADER.items() if not k.startswith("NAXIS")})
+            fits.writeto(path, np.ones((12, 12), dtype=np.int16), header)
+            expected = inspector._image_header(path)
+            size, digest = path.stat().st_size, hashlib.sha256(path.read_bytes()).hexdigest()
+            with patch("app.inspector.sys", SimpleNamespace(platform="emscripten")), \
+                    patch.dict(file_integrity.browser_verified, {}, clear=True) as verified, \
+                    patch.dict(inspector._LIVERPOOL_HEADERS, {}, clear=True) as cache, \
+                    patch.object(inspector, "_MAX_LIVERPOOL_HEADERS", 1), \
+                    patch("gzip.GzipFile", wraps=gzip.GzipFile) as opened:
+                self.assertEqual(inspector._image_header(path), expected)
+                self.assertFalse(cache)
+                key = str(path.resolve())
+                verified[key] = size, digest
+                first = inspector._image_header(path)
+                first["FILTER1"] = "changed"
+                self.assertEqual(inspector._image_header(path), expected)
+                self.assertEqual(opened.call_count, 2)
+                verified[key] = size, "b" * 64
+                self.assertEqual(inspector._image_header(path), expected)
+                self.assertEqual(opened.call_count, 3)
+                replacement = root / "replacement"
+                replacement.write_bytes(path.read_bytes())
+                replacement.replace(path)
+                self.assertEqual(inspector._image_header(path), expected)
+                self.assertEqual(opened.call_count, 4)
+                self.assertEqual(len(cache), 1)
+                verified.clear()
+                self.assertEqual(inspector._image_header(path), expected)
+                self.assertEqual(opened.call_count, 5)
 
     def test_gzip_multi_extension_keeps_banzai_science_and_bad_pixel_mask(self):
         from app.calibration import read_image

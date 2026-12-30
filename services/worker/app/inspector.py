@@ -7,7 +7,9 @@ import stat
 import shutil
 import sys
 import zipfile
+import zlib
 import hashlib
+from collections import OrderedDict
 from time import monotonic
 from pathlib import Path, PurePosixPath
 from threading import Event
@@ -30,6 +32,8 @@ from .image_scale import image_scale
 
 FITS_SUFFIXES = (".fits", ".fit", ".fts", ".fits.gz", ".fit.gz", ".fts.gz", ".fits.fz")
 _EMPTY_PRIMARY = fits.PrimaryHDU().header.tostring().encode("ascii")
+_LIVERPOOL_HEADERS = OrderedDict()
+_MAX_LIVERPOOL_HEADERS = 4096
 CALIBRATION_FOLDERS = {"darks": {"dark", "darks", "cal"}, "flats": {"flat", "flats"}, "biases": {"bias", "biases"}}
 
 
@@ -233,6 +237,16 @@ def _liverpool_primary(path: Path):
     from .liverpool_metadata import is_liverpool
     try:
         with path.open("rb") as raw:
+            key = None
+            if sys.platform == "emscripten":
+                from .file_integrity import browser_verified
+                from .file_integrity_receipts import identity
+                verified = browser_verified.get(str(path.resolve()))
+                if verified and (stat := os.fstat(raw.fileno())).st_size == verified[0]:
+                    key = (path, identity(stat), verified[1])
+                    if cached := _LIVERPOOL_HEADERS.get(key):
+                        _LIVERPOOL_HEADERS.move_to_end(key)
+                        return fits.Header.fromfile(io.BytesIO(zlib.decompress(cached)))
             with gzip.GzipFile(fileobj=raw) as source:
                 prefix = io.BytesIO(source.read(8 * 2880))
             header = fits.Header.fromfile(prefix)
@@ -248,6 +262,13 @@ def _liverpool_primary(path: Path):
                 if re.search(rb"\x1f\x8b\x08[\x00-\x1f]", tail + chunk):
                     return None
                 tail = chunk[-3:]
+            if key is not None:
+                #bound packed headers to 32 mib
+                packed = zlib.compress(prefix.getbuffer()[:prefix.tell()], 1)
+                if len(packed) <= 8192:
+                    _LIVERPOOL_HEADERS[key] = packed
+                    if len(_LIVERPOOL_HEADERS) > _MAX_LIVERPOOL_HEADERS:
+                        _LIVERPOOL_HEADERS.popitem(last=False)
             return header
     except (OSError, ValueError, EOFError, TypeError, KeyError):
         return None
@@ -296,6 +317,7 @@ def calibration_mismatch(header: fits.Header, science: fits.Header, kind: str) -
 
 def validate_calibration_inputs(
     dataset: Path, retained_frames: list[dict], cancelled: Event | None = None, *, skipped: list[dict] | None = None,
+    known_headers: dict[str, fits.Header] | None = None,
 ) -> dict[str, list[Path]]:
     """use calibrations matching every kept frame"""
     if not dataset.is_dir():
@@ -309,7 +331,9 @@ def validate_calibration_inputs(
     for frame in retained_frames:
         check_cancelled(cancelled)
         try:
-            science_headers.append((frame["path"], _image_header(dataset / frame["path"])))
+            name = frame["path"]
+            header = known_headers.get(name) if known_headers else None
+            science_headers.append((name, header if header is not None else _image_header(dataset / name)))
         except (OSError, ValueError) as exc:
             raise ValueError(f"Cannot read retained science frame {frame['path']}.") from exc
     compatible = {kind: [] for kind in files}
@@ -428,6 +452,9 @@ def prepare_observation(
         raise ValueError("The ZIP does not contain any science FITS images.")
     frames = []
     headers = {}
+    #browser mounts immutable verified source files
+    known = headers if sys.platform == "emscripten" and provider else None
+    timings = {}
     inspected = _inspected_warnings(output.parent) if build_initialization and not calibrated else {}
     if inspection_progress:
         inspection_progress(.4, f"Reading FITS headers 0 of {len(science)}")
@@ -450,7 +477,11 @@ def prepare_observation(
                            "observed_at": None, "jd": None, "error": "FITS image could not be read.", "warning": None})
             continue
         try:
-            jd = _frame_time(header)
+            if build_initialization and calibrated and known is not None:
+                timings[relative] = exposure_midpoint(header)
+                jd = float(timings[relative].time.utc.jd)
+            else:
+                jd = _frame_time(header)
             headers[relative] = header
             from .lco_pixels import is_banzai
             pattern = bayer_pattern(header)
@@ -476,6 +507,8 @@ def prepare_observation(
                            "observed_at": None, "jd": None, "error": f"Exposure timing error: {reason}", "warning": None})
     if inspection_progress:
         inspection_progress(1., f"Reading FITS headers {len(science)} of {len(science)}")
+    if build_initialization and provider == "liverpool" and known is not None:
+        _LIVERPOOL_HEADERS.clear()
     frames.sort(key=lambda frame: (frame["jd"] is None, frame["jd"] or 0, frame["path"]))
     readable = next((frame for frame in frames if frame["error"] is None), None)
     if readable is None:
@@ -533,7 +566,8 @@ def prepare_observation(
             if reason:
                 raise ValueError(f"Retained science frames have {reason}; reduce each detector/filter group separately.")
         skipped_calibrations = []
-        calibration_files = validate_calibration_inputs(dataset, included, cancelled, skipped=skipped_calibrations)
+        calibration_files = validate_calibration_inputs(dataset, included, cancelled, skipped=skipped_calibrations,
+                                                       known_headers=known)
         calibration_report = {"counts": {kind: len(files) for kind, files in calibration_files.items()}, "skipped": skipped_calibrations}
         reference = headers[selection.reference_frame]
         from .liverpool_metadata import is_liverpool, is_rise, validate_selection as validate_liverpool
@@ -574,8 +608,6 @@ def prepare_observation(
             frozen_airmass = frozen_airmass_keys([headers[frame["path"]] for frame in included],
                                                  [frame["jd"] for frame in included])
             airmass_note = frozen_airmass_note(frozen_airmass)
-        #browser mounts immutable verified source files
-        known = headers if sys.platform == "emscripten" and provider else None
         calibrator = CalibrationSession(dataset, science_headers=known)
         liverpool_budget = 0
         if known and provider == "liverpool" and 0 < len(included) <= 10000:
@@ -594,9 +626,10 @@ def prepare_observation(
             name = f"{index:06d}.fits"
             from .calibration import read_image
             prepared, report = calibrator.prepare({"reference_file": frame["path"], "revision": "reduction"})
-            source_header = (known[frame["path"]] if known and prepared == dataset / frame["path"]
-                             else _image_header(prepared))
-            timing = exposure_midpoint(source_header)
+            original = known is not None and prepared == dataset / frame["path"]
+            source_header = known[frame["path"]] if original else _image_header(prepared)
+            timing = timings.pop(frame["path"], None) if original else None
+            timing = timing or exposure_midpoint(source_header)
             staged_header = without_keys(midpoint_header(calibration_header(source_header, report), timing), frozen_airmass)
             from .storage import require_space
             shape = (frame["height"], frame["width"])

@@ -375,6 +375,22 @@ class ObservationSelectionTests(unittest.TestCase):
         report = json.loads((self.root / "reduction-selection.json").read_text())
         self.assertIn("flat", report["staged_frames"][0]["calibration"]["applied"])
 
+    def test_calibration_validation_reuses_only_supplied_science_headers(self):
+        from app import inspector
+        self.add_calibration("flats/wrong.fits", fits.Header({"FILTER": "R"}))
+        frames = self.inspect()[1]["frames"]
+        known = {f["path"]: inspector._image_header(self.dataset / f["path"]) for f in frames[1:]}
+        files = inspector._calibration_files(self.dataset)
+        expected_skips, skips = [], []
+        expected = inspector.validate_calibration_inputs(self.dataset, frames, skipped=expected_skips)
+        with patch.object(inspector, "_calibration_files", return_value=files), \
+                patch.object(inspector, "_image_header", wraps=inspector._image_header) as read:
+            found = inspector.validate_calibration_inputs(self.dataset, frames, skipped=skips, known_headers=known)
+        self.assertTrue(expected_skips)
+        self.assertEqual((found, skips), (expected, expected_skips))
+        self.assertCountEqual([call.args[0] for call in read.call_args_list],
+                              [self.dataset / frames[0]["path"], *files["flats"], *files["darks"]])
+
     def test_unreadable_calibration_is_reported_and_excluded(self):
         with zipfile.ZipFile(self.archive, "a") as bundle:
             bundle.writestr("darks/broken.fits", b"not a FITS image")
