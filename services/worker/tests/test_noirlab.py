@@ -1079,15 +1079,18 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(len(cache.published["files"]), len(self.bodies))
         self.assertEqual(cache.published["files"][0]["source_sha256"], hashlib.sha256(self.bodies[first["url"]]).hexdigest())
 
-    def test_large_or_unknown_frame_keeps_the_full_read_timeout(self):
-        for size in (None, 0, 2 * 1024**2 + 1):
+    def test_only_first_read_of_known_camera_sizes_uses_shorter_timeout(self):
+        mib = 1024**2
+        for size, initial in ((None, 60), (0, 60), (2 * mib, 12), (2 * mib + 1, 30),
+                              (11 * mib, 30), (24 * mib, 30), (24 * mib + 1, 60)):
             manifest = copy.deepcopy(self.manifest)
             manifest["files"][0]["bytes_expected"] = size
             (self.root / noirlab.MANIFEST).write_text(json.dumps(manifest))
             with patch.object(FakeSession, "get", side_effect=requests.ReadTimeout()) as get:
                 with self.assertRaisesRegex(ValueError, "Verified 0 of 14 frames"):
                     self.run_import()
-            self.assertEqual([call.kwargs["timeout"] for call in get.call_args_list], [(10, 60)] * noirlab.DOWNLOAD_ATTEMPTS)
+            expected = [(10, initial)] + [(10, 60)] * (noirlab.DOWNLOAD_ATTEMPTS - 1)
+            self.assertEqual([call.kwargs["timeout"] for call in get.call_args_list], expected, size)
             self.assertFalse((self.root / "dataset").exists())
 
     def test_temporary_failures_are_retried(self):

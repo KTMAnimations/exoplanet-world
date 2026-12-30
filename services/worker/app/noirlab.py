@@ -863,11 +863,13 @@ def import_archive(root: Path, progress, cancelled):
         def download(item, session, stopped, *, recheck=False):
             attempt = 0
             size = item.get("bytes_expected")
-            small = type(size) is int and 0 < size <= 2 * 1024**2
+            #bound silence between reads only
+            initial_timeout = 60
+            if not recheck and type(size) is int and 0 < size <= 24 * 1024**2:
+                initial_timeout = 12 if size <= 2 * 1024**2 else 30
             while True:
                 try:
-                    #retry stalled small frames sooner
-                    read_timeout = 12 if small and not attempt and not recheck else 60
+                    read_timeout = 60 if attempt else initial_timeout
                     with _slot(TRANSFERS, stopped), session.get(
                             item["url"], stream=True, timeout=(10, read_timeout), allow_redirects=False) as response:
                         if response.status_code == 403:
