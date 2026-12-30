@@ -4,6 +4,37 @@ import { autoRetryLater, recheckImports, catalogRetryAt, AUTO_STALL_NOTE, withou
 
 const item = (id, changes = {}) => ({ id, name: `${id}.zip`, addedAt: 1, state: "waiting", execution: "browser", ...changes });
 
+test("compressed imports interrupted by shared FITS settings retry once after an update", async () => {
+  const { autoDownloadTurn } = await import("../src/lib/auto-queue.ts");
+  for (const [archive, error] of [
+    ["ESO", "Lossless compression check failed."],
+    ["ESO", "Saved ESO downloads differ from the selected sequence. Start a new import."],
+    ["NOIRLab", "Saved NOIRLab frame is unreadable. Start a new import."],
+    ["NOIRLab", "This NOIRLab image geometry is not verified yet."],
+    ["NOIRLab", "Lossless compression check failed for a NOIRLab frame."],
+  ]) {
+    const account = { id: "night", state: "failed", progress: 11, sourceName: archive + "-night.zip", error };
+    const failed = item("night", { state: "failed", attempts: AUTO_RETRIES, note: error + " Tried 3 times.", retriedAt: Date.now() });
+    const facts = () => ({ account, stored: false });
+    const [retry] = reconcileAuto([failed], facts);
+    assert.equal(retry.state, "waiting");
+    assert.equal(autoReady(retry, facts()), true);
+    assert.equal(autoStep(retry, undefined, account).kind, "again");
+    const active = { ...account, id: "running", state: "running", updatedAt: new Date().toISOString() };
+    assert.deepEqual(autoDownloadTurn([retry], [account, active], new Set(), false).candidates, []);
+    const exhausted = { ...retry, attempts: AUTO_RETRIES };
+    const stop = autoStep(exhausted, undefined, account);
+    assert.equal(stop.state, "failed");
+    assert.equal(reconcileAuto(parseAutoQueue(JSON.stringify([{ ...exhausted, ...stop }])), facts)[0].state, "failed");
+    for (const override of [{ stored: true }, { account: { ...account, progress: 19 } },
+      { account: { ...account, state: "cancelled" } }, { account: { ...account, execution: { runtime: "browser" } } },
+      { account: { ...account, sourceName: "LCO-night.zip" } }, { account: { ...account, reviewedBy: "person" } }])
+      assert.equal(reconcileAuto([failed], () => ({ ...facts(), ...override }))[0].state, "failed");
+    assert.equal(reconcileAuto([{ ...failed, bad: "Wrong filter" }], facts)[0].state, "failed");
+    assert.equal(reconcileAuto([{ ...failed, note: "Different error" }], facts)[0].state, "failed");
+  }
+});
+
 test("a confirmed missing browser archive is refetched without moving the reduction or retrying indefinitely", () => {
   const current = item("night", { state: "working", attempts: AUTO_RETRIES });
   const failed = { state: "failed", attempt: "first", adoptReceipt: "proof", sourceUnavailable: true,

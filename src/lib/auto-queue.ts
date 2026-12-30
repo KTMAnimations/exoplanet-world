@@ -55,6 +55,8 @@ export type AutoQueueItem = {
   reviewRecovery?: boolean;
   //retry corrected server launcher once
   launcherRecovery?: boolean;
+  //retry interrupted compressed imports once
+  compressionRecovery?: boolean;
   //recheck older rotated soar fields
   rotationRecovery?: "pending" | "tried";
   //recheck automatic liverpool field registration
@@ -549,6 +551,18 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
     const memoryStop = item.note === AUTO_MEMORY_STOP;
     const unmatched = SOLVE_UNMATCHED.test(item.note ?? "");
     const provider = archiveProviderOf(job.sourceName ?? known.account?.sourceName);
+    //older checksum reads disabled compressed images
+    if (item.state === "failed" && !item.bad && !item.compressionRecovery && !known.local && !known.stored
+        && job.state === "failed" && !job.execution && !job.reviewedBy && (job.progress ?? 19) < 19
+        && item.attempts === AUTO_RETRIES && item.note === `${job.error} Tried ${AUTO_RETRIES + 1} times.`
+        && (provider === "noirlab" && (job.error === "This NOIRLab image geometry is not verified yet."
+          || job.error === "Saved NOIRLab frame is unreadable. Start a new import."
+          || job.error === "Lossless compression check failed for a NOIRLab frame.")
+        || provider === "eso" && (job.error === "Lossless compression check failed."
+          || job.error === "Saved ESO downloads differ from the selected sequence. Start a new import."))) {
+      changed = true;
+      return [{ ...item, state: "waiting", note: undefined, attempts: AUTO_RETRIES - 1, retriedAt: undefined, compressionRecovery: true }];
+    }
     const browserFailure = item.execution === "browser" && item.state === "failed"
       && !["succeeded", "cancelled"].includes(known.account?.state ?? "");
     //older opens lacked the source flag
