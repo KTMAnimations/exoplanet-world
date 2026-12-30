@@ -471,7 +471,7 @@ def check_frame(header, expected, *, host=None, programme=None):
         raise ValueError("An ESO image does not match the selected sequence.")
 
 
-def transcode(data, expected, *, host=None, programme=None):
+def transcode(data, expected, *, host=None, programme=None, inspect=False):
     """z bytes to lossless rice fits"""
     if len(data) > MAX_FILE:
         raise ValueError("ESO image exceeds the supported size.")
@@ -522,12 +522,19 @@ def transcode(data, expected, *, host=None, programme=None):
     fits.HDUList([fits.PrimaryHDU(), fits.CompImageHDU(data=pixels, header=output, compression_type="RICE_1")]).writeto(
         buffer, output_verify="exception")
     result = buffer.getvalue()
-    with fits.open(io.BytesIO(result), memmap=False) as check:
-        if len(check) != 2 or check[1].data.dtype != np.uint16 or not np.array_equal(check[1].data, pixels):
-            raise ValueError("Lossless compression check failed.")
-        saved = check[1].header.copy()
     if len(result) > MAX_FILE:
         raise ValueError("ESO image exceeds the supported size.")
+    with fits.open(io.BytesIO(result), memmap=False) as check:
+        if len(check) != 2:
+            raise ValueError("Lossless compression check failed.")
+        #capture cards before pixel scaling
+        saved = check[1].header.copy()
+        if check[1].data.dtype != np.uint16 or not np.array_equal(check[1].data, pixels):
+            raise ValueError("Lossless compression check failed.")
+        if inspect:
+            from .frame_checks import image_warning
+            #reuse pixels from lossless verification
+            return result, saved, image_warning(check[1]) if expected["role"] == "science" else None
     return result, saved
 
 
@@ -611,7 +618,7 @@ def import_archive(root: Path, progress, cancelled):
     while not LOCK.acquire(timeout=.25):
         check_cancelled(cancelled)
         progress(3, "Waiting for another ESO import")
-    provenance, files = [], []
+    provenance, files = {}, []
     try:
         manifest = json.loads((root / MANIFEST).read_text())
         files = download_plan(manifest)
@@ -619,9 +626,10 @@ def import_archive(root: Path, progress, cancelled):
         acknowledgement(programme)
         from .lco_downloads import DownloadCache
         from .lco_resources import check_import_space
-        from .archive_downloads import ordered_downloads
+        from .archive_downloads import completed_downloads
         cache = DownloadCache(root, manifest, provider="eso")
         total, setup = 0, None
+        checks, remaining_cards = {}, 100_000
         progress_lock = Lock()
 
         def report(action):
@@ -634,7 +642,7 @@ def import_archive(root: Path, progress, cancelled):
             frame = files[index]
             saved = cache.read_verified(frame, MAX_FILE)
             if saved:
-                return saved[0], saved[1], None, None
+                return saved[0], saved[1], None, None, None
             attempt = 0
             #one dropped connection must not end import
             while True:
@@ -645,8 +653,8 @@ def import_archive(root: Path, progress, cancelled):
                             data = read_response(response, MAX_FILE, stopped)
                     finally:
                         DOWNLOADS.release()
-                    stored, header = transcode(data, frame, host=host, programme=programme)
-                    return stored, None, hashlib.sha256(data).hexdigest(), header
+                    stored, header, warning = transcode(data, frame, host=host, programme=programme, inspect=True)
+                    return stored, None, header["SRCSHA"], header, warning
                 except requests.RequestException as error:
                     status = getattr(getattr(error, "response", None), "status_code", None)
                     if status in (401, 403, 404, 410):
@@ -663,8 +671,8 @@ def import_archive(root: Path, progress, cancelled):
                 attempt += 1
 
         report("Downloading")
-        with ordered_downloads(len(files), fetch, requests.Session, cancelled) as downloads:
-            for index, (data, saved_digest, source_digest, header) in enumerate(downloads):
+        with completed_downloads(len(files), fetch, requests.Session, cancelled, check_first=True) as downloads:
+            for index, (data, saved_digest, source_digest, header, warning) in downloads:
                 check_cancelled(cancelled)
                 frame = files[index]
                 if saved_digest is not None:
@@ -676,18 +684,28 @@ def import_archive(root: Path, progress, cancelled):
                     raise ValueError("ESO sequence mixes detector configurations. No frames were skipped.")
                 setup = signature
                 total += len(data)
-                check_import_space(root, len(files), *TRIMMED_SHAPE, downloaded=index + 1,
+                check_import_space(root, len(files), *TRIMMED_SHAPE, downloaded=len(provenance) + 1,
                                    total_bytes=total, written_bytes=cache.written_bytes)
+                name = FOLDERS[frame["role"]] + "/" + frame["filename"]
                 if saved_digest is None:
                     cache.write(frame, data, digest)
-                provenance.append({**{k: v for k, v in frame.items() if k != "url"},
-                                   "path": FOLDERS[frame["role"]] + "/" + frame["filename"], "bytes": len(data),
-                                   "sha256": digest, "source_sha256": source_digest, "transform": TRANSFORM})
+                    if frame["role"] == "science":
+                        #bound headers for long sequences
+                        keep = len(header) <= remaining_cards
+                        checks[cache.verified[name][0]] = (header if keep else None, warning)
+                        if keep:
+                            remaining_cards -= len(header)
+                provenance[index] = {**{k: v for k, v in frame.items() if k != "url"},
+                                     "path": name, "bytes": len(data), "sha256": digest,
+                                     "source_sha256": source_digest, "transform": TRANSFORM}
+                del data
                 report("Checking saved" if saved_digest else "Downloading")
         check_cancelled(cancelled)
-        cache.publish({**{k: v for k, v in manifest.items() if k != "files"}, "files": provenance,
+        published = [provenance[i] for i in range(len(files))]
+        cache.publish({**{k: v for k, v in manifest.items() if k != "files"}, "files": published,
                        "acknowledgement": acknowledgement(programme),
                        "imported_at": datetime.now(timezone.utc).isoformat()})
+        return checks
     except ArchiveUnavailable as error:
         raise ValueError(f"{error} Verified {len(provenance):,} of {len(files):,} frames. Retry; completed frames are saved.") from error
     finally:

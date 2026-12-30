@@ -479,7 +479,7 @@ def prepare_observation(
         try:
             from .color_camera import bayer_pattern
             key = identity(image.lstat()) if raw_checks or lco_headers else None
-            checked = raw_checks.get(key) if raw_checks and provider in {"noirlab", "liverpool"} else None
+            checked = raw_checks.get(key) if raw_checks and provider in {"noirlab", "liverpool", "eso"} else None
             header = checked[0] if checked else lco_headers.get(key) if lco_headers else None
             if header is None and relative in verified_primary:
                 header = _image_header(image, primary_receipt=verified_primary[relative])

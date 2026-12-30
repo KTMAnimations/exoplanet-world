@@ -336,6 +336,52 @@ class TranscodeTests(unittest.TestCase):
         self.assertTrue(any("overscan" in str(card) for card in header["HISTORY"]))
         self.assertEqual(eso.stored_header(stored, self.science_frame, host="WASP-163")[1], header["SRCSHA"])
 
+    def test_inline_inspection_matches_reopening_stored_science(self):
+        from app.frame_checks import frame_warning
+        from app.inspector import _image_header
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / self.science_frame["filename"]
+            stored, header, warning = self.transcode(inspect=True)
+            self.assertEqual(stored, self.transcode()[0])
+            path.write_bytes(stored)
+            self.assertEqual(header, _image_header(path))
+            self.assertEqual(warning, frame_warning(path))
+
+    def test_import_checks_follow_file_identity_and_preserve_review(self):
+        from app import inspector
+        stored = self.transcode(inspect=True)
+        manifest = selected()
+        Session.plan, Session.calls = {}, []
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / eso.MANIFEST).write_text(json.dumps(manifest))
+            with patch.object(eso.requests, "Session", Session), patch.object(eso, "transcode", return_value=stored), \
+                    patch("app.lco_resources.check_import_space", return_value={}):
+                checks = eso.import_archive(root, lambda *_: None, Event())
+            dataset = root / "dataset"
+            self.assertEqual(len(checks), len(list((dataset / "science").iterdir())))
+            options = dict(archive=dataset / eso.PROVENANCE, dataset=dataset, output=root / "output",
+                           observer_code="TEST", build_initialization=False)
+            expected = inspector.prepare_observation(**options)
+            review = root / "observation-review.json"
+            original = review.read_bytes()
+            with patch.object(inspector, "_image_header", wraps=inspector._image_header) as read, \
+                    patch.object(inspector, "frame_warning", wraps=inspector.frame_warning) as pixels:
+                self.assertEqual(inspector.prepare_observation(**options, raw_checks=checks), expected)
+                self.assertEqual(review.read_bytes(), original)
+                read.assert_not_called()
+                pixels.assert_not_called()
+                image = next((dataset / "science").iterdir())
+                replacement = root / "replacement"
+                replacement.write_bytes(stored[0])
+                replacement.replace(image)
+                self.assertEqual(inspector.prepare_observation(**options, raw_checks=checks), expected)
+                read.assert_called_once_with(image)
+                pixels.assert_called_once_with(image)
+                image.write_bytes(stored[0][:-1] + bytes([stored[0][-1] ^ 1]))
+                with self.assertRaisesRegex(ValueError, "integrity check"):
+                    inspector.prepare_observation(**options, raw_checks=checks)
+
     def test_calibration_frames_get_the_identical_trim(self):
         for role, dp_id, exposure, band in (("bias", "SPECU3.2021-07-15T11:02:49.310", 0., ""),
                                             ("dark", "SPECU3.2021-07-15T11:13:23.360", 60., ""),
@@ -376,6 +422,7 @@ class FakeCache:
     def __init__(self, root, manifest, *, provider):
         assert provider == "eso"
         self.root, self.saved = root, FakeCache.stores.setdefault(str(root), {})
+        self.verified = {}
         self.written_bytes = sum(len(data) for data, _ in self.saved.values())
 
     def read_verified(self, frame, limit):
@@ -384,6 +431,7 @@ class FakeCache:
     def write(self, frame, data, digest):
         assert hashlib.sha256(data).hexdigest() == digest
         self.saved[frame["filename"]] = (data, digest)
+        self.verified[eso.FOLDERS[frame["role"]] + "/" + frame["filename"]] = (frame["id"], digest)
         self.written_bytes += len(data)
 
     def publish(self, provenance):
@@ -396,9 +444,10 @@ def fake_header(frame, rows_=2048):
             "NAXIS1": 2048, "NAXIS2": rows_, "RAWSEC": RAW_SECTION, "ARCFILE": frame["id"] + ".fits"}
 
 
-def fake_transcode(data, expected, *, host=None, programme=None):
+def fake_transcode(data, expected, *, host=None, programme=None, inspect=False):
     assert data == b"Z:" + expected["id"].encode() and host == "WASP-163" and programme == "0107.A-9009(C)"
-    return b"stored:" + data, fake_header(expected)
+    assert inspect
+    return b"stored:" + data, {**fake_header(expected), "SRCSHA": hashlib.sha256(data).hexdigest()}, None
 
 
 def fake_stored_header(data, expected, *, host=None, programme=None):
@@ -498,6 +547,31 @@ class ImportTests(unittest.TestCase):
         self.assertEqual([f["id"] for f in self.published()["files"]], [f["id"] for f in self.manifest["files"]])
         self.assertIn("Checking saved ESO FITS 1 of 35", [message for _, message in self.messages])
 
+    def test_slow_frame_does_not_block_saving_later_frames(self):
+        files, release = self.manifest["files"], Event()
+        missing = files[1]
+
+        class Stalled(Session):
+            def get(self, url, **options):
+                if url == missing["url"] and not release.wait(3):
+                    raise AssertionError("later frames did not finish")
+                return super().get(url, **options)
+
+        def progress(percent, message):
+            if message == "Downloading ESO FITS 34 of 35":
+                self.assertFalse((self.root / "dataset").exists())
+                release.set()
+
+        Session.plan = {missing["id"]: [Response(503) for _ in range(eso.DOWNLOAD_ATTEMPTS)]}
+        with patch.object(eso.requests, "Session", Stalled), patch("app.archive_downloads.download_workers", return_value=2):
+            with self.assertRaisesRegex(ValueError, "Verified 34 of 35"):
+                eso.import_archive(self.root, progress, Event())
+        self.assertFalse((self.root / "dataset").exists())
+        Session.calls = []
+        self.run_import()
+        self.assertEqual(Session.calls, [missing["url"]])
+        self.assertEqual([f["id"] for f in self.published()["files"]], [f["id"] for f in files])
+
     def test_withdrawn_frames_and_mismatched_downloads_stop_without_retrying(self):
         name = self.manifest["files"][2]["id"]
         Session.plan = {name: [Response(404)]}
@@ -543,8 +617,8 @@ class ImportTests(unittest.TestCase):
 
     def test_mixed_detector_configurations_are_rejected(self):
         def mixed(data, expected, **options):
-            stored, header = fake_transcode(data, expected, **options)
-            return stored, {**header, "NAXIS2": 2088} if expected["role"] == "dark" else header
+            stored, header, warning = fake_transcode(data, expected, **options)
+            return stored, {**header, "NAXIS2": 2088} if expected["role"] == "dark" else header, warning
 
         with patch.object(eso, "transcode", side_effect=mixed), self.assertRaisesRegex(ValueError, "mixes detector configurations"):
             self.run_import()
