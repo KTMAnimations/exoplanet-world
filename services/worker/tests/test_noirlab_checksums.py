@@ -9,6 +9,7 @@ import numpy as np
 from astropy.io import fits
 from astropy.io.fits.hdu.base import _BaseHDU
 
+from app import noirlab_checksums
 from app.noirlab import DamagedImage, verify_checksums
 
 
@@ -52,3 +53,38 @@ class ChecksumTests(unittest.TestCase):
         damaged[offset + 30] ^= 1
         with self.assertRaises(DamagedImage):
             verify_checksums(bytes(damaged))
+
+    def test_stored_checksums_match_stock_validation(self):
+        data = original()
+        with fits.open(io.BytesIO(data)) as hdus:
+            layout = hdus[1].fileinfo()
+        start, stop = layout["hdrLoc"], layout["datLoc"]
+        checksum = data.index(b"CHECKSUM=", start, stop)
+        datasum = data.index(b"DATASUM =", start, stop)
+        for version in (noirlab_checksums.astropy_version, "other"):
+            with self.subTest(version=version), patch.object(noirlab_checksums, "astropy_version", version):
+                verify_checksums(data)
+                for pos in (checksum + 11, datasum + 11, stop, stop + layout["datSpan"] - 1):
+                    damaged = bytearray(data)
+                    damaged[pos] = ord("1") if damaged[pos] != ord("1") else ord("2")
+                    with self.subTest(pos=pos), self.assertRaises(DamagedImage):
+                        verify_checksums(bytes(damaged))
+
+    def test_stock_path_for_unfamiliar_or_absent_table_checksums(self):
+        data = original()
+        with patch.object(noirlab_checksums, "verified_datasum", side_effect=AssertionError):
+            verify_checksums(original(checksum=False))
+            with patch.object(noirlab_checksums, "astropy_version", "unknown"):
+                verify_checksums(data)
+            with fits.open(io.BytesIO(data)) as hdus:
+                offset = hdus[1].fileinfo()["hdrLoc"]
+            pos = data.index(b"CHECKSUM=", offset)
+            verify_checksums(data[:pos] + b"X" + data[pos + 1:])
+
+    @unittest.skipUnless(noirlab_checksums.astropy_version == "6.1.7", "Pinned table implementation")
+    def test_calculates_each_stored_table_datasum_once(self):
+        data = original()
+        with patch.object(noirlab_checksums, "verified_datasum", wraps=noirlab_checksums.verified_datasum) as verify, \
+                patch.object(fits.CompImageHDU, "verify_datasum", side_effect=AssertionError):
+            verify_checksums(data)
+        verify.assert_called_once()

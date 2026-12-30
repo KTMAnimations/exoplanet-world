@@ -23,6 +23,7 @@ from astropy.io import fits
 from astropy.utils.exceptions import AstropyUserWarning
 
 from .executions import check_cancelled
+from .fits_checksums import verified_datasum
 from .eso_metadata import (FILTER_ERROR, OVERSCAN_ROWS, RAW_SECTION, RAW_SHAPE, TELESCOPES, TRIMMED_SHAPE,
                            acknowledgement, listing_filter_error, observed_at as header_time, validate_header)
 
@@ -479,20 +480,7 @@ def check_frame(header, expected, *, host=None, programme=None):
 
 
 def _valid_datasum(raw, layout, header):
-    try:
-        expected = int(header["DATASUM"])
-    except (KeyError, TypeError, ValueError, OverflowError):
-        return False
-    span = layout["datSpan"]
-    if span <= 0 or span % 2880 or layout["datLoc"] + span > len(raw):
-        return False
-    #include padding in the fits checksum
-    words = np.frombuffer(raw, dtype=">u4", offset=layout["datLoc"], count=span // 4)
-    #bounded frames cannot overflow uint64
-    total = int(words.sum(dtype=np.uint64))
-    while total >> 32:
-        total = (total & 0xffffffff) + (total >> 32)
-    return total == expected
+    return verified_datasum(raw, layout, header) is not None
 
 
 def transcode(data, expected, *, host=None, programme=None, inspect=False, tile_rows=RICE_TILE_ROWS):
