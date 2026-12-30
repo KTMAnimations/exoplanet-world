@@ -213,7 +213,7 @@ root = Path('/observations/{job}')
 _inspect(ReductionRequest(job_id='{job}',archive_path='{job}/source/input.zip',observer_code='TEST',selection=json.loads({json.dumps(selection)!r})),build_initialization=True)
 json.dumps(dict(pixels=prepared_pixels,measurements=measurements(root)))
 """
-                actual = json.loads(await page.evaluate("code=>scienceRPC('evaluate',{code})", code))
+                actual = json.loads(await page.evaluate("code=>scienceRPC('evaluate',{code,fit:true})", code))
                 assert native_pixels == actual['pixels'], 'Calibrated pixels differ'
                 assert native_science == actual['measurements'], 'Centroid or aperture measurements differ'
                 (directory/f'{browser_name}-measurements.json').write_text(json.dumps(actual,indent=2))
