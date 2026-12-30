@@ -686,7 +686,7 @@ export class BrowserWorkspace {
   private quickLooks = new Map<string, unknown>();
   private previewUpdate = new AbortController();
   private worker: Worker | null = null;
-  private warmedFor: string | null = null;
+  private warmedFor: { id: string; playback: boolean } | null = null;
   private downloadFrameWork: Promise<void> | null = null;
   private warmedSources = new Set<string>();
   private warming: Promise<void> | null = null;
@@ -1231,7 +1231,7 @@ export class BrowserWorkspace {
     if (this.active && this.active !== job.id) throw new Error("Wait for the active browser calculation to finish or stop it.");
     const promise = (async () => {
       if (this.mounted !== job.id) {
-        if (this.worker && this.warmedFor !== job.id) this.stopWorker();
+        if (this.worker && this.warmedFor?.id !== job.id) this.stopWorker();
         this.warmedFor = null;
         if (job.originalsReleased) {
           await this.rpc("mount", job, { storageKey: job.storageKey, resultsOnly: true, snapshot: this.snapshots.get(job.id) });
@@ -1442,9 +1442,9 @@ export class BrowserWorkspace {
     } finally { if (operation === this.operation) this.active = null; }
   }
 
-  private warmInterpreter(id: string) {
+  private warmInterpreter(id: string, playback = true) {
     if (!this.worker && !this.active) {
-      this.warmedFor = id;
+      this.warmedFor = { id, playback };
       const warming = this.rpc("warmup", {id}).then(() => {});
       this.warming = warming;
       //optional work with normal retry path
@@ -1452,10 +1452,10 @@ export class BrowserWorkspace {
     }
   }
 
-  private prepareDuringDownload(id: string, signal: AbortSignal, playback = true) {
+  private prepareDuringDownload(id: string, signal: AbortSignal) {
     const queue: {path: string; source: LocalSource}[] = [];
     let closed = false, draining = false;
-    const current = () => !closed && !signal.aborted && !this.active && this.hasControl() && this.warmedFor === id;
+    const current = () => !closed && !signal.aborted && !this.active && this.hasControl() && this.warmedFor?.id === id;
     const drain = async () => {
       let release: (() => void) | null = null;
       try {
@@ -1470,7 +1470,7 @@ export class BrowserWorkspace {
           const file = await readLocalSource(source);
           if (!current()) return;
           if (await this.rpc("warm-archive-frame", {id}, {path, source:file, sha256:source.sha256, storageKey:source.key,
-            ...(playback ? {} : {playback:false})})) {
+            ...(this.warmedFor?.playback ? {} : {playback:false})})) {
             this.warmedSources.add(identity);
           }
         }
@@ -1550,15 +1550,28 @@ export class BrowserWorkspace {
   async importObservation(id: string, preparedOnly = false, warm: boolean | "checks-only" = true) {
     if (this.disposed) throw new Error("Browser workspace closed");
     if (this.observationId && id !== this.observationId) throw new Error("Open this observation in its own workspace.");
-    if (!preparedOnly && this.archivePreparation) await this.archivePreparation.staged;
+    const preparing = this.archivePreparation, prefetch = this.archivePrefetch;
+    const cancelled = () => {
+      const task = preparing ?? this.archivePreparation;
+      return (task?.id === id && task.controller.signal.aborted) || (prefetch?.id === id && prefetch.controller.signal.aborted);
+    };
+    //start selected work during existing transfers
+    if (!preparedOnly && warm && !this.jobs.has(id) && (preparing?.id === id || prefetch?.id === id)
+      && !cancelled() && !this.handingOff && this.hasControl()) this.warmInterpreter(id, warm !== "checks-only");
+    if (!preparedOnly && preparing) await preparing.staged;
     await this.archivePrefetch?.promise;
+    if (cancelled()) throw new Error("Opening stopped. Your original observation is preserved.");
     if (!this.hasControl() || this.handingOff) throw new Error("Browser workspace closed");
     const controller = new AbortController(); this.importing.set(id, controller); this.onChange();
     let settled!: () => void;
     const finished = new Promise<void>(resolve => { settled = resolve; });
     this.importSettled.set(id, finished);
     try { return await this.importOriginal(id, controller.signal, preparedOnly, warm); }
-    catch (error) { if (controller.signal.aborted) throw new Error("Opening stopped. Your original observation is preserved."); throw error; }
+    catch (error) {
+      if (!preparedOnly && this.importing.get(id) === controller && this.warmedFor?.id === id && !this.active && !this.jobs.has(id)) this.stopWorker();
+      if (controller.signal.aborted) throw new Error("Opening stopped. Your original observation is preserved.");
+      throw error;
+    }
     finally {
       if (this.importing.get(id) === controller) this.importing.delete(id);
       if (this.importSettled.get(id) === finished) this.importSettled.delete(id);
@@ -1731,8 +1744,8 @@ export class BrowserWorkspace {
       const saveTransfer = () => { transfer.updatedAt = Date.now(); return stored("readwrite", store => store.put(transfer), "observation-state"); };
       await saveTransfer();
       {
-        if (!saved && warm) this.warmInterpreter(id);
-        const preparation = this.prepareDuringDownload(id, signal, warm !== "checks-only");
+        if (!saved && warm) this.warmInterpreter(id, warm !== "checks-only");
+        const preparation = this.prepareDuringDownload(id, signal);
         let reported = "";
         const reportTransfer = (completed: number, total: number) => {
           const message = frameTransferReport(completed, total);
@@ -1778,6 +1791,7 @@ export class BrowserWorkspace {
       || !saved.restoringArchive && (saved.checksumSha256 !== checksum || saved.sourceSize !== size))) {
       await response.body?.cancel(); throw new Error("The restored original could not be verified. Your local copy and review were preserved.");
     }
+    if (!saved && !prefetchedZip && warm && name.toLowerCase().endsWith(".zip")) this.warmInterpreter(id, warm !== "checks-only");
     let source: LocalSource | undefined;
     let file: File;
     let job: BrowserJob;

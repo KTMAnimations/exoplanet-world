@@ -3844,8 +3844,8 @@ test('choosing Server stops private preparation without registering or transferr
 test('only hidden downloads omit playback from warmed frame checks', async () => {
   for (const playback of [undefined, false]) {
     const h = browserAdapter();
-    h.workspace.warmInterpreter(h.job.id);
-    const preparation = h.workspace.prepareDuringDownload(h.job.id, new AbortController().signal, playback);
+    h.workspace.warmInterpreter(h.job.id, playback);
+    const preparation = h.workspace.prepareDuringDownload(h.job.id, new AbortController().signal);
     const path = 'science/q_e_20130830_1_5060_1_1.fits.gz';
     preparation.frameReady(path, {file:h.file, sha256:'b'.repeat(64), key:'a'.repeat(64)});
     await h.workspace.downloadFrameWork;
@@ -3854,6 +3854,90 @@ test('only hidden downloads omit playback from warmed frame checks', async () =>
     assert.equal(warmed.path, path);
     assert.equal(warmed.playback, playback);
     assert.equal(warmed.source, h.file);
+    h.workspace.dispose();
+  }
+});
+
+test('a hidden transfer starts one interpreter only when an active lane selects it', async () => {
+  for (const warm of [true, 'checks-only']) {
+    const h = browserAdapter();
+    h.workspace.jobs.delete(h.job.id);
+    let release, preparing;
+    const held = new Promise(resolve => { release = resolve; });
+    h.workspace.importOriginal = async (id, signal, preparedOnly, warm) => {
+      if (preparedOnly) {
+        assert.equal(warm, false);
+        preparing = h.workspace.prepareDuringDownload(id, signal);
+        await held;
+        preparing.close();
+        h.workspace.jobs.set(id, h.job);
+      }
+      return h.job;
+    };
+    const transfer = h.workspace.prepareObservation(h.job.id, true, true);
+    await new Promise(setImmediate);
+    const frame = {file:h.file, sha256:'a'.repeat(64), key:'b'.repeat(64)};
+    preparing.frameReady('before.fits', frame);
+    assert.equal(h.workers.length, 0);
+    const opening = h.workspace.importObservation(h.job.id, false, warm);
+    preparing.frameReady('after.fits', frame);
+    await h.workspace.downloadFrameWork;
+    assert.deepEqual(h.commands.map(item => item.command), ['warmup', 'warm-archive-frame']);
+    assert.equal(h.commands[1].path, 'after.fits');
+    assert.equal(h.commands[1].playback, warm === true ? undefined : false);
+    release();
+    await transfer;
+    await h.workspace.mount(await opening, false);
+    assert.equal(h.workers.length, 1);
+    assert.equal(h.networkCalls.length, 0);
+    h.workspace.dispose();
+  }
+});
+
+test('stopping Local during a promoted transfer releases its worker without reopening', async () => {
+  for (const started of [false, true]) {
+    const h = browserAdapter();
+    h.workspace.jobs.delete(h.job.id);
+    let imports = 0;
+    h.workspace.importOriginal = async (_id, signal) => {
+      if (++imports > Number(started)) throw new Error('unexpected import');
+      await new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), {once:true}));
+    };
+    const transfer = h.workspace.prepareObservation(h.job.id, true, true);
+    if (started) await new Promise(setImmediate);
+    const opening = h.workspace.importObservation(h.job.id);
+    const stopped = assert.rejects(opening, /Opening stopped/);
+    await h.workspace.cancel(h.job.id);
+    await Promise.all([transfer, stopped]);
+    assert.equal(imports, Number(started));
+    assert.equal(h.workers[0].terminated, true);
+    assert.equal(h.networkCalls.length, 0);
+    h.workspace.dispose();
+  }
+});
+
+test('Local starts during an accepted zip body and releases workers on transfer failure', async () => {
+  for (const accepted of [true, false]) {
+    const id = crypto.randomUUID();
+    let fail;
+    const h = browserAdapter({ disk: { browserStorageBudget }, networkOverride: async url => {
+      if (!url.includes('/browser-source')) return;
+      return new Response(new ReadableStream({start(controller) { fail = () => controller.error(new Error('lost connection')); }}),
+        { headers: { 'x-observation-name': 'MicroObservatory-test.zip', 'x-observation-size': '32',
+          ...(accepted ? { 'x-browser-source-receipt': 'accepted' } : {}) } });
+    } });
+    h.useSavedRecords([]);
+    const opening = h.workspace.importObservation(id);
+    const failed = assert.rejects(opening, accepted ? /lost connection/ : /could not be verified/);
+    await new Promise(setImmediate);
+    assert.equal(h.workers.length, accepted ? 1 : 0);
+    if (accepted) {
+      assert.deepEqual(h.commands.map(item => item.command), ['warmup']);
+      fail();
+    }
+    await failed;
+    if (accepted) assert.equal(h.workers[0].terminated, true);
+    assert.equal(h.workspace.jobs.has(id), false);
     h.workspace.dispose();
   }
 });
