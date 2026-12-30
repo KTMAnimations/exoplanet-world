@@ -11,6 +11,7 @@ class FrameGrid:
     """one image with radii from exotic loop"""
     def __init__(self, mesh, radii, widths):
         self.mesh = mesh
+        self.radii = radii
         self.inner, self.widths = radii + 2, widths
         self.outer = self.inner + widths
         self.boxes = np.round(self.outer).astype(int)
@@ -90,15 +91,20 @@ class FrameGrid:
                 self.stars[key] = {}
         return self.stars[key].get((r, dr))
 
-    def _measure(self, data, xc, yc):
+    def _measure(self, data, xc, yc, *, complete=False):
         xv, yv = self.mesh([xc, yc], self.capacity, maxx=data.shape[1], maxy=data.shape[0])
         rv = ((xv - xc) ** 2 + (yv - yc) ** 2) ** 0.5
         #only finite samples used for mode
         pixels = data[yv, xv]
         valid = ~np.isnan(pixels)
+        if complete and not valid.all():
+            #preserve canonical nan payloads only
+            bits = pixels.view(np.dtype("u8").newbyteorder(pixels.dtype.byteorder))
+            if np.any(bits[~valid] != np.uint64(0x7ff8000000000000)):
+                return None
         stats = PrefixStatistics.build(data, xc, yc, self.capacity, xv[valid], yv[valid])
         if stats is None:
-            return {}
+            return None if complete else {}
         #check no outside pixel enters annulus
         ring = np.maximum(abs(xv - int(np.round(xc))), abs(yv - int(np.round(yc))))
         outside = np.full(self.capacity + 2, np.inf)
@@ -121,4 +127,83 @@ class FrameGrid:
         for i in np.flatnonzero(bounded & ~proven):
             mask = valid & (rv > self.inner[i]) & (rv < self.outer[i])
             proven[i] = np.count_nonzero(pixels[mask] < modes[i] + 2**-18) <= rank[i]
+        if complete:
+            return modes.reshape(20, 19) if proven.all() else None
         return {(self.inner[i], self.widths[i]): (modes[i], 0., total[i]) for i in np.flatnonzero(proven)}
+
+    def _fluxes(self, data, xc, yc, modes, factory):
+        import photutils
+        from photutils.aperture import ApertureMask, BoundingBox, CircularAperture
+        from photutils.geometry import circular_overlap_grid
+        if (getattr(photutils, "__version__", None) != "2.0.2"
+                or getattr(factory, "original", None) is not CircularAperture):
+            return None
+        radii = self.radii.reshape(20, 19)
+        if not (radii == radii[:, :1]).all():
+            return None
+        ix, iy = int(np.round(xc)), int(np.round(yc))
+        fluxes = np.empty_like(modes)
+        for line, radius in enumerate(radii[:, 0]):
+            #same photutils exact circle coordinates
+            box = BoundingBox.from_float(xc - radius, xc + radius, yc - radius, yc + radius)
+            #require previously verified image samples
+            if (box.ixmin < ix - self.capacity or box.ixmax > ix + self.capacity + 1
+                    or box.iymin < iy - self.capacity or box.iymax > iy + self.capacity + 1):
+                return None
+            ny, nx = box.shape
+            weights = circular_overlap_grid(box.ixmin - .5 - xc, box.ixmax - .5 - xc,
+                                            box.iymin - .5 - yc, box.iymax - .5 - yc,
+                                            nx, ny, radius, 1, 1)
+            cutout = ApertureMask(weights, box).cutout(data)
+            if cutout is None:
+                return None
+            pixels, sums = cutout.copy(), {}
+            for column, mode in enumerate(modes[line]):
+                if mode not in sums:
+                    #match the individual photutils reductions
+                    sums[mode] = (weights * (pixels - mode)).sum()
+                fluxes[line, column] = sums[mode]
+        return fluxes
+
+    def star(self, data, xc, yc, factory):
+        if (type(xc) not in _SCALARS or type(yc) not in _SCALARS
+                or not (0 < xc < data.shape[1] and 0 < yc < data.shape[0])):
+            return None
+        modes = self._measure(data, xc, yc, complete=True)
+        if modes is None:
+            return None
+        fluxes = self._fluxes(data, xc, yc, modes, factory)
+        if fluxes is None:
+            return None
+        return fluxes, modes
+
+    def fill(self, data, index, psf, aperture, count, factory):
+        if (type(index) is not int or index < 0 or type(psf) is not dict or type(aperture) is not dict
+                or type(count) is not int or not 0 <= count <= 12):
+            return False
+        #stage all stars before writing
+        pending = []
+        for i in range(count + 1):
+            key = f"comp{i}" if i else "target"
+            positions = psf.get(key)
+            if (type(positions) is not np.ndarray or positions.shape[1:] != (7,)
+                    or positions.dtype != np.float64 or index >= len(positions)):
+                return False
+            destinations = aperture.get(key), aperture.get(key + "_bg")
+            if any(type(a) is not np.ndarray or a.shape != (len(positions), 20, 19)
+                   or a.dtype != np.float64 or not a.flags.owndata or not a.flags.writeable
+                   or not a.flags.c_contiguous for a in destinations):
+                return False
+            xc, yc = positions[index, :2]
+            if np.isnan(xc):
+                pending.extend((out, np.nan) for out in destinations)
+                continue
+            values = self.star(data, xc, yc, factory)
+            if values is None:
+                return False
+            pending.extend(zip(destinations, values))
+        if len({id(out) for out, _ in pending}) != len(pending):
+            return False
+        for out, values in pending:
+            out[index] = values
+        return True

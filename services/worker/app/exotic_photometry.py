@@ -159,6 +159,12 @@ def parallel_photometry(namespace, entry):
         return
     centroid = namespace["fit_centroid"]
     adapter = ParallelPhotometry(original, entry.__code__, namespace["plateStatus"], namespace["log"])
+    if "_measure_apertures" in entry.__code__.co_names:
+        try:
+            grid = cached_aperture_kernel(original, caller_code=entry.__code__, batch_grid=True)
+            adapter._frame_grid = getattr(grid, "_frame_grid", None)
+        except (ImportError, MemoryError, AttributeError, KeyError, TypeError, ValueError):
+            pass  #retain native trial processing
     namespace["aperPhot"] = adapter
     namespace["fit_centroid"] = adapter.track_centroid(centroid)
     try:

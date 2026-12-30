@@ -63,17 +63,20 @@ class FrameBackground:
                 self.geometry.clear()
             if self.prefixes is not None:
                 self.prefixes.clear()
-            self.grid = None
-            if (self.batch_grid and self.geometry is not None and self.scatter is not None
-                    and type(data) is np.ndarray and data.dtype.kind == "f" and data.dtype.itemsize == 8
-                    and data.flags.c_contiguous
-                    and np.__version__ == "1.26.4" and data.ndim == 2 and max(data.shape) <= 65536
-                    and np.geterr() == _DEFAULT_ERRORS):
-                from .exotic_background_grid import FrameGrid
-                try:
-                    self.grid = FrameGrid.from_frame(self.geometry.mesh, caller.f_locals)
-                except MemoryError:
-                    pass  #optional cache, fall back to annulus calculation
+            self.grid = self.frame_grid(data, caller)
+
+    def frame_grid(self, data, caller):
+        if (self.batch_grid and self.geometry is not None and self.scatter is not None
+                and type(data) is np.ndarray and data.dtype.kind == "f" and data.dtype.itemsize == 8
+                and data.flags.c_contiguous
+                and np.__version__ == "1.26.4" and data.ndim == 2 and max(data.shape) <= 65536
+                and np.geterr() == _DEFAULT_ERRORS):
+            from .exotic_background_grid import FrameGrid
+            try:
+                return FrameGrid.from_frame(self.geometry.mesh, caller.f_locals)
+            except MemoryError:
+                pass  #optional cache, use annulus calls
+        return None
 
     def aperture(self, data, xc, yc, r, dr, factory):
         caller = sys._getframe(1).f_back

@@ -8,7 +8,7 @@ import weakref
 
 import numpy as np
 
-from .exotic_aperture_cache import cached_aperture_kernel
+from .exotic_aperture_cache import cached_aperture_kernel, measure_star
 
 
 host_measure = None
@@ -151,6 +151,11 @@ def worker_kernel():
         values = np.empty((len(coordinates), len(pairs), 2), dtype=np.float64)
         for star, (index, xc, yc) in enumerate(coordinates):
             frame = pixels[star] if pixels.ndim == 3 else pixels
+            measured = measure_star(kernel, frame, xc, yc)
+            if measured is not None:
+                values[star, :, 0] = measured[0].ravel()
+                values[star, :, 1] = measured[1].ravel()
+                continue
             for trial, (r, dr) in enumerate(pairs):
                 values[star, trial] = kernel(frame, int(index), xc, yc, r, dr)
         return values

@@ -13,6 +13,7 @@ import numpy as np
 try:
     from . import exotic_fit_batches
     from .exotic_alignment import registration_pair, registration_reference
+    from .exotic_aperture_cache import add_frame_grid, measure_frame
     from .exotic_fit_rows import align_selected_fit, capture_fit_rows
     from .exotic_fit_validation import FitSetupError, guarded_fitter, validate_series
     from .exotic_fit_progress import reporting_candidates
@@ -21,6 +22,7 @@ try:
 except ImportError:
     import exotic_fit_batches
     from exotic_alignment import registration_pair, registration_reference
+    from exotic_aperture_cache import add_frame_grid, measure_frame
     from exotic_fit_rows import align_selected_fit, capture_fit_rows
     from exotic_fit_validation import FitSetupError, guarded_fitter, validate_series
     from exotic_fit_progress import reporting_candidates
@@ -176,6 +178,7 @@ def guarded_entry(entry):
     if len(registration) != 1:
         raise RuntimeError("The registration loop does not match pinned EXOTIC 4.3.1.")
     registration[0].iter.func.id = "_registration_frames"
+    add_frame_grid(registration[0])
     reference = [node for node in ast.walk(registration[0]) if isinstance(node, ast.Assign)
                  and ast.unparse(node) == "firstImage = np.copy(imageData)"]
     transform = [node for node in ast.walk(registration[0]) if isinstance(node, ast.Call)
@@ -219,7 +222,8 @@ def guarded_fitting(namespace):
     namespace["fit_lightcurve"] = reporting_candidates(guarded_lightcurve(candidate, skipped))
     helpers = {"_fit_batches": batches, "_align_selected_fit": align_selected_fit, "_validate_final_series": validate_series,
                "_registration_frames": registration_frames, "_registration_reference": registration_reference,
-               "_registration_pair": registration_pair, "_register_mosaic": register}
+               "_registration_pair": registration_pair, "_register_mosaic": register,
+               "_measure_apertures": measure_frame}
     previous = {key: namespace.get(key) for key in helpers}
     namespace.update(helpers)
     if callable(fitter):
