@@ -109,6 +109,15 @@ def with_globals(function, **overrides):
                         function.__name__, function.__defaults__, function.__closure__)
 
 
+def fitted_solver(least_squares, approximate):
+    try:
+        from .exotic_trust import accelerated_trf
+        trf = accelerated_trf(least_squares.__globals__["trf"])
+    except (ImportError, KeyError):
+        return with_globals(least_squares, approx_derivative=approximate)
+    return with_globals(least_squares, approx_derivative=approximate, trf=trf)
+
+
 def _bounded_steps(x, bounds, relative):
     """steps for bounded three point differences"""
     if type(bounds) not in (tuple, list) or len(bounds) != 2:
@@ -316,7 +325,7 @@ def accelerated_lm(fit_lm):
             return baseline(self)
         dense, transit = _candidate_derivative(self, packed, model.jacobian, original, baseline.__globals__["transit"])
         approximate = bounded_derivative(derivative, dense)
-        solver = with_globals(least_squares, approx_derivative=approximate)
+        solver = fitted_solver(least_squares, approximate)
         return with_globals(baseline, least_squares=solver, transit=transit)(self)
 
     return fit

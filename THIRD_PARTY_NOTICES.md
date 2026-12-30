@@ -26,8 +26,9 @@ Permission to use, copy, modify, and distribute this
 software is freely granted, provided that this notice
 is preserved.
 
-The bounded three-point numerical differentiation step calculation is adapted
-from SciPy 1.12.0, `scipy/optimize/_numdiff.py`.
+The bounded three-point numerical differentiation and trust-region calculations
+use SciPy 1.12.0 algorithms from `scipy/optimize/_numdiff.py` and
+`scipy/optimize/_lsq/common.py`.
 
 Copyright (c) 2001-2002 Enthought, Inc. 2003-2024, SciPy Developers.
 All rights reserved.

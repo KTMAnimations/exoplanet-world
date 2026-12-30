@@ -134,6 +134,7 @@ import json, os, sys, zipfile
 with zipfile.ZipFile("/fit-source.zip") as source:
     source.extractall("/science", (
         "app/__init__.py", "app/exotic_claret.py", "app/exotic_claret_data.py", "app/exotic_transit_cache.py",
+        "app/exotic_trust.py", "app/exotic_trust_data.py",
         "app/exotic_fit_batches.py", "app/exotic_fit_reuse.py", "app/exotic_fit_validation.py", "exotic/api/elca.py",
         "pylightcurve/__init__.py", "pylightcurve/analysis/numerical_integration.py", "pylightcurve/models/exoplanet_lc.py"))
 os.unlink("/fit-source.zip")

@@ -21,6 +21,7 @@ if (!process.argv.includes("--assets-only")) {
   execFileSync(process.env.PYTHON ?? "python3", ["scripts/generate-alignment-median.py", "--check"], { stdio: "inherit" });
   execFileSync(process.env.PYTHON ?? "python3", ["scripts/generate-claret.py", "--check"], { stdio: "inherit" });
   execFileSync(process.env.PYTHON ?? "python3", ["scripts/generate-claret.py", "--check", "--centroid"], { stdio: "inherit" });
+  execFileSync(process.env.PYTHON ?? "python3", ["scripts/generate-claret.py", "--check", "--trust"], { stdio: "inherit" });
   execFileSync(process.env.PYTHON ?? "python3", ["scripts/generate-frame-statistics.py", "--check"], { stdio: "inherit" });
   //self host interpreter and wheels
   const pyodide = path.resolve("node_modules/pyodide");
