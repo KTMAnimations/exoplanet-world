@@ -471,6 +471,17 @@ test("a row stopped because the account no longer listed it as this browser's ru
   assert.deepEqual(parseAutoQueue(JSON.stringify([last])), [{ ...last, state: "failed" }]);
 });
 
+test("unusable NOIRLab calibration stops once while transport errors retry", () => {
+  for (const [error, reason] of [["A NOIRLab flat frame is saturated or underexposed. Choose another night.", "Unusable flat frames"],
+    ["A NOIRLab bias frame records light. Choose another night.", "Unusable bias frames"]]) {
+    const job = {state:"failed", progress: 10, error};
+    assert.deepEqual(autoFailure(job), {kind:"data", reason});
+    assert.equal(autoStep(item("night"), undefined, job).bad, reason);
+    assert.equal(autoCandidate(job, false), false);
+  }
+  assert.equal(autoFailure({error:"NOIRLab could not deliver the next FITS frame."}).kind, "retry");
+});
+
 test("earlier local NOIRLab memory and solve stops retry once when ready", () => {
   const ready = () => ({stored: true, local: {state: "ready", sourceName: "NOIRLab-night"}});
   for (const note of ["Not enough memory to finish this operation.", "Plate solving did not finish. Select the target and comparison stars yourself."]) {

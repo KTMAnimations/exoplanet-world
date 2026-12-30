@@ -262,6 +262,8 @@ const RETRY_PAUSE = 60_000;
 //failure kinds for auto mode
 export type AutoFailure = { kind: "data"; reason: string } | { kind: "person" } | { kind: "reload" } | { kind: "interrupted" } | { kind: "retry" };
 const DATA_FAILURES: [RegExp, string][] = [
+  [/A NOIRLab flat frame is saturated or underexposed\./, "Unusable flat frames"],
+  [/A NOIRLab bias frame records light\./, "Unusable bias frames"],
   [/No usable target measurement was found in any retained frame|could not measure the selected target in any frame/, "Target not measurable"],
   [/predicted mid-transit is outside these frames/, "No transit in these frames"],
   [/EXOTIC lost the target star in \d+ of \d+ frames/, "Target lost"],

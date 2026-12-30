@@ -13,7 +13,11 @@ import tempfile
 import zipfile
 from datetime import date
 
-from .archive_providers import PROVENANCE
+if __package__:
+    from .archive_providers import PROVENANCE
+else:
+    #exotic child runs beside worker modules
+    from archive_providers import PROVENANCE
 
 BUNDLE_VERSION = 1
 MAX_FILES = 2500

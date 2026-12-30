@@ -6,6 +6,8 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 import tarfile
 import tempfile
 from unittest.mock import patch
@@ -27,6 +29,19 @@ def assets(worker='a'*64):
         if '/python.zip' in address: return source
         return gzip.compress(library)
     return manifest, download
+
+
+def test_standalone_exotic_child_validates_the_same_worker_digest(tmp_path):
+    from app.local_results import worker_digest
+    directory = Path(__file__).resolve().parents[1] / "app"
+    (tmp_path / "runtime.json").write_text(json.dumps({"workerSha256": worker_digest()}))
+    (tmp_path / "python.zip").touch()
+    env = dict(os.environ, EXOPLANET_WORLD_FIT_RUNTIME=str(tmp_path), EXOPLANET_WORLD_WORK_ROOT=str(tmp_path),
+               EXOPLANET_WORLD_NODE_EXECUTABLE=sys.executable)
+    env.pop("PYTHONPATH", None)
+    child = "from exotic_reduction import command; import sys; command({'operation':'reduce'}, sys.argv[1])"
+    subprocess.run([sys.executable, "-B", "-c", child, str(tmp_path)], cwd=directory, env=env, check=True)
+    assert json.loads((tmp_path / "request.json").read_text()) == {"operation": "reduce"}
 
 
 def test_installs_matching_assets_once_and_sets_private_runtime():

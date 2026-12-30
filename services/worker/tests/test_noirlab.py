@@ -713,11 +713,12 @@ class ImportTests(unittest.TestCase):
         noirlab.import_archive(self.root, lambda percent, message: self.progress.append(message), cancelled or threading.Event())
         return FakeCache.last
 
-    def test_imports_every_frame_in_manifest_order_and_publishes_provenance(self):
+    def test_prioritizes_calibration_and_publishes_provenance_in_manifest_order(self):
         cache = self.run_import()
         files = self.manifest["files"]
-        self.assertEqual(FakeSession.requested, [item["url"] for item in files])
-        self.assertEqual(list(cache.written), [item["filename"] for item in files])
+        order = files[:4] + files[-2:] + files[4:-2]
+        self.assertEqual(FakeSession.requested, [item["url"] for item in order])
+        self.assertEqual(list(cache.written), [item["filename"] for item in order])
         published = cache.published
         self.assertEqual(published["acknowledgement"], ACKNOWLEDGEMENT)
         self.assertNotIn("files", {key for key in self.manifest if key != "files"})
@@ -1006,6 +1007,15 @@ class ImportTests(unittest.TestCase):
             self.bodies[item["url"]] = data
         (self.root / noirlab.MANIFEST).write_text(json.dumps(manifest))
         return manifest
+
+    def test_bad_flat_majority_stops_before_transferring_the_whole_night(self):
+        manifest = self.with_flats([60000, 60000])
+        with self.assertRaisesRegex(ValueError, "saturated or underexposed"):
+            self.run_import()
+        science = {item["url"] for item in manifest["files"] if item["role"] == "science"}
+        self.assertEqual(len(science.intersection(FakeSession.requested)), noirlab.TRANSFER_LIMIT)
+        self.assertIsNone(FakeCache.last.published)
+        self.assertEqual(json.loads((self.root / noirlab.MANIFEST).read_text()), manifest)
 
     def test_one_bad_calibration_frame_is_left_out(self):
         manifest = self.with_flats([None, None, 60000])

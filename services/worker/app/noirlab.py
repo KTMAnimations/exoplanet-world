@@ -32,7 +32,8 @@ MAX_FRAMES = 5000
 MAX_FILE = 64 * 1024**2          #unbinned y4kcam frames are 12 23 mb
 MAX_ROWS = 20_000                #one search response holds few thousand files
 #share transfers and bound decoded images
-TRANSFERS = BoundedSemaphore(4)
+TRANSFER_LIMIT = 4
+TRANSFERS = BoundedSemaphore(TRANSFER_LIMIT)
 CONVERSIONS = BoundedSemaphore(2)
 DOWNLOADS = ThreadPoolExecutor(max_workers=6, thread_name_prefix="noirlab-frame")
 SUPPORTED = {("ct09m", "ccd_imager"), ("ct1m", "y4kcam"), ("soar", "soi")}
@@ -785,6 +786,10 @@ def import_archive(root: Path, progress, cancelled):
         from .lco_resources import check_import_space
         from .archive_downloads import completed_downloads
         cache = DownloadCache(root, manifest, provider="noirlab")
+        #check calibration after first transfer batch
+        pending = files[:TRANSFER_LIMIT] + sorted(files[TRANSFER_LIMIT:], key=lambda item: item["role"] == "science")
+        counts = Counter(item["role"] for item in files)
+        rejected = Counter()
         total, signature, progress_lock = 0, None, Lock()
         checks, remaining_cards = {}, 100_000
         target, layout, host = manifest.get("target"), manifest["layout"], manifest.get("host")
@@ -833,7 +838,7 @@ def import_archive(root: Path, progress, cancelled):
 
         def fetch(index, session, stopped):
             check_cancelled(stopped)
-            item = files[index]
+            item = pending[index]
             saved = cache.read_verified(item, MAX_FILE)
             if saved:
                 stored, digest = saved
@@ -855,15 +860,19 @@ def import_archive(root: Path, progress, cancelled):
         with completed_downloads(len(files), fetch, requests.Session, cancelled, DOWNLOADS, pipeline=True) as downloads:
             for index, (stored, header, source_sha, saved_digest, warning) in downloads:
                 check_cancelled(cancelled)
-                item = files[index]
+                item = pending[index]
                 if stored is None and item["role"] != "science":
+                    #stop once half becomes impossible
+                    rejected[item["role"]] += 1
+                    if rejected[item["role"]] * 2 > counts[item["role"]]:
+                        raise ValueError(header)
                     unusable.append({**{k: v for k, v in item.items() if k != "url"}, "source_sha256": source_sha, "reason": header})
                     cache.names.discard(f"{FOLDERS[item['role']]}/{item['filename']}")
                     report("Downloading")
                     continue
                 if stored is None:
                     damaged.append({**{k: v for k, v in item.items() if k != "url"}, "source_sha256": source_sha})
-                    if len(damaged) > damaged_limit(sum(entry["role"] == "science" for entry in files)):
+                    if len(damaged) > damaged_limit(counts["science"]):
                         raise ValueError(DAMAGED)
                     cache.names.discard(f"{FOLDERS[item['role']]}/{item['filename']}")
                     report("Downloading")
@@ -895,12 +904,6 @@ def import_archive(root: Path, progress, cancelled):
         order = {item["id"]: index for index, item in enumerate(files)}
         for records in (provenance, damaged, unusable):
             records.sort(key=lambda record: order[record["id"]])
-        for role in sorted({entry["role"] for entry in unusable}):
-            left_out = [entry for entry in unusable if entry["role"] == role]
-            chosen = sum(item["role"] == role for item in files)
-            #night needs half its calibration
-            if (chosen - len(left_out)) * 2 < chosen:
-                raise ValueError(left_out[0]["reason"])
         if damaged or unusable:
             #stored sequence lists damaged frames apart
             gone = {entry["id"] for entry in damaged + unusable}
