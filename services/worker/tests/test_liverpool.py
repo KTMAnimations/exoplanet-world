@@ -548,7 +548,7 @@ class LiverpoolTests(unittest.TestCase):
                 directory_members(root / "dataset/liverpool-provenance.json", root / "dataset")
 
     def test_imported_headers_only_skip_rereads_of_unchanged_verified_originals(self):
-        from app import inspector, main
+        from app import archive_inputs, inspector, main
         from app.models import JobState, ReductionStatus
         from app.store import JobStore
         run = liverpool.group_runs(liverpool.parse_listing(listing(), SEARCH)[0], SEARCH)[0]
@@ -582,6 +582,9 @@ class LiverpoolTests(unittest.TestCase):
                 checks = inspect.call_args.kwargs["raw_checks"]
                 self.assertEqual(len(checks), 11)
                 self.assertEqual([call.args[0].name for call in reread.call_args_list], [run["files"][-1]["filename"]])
+            published = json.loads((root / "dataset/liverpool-provenance.json").read_text())
+            self.assertEqual(published["gzip_primary_sha256"], archive_inputs.primary_receipt(published["files"]))
+            self.assertNotEqual(published["gzip_primary_sha256"], archive_inputs.primary_receipt(reversed(published["files"])))
             review = root / "observation-review.json"
             expected = review.read_bytes()
             main.inspect_observation(request)
@@ -599,6 +602,57 @@ class LiverpoolTests(unittest.TestCase):
             path.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
             with self.assertRaisesRegex(ValueError, "integrity check"):
                 main.inspect_observation(request, raw_checks=checks)
+
+    def test_browser_primary_receipt_requires_matching_manifest_original_and_open_file(self):
+        from app import archive_inputs, file_integrity, inspector
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            dataset = root / "dataset"
+            image = dataset / "science" / "h_e_20190125_44_286_1_1.fits.gz"
+            image.parent.mkdir(parents=True)
+            fits.writeto(image, np.zeros((2056, 2048), dtype=np.int16),
+                         fits.Header({k: v for k, v in HEADER.items() if not k.startswith("NAXIS")}))
+            raw = image.read_bytes()
+            digest = hashlib.sha256(raw).hexdigest()
+            frame = {"id": 1, "path": f"science/{image.name}", "sha256": digest, "bytes": len(raw)}
+            source = {"id": "e" * 64, "provider": "liverpool", "files": [{"id": 1, "filename": image.name}]}
+            (root / liverpool.MANIFEST).write_text(json.dumps(source))
+            archive = dataset / "liverpool-provenance.json"
+            provenance = {"id": source["id"], "files": [frame]}
+            receipt = archive_inputs.primary_receipt([frame])
+            options = dict(archive=archive, dataset=dataset, output=root / "output",
+                           observer_code="TEST", build_initialization=False)
+            archive.write_text(json.dumps(provenance))
+            inspector.prepare_observation(**options)
+            review = root / "observation-review.json"
+            expected = review.read_bytes()
+            with patch("app.inspector.sys", SimpleNamespace(platform="emscripten")), \
+                    patch.dict(file_integrity.browser_verified, {}, clear=True) as verified, \
+                    patch.dict(inspector._LIVERPOOL_HEADERS, {}, clear=True) as cache, \
+                    patch.object(inspector, "re", wraps=inspector.re) as scans:
+                def body_scanned():
+                    return any(isinstance(call.args[0], bytes) for call in scans.search.call_args_list)
+
+                for marker, known in ((None, True), ("f" * 64, True), (receipt, False), (receipt, True)):
+                    if known:
+                        verified[str(image.resolve())] = len(raw), digest
+                    else:
+                        verified.clear()
+                    archive.write_text(json.dumps({**provenance, **({"gzip_primary_sha256": marker} if marker else {})}))
+                    cache.clear()
+                    scans.reset_mock()
+                    inspector.prepare_observation(**options)
+                    self.assertEqual(review.read_bytes(), expected)
+                    self.assertEqual(body_scanned(), not (known and marker == receipt))
+                keys = {}
+                archive_inputs.directory_members(archive, dataset, verified_primary=keys)
+                replacement = root / "replacement"
+                replacement.write_bytes(raw)
+                replacement.replace(image)
+                cache.clear()
+                scans.reset_mock()
+                inspector._image_header(image, primary_receipt=keys[frame["path"]])
+                self.assertTrue(body_scanned())
 
     def test_serial_interrupted_import_never_publishes_a_partial_sequence_and_retry_reuses_originals(self):
         frames, _ = liverpool.parse_listing(listing(), SEARCH)
@@ -833,7 +887,13 @@ class LiverpoolTests(unittest.TestCase):
         output = io.BytesIO()
         image.writeto(output)
         raw = output.getvalue()
-        self.assertEqual(liverpool.validate_image(gzip.compress(raw), frame)["EXPTIME"], 40.)
+        single_images = set()
+        self.assertEqual(liverpool.validate_image(gzip.compress(raw), frame, single_images=single_images)["EXPTIME"], 40.)
+        self.assertEqual(single_images, {frame["filename"]})
+        single_images.clear()
+        split = gzip.compress(raw[:2880]) + gzip.compress(raw[2880:])
+        self.assertEqual(liverpool.validate_image(split, frame, single_images=single_images)["EXPTIME"], 40.)
+        self.assertFalse(single_images)
         for broken in (b"bad gzip", gzip.compress(b"bad FITS"), gzip.compress(raw[:-100_000])):
             with self.subTest(size=len(broken)), self.assertRaisesRegex(ValueError, "Liverpool returned"):
                 liverpool.validate_image(broken, frame)

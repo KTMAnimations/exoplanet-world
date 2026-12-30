@@ -230,7 +230,7 @@ def _liverpool_gzip(path: Path) -> bool:
     return archive_dataset(path.parent.parent) == "liverpool"
 
 
-def _liverpool_primary(path: Path):
+def _liverpool_primary(path: Path, receipt=None):
     """skip inflating verified single image archives"""
     import gzip
     import io
@@ -255,13 +255,14 @@ def _liverpool_primary(path: Path):
             raw.seek(-4, 2)
             if prefix.tell() + header.data_size_padded != int.from_bytes(raw.read(4), "little"):
                 return None
-            #gzip size covers only the last member
-            raw.seek(1)
-            tail = b""
-            while chunk := raw.read(1024**2):
-                if re.search(rb"\x1f\x8b\x08[\x00-\x1f]", tail + chunk):
-                    return None
-                tail = chunk[-3:]
+            #otherwise check for multiple gzip members
+            if key is None or key != receipt:
+                raw.seek(1)
+                tail = b""
+                while chunk := raw.read(1024**2):
+                    if re.search(rb"\x1f\x8b\x08[\x00-\x1f]", tail + chunk):
+                        return None
+                    tail = chunk[-3:]
             if key is not None:
                 #bound packed headers to 32 mib
                 packed = zlib.compress(prefix.getbuffer()[:prefix.tell()], 1)
@@ -274,9 +275,9 @@ def _liverpool_primary(path: Path):
         return None
 
 
-def _image_header(path: Path) -> fits.Header:
+def _image_header(path: Path, *, primary_receipt=None) -> fits.Header:
     if _liverpool_gzip(path):
-        header = _liverpool_primary(path)
+        header = _liverpool_primary(path, primary_receipt)
         if header is not None:
             from .color_camera import bayer_pattern
             bayer_pattern(header)
@@ -438,9 +439,9 @@ def prepare_observation(
     def verified(completed, total):
         if inspection_progress and report_count(completed, total):
             inspection_progress(.4 * (completed / total), f"Verifying imported FITS {completed} of {total}")
-    verified_warnings = {}
+    verified_warnings, verified_primary = {}, {}
     if not lco_members(archive, dataset, cancelled, progress=verified) and not directory_members(
-            archive, dataset, cancelled, progress=verified, verified_warnings=verified_warnings):
+            archive, dataset, cancelled, progress=verified, verified_warnings=verified_warnings, verified_primary=verified_primary):
         _safe_extract(archive, dataset, cancelled, progress=lambda completed, total:
                       inspection_progress(.4 * completed / total, f"Extracting files {completed} of {total}")
                       if inspection_progress else None)
@@ -468,7 +469,9 @@ def prepare_observation(
             key = identity(image.lstat()) if raw_checks or lco_headers else None
             checked = raw_checks.get(key) if raw_checks and provider in {"noirlab", "liverpool"} else None
             header = checked[0] if checked else lco_headers.get(key) if lco_headers else None
-            if header is None:
+            if header is None and relative in verified_primary:
+                header = _image_header(image, primary_receipt=verified_primary[relative])
+            elif header is None:
                 header = _image_header(image)
             elif checked:
                 bayer_pattern(header)

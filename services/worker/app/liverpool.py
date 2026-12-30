@@ -291,7 +291,7 @@ class Archive:
 archive = Archive()
 
 
-def validate_image(data, expected):
+def validate_image(data, expected, *, single_images=None):
     from .liverpool_metadata import validate_header
     #check gzip expansion before decoding
     import gzip
@@ -330,6 +330,10 @@ def validate_image(data, expected):
                 or abs((datetime.fromisoformat(header["DATE-OBS"]).replace(tzinfo=timezone.utc)
                        - datetime.fromisoformat(expected["observed_at"].replace("Z", "+00:00"))).total_seconds()) >= 1):
             raise ValueError("A Liverpool image does not match the selected sequence.")
+        #gzip trailer counts the last member
+        if (single_images is not None and expected["filename"].endswith(".gz") and header.get("SIMPLE") is True
+                and len(raw) == layout["datLoc"] + layout["datSpan"] == int.from_bytes(data[-4:], "little")):
+            single_images.add(expected["filename"])
         return header
 
 
@@ -360,10 +364,12 @@ def import_archive(root: Path, progress, cancelled):
         links = download_links(files, manifest["id"])
         renew_lock, renew_failure = Lock(), None
         from .lco_downloads import DownloadCache
+        from .archive_inputs import primary_receipt
         from .lco_resources import check_import_space
         cache = DownloadCache(root, manifest, provider="liverpool")
         provenance, total, shape, setup = {}, 0, None, None
         checks, remaining_cards = {}, MAX_HEADER_CARDS
+        single_images = set()
         from .archive_downloads import completed_downloads
         progress_lock = Lock()
 
@@ -422,7 +428,7 @@ def import_archive(root: Path, progress, cancelled):
                 check_cancelled(cancelled)
                 frame = files[index]
                 digest = saved_digest or hashlib.sha256(data).hexdigest()
-                header = validate_image(data, frame)
+                header = validate_image(data, frame, single_images=single_images)
                 dimensions = (header["NAXIS1"], header["NAXIS2"])
                 signature = tuple(header.get(k) for k in ("INSTRUME", "DETECTOR", "FILTER1", "FILTER2", "FILTER3", "CCDXBIN", "CCDYBIN"))
                 if shape and (shape != dimensions or setup != signature):
@@ -445,8 +451,10 @@ def import_archive(root: Path, progress, cancelled):
                 report("Checking saved" if saved_digest else "Downloading")
         check_cancelled(cancelled)
         #keep the original observation order
-        cache.publish({**{k: v for k, v in manifest.items() if k != "files"},
-                       "files": [provenance[i] for i in range(len(files))],
+        published = [provenance[i] for i in range(len(files))]
+        cache.publish({**{k: v for k, v in manifest.items() if k not in {"files", "gzip_primary_sha256"}},
+                       "files": published,
+                       **({"gzip_primary_sha256": primary_receipt(published)} if len(single_images) == len(files) else {}),
                        "imported_at": datetime.now(timezone.utc).isoformat()})
         return checks
     except ArchiveUnavailable as error:
