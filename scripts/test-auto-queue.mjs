@@ -641,6 +641,24 @@ test("older Liverpool stops get a single retry with restored reference recovery"
   }
 });
 
+test("an old server launcher failure gets one automatic recovery with available or restorable inputs", () => {
+  const error = "EXOTIC exited with code 1.\nfrom local_results import worker_digest\nfrom .archive_providers import PROVENANCE\nImportError: attempted relative import with no known parent package";
+  const account = { state: "failed", reviewedBy: "auto", error, progress: 20, inputs: { expired: true, restore: "archive" } };
+  const old = item("night", { execution: "server", state: "failed", note: `${error} Tried 3 times.`, attempts: 2 });
+  const [next] = reconcileAuto([old], () => ({ account }));
+  assert.equal(next.state, "waiting");
+  assert.equal(next.launcherRecovery, true);
+  assert.equal(autoStep(next, undefined, account).kind, "fetch");
+  assert.equal(autoStep(next, undefined, { ...account, inputs: { expired: false } }).kind, "again");
+  assert.equal(autoStep({ ...next, attempts: next.attempts + 1 }, undefined, account).kind, "settle");
+  for (const override of [{ reviewedBy: "person" }, { state: "cancelled" }, { inputs: null }, { progress: 30 },
+    { execution: { runtime: "browser" } }, { error: "EXOTIC exited with code 1." }, { inputs: { expired: true, restore: "upload" } }]) {
+    assert.equal(reconcileAuto([old], () => ({ account: { ...account, ...override } }))[0].state, "failed");
+  }
+  for (const override of [{ launcherRecovery: true }, { note: "Stopped." }, { bad: "Target lost" }])
+    assert.equal(reconcileAuto([{ ...old, ...override }], () => ({ account }))[0].state, "failed");
+});
+
 test("only former Auto Liverpool target losses with local originals get one validation retry", () => {
   const error = "EXOTIC lost the target star in 51 of 60 frames. Check the target position and image alignment.";
   const account = { state: "failed", telescope: "Liverpool Telescope", sourceName: "Liverpool-night.zip", error,
@@ -886,6 +904,28 @@ test("the next archive night is copied ahead only once every observation in hand
   assert.equal(autoDownloadAhead([item("b", "waiting", "server")], [], [first], none, none), null);
   for (const change of [{progress: 19}, {sourceSize: 42}, {execution: {runtime: "browser"}}, {state: "ready"}, {sourceName: "night.zip"}]) {
     assert.equal(idle({...first, ...change}), null);
+  }
+});
+
+test("a paused storage or archive retry leaves the next download free to copy", async () => {
+  const { autoDownloadAhead } = await import("../src/lib/auto-queue.ts");
+  const now = Date.now(), none = new Set();
+  const waiting = id => ({ id, name:id, execution:"browser", state:"waiting", addedAt:0 });
+  const paused = { ...waiting("retry"), deliveryAttempts:2, retriedAt:now - 90_000 };
+  const incoming = { id:"next", state:"running", sourceName:"Liverpool-WASP-2.zip", progress:6, sourceSize:0 };
+  const active = { ...waiting("active"), state:"working" };
+  const queue = [paused, waiting(incoming.id)];
+  for (const error of ["This complete sequence needs about 2.9 GB free for import, review and reduction; 2.2 GB is available.",
+    "Liverpool could not deliver the next FITS frame."]) {
+    const failed = { id:paused.id, state:"failed", sourceName:"Liverpool-WASP-1.zip", progress:3, error };
+    const jobs = [failed, incoming];
+    assert.deepEqual(autoDownloadAhead(queue, [], jobs, none, none), { id:"next", ready:false });
+    assert.equal(autoDownloadAhead([active, ...queue], [active], jobs, none, none), null);
+    assert.deepEqual(autoDownloadAhead([active, ...queue], [active], jobs, new Set(["active"]), none), { id:"next", ready:false });
+    assert.equal(autoDownloadAhead([{ ...paused, retriedAt:now - 601_000 }, queue[1]], [], jobs, none, none), null);
+    for (const change of [{sourceName:"upload.zip"}, {progress:19}, {execution:{runtime:"browser"}}, {error:"Damaged image."}]) {
+      assert.equal(autoDownloadAhead(queue, [], [{ ...failed, ...change }, incoming], none, none), null);
+    }
   }
 });
 

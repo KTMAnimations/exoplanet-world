@@ -53,6 +53,8 @@ export type AutoQueueItem = {
   noirlabRetryVersion?: number;
   //retried after browser recovery fixes
   reviewRecovery?: boolean;
+  //retry corrected server launcher once
+  launcherRecovery?: boolean;
   //recheck older rotated soar fields
   rotationRecovery?: "pending" | "tried";
   //recheck automatic liverpool field registration
@@ -151,12 +153,19 @@ export function autoDownloadAhead(items: AutoQueueItem[], lanes: AutoQueueItem[]
   openHere: ReadonlySet<string>, savedHere: ReadonlySet<string>): { id: string; ready: boolean } | null {
   if (lanes.some(item => item.execution === "browser" && !openHere.has(item.id))) return null;
   const taken = new Set(lanes.map(item => item.id));
-  const next = items.find(item => item.state === "waiting" && item.execution === "browser" && !autoStopPaused(item) && !taken.has(item.id) && !savedHere.has(item.id));
-  const job = next && jobs.find(record => record.id === next.id);
-  //overlap first import with browser transfer
-  if (!lanes.length && (items.some(item => item.state === "working") || !canPrefetchArchive(job, "browser"))) return null;
-  if (!job || !isArchiveSource(job.sourceName) || job.progress >= 19 || !["queued", "running", "ready"].includes(job.state)) return null;
-  return { id: job.id, ready: job.state === "ready" };
+  const now = Date.now();
+  for (const item of items) {
+    if (item.state !== "waiting" || item.execution !== "browser" || autoStopPaused(item, now) || taken.has(item.id) || savedHere.has(item.id)) continue;
+    const job = jobs.find(record => record.id === item.id);
+    if (!job || !isArchiveSource(job.sourceName) || job.progress >= 19) return null;
+    //skip only paused archive retries
+    if ((needsRoom(job) || deliveryDelayed(job)) && !autoReady(item, { account: job, stored: false }, undefined, now)) continue;
+    //overlap first import with browser transfer
+    if (!lanes.length && (items.some(entry => entry.state === "working") || !canPrefetchArchive(job, "browser"))) return null;
+    if (!["queued", "running", "ready"].includes(job.state)) return null;
+    return { id: job.id, ready: job.state === "ready" };
+  }
+  return null;
 }
 //first item for a serial queue
 export function currentAutoItem(items: AutoQueueItem[], ready: (item: AutoQueueItem) => boolean = () => true, skip?: string): AutoQueueItem | null {
@@ -504,6 +513,17 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
         && item.note === `${job.error} Tried ${item.attempts + 1} times.`) {
       changed = true;
       return [{ ...item, state: "waiting", note: undefined, deliveryAttempts: item.attempts, attempts: undefined }];
+    }
+    //recover the previous launcher import failure
+    if (item.state === "failed" && !item.bad && !item.launcherRecovery && !known.local
+        && (item.execution === "server" || !known.stored) && job.reviewedBy === "auto" && !job.execution
+        && job.state === "failed" && job.progress === 20 && job.error?.startsWith("EXOTIC exited with code 1.")
+        && job.error.includes("from local_results import worker_digest") && job.error.includes("from .archive_providers import PROVENANCE")
+        && job.error.endsWith("ImportError: attempted relative import with no known parent package")
+        && (item.note === job.error || item.note?.startsWith(`${job.error} Tried `))
+        && job.inputs && (!job.inputs.expired || job.inputs.restore === "archive")) {
+      changed = true;
+      return [{ ...item, state: "waiting", note: undefined, attempts: AUTO_RETRIES - 1, retriedAt: undefined, launcherRecovery: true }];
     }
     //retry earlier local noirlab failures once
     const memoryStop = item.note === AUTO_MEMORY_STOP;
