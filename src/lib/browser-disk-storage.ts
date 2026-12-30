@@ -51,12 +51,22 @@ export async function writeLocalSource(key: string, name: string, stream: Readab
   } catch (error) { await directory.removeEntry(file).catch(() => {}); throw error; }
 }
 
+export class LocalSourceUnavailable extends Error {}
+
 export async function readLocalSource(source: LocalSource): Promise<File> {
   if (!/^[a-f0-9-]{36}$/.test(source.file)) throw new Error("Invalid original file reference");
-  const handle = await (await sourceDirectory(source.key)).getFileHandle(source.file);
-  const file = await handle.getFile();
-  if (file.size !== source.size) throw new Error("The saved original file is incomplete. Reconnect the original file.");
-  return new File([file], source.name, { lastModified: file.lastModified });
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const handle = await (await sourceDirectory(source.key)).getFileHandle(source.file);
+      const file = await handle.getFile();
+      if (file.size !== source.size) throw new LocalSourceUnavailable("The saved original file is incomplete. Reconnect the original file.");
+      return new File([file], source.name, { lastModified: file.lastModified });
+    } catch (error) {
+      if (!(error instanceof DOMException) || !["NotFoundError", "NotReadableError"].includes(error.name)) throw error;
+      //retry once with fresh directory handles
+      if (attempt) throw new LocalSourceUnavailable("The saved observation file is unavailable. Reconnect the original file.", { cause: error });
+    }
+  }
 }
 
 export async function removeLocalSource(source: LocalSource) {

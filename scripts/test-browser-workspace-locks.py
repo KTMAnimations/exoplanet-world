@@ -1,6 +1,9 @@
 """web locks and workers across tabs"""
 import asyncio
+import hashlib
+import io
 import subprocess
+import zipfile
 from pathlib import Path
 from playwright.async_api import async_playwright
 
@@ -21,11 +24,97 @@ WORKER = """
 onmessage=({data:r})=>{
   if(r.command==='reduce') { setInterval(()=>postMessage({event:'progress',progress:30,message:'Test computation'}),100); return; }
   let result={};
-  if(r.command==='inspect') result={metadata:{target:'Test',frame_count:45},sourceSha256:'a'.repeat(64),pixelScale:1.1};
+  if(r.command==='mount') self.sourceSha=r.expectedSha256;
+  if(r.command==='inspect') result={metadata:{target:'Test',frame_count:45},sourceSha256:self.sourceSha||'a'.repeat(64),pixelScale:1.1};
   if(r.command==='snapshot') result=new Uint8Array([1,2,3]);
   postMessage({id:r.id,result});
 };
 """
+
+async def archive_recovery(page):
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, 'w') as archive:
+        archive.writestr('science/frame.FITS', b'SIMPLE  =                    T')
+    original = data.getvalue()
+    result = await page.evaluate("""async ([bytes,checksum])=>{
+      const id=crypto.randomUUID(),name='MicroObservatory-night.zip',original=new File([new Uint8Array(bytes)],name);
+      const staged=await Audit.stageBrowserUpload(user,original,{id,receipt:'previous'});
+      let workspace=new Audit.BrowserWorkspace(user,id);
+      await workspace.initialize();
+      const job=workspace.jobs.get(id),source=workspace.sources.get(id);
+      const local=await (await navigator.storage.getDirectory()).getDirectoryHandle('exoplanet-local-v1');
+      const folder=await (await local.getDirectoryHandle(source.key)).getDirectoryHandle('sources');
+      Object.assign(job,{registered:true,checksumSha256:'a'.repeat(64),pixelScale:2.3,pixelScaleSource:'manual',target:'Original target'});
+      workspace.snapshots.set(id,new Blob(['saved review']));
+      await folder.removeEntry(source.file);
+      await workspace.inspect(job);
+      if(job.state!=='failed'||!job.sourceUnavailable||job.progress!==1)throw Error('Missing original went unrecognised');
+      const requests=[];
+      workspace.network=async(path,init)=>{
+        requests.push([path,init.method]);
+        const body=JSON.parse(init.body);
+        if(body.execution!=='restore-archive'||body.workspace||body.attempt!==staged.attempt)throw Error('Unexpected handoff');
+        return Response.json({job:{id,sourceName:name,state:'queued',progress:0}});
+      };
+      await workspace.recoverArchive(id,job.attempt);
+      workspace.dispose();
+      //keep a previous copy through rollback
+      const old=await folder.getFileHandle(source.file,{create:true}),writer=await old.createWritable();
+      await writer.write('previous bytes');await writer.close();
+      await Audit.releaseSubmittedOriginals(user.id,[{id,state:'ready'}]);
+      workspace=new Audit.BrowserWorkspace(user,id);
+      await workspace.initialize();
+      let mode='wrong';
+      workspace.network=async(path,init)=>{
+        if(path.includes('/browser-source')){
+          if(path.includes('cached=')||path.includes('metadata='))throw Error('Used a missing original');
+          return new Response(original,{headers:{'Content-Type':'application/zip','X-Observation-Name':name,
+            'X-Observation-Size':String(original.size),'X-Browser-Source-Receipt':'fresh',
+            'X-Browser-Source-Sha256':mode==='wrong'?'b'.repeat(64):checksum}});
+        }
+        if(path.endsWith('/execution'))return Response.json({busy:false,workspace:{version:1}});
+        return Response.json({});
+      };
+      const db=await new Promise((resolve,reject)=>{
+        const request=indexedDB.open('exoplanet-browser-workspace');
+        request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);
+      });
+      const read=store=>new Promise((resolve,reject)=>{
+        const request=db.transaction(store).objectStore(store).get(id);
+        request.onsuccess=()=>resolve(request.result);request.onerror=()=>reject(request.error);
+      });
+      const errors=[];
+      const put=IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put=function(row,...args){
+        if(mode==='quota'&&row.id===id&&this.name==='observation-state')throw new DOMException('Storage full','QuotaExceededError');
+        const request=put.call(this,row,...args);
+        if(mode==='abort'&&row.id===id&&this.name==='observation-state')this.transaction.abort();
+        return request;
+      };
+      for(mode of ['wrong','abort','quota']){
+        try{await workspace.importObservation(id);}catch(error){errors.push(error.message);}
+        const record=await read('observations'),state=await read('observation-state'),keys=[];
+        for await(const key of folder.keys())keys.push(key);
+        if(record.source.file!==source.file||!state.job.restoringArchive||await state.snapshot.text()!=='saved review'
+          ||keys.length!==1||await (await old.getFile()).text()!=='previous bytes')throw Error('A failed replacement changed the saved original');
+      }
+      IDBObjectStore.prototype.put=put;
+      mode='ok';
+      const restored=await workspace.importObservation(id);
+      const record=await read('observations'),state=await read('observation-state');
+      if(record.source.file===source.file||record.source.sha256!==checksum||state.job.checksumSha256!==checksum
+        ||record.job.attempt!==staged.attempt||state.job.recoveryKey!==staged.recoveryKey
+        ||await state.snapshot.text()!=='saved review'||restored.handoff||restored.serverMode||restored.sourceUnavailable)
+        throw Error('Restoration changed the saved workspace');
+      await workspace.inspect(restored);
+      await workspace.registering.get(id);
+      workspace.dispose();db.close();
+      return {errors,requests,state:restored.state,scale:restored.pixelScale,target:restored.target};
+    }""", [list(original), hashlib.sha256(original).hexdigest()])
+    assert len(result['errors']) == 3 and 'integrity' in result['errors'][0] and all('preserved' in error for error in result['errors'][1:]), result
+    assert len(result['requests']) == 1 and result['requests'][0][1] == 'POST', result
+    assert result['state'] == 'ready' and result['scale'] == 2.3 and result['target'] == 'Original target', result
+    print('PASS: missing OPFS archive recovery preserves previous bytes, attempt, review and manual scale across interrupted IndexedDB replacement', flush=True)
 
 async def main():
     async with async_playwright() as p:
@@ -72,6 +161,10 @@ async def main():
             assert not await new_storage.evaluate('window.storageError')
             await storage_context.close()
             print('PASS: a blocked storage upgrade resumes automatically after the older tab closes', flush=True)
+            recovery_context = await browser.new_context()
+            await recovery_context.route('**/*', route)
+            await archive_recovery(await tab(recovery_context))
+            await recovery_context.close()
             a, b, c = await tab(), await tab(), await tab()
             ids = await a.evaluate("""async()=>{
               const ids=[];for(let i=0;i<2;i++)ids.push((await Audit.stageBrowserUpload(user,new File(['input'],'input.txt'))).id);

@@ -4,6 +4,40 @@ import { autoRetryLater, recheckImports, catalogRetryAt, AUTO_STALL_NOTE, withou
 
 const item = (id, changes = {}) => ({ id, name: `${id}.zip`, addedAt: 1, state: "waiting", execution: "browser", ...changes });
 
+test("a confirmed missing browser archive is refetched without moving the reduction or retrying indefinitely", () => {
+  const current = item("night", { state: "working", attempts: AUTO_RETRIES });
+  const failed = { state: "failed", attempt: "first", adoptReceipt: "proof", sourceUnavailable: true,
+    sourceName: "MicroObservatory-test.zip", progress: 1, error: "Original file unavailable. Reconnect it." };
+  assert.deepEqual(autoStep(current, failed, failed, true), { kind: "recover-archive", attempt: "first" });
+  assert.equal(autoStep({ ...current, sourceAttempts: AUTO_RETRIES }, failed, failed, true).kind, "recover-archive");
+  assert.equal(autoStep({ ...current, sourceAttempts: AUTO_RETRIES + 1 }, failed, failed, true).state, "failed");
+  assert.equal(autoStep(current, failed, { state: "succeeded" }, true).state, "done");
+  assert.equal(autoStep(current, failed, { state: "cancelled" }, true).state, "review");
+  assert.equal(autoStep({ ...current, execution: "server" }, failed, failed, true).state, "failed");
+  for (const changes of [{ sourceName: "uploaded.zip" }, { adoptReceipt: undefined }, { attempt: undefined }, { sourceUnavailable: false }]) {
+    assert.notEqual(autoStep(current, { ...failed, ...changes }, failed, true).kind, "recover-archive");
+  }
+});
+
+test("older missing-file failures recheck the local original once before recovery", () => {
+  const stalled = item("night", { state: "failed", attempts: AUTO_RETRIES, note: "Stopped" });
+  const failed = { state: "failed", sourceName: "MicroObservatory-night.zip", progress: 1, message: "Could not open Local processing",
+    error: "A requested file or directory could not be found at the time an operation was processed.",
+    execution: { runtime: "browser", attempt: "a", deviceId: "this" } };
+  const facts = () => ({ account: failed, stored: true });
+  const [retry] = reconcileAuto([stalled], facts);
+  assert.equal(retry.state, "waiting");
+  assert.equal(retry.execution, "browser");
+  assert.equal(autoStep(retry, failed, failed, true).kind, "restore");
+  assert.equal(autoStep(retry, undefined, failed, false, "this").kind, "reclaim");
+  assert.equal(reconcileAuto([{ ...retry, state: "failed" }], facts)[0].state, "failed");
+  assert.equal(reconcileAuto([{ ...stalled, bad: "Too few frames" }], facts)[0].state, "failed");
+  for (const changes of [{ sourceName: "upload.zip" }, { progress: 30 }, { message: "Could not restore the saved review" },
+    { error: "Missing review file" }, { state: "cancelled" }, { execution: null }]) {
+    assert.equal(reconcileAuto([stalled], () => ({ account: { ...failed, ...changes }, stored: true }))[0].state, "failed");
+  }
+});
+
 test("a review that skipped the candidate lookup gets exactly one new attempt", () => {
   const message = "Insufficient candidate information: Stellar or orbital parameters are missing. Review fit parameters.";
   const previous = item("night", { state: "review", rechecked: true, note: message });
@@ -934,6 +968,11 @@ test("a browser storage hiccup opening a night leaves it waiting twice before it
   assert.deepEqual(autoOpenFailure({ attempts: 2 }, hiccup), { state: "failed", note: hiccup });
   assert.deepEqual(autoOpenFailure({}, "Browser storage is full. Free some space."), { state: "failed", note: "Browser storage is full. Free some space." });
   assert.deepEqual(autoOpenFailure({}, "Could not open this observation"), { state: "failed", note: "Could not open this observation" });
+  for (const interrupted of ["Original file unavailable. Reconnect it.", "Could not save the original input reference. Your previous copy is preserved.",
+    "An original frame failed its integrity check. Retry downloading the observation."]) {
+    assert.deepEqual(autoOpenFailure({}, interrupted, 8), { state: "waiting", openAttempts: 1, openAfter: 15008 });
+    assert.equal(autoOpenFailure({ openAttempts: 4 }, interrupted, 8).state, "failed");
+  }
   //server still preparing the night
   const refused = "Only an observation waiting for review can move to this browser.";
   assert.deepEqual(autoOpenFailure({}, refused, 7), { state: "waiting", attempts: 1, retriedAt: 7 });

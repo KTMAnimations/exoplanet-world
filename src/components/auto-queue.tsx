@@ -402,6 +402,21 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
         } else change(list => updateAutoItem(list, id, autoOpenFailure(list.find(item => item.id === id) ?? {}, apiErrorMessage(reason, "Could not open this observation"))));
       }).finally(() => { acquiring.current = false; });
     }
+    if (step.kind === "recover-archive" && held && !reclaiming.current) {
+      reclaiming.current = true;
+      const sourceAttempts = (current.sourceAttempts ?? 0) + 1;
+      void held.recoverArchive(id, step.attempt).then(job => {
+        onChanged(job);
+        setHeld(null);
+        change(list => updateAutoItem(list, id, { state: "waiting", sourceAttempts, note: undefined, openAfter: undefined }));
+      }).catch(reason => {
+        const saved = held.jobs.get(id);
+        if (saved?.state !== "failed" || saved.attempt !== step.attempt || held.controlTransferred) return;
+        change(list => updateAutoItem(list, id, { state: "waiting", sourceAttempts, openAfter: Date.now() + 60_000,
+          note: apiErrorMessage(reason, "Could not restore the archive originals") }));
+      }).finally(() => { reclaiming.current = false; });
+      return;
+    }
     if (step.kind === "restore" && held && !restoring.current) {
       restoring.current = step.count;
       void held.fetch(`/api/jobs/${id}/retry`, { method: "POST" }).then(response => readApiResponse(response, "Could not restore this observation"))
@@ -432,7 +447,7 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
   }, [id, report, change]);
 
   const message = step.kind === "wait" ? step.message : step.kind === "restore" ? step.count === "interruptions" ? "Restoring the interrupted run" : "Running it again after a failure" : step.kind === "again" ? "Trying again"
-    : step.kind === "fetch" ? "Getting the data again"
+    : step.kind === "fetch" || step.kind === "recover-archive" ? "Getting the data again"
     : step.kind === "review" && reviewMessage ? reviewMessage : step.kind === "open" ? autoOpeningMessage(opening) : "Opening";
   const percent = step.kind === "wait" || step.kind === "open" ? reductionProgress(message)?.percent ?? null : null;
   const headless = reviewing && !hosted;

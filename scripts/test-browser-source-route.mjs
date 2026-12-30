@@ -30,6 +30,7 @@ test('browser input downloads stream private bytes with an owner-bound receipt i
   assert.equal(response.headers.get('cache-control'),'private, no-store');
   const proof=receipt.verifyBrowserSourceReceipt(response.headers.get('x-browser-source-receipt'),'owner',id,secret);
   assert.equal(proof.checksum,'a'.repeat(64));assert.equal(proof.size,3);assert.equal(proof.name,'LCO-night.zip');
+  assert.equal(response.headers.get('x-browser-source-sha256'), proof.checksum);
   const large = await route({size:300*1024**2}).get();
   assert.equal(large.status,200);
   assert.equal(receipt.verifyBrowserSourceReceipt(large.headers.get('x-browser-source-receipt'),'owner',id,secret).size,300*1024**2);
@@ -108,14 +109,17 @@ test('cached originals reclaim the same recorded identity without requiring work
   assert.equal((await route({state:'running'}).get('?cached='+ 'a'.repeat(64)+'&size=3')).status,409);
 });
 
-function executionRoute({owned=true,signedIn=true,state='ready',execution={kind:'local',runtime:'browser',attempt:id},submission=null,source=true,sourceRestore=null,busy=false,changed=false,failTransfer=false}={}) {
+function executionRoute({owned=true,signedIn=true,state='ready',execution={kind:'local',runtime:'browser',attempt:id},submission=null,source=true,sourceRestore=null,busy=false,changed=false,failTransfer=false,
+  sourceName='fixture.zip', checksum='a'.repeat(64), artifacts=[], restore='archive', over=null}={}) {
   const exports={},calls=[];
-  const job={id,state,execution,submission,source_name:'fixture.zip',progress:18};
+  const job={id,state,execution,submission,source_name:sourceName,checksum_sha256:checksum,artifacts,progress:18};
   const mocks={
     '@/lib/db':{query:async(sql,values)=>{calls.push({sql,values});return {rows:owned && !(changed && sql.startsWith('UPDATE'))?[sql.includes('execution = NULL') ? {...job,execution:null} : job]:[]};}},
     '@/lib/session':{assertSameOrigin(){},requireUser:async()=>{if(!signedIn)throw new Response('Sign in',{status:401});return {id:'owner',observerCode:'TEST'};}},
     '@/lib/jobs':{serializeJob:job=>job},
-    '@/lib/worker':{workerWorkspace:async(jobId,body)=>{calls.push({worker:jobId,body});if(body && failTransfer)throw Error('Server offline');return body ? {status:sourceRestore==='archive'?{state:'queued',progress:0,message:'Restoring observation inputs'}:{state:'ready',progress:18,message:'Ready'}} : {busy,source_available:source,source_restore:sourceRestore,workspace:{version:1}};}},
+    '@/lib/archive-providers':archiveProviders,
+    '@/lib/source-allowance':{sourceAllowanceRefusal:async owner=>{calls.push({allowance:owner});return over;}},
+    '@/lib/worker':{observationInputs:async()=>({expired:!source,restore}),workerWorkspace:async(jobId,body)=>{calls.push({worker:jobId,body});if(body && failTransfer)throw Error('Server offline');return body ? {status:sourceRestore==='archive'?{state:'queued',progress:0,message:'Restoring observation inputs'}:{state:'ready',progress:18,message:'Ready'}} : {busy,source_available:source,source_restore:sourceRestore,workspace:{version:1}};}},
   };
   const code=ts.transpileModule(readFileSync(new URL('../src/app/api/jobs/[id]/execution/route.ts',import.meta.url),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText;
   vm.runInNewContext(code,{exports,require:name=>mocks[name],Response});
@@ -171,6 +175,36 @@ test('server handoff restores expired public archive inputs while retaining the 
   assert.deepEqual(Array.from(updates[1].values).slice(0,4),[id,'owner','queued',0]);
   assert.match(updates[1].sql,/execution = NULL/);
   assert.equal((await executionRoute({source:false,sourceRestore:'upload'}).post()).status,409);
+});
+
+test('archive recovery accepts only the same failed browser attempt with a verified archive source', async () => {
+  const sourceName = 'MicroObservatory-night.zip', deviceId = 'device';
+  const execution = {kind:'local',runtime:'browser',phase:'computing',deviceId,attempt:id};
+  const setup = {sourceName,execution,state:'failed',source:false,sourceRestore:'archive'};
+  const request = {execution:'restore-archive',owner:'owner',deviceId,attempt:id,sourceName,checksum:'a'.repeat(64)};
+  const archive = executionRoute(setup);
+  assert.equal((await archive.post(request)).status,200);
+  assert.equal(archive.calls.find(row=>row.allowance)?.allowance,'owner');
+  assert.equal(archive.calls.find(row=>row.body).body.workspace,null);
+  const claim = archive.calls.find(row=>row.sql?.startsWith('UPDATE'));
+  assert.deepEqual(Array.from(claim.values),[id,'owner','failed',id,deviceId,request.checksum]);
+  assert.match(claim.sql,/execution->>'deviceId' = \$5/);
+  const unassigned = executionRoute({...setup,execution:null,state:'ready'});
+  const original = await unassigned.post(request);
+  assert.equal(original.status,200);assert.equal((await original.json()).job.inputs.restore,'archive');
+  assert.equal(unassigned.calls.some(row=>row.worker || row.sql?.startsWith('UPDATE')),false);
+  for(const [options,body = {},status = 409] of [
+    [{owned:false},{},404],[{signedIn:false},{},401],[{},{owner:'other'}],[{},{deviceId:'other'}],[{},{attempt:'expired'}],
+    [{},{checksum:'b'.repeat(64)}],[{},{workspace:{version:1}}],[{},{sourceName:'MicroObservatory-other.zip'}],
+    [{restore:'upload'}],[{sourceName:'upload.zip'},{sourceName:'upload.zip'}],[{over:'Storage limit'}],
+    [{state:'ready'}],[{state:'running',execution:{...execution,lastSeenAt:'2020-01-01'}}],[{state:'cancelled'}],
+    [{execution:{...execution,phase:'syncing'}}],[{execution:{...execution,phase:'complete'}}],
+    [{artifacts:[{path:'result.txt'}]}],[{submission:{state:'failed'}}],[{busy:true}],[{changed:true}],
+  ]){
+    const blocked = executionRoute({...setup,...options});
+    assert.equal((await blocked.post({...request,...body})).status,status,JSON.stringify({options,body}));
+    assert.equal(blocked.calls.some(row=>row.body),false);
+  }
 });
 test('workspace export is private and owner scoped, including failed or cancelled reviews',async()=>{
   for(const state of ['ready','failed','cancelled']) {

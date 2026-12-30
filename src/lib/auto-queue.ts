@@ -29,6 +29,8 @@ export type AutoQueueItem = {
   bad?: string;
   //times assignment was released and reopened here
   reclaims?: number;
+  //recover missing browser archive originals
+  sourceAttempts?: number;
   //older saved rules count as one release
   reclaimed?: boolean;
   //stop saved under current rules
@@ -272,7 +274,7 @@ const SERVER_LATER = /^(Waiting for your other download to finish|The worker que
 export const autoRetryLater = (status: number, message: string) => [408, 429, 500, 502, 503, 504].includes(status) || status === 409 && SERVER_LATER.test(message);
 //server still preparing the night
 const MOVE_REFUSED = /^Only an observation waiting for review can move to this browser\./;
-const TRANSIENT_OPEN = /^(Could not open this observation\. Try again\.|Scientific runtime stopped\. Try again\.|The local filesystem encountered an I\/O error\.)/;
+const TRANSIENT_OPEN = /^(Could not open this observation\. Try again\.|Scientific runtime stopped\. Try again\.|The local filesystem encountered an I\/O error\.|Original file unavailable\. Reconnect it\.|Could not save the original input reference\.|An original frame failed its integrity check\.)/;
 const OPEN_ELSEWHERE = "This observation is open in another tab.";
 const OPEN_PAUSES = [15_000, 60_000, 180_000, 600_000];
 //retry temporary failures outside the lane
@@ -383,6 +385,7 @@ export function parseAutoQueue(text: string | null): AutoQueueItem[] {
 
 //set while a browser holds the observation
 export type JobFacts = { state: string; progress?: number; message?: string | null; error?: string | null; synced?: boolean; syncError?: string; accountResults?: boolean; sourceName?: string; telescope?: string | null;
+  attempt?: string; adoptReceipt?: string; sourceUnavailable?: boolean;
   execution?: { runtime?: string; deviceId?: string; attempt?: string; lastSeenAt?: string } | null;
   //whether account holds frames and restore path
   inputs?: { expired?: boolean; restore?: string } | null };
@@ -486,6 +489,14 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
     const provider = archiveProviderOf(job.sourceName ?? known.account?.sourceName);
     const browserFailure = item.execution === "browser" && item.state === "failed"
       && !["succeeded", "cancelled"].includes(known.account?.state ?? "");
+    //older opens lacked the source flag
+    if (browserFailure && !item.bad && item.sourceAttempts === undefined && provider && job.state === "failed"
+        && job.progress === 1 && job.message === "Could not open Local processing"
+        && job.error === "A requested file or directory could not be found at the time an operation was processed."
+        && (job.adoptReceipt || known.account?.execution?.runtime === "browser")) {
+      changed = true;
+      return [{ ...item, state: "waiting", note: undefined, attempts: undefined, retriedAt: undefined, sourceAttempts: 0 }];
+    }
     if (browserFailure && !item.reviewRecovery && provider && job.state === "ready"
         && (!item.bad || (unmatched && item.bad === "Star field not recognised"))
         && (SOLVE_TRANSFER.test(item.note ?? "") || provider === "liverpool" && (item.note === AUTO_STALL_NOTE
@@ -533,6 +544,7 @@ export type AutoStep =
   | { kind: "again" }                     //ask account to retry failed run
   | { kind: "fetch" }                     //redownload night from archive
   | { kind: "reclaim"; attempt: string }  //release stale assignment then reopen
+  | { kind: "recover-archive"; attempt: string }
   | { kind: "settle"; state: "done" | "review" | "failed" | "waiting"; note?: string; bad?: string; saving?: boolean };
 
 //redownload expired archive frames a few times
@@ -590,6 +602,12 @@ export function autoStep(item: AutoQueueItem, local: JobFacts | undefined, accou
       return job.syncError ? { kind: "settle", state: "waiting", saving: true, note: job.syncError } : { kind: "wait", message: "Saving results" };
     }
     return { kind: "settle", state: "done" };
+  }
+  if (job.state === "failed" && item.execution === "browser" && job.sourceUnavailable && job.adoptReceipt && job.attempt && isArchiveSource(job.sourceName)) {
+    if (account?.state === "succeeded") return { kind: "settle", state: "done" };
+    if (account?.state === "cancelled") return { kind: "settle", state: "review", note: "Stopped." };
+    return (item.sourceAttempts ?? 0) <= AUTO_RETRIES ? { kind: "recover-archive", attempt: job.attempt }
+      : { kind: "settle", state: "failed", note: item.note || "Could not restore the archive originals." };
   }
   if (job.state === "failed") return failedStep(item, job, item.execution === "browser" ? "local" : "account");
   if (job.state === "cancelled") return { kind: "settle", state: "review", note: "Stopped." };

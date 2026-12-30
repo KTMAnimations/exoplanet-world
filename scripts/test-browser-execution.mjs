@@ -15,7 +15,7 @@ import { serializeQuality } from "../src/lib/jobs.ts";
 import { fitSnr } from "../src/lib/fit-snr.ts";
 import { BROWSER_EXPANDED_LIMIT, checkBrowserArchive } from "../src/lib/browser-archive-limit.ts";
 import { ApiResponseError, scienceRuntimeNeedsReload } from "../src/lib/api-response.ts";
-import { browserStorageBudget, writeLocalSource } from "../src/lib/browser-disk-storage.ts";
+import { browserStorageBudget, LocalSourceUnavailable, readLocalSource, writeLocalSource } from "../src/lib/browser-disk-storage.ts";
 import { receiptUrl } from "../src/lib/aavso-receipt.ts";
 import * as storagePlan from "../src/lib/browser-storage-plan.ts";
 import { createHash } from "node:crypto";
@@ -393,7 +393,7 @@ test('a pinned science manifest stays available after its deployment files are r
   assert.equal(requests.length, 2, 'Missing retired assets need a reload, not repeated download attempts');
 });
 
-function browserAdapter({ storage, diagnosticsStatus = { state: "idle" }, timers = { setTimeout, clearTimeout }, channel, holdSnapshot = false, failFirstMount = false, rejectReplacement = false, holdSolveStatus = false, holdLocalSolve = false, holdMount = false, holdPreparation = false, requireReview = false, networkOverride, targetCheckResult = { state: 'clear' }, workspaceState = { version: 1, excluded_frames: ["excluded.fits"], solutions: [{ wcs_header: "solved WCS" }] } } = {}) {
+function browserAdapter({ storage, disk, diagnosticsStatus = { state: "idle" }, timers = { setTimeout, clearTimeout }, channel, holdSnapshot = false, failFirstMount = false, rejectReplacement = false, holdSolveStatus = false, holdLocalSolve = false, holdMount = false, holdPreparation = false, requireReview = false, networkOverride, targetCheckResult = { state: 'clear' }, workspaceState = { version: 1, excluded_frames: ["excluded.fits"], solutions: [{ wcs_header: "solved WCS" }] } } = {}) {
   const exports = {}, workers = [], commands = [], networkCalls = [];
   let releaseSolve, solveStarted = false;
   const solveGate = new Promise(resolve => { releaseSolve = resolve; });
@@ -465,7 +465,8 @@ function browserAdapter({ storage, diagnosticsStatus = { state: "idle" }, timers
     '@/lib/client-log': { reportClientProblem(problem) { (globalThis.clientProblems ??= []).push(problem); }, watchUncaughtProblems() {}, reloadForUpdateOnce() { globalThis.pageReloads = (globalThis.pageReloads ?? 0) + 1; return true; } },
     '@/lib/draft-storage': { setStoredItem: (key, value) => (storage ?? { setItem() {} }).setItem(key, value) },
     '@/lib/browser-archive-limit': { checkBrowserArchive: async () => 'fits', browserArchiveSize: async file => file.size },
-    '@/lib/browser-disk-storage': { browserDiskAvailable: () => false, readLocalSource: async source => source.file },
+    '@/lib/archive-providers': archiveProviders,
+    '@/lib/browser-disk-storage': { browserDiskAvailable: () => false, LocalSourceUnavailable, readLocalSource: async source => source.file, ...disk },
   })[name], fetch: network, Worker, Response, URL, Request, URLSearchParams, location: { origin: 'https://example.test' },
     BroadcastChannel: channel, ...timers, Uint8Array, ArrayBuffer, Blob, File, AbortController, AbortSignal, crypto: globalThis.crypto, structuredClone, queueMicrotask,
     navigator: { hardwareConcurrency:8, deviceMemory:8 }, indexedDB: {}, __BROWSER_WORKER_URL__: '/browser/worker-0000000000000000.js', localStorage: storage ?? { getItem: () => 'device', setItem() {} } });
@@ -1216,6 +1217,93 @@ test('server handoffs without a browser checkpoint rebuild the review before app
     assert.equal(h.job.state, 'ready'); assert.equal(h.job.error, null); assert.equal(h.workspace.active, null);
     h.workspace.dispose();
   }
+});
+
+test('missing stored originals are retried with fresh handles without interpreting unrelated exceptions', async t => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const source = {key:'b'.repeat(64),file:crypto.randomUUID(),name:'frames.zip',size:3};
+  let reads = 0, failure, persistent = false;
+  const directory = {async getDirectoryHandle(){return directory;},async getFileHandle(){
+    if (reads === 1 || persistent) throw failure;
+    return {async getFile(){return new File(['zip'],source.file);}};
+  }};
+  Object.defineProperty(globalThis,'navigator',{configurable:true,value:{storage:{async getDirectory(){reads++;return directory;}}}});
+  t.after(()=>{if(previous)Object.defineProperty(globalThis,'navigator',previous);else delete globalThis.navigator;});
+  for (const name of ['NotFoundError','NotReadableError']) {
+    failure = new DOMException('Missing original',name);
+    reads=0;persistent=false;
+    assert.equal(await (await readLocalSource(source)).text(),'zip');
+    assert.equal(reads,2);
+    reads=0;persistent=true;
+    await assert.rejects(readLocalSource(source),LocalSourceUnavailable);
+    assert.equal(reads,2);
+  }
+  for (const name of ['AbortError','NotAllowedError','QuotaExceededError']) {
+    failure = new DOMException('Storage refused',name);
+    reads=0;await assert.rejects(readLocalSource(source),error=>error===failure);
+    assert.equal(reads,1);
+  }
+  persistent=false;
+  await assert.rejects(readLocalSource({...source,size:4}),LocalSourceUnavailable);
+});
+
+test('persistent original read failures mark only the current ZIP or frame run as recoverable', async () => {
+  for (const directory of [true,false]) {
+    const h = browserAdapter({disk:{readLocalSource:async()=>{throw new LocalSourceUnavailable('Original unavailable');}}});
+    if (directory) h.workspace.directories.set('job',{files:[{}]});
+    else h.workspace.sources.set('job',{});
+    const snapshot = new Blob(['review']);
+    h.workspace.snapshots.set('job',snapshot);
+    await h.workspace.inspect(h.job);
+    assert.equal(h.job.state,'failed');assert.equal(h.job.progress,1);
+    assert.equal(h.job.sourceUnavailable,true);
+    assert.equal(h.workspace.snapshots.get('job'),snapshot);
+    assert.equal(h.commands.length,0);assert.equal(h.networkCalls.length,0);
+    h.workspace.dispose();
+  }
+});
+
+test('archive recovery checks control and never sends a local file, review or stale attempt', async () => {
+  const sourceName = 'MicroObservatory-night.zip';
+  const h = browserAdapter({networkOverride:async()=>Response.json({job:{id:'job',sourceName,state:'queued',progress:0}})});
+  Object.assign(h.job,{state:'failed',sourceUnavailable:true,adoptReceipt:'proof',sourceName});
+  Object.assign(h.workspace,{observationId:'job',deviceId:'here',ownsWorkspaceLock:true});
+  const recover = () => h.workspace.recoverArchive('job',h.job.attempt);
+  await assert.rejects(h.workspace.recoverArchive('job','older'));
+  for (const change of [{state:'succeeded'},{state:'running'},{state:'cancelled'},{sourceUnavailable:false},{adoptReceipt:null},
+    {sourceName:'upload.zip'},{submission:{}},{artifacts:[{path:'result.txt'}]},{originalsReleased:'2026-12-25'}]) {
+    const before = {...h.job};
+    Object.assign(h.job,change);await assert.rejects(recover());
+    for (const key in change) h.job[key] = before[key];
+  }
+  h.workspace.ownsWorkspaceLock=false;await assert.rejects(recover());h.workspace.ownsWorkspaceLock=true;
+  assert.equal(h.networkCalls.length,0);
+  const result=await recover();
+  assert.equal(result.state,'queued');assert.equal(h.job.restoringArchive,true);
+  assert.equal(h.networkCalls.length,1);
+  const [{url,init}] = h.networkCalls;
+  assert.equal(url,'/api/jobs/job/execution');
+  assert.deepEqual(JSON.parse(init.body),{execution:'restore-archive',owner:'owner',attempt:'attempt',deviceId:'here',sourceName,checksum:'a'.repeat(64)});
+  assert.equal(h.workspace.files.get('job'),h.file);
+  h.workspace.dispose();
+});
+
+test('a superseded archive restoration leaves its previous local references and review untouched', async () => {
+  let release;
+  const sourceName = 'MicroObservatory-night.zip';
+  const h = browserAdapter({networkOverride:async()=>new Promise(resolve=>{release=()=>resolve(Response.json({job:{id:'job',sourceName,state:'ready',progress:18}}));})});
+  Object.assign(h.job,{state:'failed',sourceUnavailable:true,adoptReceipt:'proof',sourceName});
+  Object.assign(h.workspace,{observationId:'job',deviceId:'here',ownsWorkspaceLock:true});
+  const previous=new Blob(['review']);
+  h.workspace.snapshots.set('job',previous);
+  const pending=h.workspace.recoverArchive('job',h.job.attempt);
+  await new Promise(setImmediate);
+  await assert.rejects(h.workspace.recoverArchive('job',h.job.attempt));
+  h.workspace.dispose();release();
+  await assert.rejects(pending);
+  assert.equal(h.job.serverMode,undefined);
+  assert.equal(h.workspace.files.get('job'),h.file);assert.equal(h.workspace.snapshots.get('job'),previous);
+  assert.equal(h.networkCalls.length,1);
 });
 
 test('worker source failures persist a specific reconnect signal', async () => {
