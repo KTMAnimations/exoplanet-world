@@ -29,6 +29,7 @@ export type PlateSolution = {
   local_astrometry_log?: string; solve_elapsed_seconds?: number; geometry_preserved?: boolean;
   wcs_sha256?: string;
   ioo_validation_version?: number;
+  soi_validation_version?: number;
   superseded_wcs_sha256?: string;
   superseded_target?: [number, number];
   chart_orientation?: string | null;

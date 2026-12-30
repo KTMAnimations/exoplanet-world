@@ -368,6 +368,89 @@ def _ioo_guides(root, saved, reference, data, header, wcs, *, verify=False):
         return None
 
 
+def _soi_guides(root, saved, reference, data, header, wcs, planet, *, guides=None, selected=None, raw=None):
+    """verify the target on the opposite detector"""
+    from astropy.coordinates import SkyCoord
+    from astropy.wcs import WCS
+    from app.astrometry import solved_columns
+    from app.comparison_stars import measure_star, saturation_limit
+    from app.execution_workspace import checked_wcs, write_json
+    from app.guided_astrometry import soi_pair_geometry, solve as guided_solve
+
+    if (not saved or saved.get("solver") != "gaia-pattern" or saved.get("requested_solver", "auto") != "auto"
+            or saved.get("state") != "succeeded" or saved.get("planet_name") != planet
+            or saved.get("reference_file") != reference["reference_file"]
+            or saved.get("frame_review_revision") != reference["revision"]
+            or not re.fullmatch(r"science/noirlab-[a-f0-9]{32}\.fits\.fz", reference["reference_file"])
+            or data.shape != (2028, 2048) or header.get("NLLAYOUT") not in ("soi-563", "soi-568")
+            or header.get("INSTRUME") != "SOI" or not header.get("DATE-OBS")
+            or wcs.wcs.name not in ("SOI-LEFT", "SOI-RIGHT")):
+        return None
+    frame = {"width": data.shape[1], "height": data.shape[0]}
+    identity = {**frame, "reference_file": reference["reference_file"], "frame_review_revision": reference["revision"],
+                "planet_name": planet, "calibrated": saved.get("calibrated"), "soi_validation_version": 1,
+                "superseded_wcs_sha256": saved.get("wcs_sha256")}
+    path = root / f"soi-guides-{hashlib.sha256(json.dumps(identity).encode()).hexdigest()}.json"
+    expected = None
+    errors = (OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError, RuntimeError, np.linalg.LinAlgError)
+    try:
+        checked_wcs(saved, frame)
+        if guides is not None:
+            ra = guides["ra"]
+            unit = "hourangle" if isinstance(ra, str) and ":" in ra else "deg"
+            target = SkyCoord(ra, guides["dec"], unit=(unit, "deg"))
+            expected = [float(target.ra.deg), float(target.dec.deg)]
+            x, y = wcs.all_world2pix([expected], 0)[0]
+            opposite = -80 <= x < 1024 if wcs.wcs.name == "SOI-RIGHT" else 1024 <= x < 2128
+            if not opposite or not -24 <= y < 2052:
+                return None
+    except errors:
+        return None
+
+    def verify(solution):
+        if (not isinstance(solution, dict) or solution.get("solver") != "gaia-pattern"
+                or solution.get("state") != "succeeded"
+                or any(solution.get(key) != value for key, value in identity.items())
+                or expected is not None and solution.get("soi_target_degrees") != expected):
+            return None
+        partner = WCS(checked_wcs(solution, frame)).celestial
+        left, right = (wcs, partner) if wcs.wcs.name == "SOI-LEFT" else (partner, wcs)
+        if (left.wcs.name != "SOI-LEFT" or right.wcs.name != "SOI-RIGHT"
+                or not soi_pair_geometry(left, right, frame["width"], frame["height"])):
+            return None
+        x, y = partner.all_world2pix([solution["soi_target_degrees"]], 0)[0]
+        start, end = solved_columns(partner, frame["width"])
+        if (not start + 20 <= x < end - 20 or not 20 <= y < frame["height"] - 20
+                or selected is not None and np.hypot(x - selected[0], y - selected[1]) > 5):
+            return None
+        original, detector = raw, header
+        if original is None and saved.get("calibrated"):
+            from app.color_camera import read_identification_image
+            original, detector = read_identification_image(root / "dataset" / reference["reference_file"])
+        measure_star(data, x, y, raw=original, saturation=saturation_limit(detector))
+        return partner, solution
+
+    try:
+        if cached := verify(read_json(path)):
+            return cached
+    except errors:
+        pass
+    if expected is None:
+        return None
+    try:
+        corrected, metrics = guided_solve(data, header, planet, soi_target=expected)
+        text = corrected.tostring()
+        solution = {**identity, **metrics, "solver": "gaia-pattern", "state": "succeeded",
+                    "geometry_preserved": True, "soi_target_degrees": expected,
+                    "wcs_header": text, "wcs_sha256": hashlib.sha256(text.encode()).hexdigest()}
+        if verified := verify(solution):
+            write_json(path, solution)
+            return verified
+    except errors:
+        pass
+    return None
+
+
 def solve(root, request):
     """project header or requested server solve"""
     from astropy.wcs.utils import proj_plane_pixel_scales
@@ -387,6 +470,9 @@ def solve(root, request):
         "width": data.shape[1], "height": data.shape[0], "calibrated": request.get("calibrated", False), "markers": []}
     if request.get("automatic_ioo") is True:
         result["automatic_ioo"] = True
+    automatic_soi = request.get("automatic_soi") is True and request.get("solver", "auto") == "auto" and not request.get("force")
+    if automatic_soi:
+        result["automatic_soi"] = True
     if not wcs.has_celestial:
         return {**result, "state": "idle", "message": "This frame has no celestial WCS. Plate solve this reference frame or select the target manually."}
     geometry = image_chart_geometry(wcs if saved else header, data.shape[1], data.shape[0])
@@ -408,13 +494,21 @@ def solve(root, request):
                     if marker.get("kind") == "catalog-target"]
         if len(previous) == 1:
             result["superseded_target"] = [int(np.floor(value + .5)) for value in previous[0]]
+    markers = project_chart(wcs, guides, data.shape[1], data.shape[0])
+    if automatic_soi and guides and not any(marker["kind"] == "catalog-target" for marker in markers):
+        replacement = _soi_guides(root, saved, reference, data, header, wcs, request["planet_name"], guides=guides)
+        if replacement:
+            wcs, saved = replacement
+            result.update(saved)
+            result.update(image_chart_geometry(wcs, data.shape[1], data.shape[0]))
+            markers = project_chart(wcs, guides, data.shape[1], data.shape[0])
     return {**result, "state": "succeeded", "solver": saved["solver"] if saved else "header", "configured": True,
         "message": "Plate solved." if saved
                    else "Catalog guides projected using the FITS header WCS. Verify them against the image; no new plate solve was performed.",
         "catalog_state": "ready" if guides else "unavailable", "chart_projection_version": 4 if saved else 1,
         "pixel_scale": float(np.mean(proj_plane_pixel_scales(wcs))) * 3600,
         "wcs_sha256": saved["wcs_sha256"] if saved else hashlib.sha256(wcs.to_header().tostring().encode()).hexdigest(),
-        "markers": project_chart(wcs, guides, data.shape[1], data.shape[0])}
+        "markers": markers}
 
 
 def solve_local(root, request):
@@ -471,6 +565,9 @@ def suggestions(root, request):
     digest = saved["wcs_sha256"] if saved else hashlib.sha256(wcs.to_header().tostring().encode()).hexdigest()
     if request.get("wcs_digest") and request["wcs_digest"] != digest:
         replacement = _ioo_guides(root, saved, reference, data, header, wcs)
+        if not replacement:
+            replacement = _soi_guides(root, saved, reference, data, header, wcs, parsed.planet_name,
+                                       selected=parsed.target, raw=raw)
         if not replacement or replacement[1]["wcs_sha256"] != request["wcs_digest"]:
             raise ValueError("The plate solution changed. Check comparison stars on the current reference.")
         wcs, saved = replacement

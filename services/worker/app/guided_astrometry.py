@@ -130,15 +130,20 @@ def _soi_pair(points, coordinates, initial, width, height, event, progress, *, a
     return _soi_pair_result(sides, initial, width, height)
 
 
+def soi_pair_geometry(left, right, width, height):
+    """confirm common orientation and detector gap"""
+    center = np.array([[width / 2, height / 2]])
+    seam = left.all_world2pix(right.all_pix2world(center, 0), 0)[0] - center[0]
+    return (30 < seam[0] < 80 and abs(seam[1]) < 12
+            and np.max(np.abs(left.wcs.pc - right.wcs.pc)) < .01
+            and np.array_equal(left.wcs.cdelt, right.wcs.cdelt))
+
+
 def _soi_pair_result(sides, initial, width, height):
     if len(sides) == 2:
         left, left_errors, left_ids = sides["LEFT"]
         right, right_errors, right_ids = sides["RIGHT"]
-        #confirm common orientation and detector gap
-        center = np.array([[width / 2, height / 2]])
-        seam = left.all_world2pix(right.all_pix2world(center, 0), 0)[0] - center[0]
-        if (left_ids.isdisjoint(right_ids) and 30 < seam[0] < 80 and abs(seam[1]) < 12
-                and np.max(np.abs(left.wcs.pc - right.wcs.pc)) < .01):
+        if left_ids.isdisjoint(right_ids) and soi_pair_geometry(left, right, width, height):
             for side, offset in (("LEFT", 0), ("RIGHT", width // 2)):
                 wcs = sides[side][0]
                 x, y = wcs.all_world2pix([initial.wcs.crval], 0)[0]
@@ -327,7 +332,7 @@ def _ioo_field(points, sky, original, existing, initial, width, height, progress
 
 
 def solve(data, header, planet_name, event=None, *, hints=None, catalog=None, progress=lambda message: None,
-          ioo_challenge=None):
+          ioo_challenge=None, soi_target=None):
     import sep
     from .image_scale import image_scale
     from .comparison_stars import number, query_gaia
@@ -344,6 +349,8 @@ def solve(data, header, planet_name, event=None, *, hints=None, catalog=None, pr
     if ioo and not ioo_conflict(header, data.shape, ioo_challenge):
         raise NoGuidedSolution('No conflicting Liverpool IO:O solution to verify.')
     soi = header.get("NLLAYOUT") in ("soi-563", "soi-568") and (width, height) == (2048, 2028)
+    if soi_target is not None and (not soi or ioo):
+        raise NoGuidedSolution("This image does not have two SOI detectors.")
     rise = ((width, height) == (513, 513) and header.get("TELESCOP") == "Liverpool Telescope"
             and header.get("INSTRUME") == "RISE" and header.get("CCDXBIN") == header.get("CCDYBIN") == 2)
     pixels = np.array(data, dtype=np.float64, order="C", copy=True)
@@ -425,6 +432,15 @@ def solve(data, header, planet_name, event=None, *, hints=None, catalog=None, pr
         if timestamp is None:
             raise NoGuidedSolution('The observation date is invalid for catalog proper-motion correction.')
         sky = sky.apply_space_motion(new_obstime=timestamp)
+    if soi_target is not None:
+        #require a unique motion-corrected catalog target
+        target = SkyCoord(*soi_target, unit="deg")
+        distances = target.separation(sky).arcsec / scale
+        if not np.any(distances <= 2.) or np.count_nonzero(distances <= 6.) != 1:
+            raise NoGuidedSolution("The SOI target has no unique Gaia counterpart.")
+        #keep the original field catalog
+        initial.wcs.crval = [target.ra.deg, target.dec.deg]
+        initial.wcs.set()
     if event.is_set():
         raise InterruptedError
     progress(f"Matching {len(points)} image stars to {len(rows)} catalog stars…")
@@ -435,7 +451,7 @@ def solve(data, header, planet_name, event=None, *, hints=None, catalog=None, pr
             if not verified:
                 raise NoGuidedSolution('No independently verified Liverpool IO:O correction.')
             wcs, metrics = verified
-        elif sparse:
+        elif sparse or soi_target is not None:
             wcs, metrics = _soi_pair(points, sky, initial, width, height, event, progress, attempts=attempts)
         elif soi:
             wcs, metrics = _soi_field(points, sky, initial, width, height, event, progress)

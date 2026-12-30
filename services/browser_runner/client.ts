@@ -2341,8 +2341,12 @@ export class BrowserWorkspace {
       solver: request.solver ?? "auto" };
     const automaticIoo = context.solver === "auto" && request.force !== true
       && (request.automatic_ioo === true || request.automatic_ioo === "true") && job.sourceName?.startsWith("Liverpool-");
+    const automaticSoi = context.solver === "auto" && request.force !== true
+      && (request.automatic_soi === true || request.automatic_soi === "true") && job.sourceName?.startsWith("NOIRLab-")
+      && job.telescope === "SOAR 4.1 m";
     //keep auto verification on this device
-    const localContext = automaticIoo ? { ...context, automatic_ioo: true } : context;
+    const localContext = automaticIoo ? { ...context, automatic_ioo: true }
+      : automaticSoi ? { ...context, automatic_soi: true } : context;
     const key = `${job.id}/plate:${canonical({ ...context, solver: undefined })}`;
     const pendingPlate = this.localPlates.get(key);
     //status and stop bypass running computation
@@ -2386,7 +2390,8 @@ export class BrowserWorkspace {
       signal?.throwIfAborted();
       const previousSolve = this.cache.get(key) as Json | undefined;
       const stale = automaticIoo ? previousSolve?.solver === "astap" && previousSolve.automatic_ioo !== true
-        : previousSolve?.ioo_validation_version !== undefined;
+        : automaticSoi ? previousSolve?.solver === "gaia-pattern" && previousSolve.automatic_soi !== true
+        : previousSolve?.ioo_validation_version !== undefined || previousSolve?.soi_validation_version !== undefined;
       const cached = stale ? undefined : previousSolve;
       const quickStatus = method === "GET" && request.background === "true";
       if (method === "GET" && cached && (quickStatus || !cached.reference_status_only) && !["queued", "uploading", "solving"].includes(String(cached.state))) return cached;

@@ -2413,6 +2413,42 @@ test('a previously completed installed solve returned on start is adopted with c
   h.workspace.dispose();
 });
 
+test('SOAR Auto verifies cached field matches locally and preserves manual detector choices', async () => {
+  const context = { reference_file: 'science/noirlab-' + 'a'.repeat(32) + '.fits.fz', revision: 'rev', planet_name: 'WASP-5 b' };
+  const saved = { ...context, state: 'succeeded', solver: 'gaia-pattern', wcs_sha256: 'original', markers: [] };
+  const h = browserAdapter({ networkOverride: async path => {
+    if (!path.includes('/solve?')) return;
+    assert.equal(path.includes('automatic_soi'), false);
+    return Response.json(saved);
+  } });
+  h.job.sourceName = 'NOIRLab-wasp-2008-10-21.zip';
+  h.job.telescope = 'SOAR 4.1 m';
+  const rpc = h.workspace.rpc.bind(h.workspace);
+  const requests = [];
+  h.workspace.rpc = (command, job, body) => {
+    if (command !== 'solve-adopt') return rpc(command, job, body);
+    requests.push(body.automatic_soi);
+    assert.equal(body.solution.wcs_sha256, 'original');
+    assert.equal(body.automatic_ioo, undefined);
+    return Promise.resolve(body.automatic_soi ? { ...saved, automatic_soi: true, soi_validation_version: 1,
+      wcs_sha256: 'corrected', superseded_wcs_sha256: 'original', markers: [{kind: 'catalog-target', pixel: [305, 1810]}] } : { ...saved });
+  };
+  const url = '/api/jobs/job/selection/solve?' + new URLSearchParams(context);
+  const manual = () => h.workspace.fetch(url).then(response => response.json());
+  const automatic = () => h.workspace.fetch(url + '&automatic_soi=true').then(response => response.json());
+  assert.equal((await manual()).wcs_sha256, 'original');
+  assert.deepEqual((await automatic()).markers[0].pixel, [305, 1810]);
+  assert.equal((await automatic()).wcs_sha256, 'corrected');
+  assert.equal((await manual()).wcs_sha256, 'original');
+  h.job.telescope = 'CTIO 1.0 m';
+  assert.equal((await automatic()).wcs_sha256, 'original');
+  h.job.telescope = 'SOAR 4.1 m';
+  h.job.sourceName = 'uploaded.zip';
+  assert.equal((await automatic()).wcs_sha256, 'original');
+  assert.deepEqual(requests, [undefined, true, undefined]);
+  h.workspace.dispose();
+});
+
 test('Liverpool Auto checks cached ASTAP guides locally and keeps manual guides separate', async () => {
   const context = { reference_file: 'science/frame.fits', revision: 'rev', planet_name: 'TRAPPIST-1 f' };
   const saved = { ...context, state: 'succeeded', solver: 'astap', wcs_sha256: 'original' };
