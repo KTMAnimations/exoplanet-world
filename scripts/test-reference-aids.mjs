@@ -234,7 +234,7 @@ function hookHarness(path, props, fetch, mocks = {}, timers = {}) {
       return timer;
     }, clearTimeout: timer => { if (timer) timer.cancelled = true; }, ...timers });
   const chart = exports.FinderChart?.(props).props.children;
-  const Component = exports.ResultPlot ?? exports.ReferenceAids ?? exports.ComparisonSuggestions ?? exports.ComparisonDiagnostics ?? chart?.type;
+  const Component = exports.ResultPlot ?? exports.ReferenceAids ?? exports.ComparisonSuggestions ?? exports.ComparisonDiagnostics ?? exports.AutoReview ?? chart?.type;
   if (chart) props = chart.props;
   return {
     async settle(nextProps) {
@@ -256,6 +256,37 @@ const aidProps = { jobId: 'job', reference: aidReference, planetName: 'K2-31 b',
   onPreview: () => {}, onSolution: () => {} };
 const solution = state => ({ ...aidReference, state, planet_name: aidProps.planetName, configured: true, calibrated: false });
 const nodes = tree => Array.isArray(tree) ? tree.flatMap(nodes) : tree && typeof tree === 'object' ? [tree, ...nodes(tree.props?.children)] : [];
+
+test('Auto gives an active solve its full time and reports only the current failure', async () => {
+  const timers = [], statuses = [];
+  const wait = (patience, giveUp) => ({
+    decision: { kind: 'wait', message: 'Plate solving the reference frame', patience, giveUp },
+    onStatus: status => statuses.push(status),
+  });
+  const harness = hookHarness('../src/components/auto-review.tsx', wait(120_000, 'Idle'), undefined, {
+    '@/lib/auto-mode': { useSiteUpdating: () => false },
+    '@/lib/background-timer': { backgroundTimeout(callback, delay) {
+      const timer = { callback, delay, cancelled: false };
+      timers.push(timer);
+      return () => { timer.cancelled = true; };
+    } },
+  });
+  await harness.settle();
+  await harness.settle(wait(1_800_000, 'Idle'));
+  await harness.settle(wait(1_800_000, 'Idle'));
+  assert.deepEqual(timers.map(timer => timer.delay), [120_000, 1_800_000]);
+  assert.ok(timers[0].cancelled);
+  timers[0].callback();
+  assert.equal(statuses.at(-1).state, 'working');
+  await harness.settle(wait(120_000, 'Idle'));
+  await harness.settle(wait(120_000, 'Failed to match'));
+  assert.equal(timers.length, 4);
+  assert.ok(timers.slice(0, 3).every(timer => timer.cancelled));
+  timers[3].callback();
+  assert.equal(statuses.at(-1).message, 'Failed to match');
+  harness.cleanup();
+  assert.ok(timers[3].cancelled);
+});
 
 test('Retry plot uses the observation transport and shows saved bytes without a page refresh', async () => {
   const calls = [], blobs = [], revoked = [];

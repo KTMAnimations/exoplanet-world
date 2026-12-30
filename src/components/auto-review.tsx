@@ -21,6 +21,12 @@ const DEFAULT_PATIENCE = 30 * 60_000;
 const STEP_SETTLE = 20_000;
 const STEP_REPEATS = 5;
 
+function decisionKey(decision: AutoDecision) {
+  if (decision.kind === "act") return `act:${decision.key}`;
+  if (decision.kind === "wait") return JSON.stringify(["wait", decision.message, decision.patience ?? DEFAULT_PATIENCE, decision.giveUp]);
+  return `blocked:${decision.bad ?? ""}:${decision.message}`;
+}
+
 //carries out review decisions for queue
 export function AutoReview<Step extends string>({ decision: asked, onStep, onStatus }: {
   decision: AutoDecision<Step>; onStep?: (step: Step) => void; onStatus?: (status: AutoReviewStatus) => void;
@@ -35,18 +41,19 @@ export function AutoReview<Step extends string>({ decision: asked, onStep, onSta
   const report = useRef(onStatus);
   useLayoutEffect(() => { latest.current = decision; report.current = onStatus; take.current = onStep; });
   const runs = useRef(new Map<string, number>());
-  const identity = decision.kind === "act" ? `act:${decision.key}` : `${decision.kind}:${decision.kind === "blocked" && decision.bad || ""}:${decision.message}`;
+  const identity = decisionKey(decision);
   useEffect(() => {
     const current = latest.current;
     if (current.kind === "blocked") { report.current?.({ state: "blocked", message: current.message, ...(current.bad ? { bad: current.bad } : {}) }); return; }
     report.current?.({ state: "working", message: current.message });
     if (current.kind === "wait") {
-      const timer = setTimeout(() => report.current?.({ state: "blocked", message: current.giveUp ?? `No progress: ${current.message}` }), current.patience ?? DEFAULT_PATIENCE);
-      return () => clearTimeout(timer);
+      return backgroundTimeout(() => {
+        if (decisionKey(latest.current) === identity) report.current?.({ state: "blocked", message: current.giveUp ?? `No progress: ${current.message}` });
+      }, current.patience ?? DEFAULT_PATIENCE);
     }
     const count = runs.current.get(current.key) ?? 0;
     if (count >= STEP_REPEATS) { report.current?.({ state: "blocked", message: `${current.message} kept repeating.` }); return; }
-    let settle: ReturnType<typeof setTimeout> | undefined;
+    let settle: (() => void) | undefined;
     //hidden tab timers can lag
     const cancel = backgroundTimeout(() => {
       const step = latest.current;
@@ -54,9 +61,11 @@ export function AutoReview<Step extends string>({ decision: asked, onStep, onSta
       runs.current.set(step.key, count + 1);
       take.current?.(step.step);
       if (step.note) report.current?.({ state: "working", message: step.message, note: step.note });
-      settle = setTimeout(() => report.current?.({ state: "blocked", message: `${current.message} did not finish.` }), STEP_SETTLE);
+      settle = backgroundTimeout(() => {
+        if (decisionKey(latest.current) === identity) report.current?.({ state: "blocked", message: `${current.message} did not finish.` });
+      }, STEP_SETTLE);
     }, 0);
-    return () => { cancel(); clearTimeout(settle); };
+    return () => { cancel(); settle?.(); };
   }, [identity]);
   return null;
 }
