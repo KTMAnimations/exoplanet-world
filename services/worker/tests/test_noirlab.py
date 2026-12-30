@@ -19,6 +19,7 @@ from astropy.io import fits
 
 from app import noirlab
 from app.executions import ReductionCancelled
+from app.lco_downloads import DownloadCache
 from app.noirlab_metadata import ACKNOWLEDGEMENT, FILTER_ERROR, GEOMETRY_ERROR, LAYOUTS
 
 FIXTURES = Path(__file__).parent / "fixtures" / "noirlab"
@@ -630,16 +631,21 @@ class FakeCache:
             raise AssertionError(provider)
         self.root, self.manifest = root, manifest
         self.written, self.written_bytes, self.published = {}, 0, None
+        self.verified = {}
         self.names = {f"{noirlab.FOLDERS[item['role']]}/{item['filename']}" for item in manifest["files"]}
         FakeCache.last = self
 
     def read_verified(self, frame, limit):
         data = FakeCache.saved.get(frame["filename"])
-        return (data, hashlib.sha256(data).hexdigest()) if data else None
+        if data:
+            digest = hashlib.sha256(data).hexdigest()
+            self.verified[noirlab.FOLDERS[frame["role"]] + "/" + frame["filename"]] = (frame["filename"], digest)
+            return data, digest
 
     def write(self, frame, data, digest):
         assert hashlib.sha256(data).hexdigest() == digest
         self.written[frame["filename"]] = data
+        self.verified[noirlab.FOLDERS[frame["role"]] + "/" + frame["filename"]] = (frame["filename"], digest)
         self.written_bytes += len(data)
 
     def publish(self, manifest):
@@ -737,6 +743,73 @@ class ImportTests(unittest.TestCase):
         for item in manifest["files"]:
             with fits.open(io.BytesIO(cache.written[item["filename"]])) as hdus:
                 self.assertEqual(hdus[1].header.get("NLHOST"), "WASP-19" if item["role"] == "science" else None)
+
+    def test_review_reuses_checked_pixels_and_headers_only_for_unchanged_files(self):
+        from app import inspector, raw_archives
+        with patch("app.lco_downloads.DownloadCache", DownloadCache), \
+                patch.object(noirlab, "verify_checksums", wraps=noirlab.verify_checksums) as verify:
+            checks = raw_archives.import_archive(self.root, lambda *_: None, threading.Event())
+        self.assertEqual(verify.call_count, len(self.manifest["files"]))
+        self.assertEqual(len(checks), 12)
+        dataset = self.root / "dataset"
+        options = dict(archive=dataset / noirlab.PROVENANCE, dataset=dataset, output=self.root / "output",
+                       observer_code="TEST", build_initialization=False)
+        expected = inspector.prepare_observation(**options)
+        review = self.root / "observation-review.json"
+        original = review.read_bytes()
+        with patch.object(inspector, "_image_header", wraps=inspector._image_header) as read, \
+                patch.object(inspector, "frame_warning", wraps=inspector.frame_warning) as pixels:
+            self.assertEqual(inspector.prepare_observation(**options, raw_checks=checks), expected)
+            self.assertEqual(review.read_bytes(), original)
+            read.assert_not_called()
+            pixels.assert_not_called()
+            image = next((dataset / "science").iterdir())
+            data = image.read_bytes()
+            replacement = self.root / "replacement"
+            replacement.write_bytes(data)
+            replacement.replace(image)
+            self.assertEqual(inspector.prepare_observation(**options, raw_checks=checks), expected)
+            self.assertEqual(review.read_bytes(), original)
+            read.assert_called_once_with(image)
+            pixels.assert_called_once_with(image)
+            image.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+            with self.assertRaisesRegex(ValueError, "integrity check"):
+                inspector.prepare_observation(**options, raw_checks=checks)
+
+    def test_conversion_overlaps_four_transfers_without_a_fifth_request(self):
+        first = None
+        four, release = threading.Event(), threading.Event()
+        get, convert = FakeSession.get, noirlab._transcode_verified
+        active = 0
+        lock = threading.Lock()
+
+        def transfer(session, url, **kwargs):
+            nonlocal active, first
+            with lock:
+                if first is None:
+                    first = url
+                block = url != first and not release.is_set()
+                if block:
+                    active += 1
+                    if active == 4:
+                        four.set()
+            if block:
+                self.assertTrue(release.wait(10))
+            return get(session, url, **kwargs)
+
+        def processing(data, item, *args, **kwargs):
+            if item["url"] == first:
+                try:
+                    self.assertTrue(four.wait(5))
+                    self.assertFalse(noirlab.TRANSFERS.acquire(blocking=False))
+                finally:
+                    release.set()
+            return convert(data, item, *args, **kwargs)
+
+        with patch("app.archive_downloads.download_workers", return_value=4), \
+                patch("app.archive_downloads.overlap_downloads", return_value=True), \
+                patch.object(FakeSession, "get", transfer), patch.object(noirlab, "_transcode_verified", processing):
+            self.assertIsNotNone(self.run_import().published)
 
     def test_slow_first_frame_does_not_delay_saving_later_frames(self):
         files = self.manifest["files"]
@@ -957,7 +1030,9 @@ class ImportTests(unittest.TestCase):
         first = self.manifest["files"][0]
         stored, _ = noirlab.transcode(self.bodies[first["url"]], first, target="wasp19b", layout="ct09m-roi1024")
         FakeCache.saved = {first["filename"]: stored}
-        cache = self.run_import()
+        checks = noirlab.import_archive(self.root, lambda _, message: self.progress.append(message), threading.Event())
+        cache = FakeCache.last
+        self.assertEqual(checks[first["filename"]][0]["NLMD5"], first["id"])
         self.assertNotIn(first["url"], FakeSession.requested)
         self.assertNotIn(first["filename"], cache.written)
         record = cache.published["files"][0]

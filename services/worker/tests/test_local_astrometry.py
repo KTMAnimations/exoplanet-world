@@ -87,9 +87,9 @@ records.write_text(json.dumps(calls))
         self.executable.write_text(prefix + body)
         self.executable.chmod(0o755)
 
-    def _solve(self, hints=None, event=None, progress=None, timeout=5):
+    def _solve(self, hints=None, event=None, progress=None, timeout=5, **options):
         return local_astrometry.solve(self.content, self.root, 80, 60, hints or {},
-                                      event or Event(), progress or (lambda _: None), timeout_seconds=timeout)
+                                      event or Event(), progress or (lambda _: None), timeout_seconds=timeout, **options)
 
     def test_configuration_requires_executable_and_real_index_file(self):
         self.assertEqual(local_astrometry.configuration(), (self.executable.resolve(), self.indexes.resolve()))
@@ -169,6 +169,18 @@ if '--ra' not in args and '--scale-low' not in args:
         self.assertIn("--ra", calls[1]["args"])
         self.assertNotIn("--ra", calls[2]["args"])
         self.assertNotIn("--scale-low", calls[2]["args"])
+
+    def test_confirmed_pointing_relaxes_scale_without_scanning_the_sky(self):
+        self._program("pass")
+        hints = {"scale_est": .154, "center_ra": 15, "center_dec": 20, "radius": 2}
+        with self.assertRaisesRegex(local_astrometry.LocalAstrometryError, "could not match"):
+            self._solve(hints, timeout=300, allow_blind=False)
+        args = [call["args"] for call in json.loads(self.records.read_text())]
+        self.assertEqual([a[a.index("--cpulimit") + 1] for a in args], ["90", "30"])
+        self.assertTrue(all("--ra" in a and "--dec" in a for a in args))
+        self.assertEqual(["--scale-low" in a for a in args], [True, False])
+        for invalid in ({"center_ra": -1}, {"scale_est": 0}, {"scale_err": 100}):
+            self.assertEqual(local_astrometry._attempts({**hints, **invalid}, allow_blind=False)[-1], [])
 
     def test_the_frames_own_header_position_is_offered_for_star_verification_first(self):
         self._program("""

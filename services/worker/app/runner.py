@@ -349,6 +349,7 @@ def inspect_observation(
     request: ReductionRequest, *, build_initialization: bool = False, cancelled: Event | None = None,
     inspection_progress: Callable[[float, str], None] | None = None,
     lco_headers: dict[str, fits.Header] | None = None,
+    raw_checks: dict[str, tuple[fits.Header | None, str | None]] | None = None,
 ) -> ObservationMetadata:
     data_root = Path(os.environ.get("EXOPLANET_WORLD_DATA_ROOT", "/data")).resolve()
     work_root = Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", "/work")).resolve()
@@ -383,6 +384,7 @@ def inspect_observation(
         cancelled=cancelled,
         inspection_progress=inspection_progress,
         lco_headers=lco_headers,
+        raw_checks=raw_checks,
     )
 
 

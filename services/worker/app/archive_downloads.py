@@ -10,7 +10,7 @@ from .lco_resources import download_workers, overlap_downloads
 
 
 @contextmanager
-def completed_downloads(count, fetch, session_factory, cancelled, pool):
+def completed_downloads(count, fetch, session_factory, cancelled, pool, *, pipeline=False):
     """Yield indexed results as their sessions become available."""
     stopped = _Cancellation(cancelled if cancelled is not None else Event())
     pending = {}
@@ -23,7 +23,11 @@ def completed_downloads(count, fetch, session_factory, cancelled, pool):
         def items():
             check_cancelled(stopped)
             indices = iter(range(count))
-            for _ in range(min(count, download_workers())):
+            slots = download_workers()
+            if pipeline and overlap_downloads(slots):
+                #overlap conversion with transfers
+                slots += 1
+            for _ in range(min(count, slots)):
                 submit(next(indices), stack.enter_context(session_factory()))
             while pending:
                 check_cancelled(stopped)

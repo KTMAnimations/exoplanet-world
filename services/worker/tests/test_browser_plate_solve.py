@@ -132,6 +132,24 @@ class BrowserPlateSolveTests(unittest.TestCase):
         self.assertEqual(result["message"], "No matching star field")
         self.assertEqual(solver.status(self.job, request.model_copy(update={"attempt": uuid4()}))["state"], "idle")
 
+    def test_only_automatic_noirlab_solves_with_confirmed_pointing_avoid_blind_search(self):
+        reference = "science/noirlab-" + "a" * 32 + ".fits.fz"
+        request = solver.BrowserSolveRequest(**{**self.context, "reference_file": reference})
+        with patch.object(solver.astap, "configuration", return_value=None), \
+                patch.object(solver.local_astrometry, "configuration", return_value=(Path("/solver"), self.root)), \
+                patch("app.archive_host_positions.position", return_value=(15.001, 20.)) as position, \
+                patch.object(solver.local_astrometry, "solve", return_value=solution_bytes()) as native:
+            solver.start(self.job, request, image_bytes())
+            self.assertEqual(self.wait(request)["state"], "succeeded")
+            self.assertFalse(native.call_args.kwargs["allow_blind"])
+            position.assert_called_once_with("wasp12")
+            for change in ({"solver": "local-astrometry.net"}, {"reference_file": "science/frame.fits"},
+                           {"hints": {"scale_est": .154}}, {"hints": {**request.hints, "radius": 180}}):
+                self.assertFalse(solver._confirmed_archive_pointing(request.model_copy(update=change)))
+            for target in (None, (19., 20.)):
+                position.return_value = target
+                self.assertFalse(solver._confirmed_archive_pointing(request))
+
     def test_missing_header_position_uses_verified_planet_coordinates_for_native_solver(self):
         request = solver.BrowserSolveRequest(**{**self.context, "hints": {"scale_est": 18.}})
         received = []
@@ -149,8 +167,9 @@ class BrowserPlateSolveTests(unittest.TestCase):
         resolve.assert_called_once_with("WASP-12 b", timeout_seconds=8)
 
     def test_authenticated_api_bounds_images_binds_context_and_cancels_native_work(self):
-        from app.main import app
-        client = TestClient(app)
+        from app import main
+        self.enterContext(patch.object(main, "store", main.JobStore()))
+        client = TestClient(main.app)
         path = f"/browser/jobs/{self.job}/solve?context=" + json.dumps(self.context)
         headers = {"Authorization": "Bearer test-solve-token", "Content-Type": "application/fits"}
         self.assertEqual(client.get(path).status_code, 401)

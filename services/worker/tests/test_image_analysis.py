@@ -11,6 +11,19 @@ from app.preview import _overview_pixels, _pixel_preview
 
 
 class SharedImageAnalysisTests(unittest.TestCase):
+    def test_large_unsigned_frames_match_exact_median_and_absolute_deviation(self):
+        rng = np.random.default_rng(41)
+        for data in (rng.integers(0, 65536, (513, 513), dtype=np.uint16),
+                     rng.integers(432, 512, (1024, 514), dtype=np.uint16)[:, ::2],
+                     np.tile(np.array([0, 1, 65534, 65535], dtype=np.uint16), (512, 128)),
+                     np.full((512, 512), 65535, dtype=np.uint16)):
+            original = data.copy()
+            background = float(np.median(data))
+            noise = 1.4826 * float(np.median(np.abs(data.astype(float) - background)))
+            with patch("numpy.median", side_effect=AssertionError("full image median")):
+                self.assertEqual(ImageAnalysis(data).sky, (background, noise))
+            np.testing.assert_array_equal(data, original)
+
     def test_shared_statistics_preserve_dtype_sensitive_results_and_source_pixels(self):
         for dtype in (np.float64, np.float32, np.int16):
             with self.subTest(dtype=dtype):

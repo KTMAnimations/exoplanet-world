@@ -165,6 +165,24 @@ def start(job_id: UUID, request: BrowserSolveRequest, content: bytes) -> dict:
     return {**payload, **ready}
 
 
+def _confirmed_archive_pointing(request: BrowserSolveRequest) -> bool:
+    """Compare original image pointing with the saved host catalog."""
+    if request.solver != "auto" or not request.reference_file.startswith("science/noirlab-"):
+        return False
+    from .noirlab import NAME, HOST_RADIUS
+    if not NAME.fullmatch(request.reference_file.removeprefix("science/")):
+        return False
+    from .archive_host_positions import position, separation
+    from .lco_host_catalog import host_key
+    hints = request.hints
+    ra, dec = hints.get("center_ra"), hints.get("center_dec")
+    if (ra is None or dec is None or not 0 <= ra < 360 or not -90 <= dec <= 90
+            or not 1 <= hints.get("radius", 2.) <= 3):
+        return False
+    target = position(host_key(request.planet_name))
+    return target is not None and separation((ra, dec), target) <= HOST_RADIUS
+
+
 def _run(path, payload, content, request, event):
     def update(**changes):
         with plate_solver.lock:
@@ -201,7 +219,8 @@ def _run(path, payload, content, request, event):
             result = None
         if result is None:
             result = local_astrometry.solve(content, path.parent, payload["width"], payload["height"],
-                                            hints, event, progress, timeout_seconds=300)
+                                            hints, event, progress, timeout_seconds=300,
+                                            allow_blind=not _confirmed_archive_pointing(request))
         #keep only the validated transform
         with fits.open(io.BytesIO(result), memmap=False) as hdul:
             header = hdul[0].header.tostring()

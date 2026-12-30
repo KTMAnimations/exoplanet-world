@@ -42,10 +42,10 @@ def select(provider: str, run_id: str, fields: dict) -> dict:
     return module(provider).archive.select(run_id, query(provider, fields))
 
 
-def import_archive(root: Path, progress, cancelled=None) -> None:
+def import_archive(root: Path, progress, cancelled=None):
     for provider, manifest in MANIFESTS.items():
         if (root / manifest).is_file():
-            module(provider).import_archive(root, progress, cancelled)
+            return module(provider).import_archive(root, progress, cancelled)
 
 
 def close() -> None:

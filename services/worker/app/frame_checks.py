@@ -114,16 +114,23 @@ def image_statistics(data: np.ndarray, *, analysis=None) -> dict:
             "maximum_percent": maximum_percent, "warning": warning, "overexposed_percent": None}
 
 
+def image_warning(hdu) -> str | None:
+    try:
+        if hdu.header["NAXIS1"] * hdu.header["NAXIS2"] > 16_777_216:
+            return "Automatic pixel check unavailable: image exceeds the 16-million-pixel preview limit."
+        from .color_camera import identification_pixels
+        return image_statistics(identification_pixels(hdu.data, hdu.header))["warning"]
+    except (OSError, ValueError, TypeError, IndexError, KeyError):
+        return "Automatic pixel check could not read this FITS image."
+
+
 def frame_warning(file: Path) -> str | None:
     try:
         with fits.open(file, memmap=False) as hdus:
             hdu = next((item for item in hdus if item.header.get("NAXIS") == 2), None)
             if hdu is None:
                 return "Image is not two-dimensional."
-            if hdu.header["NAXIS1"] * hdu.header["NAXIS2"] > 16_777_216:
-                return "Automatic pixel check unavailable: image exceeds the 16-million-pixel preview limit."
-            from .color_camera import identification_pixels
-            return image_statistics(identification_pixels(hdu.data, hdu.header))["warning"]
+            return image_warning(hdu)
     except (OSError, ValueError, TypeError, IndexError, KeyError):
         return "Automatic pixel check could not read this FITS image."
 

@@ -280,6 +280,7 @@ def prepare_observation(
     cancelled: Event | None = None,
     inspection_progress: Callable[[float, str], None] | None = None,
     lco_headers: dict[str, fits.Header] | None = None,
+    raw_checks: dict[str, tuple[fits.Header | None, str | None]] | None = None,
 ) -> ObservationMetadata:
     check_cancelled(cancelled)
     from .lco_archive import directory_members as lco_members, is_lco_archive
@@ -294,7 +295,7 @@ def prepare_observation(
 
     def report_count(completed, total):
         nonlocal next_update
-        if not lco_headers:
+        if not lco_headers and not raw_checks:
             return True
         #always report stage boundaries
         now = monotonic()
@@ -327,9 +328,14 @@ def prepare_observation(
             inspection_progress(.4 + .6 * index / len(science), f"Reading FITS headers {index} of {len(science)}")
         relative = image.relative_to(dataset).as_posix()
         try:
-            header = lco_headers.get(identity(image.lstat())) if lco_headers else None
+            from .color_camera import bayer_pattern
+            key = identity(image.lstat()) if raw_checks or lco_headers else None
+            checked = raw_checks.get(key) if raw_checks and provider == "noirlab" else None
+            header = checked[0] if checked else lco_headers.get(key) if lco_headers else None
             if header is None:
                 header = _image_header(image)
+            elif checked:
+                bayer_pattern(header)
         except (OSError, ValueError, KeyError):
             frames.append({"path": relative, "name": image.name, "width": 0, "height": 0,
                            "observed_at": None, "jd": None, "error": "FITS image could not be read.", "warning": None})
@@ -338,14 +344,18 @@ def prepare_observation(
             jd = _frame_time(header)
             headers[relative] = header
             from .lco_pixels import is_banzai
-            from .color_camera import bayer_pattern
             pattern = bayer_pattern(header)
             saved = (relative, header["NAXIS1"], header["NAXIS2"], jd)
+            warning = None
+            if not calibrated and not is_banzai(header):
+                if checked:
+                    warning = checked[1]
+                else:
+                    warning = inspected[saved] if saved in inspected else frame_warning(image)
             frames.append({"path": relative, "name": image.name, "width": header["NAXIS1"],
                            "height": header["NAXIS2"], "observed_at": Time(jd, format="jd").isot,
                            "jd": jd, "error": None,
-                           #full frame lco checks run in background
-                           "warning": None if calibrated or is_banzai(header) else inspected[saved] if saved in inspected else frame_warning(image),
+                           "warning": warning,
                            **({"bayer_pattern": pattern} if pattern else {})})
         except (OSError, ValueError, KeyError) as exc:
             reason = str(exc)

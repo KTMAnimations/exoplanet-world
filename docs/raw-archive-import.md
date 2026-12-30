@@ -36,6 +36,8 @@ The index is `$WORK_ROOT/noirlab-index.json`. It searches positions from `archiv
 
 The worker can import two NOIRLab observations at once, sharing up to four simultaneous frame requests. Other archives use separate import slots. Each account can have one active or queued download across all archives. Verified frames are saved as they finish so a retry can reuse them, even if an earlier frame timed out. The published observation keeps the original frame order.
 
+With enough memory, the next transfer can start while the worker converts a frame. At most two frames are converted at once. The worker checks science pixels during lossless verification or while reading a saved frame on retry. Inspection reuses warnings and up to 100,000 header cards per import for unchanged files. Replaced files go through the full integrity and image checks.
+
 Labels often do not name the target ("pointing", "test", "pluto"). The index finds sequences by position. When the label resolves to no host, import takes the catalog host nearest the median pointing (within 0.1°) and stores it as `NLHOST` on the science frames. Review uses it to find the planet.
 
 Old files have no FITS checksums and the archive md5 no longer matches, so a download must match the archive's file size. Some files are damaged in NOIRLab's own copy: the size matches but rows will not decode. A science frame is dropped only if a second download returns identical bytes. Dropped frames are listed under `damaged` in `noirlab-source.json` and the provenance, and the observing notes give the count. More than one in ten damaged science frames, or any damaged calibration frame, stops the import.

@@ -1,6 +1,7 @@
 """public raw noirlab imaging with pinned frames"""
 from collections import Counter, OrderedDict
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import date, datetime, timezone
 import hashlib
 import io
@@ -9,7 +10,7 @@ import math
 from pathlib import Path
 import re
 from statistics import median
-from threading import Lock
+from threading import BoundedSemaphore, Lock
 import time
 import warnings
 
@@ -30,8 +31,10 @@ NAME = re.compile(r"noirlab-[a-f0-9]{32}\.fits\.fz")
 MAX_FRAMES = 5000
 MAX_FILE = 64 * 1024**2          #unbinned y4kcam frames are 12 23 mb
 MAX_ROWS = 20_000                #one search response holds few thousand files
-#share four requests between observations
-DOWNLOADS = ThreadPoolExecutor(max_workers=4, thread_name_prefix="noirlab-frame")
+#share transfers and bound decoded images
+TRANSFERS = BoundedSemaphore(4)
+CONVERSIONS = BoundedSemaphore(2)
+DOWNLOADS = ThreadPoolExecutor(max_workers=6, thread_name_prefix="noirlab-frame")
 SUPPORTED = {("ct09m", "ccd_imager"), ("ct1m", "y4kcam"), ("soar", "soi")}
 FOLDERS = {"science": "science", "bias": "bias", "dark": "darks", "flat": "flats"}
 ROLES = {"object": "science", "zero": "bias", "bias": "bias", "dark": "dark",
@@ -635,10 +638,15 @@ def _expected_code(frame_entry):
 
 def transcode(data, frame_entry, *, target=None, layout=None, host=None):
     """transcode downloaded file to stored fits"""
+    verify_checksums(data)
+    stored, header, _ = _transcode_verified(data, frame_entry, target, layout, host, inspect=False)
+    return stored, header
+
+
+def _transcode_verified(data, frame_entry, target, layout, host, *, inspect):
     role = frame_entry["role"]
     if role not in FOLDERS:
         raise ValueError("Unexpected NOIRLab calibration role.")
-    verify_checksums(data)
     source_sha = hashlib.sha256(data).hexdigest()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
@@ -697,17 +705,26 @@ def transcode(data, frame_entry, *, target=None, layout=None, host=None):
         if check[1].data.dtype != image.dtype or not np.array_equal(check[1].data, image):
             raise ValueError("Lossless compression check failed for a NOIRLab frame.")
         written = check[1].header.copy()
-    return stored, written
+        warning = None
+        if inspect and role == "science":
+            from .frame_checks import image_warning
+            warning = image_warning(check[1])
+    return stored, written, warning
 
 
-def stored_header(stored):
-    """header of previously transcoded file"""
+def _inspect_saved(stored, item, layout):
+    """Inspect a verified frame reused on retry."""
+    from .frame_checks import image_warning
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         with fits.open(io.BytesIO(stored), memmap=False) as hdus:
             if len(hdus) != 2 or not isinstance(hdus[1], fits.CompImageHDU):
                 raise ValueError("Saved NOIRLab frame is unreadable. Start a new import.")
-            return hdus[1].header.copy()
+            header = hdus[1].header.copy()
+            if (text(header.get("NLMD5")) != item["id"] or text(header.get("NLROLE")) != item["role"]
+                    or text(header.get("NLLAYOUT")) != layout or not re.fullmatch(r"[a-f0-9]{64}", text(header.get("NLSRCSHA")))):
+                raise ValueError("Saved NOIRLab frames differ from the selected sequence. Start a new import.")
+            return header, image_warning(hdus[1]) if item["role"] == "science" else None
 
 
 
@@ -745,6 +762,17 @@ def check_manifest(manifest):
     return files
 
 
+@contextmanager
+def _slot(limit, stopped):
+    while not limit.acquire(timeout=.2):
+        check_cancelled(stopped)
+    try:
+        check_cancelled(stopped)
+        yield
+    finally:
+        limit.release()
+
+
 def import_archive(root: Path, progress, cancelled):
     if not (root / MANIFEST).is_file() or (root / "dataset" / PROVENANCE).is_file():
         return
@@ -758,6 +786,7 @@ def import_archive(root: Path, progress, cancelled):
         from .archive_downloads import completed_downloads
         cache = DownloadCache(root, manifest, provider="noirlab")
         total, signature, progress_lock = 0, None, Lock()
+        checks, remaining_cards = {}, 100_000
         target, layout, host = manifest.get("target"), manifest["layout"], manifest.get("host")
 
         def report(action):
@@ -768,7 +797,8 @@ def import_archive(root: Path, progress, cancelled):
             attempt = 0
             while True:
                 try:
-                    with session.get(item["url"], stream=True, timeout=(10, 60), allow_redirects=False) as response:
+                    with _slot(TRANSFERS, stopped), session.get(
+                            item["url"], stream=True, timeout=(10, 60), allow_redirects=False) as response:
                         if response.status_code == 403:
                             raise ValueError(NOT_PUBLIC)
                         if response.status_code in (404, 410):
@@ -792,13 +822,14 @@ def import_archive(root: Path, progress, cancelled):
                     check_cancelled(stopped)
                 attempt += 1
 
-        def convert(data, item):
+        def convert(data, item, stopped):
             try:
-                stored, header = transcode(data, item, target=target, layout=layout, host=host)
+                with _slot(CONVERSIONS, stopped):
+                    stored, header, warning = _transcode_verified(data, item, target, layout, host, inspect=True)
             except UnusableFrame as error:
                 #skip one bad calibration frame
-                return None, str(error), hashlib.sha256(data).hexdigest(), None
-            return stored, header, header["NLSRCSHA"], None
+                return None, str(error), hashlib.sha256(data).hexdigest(), None, None
+            return stored, header, header["NLSRCSHA"], None, warning
 
         def fetch(index, session, stopped):
             check_cancelled(stopped)
@@ -806,24 +837,23 @@ def import_archive(root: Path, progress, cancelled):
             saved = cache.read_verified(item, MAX_FILE)
             if saved:
                 stored, digest = saved
-                header = stored_header(stored)
-                if (text(header.get("NLMD5")) != item["id"] or text(header.get("NLROLE")) != item["role"]
-                        or text(header.get("NLLAYOUT")) != layout or not re.fullmatch(r"[a-f0-9]{64}", text(header.get("NLSRCSHA")))):
-                    raise ValueError("Saved NOIRLab frames differ from the selected sequence. Start a new import.")
-                return stored, header, text(header["NLSRCSHA"]), digest
+                with _slot(CONVERSIONS, stopped):
+                    header, warning = _inspect_saved(stored, item, layout)
+                return stored, header, text(header["NLSRCSHA"]), digest, warning
             data = download(item, session, stopped)
             try:
-                return convert(data, item)
+                return convert(data, item, stopped)
             except DamagedImage:
                 again = download(item, session, stopped)
                 if hashlib.sha256(again).digest() != hashlib.sha256(data).digest():
                     #transfer fault so archive copy fine
-                    return convert(again, item)
-                return None, None if item["role"] == "science" else CALIBRATION_DAMAGED, hashlib.sha256(data).hexdigest(), None
+                    return convert(again, item, stopped)
+                reason = None if item["role"] == "science" else CALIBRATION_DAMAGED
+                return None, reason, hashlib.sha256(data).hexdigest(), None, None
 
         report("Downloading")
-        with completed_downloads(len(files), fetch, requests.Session, cancelled, DOWNLOADS) as downloads:
-            for index, (stored, header, source_sha, saved_digest) in downloads:
+        with completed_downloads(len(files), fetch, requests.Session, cancelled, DOWNLOADS, pipeline=True) as downloads:
+            for index, (stored, header, source_sha, saved_digest, warning) in downloads:
                 check_cancelled(cancelled)
                 item = files[index]
                 if stored is None and item["role"] != "science":
@@ -848,6 +878,13 @@ def import_archive(root: Path, progress, cancelled):
                                    total_bytes=total, written_bytes=cache.written_bytes)
                 if saved_digest is None:
                     cache.write(item, stored, digest)
+                if item["role"] == "science":
+                    key = cache.verified["science/" + item["filename"]][0]
+                    #bound retained headers across long nights
+                    keep = len(header) <= remaining_cards
+                    checks[key] = (header if keep else None, warning)
+                    if keep:
+                        remaining_cards -= len(header)
                 provenance.append({**{k: v for k, v in item.items() if k != "url"},
                                    "path": f"{FOLDERS[item['role']]}/{item['filename']}", "bytes": len(stored),
                                    "sha256": digest, "source_sha256": source_sha, "transform": transform_note(layout)})
@@ -877,5 +914,6 @@ def import_archive(root: Path, progress, cancelled):
             temporary.replace(root / MANIFEST)
         cache.publish({**{k: v for k, v in manifest.items() if k != "files"}, "files": provenance,
                        "acknowledgement": ACKNOWLEDGEMENT, "imported_at": datetime.now(timezone.utc).isoformat()})
+        return checks
     except ArchiveUnavailable as error:
         raise ValueError(f"{error} Verified {len(provenance):,} of {len(files):,} frames. Retry; completed frames are saved.") from error

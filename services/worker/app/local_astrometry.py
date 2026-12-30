@@ -72,7 +72,7 @@ def _finite(value):
         return None
 
 
-def _attempts(hints: dict) -> list[list[str]]:
+def _attempts(hints: dict, *, allow_blind=True) -> list[list[str]]:
     position, scale = [], []
     ra, dec, radius = (_finite(hints.get(key)) for key in ("center_ra", "center_dec", "radius"))
     if ra is not None and dec is not None and 0 <= ra < 360 and -90 <= dec <= 90:
@@ -89,7 +89,7 @@ def _attempts(hints: dict) -> list[list[str]]:
     attempts = [position + scale]
     if scale:
         attempts.append(position)
-    if position:
+    if position and (allow_blind or not scale):
         attempts.append([])
     return attempts
 
@@ -172,7 +172,7 @@ def _terminate_group(process):
 
 
 def solve(content: bytes, work_root: Path, width: int, height: int,
-          hints: dict, event: Event, progress, *, timeout_seconds: float = 300) -> bytes:
+          hints: dict, event: Event, progress, *, timeout_seconds: float = 300, allow_blind: bool = True) -> bytes:
     config = configuration()
     if config is None:
         raise LocalAstrometryError("Local Astrometry.net is unavailable on the server.")
@@ -239,7 +239,7 @@ def solve(content: bytes, work_root: Path, width: int, height: int,
             except (OSError, ValueError):
                 return
 
-        attempts = _attempts(hints)
+        attempts = _attempts(hints, allow_blind=allow_blind)
         candidate = _candidate_wcs(hints, width, height)
         if candidate is not None:
             #test header position before searching
@@ -259,6 +259,9 @@ def solve(content: bytes, work_root: Path, width: int, height: int,
             #busy server needs over 30s
             elif number == 0 and "--ra" in constraints and "--scale-low" in constraints:
                 duration = min(90., remaining * .4)
+            elif number and "--ra" in constraints:
+                #keep the relaxed scale budget
+                duration = min(30., remaining / 3)
             else:
                 duration = remaining if number == len(attempts) - 1 else min(30., remaining / (len(attempts) - number + 1))
             attempt_deadline = min(deadline, time.monotonic() + duration)
