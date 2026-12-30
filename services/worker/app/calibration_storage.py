@@ -42,6 +42,16 @@ class CalibrationImages:
     def average(self, images):
         import ccdproc
         if self.browser_stack:
+            images = list(images)
+            if len(images) == 1:
+                import numpy as np
+                from astropy.nddata import CCDData
+                image = images[0]
+                if (image.data.dtype == np.float64 and (image.mask is None or not image.mask.any())
+                        and np.isfinite(image.data).all()):
+                    #single valid input averages to itself
+                    return CCDData(image.data + 0., mask=np.zeros(image.shape, dtype=bool),
+                                   unit=image.unit, wcs=deepcopy(image.wcs), meta=deepcopy(image.meta))
             #only pixels and masks reach wasm
             return process_strips(lambda *group: ccdproc.Combiner(group).average_combine(),
                                   *images, average=True, keep_uncertainty=False)

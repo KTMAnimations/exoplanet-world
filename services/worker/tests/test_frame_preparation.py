@@ -135,9 +135,9 @@ class FramePreparationTests(unittest.TestCase):
     def test_preparation_is_background_and_requests_share_one_task(self):
         entered, release = Event(), Event()
         original = CalibrationSession.prepare
-        def blocked(session, reference):
+        def blocked(session, reference, **options):
             entered.set(); release.wait(5)
-            return original(session, reference)
+            return original(session, reference, **options)
         try:
             with patch.object(CalibrationSession, "prepare", blocked):
                 start = self.manager.start(self.dataset, self.review, self.revision)
@@ -186,6 +186,22 @@ class FramePreparationTests(unittest.TestCase):
         self.assertEqual(selected, staged)
         self.assertEqual(selected_report["cache_key"], staged_report["cache_key"])
         np.testing.assert_allclose(read_image(staged)[0], self.signals[0], atol=1e-10)
+
+    def test_native_preparation_reuses_pixels_and_reserves_only_missing_masters(self):
+        session = CalibrationSession(self.dataset)
+        with patch("app.calibration.require_space") as reserve, \
+                patch("app.frame_preparation.frame_warning", side_effect=AssertionError("reread image")), \
+                patch("app.frame_preparation.measure_background", side_effect=AssertionError("reread background")):
+            first = self.manager.measure(self.frames[0], session, self.revision)
+            second = self.manager.measure(self.frames[1], session, self.revision)
+            self.assertEqual(self.manager.measure(self.frames[0], session, self.revision), first)
+        self.assertEqual(first[0]["view"], "calibrated")
+        self.assertEqual(second[0]["view"], "calibrated")
+        self.assertEqual([call.args[1] for call in reserve.call_args_list],
+                         [4 * self.signals[0].nbytes, self.signals[1].nbytes])
+        self.assertEqual(len(session._master_digests), 3)
+        session.release_images()
+        self.assertFalse(session._master_digests)
 
     def test_preview_sessions_reuse_classification_but_recheck_changed_originals(self):
         from app import calibration
@@ -372,7 +388,7 @@ class FramePreparationTests(unittest.TestCase):
         prepare = CalibrationSession.prepare
         order = []
         previous_session = None
-        def tracked(session, reference):
+        def tracked(session, reference, **options):
             nonlocal previous_session
             if previous_session is not None and previous_session is not session:
                 self.assertEqual(previous_session.read.cache_info().currsize, 0)
@@ -381,7 +397,7 @@ class FramePreparationTests(unittest.TestCase):
             if len(order) == 1:
                 entered.set()
                 self.assertTrue(release.wait(5))
-            return prepare(session, reference)
+            return prepare(session, reference, **options)
         try:
             with patch('app.frame_preparation.BATCH_FRAMES', 2), \
                  patch.object(CalibrationSession, 'prepare', tracked), \
@@ -406,10 +422,10 @@ class FramePreparationTests(unittest.TestCase):
         shutil.copytree(self.dataset, other)
         entered, release = Event(), Event()
         prepare = CalibrationSession.prepare
-        def blocked(session, reference):
+        def blocked(session, reference, **options):
             entered.set()
             self.assertTrue(release.wait(5))
-            return prepare(session, reference)
+            return prepare(session, reference, **options)
         try:
             with patch.object(CalibrationSession, 'prepare', blocked):
                 self.manager.start(self.dataset, self.review, self.revision)
@@ -426,10 +442,10 @@ class FramePreparationTests(unittest.TestCase):
     def test_active_cancellation_waits_for_the_writer_and_does_not_schedule_another_turn(self):
         entered, release = Event(), Event()
         prepare = CalibrationSession.prepare
-        def blocked(session, reference):
+        def blocked(session, reference, **options):
             entered.set()
             self.assertTrue(release.wait(5))
-            return prepare(session, reference)
+            return prepare(session, reference, **options)
         try:
             with patch.object(CalibrationSession, 'prepare', blocked), ThreadPoolExecutor(max_workers=1) as calls:
                 self.manager.start(self.dataset, self.review, self.revision)

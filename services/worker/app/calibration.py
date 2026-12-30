@@ -7,6 +7,7 @@ import json
 import re
 import sys
 import tempfile
+import weakref
 from functools import lru_cache
 from pathlib import Path
 
@@ -23,7 +24,7 @@ from .reference_context import reference_context
 from .inspector import FITS_SUFFIXES, _header_value, _frame_kind, _image_header, calibration_mismatch
 
 
-def read_image(path: Path, *, calibrated: bool = False) -> tuple[np.ndarray, fits.Header]:
+def read_image(path: Path, *, calibrated: bool = False, keep_uint16: bool = False) -> tuple[np.ndarray, fits.Header]:
     #no mmap, workerfs only supports bounded reads
     with fits.open(path, memmap=False) as hdul:
         from .lco_pixels import is_banzai, banzai_pixels
@@ -35,7 +36,10 @@ def read_image(path: Path, *, calibrated: bool = False) -> tuple[np.ndarray, fit
         if is_banzai(hdu.header):
             data, header, _, _ = banzai_pixels(hdul)
             return data, header
-        return np.array(hdu.data, dtype=np.float64), hdu.header.copy()
+        data = hdu.data
+        if keep_uint16 and data is not None and data.dtype == np.uint16:
+            return data, hdu.header.copy()
+        return np.array(data, dtype=np.float64), hdu.header.copy()
 
 
 @lru_cache(maxsize=4096)
@@ -193,10 +197,22 @@ class CalibrationSession:
         #avoid retaining masters through bound methods
         self.digest = digest
         self._masters = None
+        self._master_digests = {}
 
     def release_images(self):
         self._masters = None
+        self._master_digests.clear()
         self.read.cache_clear()
+
+    def master_digest(self, name, master):
+        #reuse hashes within one calibration group
+        cached = self._master_digests.get(name)
+        if cached is None or cached[0]() is not master:
+            digest = hashlib.sha256(json.dumps([master.data.shape, str(master.unit)]).encode())
+            digest.update(np.ascontiguousarray(master.data).view(np.uint8))
+            digest.update(np.ascontiguousarray(master.mask, dtype=bool).view(np.uint8))
+            self._master_digests[name] = weakref.ref(master), digest.hexdigest()
+        return self._master_digests[name][1]
 
     def prepare(self, reference, *, decoded=None):
         return prepare_frame(self.dataset, reference, session=self, decoded=decoded)
@@ -222,9 +238,10 @@ class CalibrationSession:
         source = self.dataset / reference["reference_file"]
         header = self.header(source)
         from .lco_pixels import is_banzai
-        data = None if is_banzai(header) else read_image(source)[0]
+        #promote raw integers during correction
+        data = None if is_banzai(header) else read_image(source, keep_uint16=True)[0]
         calibrated, report, masters = _calibrate(self, data, header, inventory)
-        return calibrated, header, report, masters
+        return np.asarray(calibrated, dtype=np.float64), header, report, masters
 
     def darks_for(self, header, bias_available, warnings):
         entries, skipped = [], []
@@ -320,7 +337,7 @@ def _build_masters(session: CalibrationSession, frames, images):
                                       data_exposure=entry["exposure"] * u.s, scale=bias is not None)
         flats.append(flat if len(frames["flat"]) == 1 else images.save(flat))
         del flat, flat_pixels
-    master = normalization = normalized = None
+    master = normalization = None
     if flats:
         master = images.average(flats)
         flats.clear()
@@ -331,11 +348,13 @@ def _build_masters(session: CalibrationSession, frames, images):
         master.mask = ~valid
         master.data[~valid] = np.nan
         normalization = float(np.mean(master.data[valid]))
-        #only native jobs persist normalized masters
-        if sys.platform != "emscripten":
-            normalized = process_strips(lambda part: part.divide(normalization), master)
+        #share normalized pixels across the sequence
+        if sys.platform == "emscripten":
+            np.divide(master.data, normalization, out=master.data)
+        else:
+            master = process_strips(lambda part: part.divide(normalization), master)
     return {"bias": bias, "darks": darks, "dark_rate": dark_rate, "dark_warnings": dark_warnings,
-            "flat": master, "flat_normalization": normalization, "flat_normalized": normalized,
+            "flat": master, "flat_normalization": normalization,
             "flat_reports": flat_reports, "flat_warnings": flat_warnings, "flat_approximate": approximate}
 
 
@@ -350,20 +369,17 @@ def _calibrate(session: CalibrationSession, data, header, inventory):
         return _calibrate_stored(session, data, header, inventory, images)
 
 
-def _science_pixels(data, bias, dark, exposure, flat, normalization):
+def _science_pixels(data, bias, dark, exposure, normalized_flat):
     """apply ccdproc masters without unused uncertainties"""
-    masters = [image for image in (bias, dark, flat) if image is not None]
+    masters = [image for image in (bias, dark, normalized_flat) if image is not None]
     if any(image.shape != data.shape or image.unit != u.adu for image in masters):
         raise ValueError("Incompatible calibration image shape or units.")
+    masks = [image.mask for image in masters if image.mask is not None and image.mask.any()]
     #preserve ccdproc operation order and masks
     result = np.empty(data.shape, dtype=np.float64)
     for start in range(0, data.shape[0], 128):
         rows = slice(start, start + 128)
         output = result[rows]
-        invalid = ~np.isfinite(data[rows])
-        for image in masters:
-            if image.mask is not None:
-                invalid |= image.mask[rows]
         if bias is not None:
             np.subtract(data[rows], bias.data[rows], out=output)
         else:
@@ -373,9 +389,12 @@ def _science_pixels(data, bias, dark, exposure, flat, normalization):
             if exposure is not None:
                 correction = correction * exposure
             np.subtract(output, correction, out=output)
-        if flat is not None:
-            np.divide(output, flat.data[rows] / normalization, out=output)
-        output[invalid] = np.nan
+        if normalized_flat is not None:
+            np.divide(output, normalized_flat.data[rows], out=output)
+        if data.dtype != np.uint16:
+            output[~np.isfinite(data[rows])] = np.nan
+        for mask in masks:
+            output[mask[rows]] = np.nan
     return result
 
 
@@ -436,12 +455,11 @@ def _calibrate_stored(session: CalibrationSession, data, header, inventory, imag
     inventory["approximate"] |= built["flat_approximate"]
     flat_reports = deepcopy(built["flat_reports"])
     if built["flat"] is not None:
-        if built["flat_normalized"] is not None:
-            masters["flat-normalized"] = built["flat_normalized"]
+        if sys.platform != "emscripten":
+            masters["flat-normalized"] = built["flat"]
         steps.append("flat")
         inventory["flat_normalization"] = built["flat_normalization"]
-    calibrated = _science_pixels(data, bias, dark, exposure if dark_rate is not None else None,
-                                 built["flat"], built["flat_normalization"])
+    calibrated = _science_pixels(data, bias, dark, exposure if dark_rate is not None else None, built["flat"])
     if not np.isfinite(calibrated).any():
         raise ValueError("Calibration produced no finite pixels. Continue with the raw image.")
     inventory.update(applied=steps, full_calibration=steps == ["bias", "dark", "flat"],
@@ -505,9 +523,13 @@ def prepare_frame(dataset: Path, reference: dict, *, session=None, decoded=None)
         #browser reuses masters directly from session
         if inventory["numerical_runtime"]["platform"] == "wasm":
             masters = {}
+        shared_paths = {name: cache.parent / "masters" / f"{session.master_digest(name, master)}.fits"
+                        for name, master in masters.items()}
         if not inventory["unchanged_pixels"] and not inventory.get("on_demand"):
             temporary = cache / "reference.tmp.fits"
-            require_space(cache, calibrated.nbytes + sum(master.data.nbytes for master in masters.values()))
+            #existing masters require only hardlinks
+            require_space(cache, calibrated.nbytes + sum(master.data.nbytes for name, master in masters.items()
+                                                         if not shared_paths[name].exists()))
             product = fits.PrimaryHDU(calibrated, calibration_header(header, inventory))
             product.writeto(temporary, overwrite=True)
             temporary.replace(image)
@@ -515,10 +537,7 @@ def prepare_frame(dataset: Path, reference: dict, *, session=None, decoded=None)
                 decoded.append((calibrated, product.header.copy()))
         for name, master in masters.items():
             #store masters once, hard link names
-            digest = hashlib.sha256(json.dumps([master.data.shape, str(master.unit)]).encode())
-            digest.update(np.ascontiguousarray(master.data).view(np.uint8))
-            digest.update(np.ascontiguousarray(master.mask, dtype=bool).view(np.uint8))
-            shared = cache.parent / "masters" / f"{digest.hexdigest()}.fits"
+            shared = shared_paths[name]
             shared.parent.mkdir(exist_ok=True)
             if not shared.exists():
                 with tempfile.NamedTemporaryFile(dir=shared.parent, suffix=".fits", delete=False) as temporary:

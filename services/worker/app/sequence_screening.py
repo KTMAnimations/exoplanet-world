@@ -4,6 +4,8 @@ from pathlib import Path
 
 import numpy as np
 
+from .image_analysis import _median
+
 VERSION = 6
 #flag only pronounced background outliers
 FLAG_SIGMA = 8.0
@@ -26,7 +28,7 @@ def star_signal(data) -> float | None:
     if len(low) < 1000:
         return None
     count = max(50, len(low) // 5000)
-    return float(np.partition(low, len(low) - count)[-count:].mean() - np.median(low, overwrite_input=True))
+    return float(np.partition(low, len(low) - count)[-count:].mean() - _median(low, overwrite_input=True))
 
 
 def _upper_median(values: np.ndarray) -> float:

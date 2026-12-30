@@ -198,9 +198,9 @@ class FramePreparation:
         try:
             reference = {"reference_file": frame["path"], "revision": revision}
             decoded = []
-            file, report = session.prepare(reference, decoded=decoded) if overview is not None else session.prepare(reference)
+            file, report = session.prepare(reference, decoded=decoded)
             pixels = None
-            if report.get("on_demand") or (overview is not None and report.get("applied")):
+            if report.get("on_demand") or report.get("applied"):
                 #same pixels feed warning, playback and background
                 pixels, header = decoded.pop() if decoded else read_image(file, calibrated=True)
                 from .color_camera import identification_pixels
@@ -210,9 +210,9 @@ class FramePreparation:
                 statistics = image_statistics(display_pixels, analysis=analysis)
                 warning = statistics["warning"]
                 try:
-                    if overview is None:
+                    if overview is None and report.get("on_demand"):
                         warm_lco_preview(file, session.dataset.parent / "preview-calibration", display_pixels, header, statistics, analysis=analysis)
-                    elif playback:
+                    elif overview is not None and playback:
                         overview.update(_pixel_preview(display_pixels, header, max_size=512, statistics=statistics,
                                                        analysis=analysis, lossless_full=True))
                 except (OSError, ValueError):

@@ -47,6 +47,31 @@ def regression(root, bias):
 
 
 class CalibrationStorageTests(unittest.TestCase):
+    def test_browser_single_valid_average_matches_ccdproc_including_signed_zero(self):
+        import ccdproc
+        values = np.array([[-0., 0., -5.1], [12., 45., 9.3]])
+        image = CCDData(values.copy(), unit="adu", mask=np.zeros_like(values, dtype=bool), meta={"FILTER": "V"})
+        expected = ccdproc.Combiner([image]).average_combine()
+        with CalibrationImages(None, browser_stack=True) as storage, \
+                patch("ccdproc.Combiner", side_effect=AssertionError("unexpected combination")):
+            actual = storage.average(iter([image]))
+        self.assertEqual(actual.data.tobytes(), expected.data.tobytes())
+        np.testing.assert_array_equal(actual.mask, expected.mask)
+        self.assertEqual(actual.meta, image.meta)
+        self.assertFalse(np.shares_memory(actual.data, image.data))
+        self.assertFalse(np.shares_memory(actual.mask, image.mask))
+
+    def test_uint16_subtraction_promotes_before_correction(self):
+        from app.calibration import _science_pixels
+        values = np.array([[0, 1, 65535], [32768, 5, 10]], dtype=np.uint16)
+        bias = CCDData(np.full(values.shape, 110.), mask=values == 5, unit="adu")
+        dark = CCDData(np.full(values.shape, .125), mask=values == 10, unit="adu")
+        flat = CCDData(np.full(values.shape, 1.3), mask=values == 32768, unit="adu")
+        actual = _science_pixels(values, bias, dark, 17., flat)
+        expected = (values.astype(float) - 110. - .125 * 17.) / 1.3
+        expected[1, :] = np.nan
+        self.assertEqual(actual.tobytes(), expected.tobytes())
+
     def test_browser_stack_matches_native_pixels_masks_and_reports(self):
         for bias in (False, True):
             with self.subTest(bias=bias), tempfile.TemporaryDirectory() as temporary:
@@ -88,7 +113,7 @@ class CalibrationStorageTests(unittest.TestCase):
         expected = ccdproc.subtract_dark(expected, dark, data_exposure=57.3*u.s, dark_exposure=1*u.s, scale=True)
         expected = ccdproc.flat_correct(expected, flat, norm_value=normalization)
         expected.data[expected.mask] = np.nan
-        result = _science_pixels(values, bias, dark, 57.3, flat, normalization)
+        result = _science_pixels(values, bias, dark, 57.3, flat.divide(normalization))
         self.assertEqual(result.tobytes(), expected.data.tobytes())
         self.assertEqual(originals, [array.tobytes() for array in inputs])
 
