@@ -54,13 +54,11 @@ def with_globals(function, **overrides):
                         function.__name__, function.__defaults__, function.__closure__)
 
 
-def accelerated_lm(fit_lm):
-    """bind kernel to preliminary lm only"""
+def accelerated_transit(transit):
+    """share exact flux integration across fits"""
     if sys.platform != "emscripten":
-        return fit_lm
+        return transit
     try:
-        from .exotic_transit_cache import ExactTransitModels
-        transit = fit_lm.__globals__["transit"]
         pytransit = transit.__globals__["pytransit"]
         original = pytransit.__globals__["transit_flux_drop"]
         kernel = claret_kernel()
@@ -68,9 +66,9 @@ def accelerated_lm(fit_lm):
         z = np.linspace(0., 1.2, 137)
         u = [.4, -.15, .35, -.1]
         if kernel(u, .13, z).tobytes() != original(u, .13, z).tobytes():
-            return fit_lm
+            return transit
     except Exception:
-        return fit_lm
+        return transit
 
     def flux(u, p, z, method="claret", precision=3):
         nonlocal kernel
@@ -88,5 +86,14 @@ def accelerated_lm(fit_lm):
         return original(u, p, z, method=method, precision=precision)
 
     orbit = with_globals(pytransit, transit_flux_drop=flux)
-    model = ExactTransitModels(with_globals(transit, pytransit=orbit))
-    return with_globals(fit_lm, transit=model)
+    return with_globals(transit, pytransit=orbit)
+
+
+def accelerated_lm(fit_lm):
+    """cache the preliminary model separately"""
+    transit = fit_lm.__globals__.get("transit")
+    model = accelerated_transit(transit)
+    if model is transit:
+        return fit_lm
+    from .exotic_transit_cache import ExactTransitModels
+    return with_globals(fit_lm, transit=ExactTransitModels(model))

@@ -58,8 +58,7 @@ for ecc in (0., .12):
     for comp in [np.ones(len(times)), 1e5 * (1 + rng.normal(0, .002, len(times)))]:
         args = (times, target, comp, am, u, params, times)
         np.random.seed(42)
-        with cached_transit_models():
-            expected, t1, c1 = baseline(*args)
+        expected, t1, c1 = baseline(*args)
         state = np.random.bytes(4096)
         np.random.seed(42)
         with guarded_fitting(cli), cached_transit_models():
@@ -84,4 +83,31 @@ for ecc in (0., .12):
                 else:
                     assert got == value, key
 print("Verified 1000 Claret geometries, clipping, retained rows, reused fits and full circular and eccentric fits.")
+
+from app.exotic_sampling import reproducible_sampling
+from exotic.api import elca
+import random
+def nested(optimized):
+    prior = dict(rprs=.1, per=3., ars=12., ecc=0., inc=88.5, omega=90., tmid=2460641.5,
+                 u0=.4, u1=.2, u2=.1, u3=.05, a1=1., a2=0.)
+    times = np.linspace(prior["tmid"]-.08, prior["tmid"]+.08, 60)
+    airmass = np.linspace(1., 1.8, len(times))
+    flux = elca.transit(times, prior) * np.exp(.015*airmass) + np.sin(np.arange(len(times))) * 2e-5
+    bounds = dict(rprs=[0., .125], tmid=[prior["tmid"]-.005, prior["tmid"]+.005], inc=[83.5, 90.], a2=[-3., 3.])
+    np.random.seed(20261021)
+    random.seed(20261021)
+    original = elca.transit
+    from contextlib import nullcontext
+    with (cached_transit_models() if optimized else nullcontext()) as model, reproducible_sampling() as protocol:
+        if optimized:
+            assert model.original is not original
+        fit = elca.lc_fitter(times, flux, np.full(len(times), .0002), airmass, prior, bounds, mode='ns', verbose=False)
+    assert elca.transit is original
+    posterior = fit.results["weighted_samples"]
+    return (fit.parameters, fit.errors, fit.quantiles, fit.results["ncall"], protocol["fits"],
+            *(value.tobytes() for value in (fit.model, fit.detrended, fit.residuals, posterior["points"],
+                                             posterior["weights"], posterior["logl"])), np.random.bytes(4096))
+
+assert nested(False) == nested(True)
+print("Verified identical UltraNest samples, weights, likelihoods, uncertainty estimates, outputs and random stream.")
 `);

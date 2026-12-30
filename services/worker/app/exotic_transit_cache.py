@@ -6,6 +6,11 @@ import warnings
 
 import numpy as np
 
+try:
+    from .exotic_claret import accelerated_transit
+except ImportError:
+    from exotic_claret import accelerated_transit
+
 
 PARAMETERS = ('u0', 'u1', 'u2', 'u3', 'rprs', 'per', 'ars', 'ecc', 'inc', 'omega', 'tmid')
 
@@ -58,7 +63,7 @@ class ExactTransitModels:
 def cached_transit_models():
     from exotic.api import elca
     original = elca.transit
-    cached = ExactTransitModels(original)
+    cached = ExactTransitModels(accelerated_transit(original))
     elca.transit = cached
     try:
         yield cached
