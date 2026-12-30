@@ -299,6 +299,32 @@ class CalibrationTests(unittest.TestCase):
                 eso.archive.select(run_id, search, now=NOW)
 
 
+class DatasumTests(unittest.TestCase):
+    def test_matches_astropy_across_blocks_carries_and_padding(self):
+        shape = (137, 208)
+        for pixels in (np.zeros(shape, dtype=np.int16), np.full(shape, -1, dtype=np.int16),
+                       np.random.default_rng(23).integers(0, 65536, size=shape, dtype=np.uint16)):
+            with self.subTest(first=pixels[0, 0]):
+                buffer = io.BytesIO()
+                fits.PrimaryHDU(data=pixels).writeto(buffer, checksum=True)
+                raw = buffer.getvalue()
+                with fits.open(io.BytesIO(raw), do_not_scale_image_data=True) as hdus:
+                    header = hdus[0].header.copy()
+                    layout = hdus[0].fileinfo()
+                    self.assertEqual(hdus[0].verify_datasum(), 1)
+                self.assertTrue(eso._valid_datasum(raw, layout, header))
+                self.assertTrue(eso._valid_datasum(raw + b"trailing", layout, header))
+                self.assertFalse(eso._valid_datasum(raw[:-1], layout, header))
+                self.assertFalse(eso._valid_datasum(raw, layout, {}))
+                self.assertFalse(eso._valid_datasum(raw, layout, {"DATASUM": "bad"}))
+                for index in (layout["datLoc"], layout["datLoc"] + 2880, -1):
+                    damaged = bytearray(raw)
+                    damaged[index] ^= 1
+                    with fits.open(io.BytesIO(damaged), do_not_scale_image_data=True) as hdus:
+                        self.assertEqual(hdus[0].verify_datasum(), 0)
+                    self.assertFalse(eso._valid_datasum(damaged, layout, header))
+
+
 @unittest.skipIf(COMPRESS is None or eso.GZIP is None, "Synthetic .Z files need the Unix compress tool and gzip.")
 class TranscodeTests(unittest.TestCase):
     @classmethod
@@ -310,6 +336,13 @@ class TranscodeTests(unittest.TestCase):
         options.setdefault("host", "WASP-163")
         options.setdefault("programme", "0107.A-9009(C)")
         return eso.transcode(self.science if data is None else data, expected or self.science_frame, **options)
+
+    def test_all_signed_values_survive_unsigned_conversion(self):
+        pixels = np.zeros(eso.RAW_SHAPE[::-1], dtype=np.uint16)
+        pixels[20:52] = np.arange(65536, dtype=np.uint16).reshape(32, 2048)
+        stored, _ = self.transcode(compressed(raw_fits(pixels=pixels)))
+        with fits.open(io.BytesIO(stored), memmap=False) as hdus:
+            np.testing.assert_array_equal(hdus[1].data, pixels[20:2068])
 
     def test_overscan_rows_are_removed_and_pixels_survive_losslessly(self):
         stored, header = self.transcode()

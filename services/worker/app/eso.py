@@ -478,6 +478,23 @@ def check_frame(header, expected, *, host=None, programme=None):
         raise ValueError("An ESO image does not match the selected sequence.")
 
 
+def _valid_datasum(raw, layout, header):
+    try:
+        expected = int(header["DATASUM"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return False
+    span = layout["datSpan"]
+    if span <= 0 or span % 2880 or layout["datLoc"] + span > len(raw):
+        return False
+    #include padding in the fits checksum
+    words = np.frombuffer(raw, dtype=">u4", offset=layout["datLoc"], count=span // 4)
+    #bounded frames cannot overflow uint64
+    total = int(words.sum(dtype=np.uint64))
+    while total >> 32:
+        total = (total & 0xffffffff) + (total >> 32)
+    return total == expected
+
+
 def transcode(data, expected, *, host=None, programme=None, inspect=False, tile_rows=RICE_TILE_ROWS):
     """z bytes to lossless rice fits"""
     if len(data) > MAX_FILE:
@@ -503,7 +520,7 @@ def transcode(data, expected, *, host=None, programme=None, inspect=False, tile_
             raise ValueError("This SPECULOOS image geometry is not verified yet.")
         check_frame(header, expected, host=host, programme=programme)
         #datasum is the end to end check
-        if "DATASUM" not in header or primary.verify_datasum() != 1:
+        if not _valid_datasum(raw, layout, header):
             raise DamagedImage("An ESO image failed its checksum. Retry the import.")
         if header.get("BSCALE", 1) != 1 or header.get("BZERO") != 32768:
             raise ValueError("This SPECULOOS pixel encoding is not verified yet.")
@@ -511,7 +528,8 @@ def transcode(data, expected, *, host=None, programme=None, inspect=False, tile_
         if stored.dtype.kind != "i" or stored.dtype.itemsize != 2 or stored.shape != RAW_SHAPE[::-1]:
             raise ValueError("This SPECULOOS pixel encoding is not verified yet.")
         #stored plus 32768 gives unsigned counts
-        pixels = (stored[OVERSCAN_ROWS:RAW_SHAPE[1] - OVERSCAN_ROWS].astype(np.int32) + 32768).astype(np.uint16)
+        pixels = stored[OVERSCAN_ROWS:RAW_SHAPE[1] - OVERSCAN_ROWS].astype(np.uint16)
+        pixels += np.uint16(32768)
         output = header.copy()
     for key in ("SIMPLE", "BITPIX", "NAXIS", "NAXIS1", "NAXIS2", "EXTEND", "BZERO", "BSCALE", "CHECKSUM", "DATASUM"):
         output.remove(key, ignore_missing=True, remove_all=True)
