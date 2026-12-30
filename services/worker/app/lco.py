@@ -503,7 +503,7 @@ def _import_archive(root: Path, progress, cancelled: Event) -> dict[str, fits.He
     from .lco_downloads import DownloadCache
     #keep finished originals across restarts
     cache = DownloadCache(root, manifest)
-    total, provenance, shape = 0, [], None
+    total, provenance, shape = 0, {}, None
     headers = {}
     remaining_cards = 100_000
     from .lco_resources import check_import_space, memory_required
@@ -516,7 +516,7 @@ def _import_archive(root: Path, progress, cancelled: Event) -> dict[str, fits.He
     if raw_by_id is None:
         raw_by_id = _refresh_sequence(manifest, started, cancelled)
     with prefetch_images(files, raw_by_id, cache, root, cancelled, progress) as downloads:
-        for index, (data, saved_digest) in enumerate(downloads):
+        for index, (data, saved_digest) in downloads:
             check_cancelled(cancelled)
             frame = files[index]
             header = validated_header(data, frame)
@@ -525,7 +525,7 @@ def _import_archive(root: Path, progress, cancelled: Event) -> dict[str, fits.He
                 raise ValueError("This LCO sequence mixes image dimensions. Import a consistent observation instead.")
             shape = dimensions
             memory = memory_required(len(files), *dimensions)
-            resources = check_import_space(root, len(files), *dimensions, downloaded=index + 1,
+            resources = check_import_space(root, len(files), *dimensions, downloaded=len(provenance) + 1,
                                            total_bytes=total + len(data), written_bytes=cache.written_bytes)
             resources["memory_bytes"] = memory
             total += len(data)
@@ -537,9 +537,9 @@ def _import_archive(root: Path, progress, cancelled: Event) -> dict[str, fits.He
             if len(header) <= remaining_cards:
                 headers[cache.verified[name][0]] = header
                 remaining_cards -= len(header)
-            provenance.append({**frame, "path": name, "bytes": len(data), "sha256": digest})
+            provenance[index] = {**frame, "path": name, "bytes": len(data), "sha256": digest}
             del data
     check_cancelled(cancelled)
-    cache.publish({**manifest, "files": provenance, "resources": resources,
+    cache.publish({**manifest, "files": [provenance[i] for i in range(len(files))], "resources": resources,
                    "imported_at": datetime.now(timezone.utc).isoformat()})
     return headers

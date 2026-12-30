@@ -8,13 +8,21 @@ from time import monotonic
 
 from .executions import check_cancelled
 from .lco_prefetch import _Cancellation
-from .lco_resources import download_workers, overlap_downloads
+from . import lco_resources
 
 
 UNCHECKED = object()
 _retry_warnings = OrderedDict()
 _warning_lock = Lock()
 _warning_limit = 8192
+
+
+def download_workers():
+    return lco_resources.download_workers()
+
+
+def overlap_downloads(workers):
+    return lco_resources.overlap_downloads(workers)
 
 
 def remember_retry_warnings(verified, checks):

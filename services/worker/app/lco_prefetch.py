@@ -1,7 +1,5 @@
 """bounded prefetch with ordered publishing"""
-from collections import deque
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, contextmanager
+from contextlib import contextmanager
 from threading import Event, Lock
 from time import monotonic
 
@@ -28,21 +26,20 @@ class _Cancellation:
 
 @contextmanager
 def prefetch_images(files, raw_by_id, cache, root, cancelled, progress):
-    """yield bytes with verified digest"""
+    """yield verified frames in completion order"""
+    from .archive_downloads import completed_downloads
     from .lco import MAX_FILE, download_image, requests, safe_download
-    from .lco_resources import download_limit, download_workers, overlap_downloads
+    from .lco_resources import download_limit
 
-    stopped = _Cancellation(cancelled)
     progress_lock = Lock()
     completed = 0
     reported = None
     next_report = 0.
 
-    def update(_percentage, message):
+    def update(label, stopped):
         nonlocal reported, next_report
         with progress_lock:
             check_cancelled(stopped)
-            label = "Retrying" if message.startswith("Retrying") else "Checking saved" if message.startswith("Checking saved") else "Downloading"
             count = completed
             current = (label, count)
             if current == reported:
@@ -55,71 +52,32 @@ def prefetch_images(files, raw_by_id, cache, root, cancelled, progress):
             reported = current
             next_report = monotonic() + 2.
 
-    def fetch(index, session):
+    def fetch(index, session, stopped):
         check_cancelled(stopped)
         frame = files[index]
         url = raw_by_id[frame['id']].get('url', '')
         if not safe_download(url, frame['filename']):
             raise ValueError('This LCO frame changed or is no longer public. Search again; no frames were skipped.')
         saved = cache.read_verified(frame, min(MAX_FILE, download_limit()))
-        update(0, f"{'Checking saved' if saved else 'Downloading'} LCO FITS {index + 1} of {len(files)}")
-        if saved is None:
-            data = download_image(session, url, root, stopped, update, index, len(files))
-            digest = None
-        else:
-            data, digest = saved
+        update("Checking saved" if saved else "Downloading", stopped)
+        if saved is not None:
+            return saved
+        data = download_image(session, url, root, stopped, lambda *_: update("Retrying", stopped), index, len(files))
         check_cancelled(stopped)
-        return data, digest
+        return data, None
 
-    with ExitStack() as stack:
-        first_session = stack.enter_context(requests.Session())
-        pool = None
+    def items(downloads):
+        nonlocal completed
+        for index, result in downloads:
+            check_cancelled(cancelled)
+            yield index, result
+            del result
+            completed += 1
+            update("Downloading", cancelled)
 
-        def items():
-            nonlocal completed, pool
-            #check first file before concurrent downloads
-            yield fetch(0, first_session)
-            completed = 1
-            update(0, "Downloading")
-            slots = min(download_workers(), len(files) - 1)
-            if slots <= 1:
-                for index in range(1, len(files)):
-                    yield fetch(index, first_session)
-                    completed = index + 1
-                    update(0, "Downloading")
-                return
-            sessions = [first_session, *(stack.enter_context(requests.Session()) for _ in range(slots - 1))]
-            pool = ThreadPoolExecutor(max_workers=slots, thread_name_prefix='lco-download')
-            pending = deque(pool.submit(fetch, index, sessions[(index - 1) % slots]) for index in range(1, slots + 1))
-            next_index = slots + 1
-            overlap = overlap_downloads(slots)
-
-            def submit_next():
-                nonlocal next_index
-                if next_index < len(files):
-                    pending.append(pool.submit(fetch, next_index, sessions[(next_index - 1) % slots]))
-                    next_index += 1
-
-            while pending:
-                future = pending.popleft()
-                result = future.result()
-                del future
-                check_cancelled(stopped)
-                #refill buffer while consumer validates
-                if overlap:
-                    submit_next()
-                yield result
-                del result
-                completed += 1
-                update(0, "Downloading")
-                if not overlap:
-                    submit_next()
-
-        iterator = items()
+    with completed_downloads(len(files), fetch, requests.Session, cancelled, check_first=True) as downloads:
+        iterator = items(downloads)
         try:
             yield iterator
         finally:
-            stopped.stopped.set()
             iterator.close()
-            if pool is not None:
-                pool.shutdown(wait=True, cancel_futures=True)

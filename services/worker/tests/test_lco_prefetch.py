@@ -102,6 +102,43 @@ class PrefetchTests(unittest.TestCase):
         self.assertEqual(self.cache.read_verified(self.frames[0], 256 * 1024**2),
                          (expected, hashlib.sha256(expected).hexdigest()))
 
+    def test_retry_keeps_validated_frames_beyond_a_stalled_second_request(self):
+        saved, first_attempt = Event(), True
+        write = DownloadCache.write
+
+        def record(cache, frame, data, digest):
+            write(cache, frame, data, digest)
+            if len(cache.verified) == len(self.frames) - 1:
+                saved.set()
+
+        def download(session, url, root, cancelled, progress, index, total):
+            self.downloaded.append(index)
+            if index == 1 and first_attempt:
+                self.assertTrue(saved.wait(5))
+                raise ValueError("temporary archive failure")
+            return self.data[url]
+
+        from app.lco_resources import check_import_space
+        with patch('app.lco_resources.download_workers', return_value=2), \
+             patch('app.lco_resources.overlap_downloads', return_value=True), \
+             patch('app.lco.api_json', return_value={'results': self.raw}), \
+             patch('app.lco.download_image', side_effect=download), \
+             patch.object(DownloadCache, 'write', record), \
+             patch('app.lco_resources.check_import_space', wraps=check_import_space) as budget:
+            with self.assertRaisesRegex(ValueError, 'temporary archive failure'):
+                import_archive(self.root, lambda *_: None, Event())
+            self.assertFalse((self.root / 'dataset').exists())
+            self.assertEqual([call.kwargs['downloaded'] for call in budget.call_args_list], list(range(1, 9)))
+            for i, frame in enumerate(self.frames):
+                self.assertEqual(self.cache.read_verified(frame, 256 * 1024**2) is None, i == 1)
+            self.downloaded.clear()
+            first_attempt = False
+            import_archive(self.root, lambda *_: None, Event())
+        self.assertEqual(self.downloaded, [1])
+        published = json.loads((self.root / 'dataset/lco-provenance.json').read_text())
+        self.assertEqual([item['id'] for item in published['files']], [item['id'] for item in self.frames])
+        self.assertEqual(published['resources']['download_bytes'], sum(len(data) for data in self.data.values()))
+
     def test_progress_coalesces_fast_downloads_and_preserves_retries(self):
         now = 0.
         updates = []
