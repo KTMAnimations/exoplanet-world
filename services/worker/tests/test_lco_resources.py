@@ -23,6 +23,82 @@ from test_lco import raw_frame, image_data
 
 
 class ResourceTests(unittest.TestCase):
+    def test_detector_geometry_is_budgeted_before_raw_transfers(self):
+        from app.lco_resources import initial_import_bytes
+        files = [{"bytes_expected": 15_000_000}] * 112
+        base = initial_import_bytes({"files": files})
+        self.assertEqual(initial_import_bytes({"provider": "noirlab", "layout": "y4kcam-1x1", "files": files}),
+                         base + 4058 * 4064 * 16)
+        self.assertEqual(initial_import_bytes({"provider": "eso", "files": [{}]}),
+                         initial_import_bytes({"files": [{}]}) + 2048 * 2048 * 16)
+
+    def test_overlapping_downloads_cannot_both_claim_the_same_space(self):
+        from app.lco_resources import import_budget, import_written, pending_import_bytes
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"EXOPLANET_WORLD_MIN_FREE_BYTES": str(GIB)}), \
+                patch("app.lco_resources.shutil.disk_usage") as usage:
+            parent = Path(temp)
+            a, b, small = (parent / name for name in ("first", "second", "small"))
+            usage.return_value.free = 3 * GIB
+
+            def admit(job, size=GIB, saved=0):
+                return check_import_space(job, 1, 32, 32, downloaded=1, total_bytes=size, written_bytes=saved)
+
+            with import_budget(a):
+                admit(a)
+                self.assertEqual(pending_import_bytes(parent), GIB)
+                self.assertEqual(pending_import_bytes(parent / "other"), 0)
+                import_written(a, GIB // 4)
+                usage.return_value.free -= GIB // 4
+                self.assertEqual(pending_import_bytes(parent), 3 * GIB // 4)
+                with self.assertRaisesRegex(ValueError, "complete sequence needs"):
+                    with import_budget(b):
+                        admit(b)
+                with self.assertRaisesRegex(ValueError, "complete sequence needs"):
+                    with import_budget(b):
+                        self.fail("retry should wait before fetching")
+                with import_budget(small):
+                    admit(small, GIB // 8)
+                admit(a, saved=GIB // 4)
+                self.assertEqual(pending_import_bytes(parent), 3 * GIB // 4)
+            self.assertEqual(pending_import_bytes(parent), 0)
+            with import_budget(b):
+                admit(b)
+
+    def test_small_download_preserves_working_room_for_large_camera(self):
+        from app.lco_resources import import_budget
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"EXOPLANET_WORLD_MIN_FREE_BYTES": str(GIB)}), \
+                patch("app.lco_resources.shutil.disk_usage") as usage:
+            large, small = Path(temp) / "large", Path(temp) / "small"
+            usage.return_value.free = 3 * GIB
+            with import_budget(large):
+                check_import_space(large, 1, 4096, 4096, downloaded=1, total_bytes=GIB, written_bytes=0)
+                with self.assertRaisesRegex(ValueError, "complete sequence needs"):
+                    with import_budget(small):
+                        check_import_space(small, 1, 32, 32, downloaded=1, total_bytes=GIB // 3, written_bytes=0)
+                usage.return_value.free += GIB // 8
+                with import_budget(small):
+                    check_import_space(small, 1, 32, 32, downloaded=1, total_bytes=GIB // 3, written_bytes=0)
+
+    def test_cancelled_transfer_releases_space_and_stale_estimates_expire(self):
+        from app.lco_resources import import_budget, pending_import_bytes
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {"EXOPLANET_WORLD_MIN_FREE_BYTES": str(GIB)}), \
+                patch("app.lco_resources.shutil.disk_usage") as usage, patch("app.lco_resources.monotonic") as clock:
+            root = Path(temp) / "night"
+            usage.return_value.free = 4 * GIB
+            with self.assertRaises(InterruptedError):
+                with import_budget(root):
+                    check_import_space(root, 1, 32, 32, downloaded=1, total_bytes=GIB, written_bytes=0)
+                    raise InterruptedError()
+            self.assertEqual(pending_import_bytes(root.parent), 0)
+            clock.return_value = 10
+            usage.return_value.free = 2 * GIB
+            with self.assertRaisesRegex(ValueError, "complete sequence needs"):
+                with import_budget(root):
+                    check_import_space(root, 1, 32, 32, downloaded=1, total_bytes=GIB, written_bytes=0)
+            clock.return_value += 901
+            with import_budget(root):
+                check_import_space(root, 1, 32, 32, downloaded=1, total_bytes=GIB // 8, written_bytes=0)
+
     def test_manifest_estimate_matches_first_frame_check(self):
         from app.lco_resources import initial_import_bytes
         files = [{} for _ in range(274)]
@@ -37,6 +113,7 @@ class ResourceTests(unittest.TestCase):
 
     def test_insufficient_space_precedes_new_job_and_preserves_existing_rows(self):
         from fastapi.testclient import TestClient
+        from app.lco_resources import import_budget
         from app.models import JobState
         with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {
             "EXOPLANET_WORLD_WORKER_TOKEN": "test-capacity", "EXOPLANET_WORLD_WORK_ROOT": temporary + "/work",
@@ -59,6 +136,15 @@ class ResourceTests(unittest.TestCase):
                     self.assertFalse((main.store.path.parent / "night-1").exists())
                     submit.assert_not_called()
                 usage.return_value.free = 6 * GIB
+                other = main.store.path.parent.resolve() / "other"
+                with import_budget(other):
+                    check_import_space(other, 1, 32, 32, downloaded=1, total_bytes=3 * GIB, written_bytes=0)
+                    response = client.post("/jobs", headers=headers, json=request)
+                    self.assertEqual(response.status_code, 503)
+                    self.assertEqual(response.headers.get("X-Archive-Retry"), "capacity")
+                    self.assertIsNone(main.store.get("night-1"))
+                    self.assertFalse((main.store.path.parent / "night-1").exists())
+                    submit.assert_not_called()
                 self.assertTrue(client.post("/jobs", headers=headers, json=request).is_success)
                 submit.assert_called_once()
                 self.assertEqual(main.store.get("night-1").state, JobState.QUEUED)

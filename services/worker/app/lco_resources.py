@@ -1,11 +1,16 @@
 """admission estimates for sequences and downloads"""
 from __future__ import annotations
 
+from collections import OrderedDict
+from contextlib import contextmanager
+from dataclasses import dataclass
 import math
 import os
 from pathlib import Path
 import shutil
 import sys
+from threading import Lock
+from time import monotonic
 
 GIB = 1024**3
 
@@ -103,18 +108,91 @@ def initial_import_bytes(manifest, first=None):
     #use published sizes where available
     known = sum(frame["bytes_expected"] for frame in files if isinstance(frame, dict)
                 and type(frame.get("bytes_expected")) is int and frame["bytes_expected"] > 0)
-    return sum(import_bytes(len(files), 0, 0, len(files), known))
+    width = height = 0
+    if manifest.get("provider") == "noirlab":
+        from .noirlab_metadata import LAYOUTS
+        layout = LAYOUTS.get(manifest.get("layout"))
+        if layout:
+            height, width = layout["shape"]
+    elif manifest.get("provider") == "eso":
+        from .eso_metadata import TRIMMED_SHAPE
+        width, height = TRIMMED_SHAPE
+    return sum(import_bytes(len(files), width, height, len(files), known))
+
+
+@dataclass
+class _Budget:
+    remaining: int
+    working: int
+
+
+#one worker shares the work volume
+_space_lock = Lock()
+_pending: dict[Path, _Budget] = {}
+_shortfalls: OrderedDict[Path, tuple[float, _Budget]] = OrderedDict()
+
+
+def pending_import_bytes(parent: Path) -> int:
+    """Count unwritten frames in other transfers."""
+    with _space_lock:
+        return sum(plan.remaining for job, plan in _pending.items() if job.parent == parent)
+
+
+def import_written(root: Path, added: int):
+    #disk usage now includes this frame
+    with _space_lock:
+        plan = _pending.get(root)
+        if plan:
+            plan.remaining = max(0, plan.remaining - added)
+
+
+def _require_room(root: Path, plan: _Budget) -> int:
+    #caller holds the admission lock
+    others = [v for job, v in _pending.items() if job != root and job.parent == root.parent]
+    #preserve the largest working allowance
+    extra = max(0, max((v.working for v in others), default=0) - plan.working)
+    free = max(0, shutil.disk_usage(root).free - sum(v.remaining for v in others) - extra)
+    reserve = int(os.environ.get("EXOPLANET_WORLD_MIN_FREE_BYTES", GIB))
+    additional = plan.remaining + plan.working
+    if additional + reserve > free:
+        raise ValueError(f"This complete sequence needs about {(additional + reserve) / GIB:.1f} GB free "
+                         f"for import, review and reduction; {free / GIB:.1f} GB is available.")
+    return reserve
+
+
+@contextmanager
+def import_budget(root: Path):
+    """Track remaining writes until transfer finishes."""
+    with _space_lock:
+        previous = _shortfalls.get(root)
+        if previous and monotonic() - previous[0] < 900:
+            #avoid downloading another probe on retry
+            _require_room(root, previous[1])
+        _shortfalls.pop(root, None)
+        _pending[root] = _Budget(0, 0)
+    try:
+        yield
+    finally:
+        with _space_lock:
+            _pending.pop(root, None)
 
 
 def check_import_space(root: Path, frames: int, width: int, height: int, *,
                        downloaded: int, total_bytes: int, written_bytes: int) -> dict:
     estimated_bytes, working_bytes = import_bytes(frames, width, height, downloaded, total_bytes)
-    additional = estimated_bytes - written_bytes + working_bytes
-    reserve = int(os.environ.get("EXOPLANET_WORLD_MIN_FREE_BYTES", GIB))
-    free = shutil.disk_usage(root).free
-    if additional + reserve > free:
-        raise ValueError(f"This complete sequence needs about {(additional + reserve) / GIB:.1f} GB free "
-                         f"for import, review and reduction; {free / GIB:.1f} GB is available.")
+    plan = _Budget(max(0, estimated_bytes - written_bytes), working_bytes)
+    with _space_lock:
+        try:
+            reserve = _require_room(root, plan)
+        except ValueError:
+            if root in _pending:
+                _pending.pop(root)
+                _shortfalls[root] = (monotonic(), plan)
+                if len(_shortfalls) > 128:
+                    _shortfalls.popitem(last=False)
+            raise
+        if root in _pending:
+            _pending[root] = plan
     return {"frames": frames, "width": width, "height": height, "download_bytes": total_bytes,
             "estimated_download_bytes": estimated_bytes, "derived_bytes": working_bytes,
-            "reserve_bytes": reserve, "additional_disk_bytes": additional}
+            "reserve_bytes": reserve, "additional_disk_bytes": plan.remaining + working_bytes}

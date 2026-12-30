@@ -8,6 +8,7 @@ import shutil
 from threading import Lock
 
 from .archive_providers import ROLE_FOLDERS, download_pattern, frame_path, provider_spec, role_folders
+from .lco_resources import import_written
 from .storage import require_space
 from .file_integrity_receipts import VerifiedInputs, identity
 
@@ -118,6 +119,7 @@ class DownloadCache:
         temporary.write_text(digest, encoding="ascii")
         temporary.replace(checksum)
         self.written_bytes += len(data) - previous
+        import_written(self.root, len(data) - previous)
 
     def publish(self, manifest):
         if {relative for relative, _ in self._staged()} != self.names:

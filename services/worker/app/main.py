@@ -1039,11 +1039,13 @@ def _inspect_job(request: ReductionRequest, cancelled: Event) -> None:
         if not restoring:
             input_retention.touch(root)
         from .archive_downloads import import_progress
+        from .lco_resources import import_budget
         report = import_progress(lambda progress, message: store.update(request.job_id, progress=progress, message=message), cancelled)
         import_archive(root, report, cancelled)
-        lco_headers = import_lco(root, report, cancelled)
-        liverpool_checks = import_liverpool(root, report, cancelled)
-        raw_checks = raw_archives.import_archive(root, report, cancelled)
+        with import_budget(root):
+            lco_headers = import_lco(root, report, cancelled)
+            liverpool_checks = import_liverpool(root, report, cancelled)
+            raw_checks = raw_archives.import_archive(root, report, cancelled)
         if (root / MANIFEST).is_file() or any((root / name).is_file() for name in input_retention.MANIFESTS):
             store.update(request.job_id, progress=16, message="Inspecting imported FITS")
         def inspection_progress(fraction, message):
@@ -1420,11 +1422,12 @@ def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
             headers = {"X-Archive-Retry": "lookup"} if temporary and known is None else None
             raise HTTPException(status_code=503 if temporary else 422, detail=str(exc), headers=headers) from exc
         if known is None and request.microobservatory_run is None:
-            from .lco_resources import initial_import_bytes
+            from .lco_resources import initial_import_bytes, pending_import_bytes
             first = liverpool.first_image(request.liverpool_run) if request.liverpool_run else None
             try:
                 #check before writing any import state
-                require_space(store.path.parent, initial_import_bytes(manifest, first))
+                pending = pending_import_bytes(store.path.parent.resolve())
+                require_space(store.path.parent, initial_import_bytes(manifest, first) + pending)
             except StorageFullError as exc:
                 raise HTTPException(status_code=503, detail=str(exc), headers={"X-Archive-Retry": "capacity"}) from exc
     with job_lock:
