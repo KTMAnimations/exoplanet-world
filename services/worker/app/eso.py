@@ -45,6 +45,7 @@ CALIBRATION_FRAMES = 7         #calibration caps stacks at 32 million pixels
 FOLDERS = {"science": "science", "bias": "bias", "dark": "darks", "flat": "flats"}
 ENTRY_KEYS = {"id", "role", "filename", "url", "observed_at", "exposure", "filter", "estsize"}
 TRANSFORM = "ESO .Z decompressed; overscan rows trimmed; lossless RICE"
+RICE_TILE_ROWS = 128
 MISSING_CALIBRATION = "SPECULOOS bias, dark or flat frames are missing for this night."
 TOO_MANY = "Too many frames. Use the source archive for this night."
 FEW = "Fewer than 10 frames in this sequence."
@@ -406,7 +407,8 @@ class Archive:
         if run["import_error"]:
             raise ValueError(run["import_error"])
         calibration = calibration_for(run, now=now)
-        return {**run, "darks": sum(entry["role"] == "dark" for entry in calibration), "files": run["files"] + calibration}
+        return {**run, "darks": sum(entry["role"] == "dark" for entry in calibration),
+                "files": run["files"] + calibration, "rice_tile_rows": RICE_TILE_ROWS}
 
 
 archive = Archive()
@@ -476,7 +478,7 @@ def check_frame(header, expected, *, host=None, programme=None):
         raise ValueError("An ESO image does not match the selected sequence.")
 
 
-def transcode(data, expected, *, host=None, programme=None, inspect=False):
+def transcode(data, expected, *, host=None, programme=None, inspect=False, tile_rows=RICE_TILE_ROWS):
     """z bytes to lossless rice fits"""
     if len(data) > MAX_FILE:
         raise ValueError("ESO image exceeds the supported size.")
@@ -524,8 +526,10 @@ def transcode(data, expected, *, host=None, programme=None, inspect=False):
                  "Stored with lossless RICE compression."):
         output.add_history(line)
     buffer = io.BytesIO()
-    fits.HDUList([fits.PrimaryHDU(), fits.CompImageHDU(data=pixels, header=output, compression_type="RICE_1")]).writeto(
-        buffer, output_verify="exception")
+    #keep older manifests byte reproducible
+    tile_shape = (tile_rows, pixels.shape[1]) if tile_rows else None
+    compressed = fits.CompImageHDU(data=pixels, header=output, compression_type="RICE_1", tile_shape=tile_shape)
+    fits.HDUList([fits.PrimaryHDU(), compressed]).writeto(buffer, output_verify="exception")
     result = buffer.getvalue()
     if len(result) > MAX_FILE:
         raise ValueError("ESO image exceeds the supported size.")
@@ -562,6 +566,7 @@ def download_plan(manifest):
     """validate manifest, files in download order"""
     files = manifest.get("files")
     if (manifest.get("provider") != "eso" or not HEX.fullmatch(str(manifest.get("id", "")))
+            or "rice_tile_rows" in manifest and (type(manifest["rice_tile_rows"]) is not int or manifest["rice_tile_rows"] != RICE_TILE_ROWS)
             or manifest.get("camera") not in TELESCOPES
             or not isinstance(files, list) or not 10 <= len(files) <= MAX_FRAMES + 3 * CALIBRATION_FRAMES):
         raise ValueError("The ESO frame list does not match the selected sequence.")
@@ -682,7 +687,8 @@ def _import_archive(root, progress, cancelled):
                             data = read_response(response, MAX_FILE, stopped)
                     finally:
                         DOWNLOADS.release()
-                    stored, header, warning = transcode(data, frame, host=host, programme=programme, inspect=True)
+                    stored, header, warning = transcode(data, frame, host=host, programme=programme, inspect=True,
+                                                        tile_rows=manifest.get("rice_tile_rows"))
                     return stored, None, header["SRCSHA"], header, warning
                 except requests.RequestException as error:
                     status = getattr(getattr(error, "response", None), "status_code", None)

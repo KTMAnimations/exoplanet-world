@@ -279,6 +279,7 @@ class CalibrationTests(unittest.TestCase):
         self.assertEqual(chosen["science_files"], run["science_files"])
         self.assertEqual(len(chosen["files"]), 14 + 21)
         self.assertEqual(chosen["darks"], 7)
+        self.assertEqual(chosen["rice_tile_rows"], 128)
         self.assertEqual(eso.sequence_id(chosen["files"]), run["id"])
         self.assertEqual(eso.download_plan(chosen), chosen["files"])
         for night_rows, message in ((rows()[1:], eso.CHANGED),
@@ -336,6 +337,19 @@ class TranscodeTests(unittest.TestCase):
         self.assertNotIn("DATASUM", header)
         self.assertTrue(any("overscan" in str(card) for card in header["HISTORY"]))
         self.assertEqual(eso.stored_header(stored, self.science_frame, host="WASP-163")[1], header["SRCSHA"])
+
+    def test_large_rice_tiles_preserve_pixel_values_headers_and_inspection(self):
+        legacy, original, before = self.transcode(tile_rows=None, inspect=True)
+        current, header, after = self.transcode(inspect=True)
+        self.assertEqual((header, after), (original, before))
+        self.assertEqual(self.transcode(tile_rows=None)[0], legacy)
+        for data, height in ((legacy, 1), (current, 128)):
+            with fits.open(io.BytesIO(data), memmap=False, disable_image_compression=True) as hdus:
+                self.assertEqual((hdus[1].header["ZTILE1"], hdus[1].header["ZTILE2"]), (2048, height))
+        with fits.open(io.BytesIO(legacy), memmap=False) as a, fits.open(io.BytesIO(current), memmap=False) as b:
+            self.assertEqual(a[1].data.dtype, b[1].data.dtype)
+            np.testing.assert_array_equal(a[1].data, b[1].data)
+            np.testing.assert_array_equal(a[1].section[125:131, 10:15], b[1].section[125:131, 10:15])
 
     def test_inline_inspection_matches_reopening_stored_science(self):
         from app.frame_checks import frame_warning
@@ -454,7 +468,7 @@ def fake_header(frame, rows_=2048):
             "NAXIS1": 2048, "NAXIS2": rows_, "RAWSEC": RAW_SECTION, "ARCFILE": frame["id"] + ".fits"}
 
 
-def fake_transcode(data, expected, *, host=None, programme=None, inspect=False):
+def fake_transcode(data, expected, *, host=None, programme=None, inspect=False, tile_rows=None):
     assert data == b"Z:" + expected["id"].encode() and host == "WASP-163" and programme == "0107.A-9009(C)"
     assert inspect
     return b"stored:" + data, {**fake_header(expected), "SRCSHA": hashlib.sha256(data).hexdigest()}, None
@@ -516,6 +530,7 @@ class ImportTests(unittest.TestCase):
         files = self.manifest["files"]
         self.assertEqual(Session.calls, [f["url"] for f in files])
         provenance = self.published()
+        self.assertEqual(provenance["rice_tile_rows"], 128)
         self.assertEqual(provenance["id"], self.manifest["id"])
         self.assertEqual(provenance["acknowledgement"], "Based on observations collected at the European Southern "
                                                         "Observatory under ESO programme 0107.A-9009(C).")
@@ -721,9 +736,19 @@ class ImportTests(unittest.TestCase):
             self.assertGreater(peak, 1)
             self.assertEqual(self.published()["files"], json.loads((other / "dataset" / eso.PROVENANCE).read_text())["files"])
 
+    def test_restored_legacy_imports_use_original_row_tiles(self):
+        del self.manifest["rice_tile_rows"]
+        (self.root / eso.MANIFEST).write_text(json.dumps(self.manifest))
+        with patch.object(eso, "transcode", side_effect=fake_transcode) as transcode:
+            self.run_import()
+        self.assertEqual(transcode.call_count, len(self.manifest["files"]))
+        self.assertTrue(all(c.kwargs["tile_rows"] is None for c in transcode.call_args_list))
+        self.assertNotIn("rice_tile_rows", self.published())
+
     def test_tampered_manifests_are_rejected_before_any_download(self):
         files = self.manifest["files"]
         variants = [
+            *({**self.manifest, "rice_tile_rows": value} for value in (None, 1, 64, 128., "128", True)),
             {**self.manifest, "files": files[1:]},
             {**self.manifest, "files": [{**files[0], "url": "https://example.org/x"}, *files[1:]]},
             {**self.manifest, "files": [{**files[0], "filename": "../x.fits.fz"}, *files[1:]]},
