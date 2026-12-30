@@ -8,7 +8,7 @@ import astropy.units as u
 import numpy as np
 from astropy.coordinates import BaseCoordinateFrame, SkyCoord
 
-from app.comparison_stars import append_gaia_candidates
+from app.comparison_stars import _nearby, append_gaia_candidates
 
 
 def entry(index, sky, **changes):
@@ -29,6 +29,27 @@ def scalar_choices(catalog, initial):
 
 
 class GaiaDeduplicationTests(unittest.TestCase):
+    def test_variable_and_neighbor_flags_match_scalar_angular_cutoffs(self):
+        offsets = np.array([0, .499999, .5, .500001, 4.999999, 5, 5.000001, 14.999999, 15, 15.000001])
+        for center in (SkyCoord(359.999, 0., unit=u.deg), SkyCoord(120., 89.99, unit=u.deg)):
+            points = center.directional_offset_by(90 * u.deg, offsets * u.arcsec)
+            positions = SkyCoord([*points, SkyCoord(float("nan"), 0., unit=u.deg)])
+            reference = SkyCoord([center, SkyCoord(10., float("nan"), unit=u.deg)])
+            distances = np.array([point.separation(center).arcsec for point in positions])
+            np.testing.assert_array_equal(_nearby(positions, reference, 5, Event()), distances < 5)
+            np.testing.assert_array_equal(_nearby(positions, reference, 15, Event(), minimum=.5),
+                                          (distances > .5) & (distances < 15))
+
+    def test_close_chains_keep_order_across_batches(self):
+        catalog = [entry(index, SkyCoord(index * .01, 0., unit=u.deg)) for index in range(256)]
+        last = catalog[-1]["sky"]
+        for offset in (4., 8., 12., 16.):
+            catalog.append(entry(len(catalog), last.directional_offset_by(90 * u.deg, offset * u.arcsec)))
+        catalog.extend(entry(index, SkyCoord(index * .01, 0., unit=u.deg)) for index in range(260, 512))
+        candidates = []
+        append_gaia_candidates(catalog, candidates, None, Event())
+        self.assertEqual([row["source_id"] for row in candidates], [str(i) for i in range(512) if i not in (256, 258)])
+
     def test_vector_matching_preserves_scalar_greedy_order_across_wrap_pole_and_boundary(self):
         for center in (SkyCoord(15., 20., unit=u.deg), SkyCoord(359.999, 0., unit=u.deg),
                        SkyCoord(120., 89.99, unit=u.deg)):
@@ -87,7 +108,7 @@ class GaiaDeduplicationTests(unittest.TestCase):
         def bounded_batches(sky, others, *args, **kwargs):
             calls[0] += 1
             #fail early on all pairs work
-            self.assertLessEqual(calls[0], len(catalog))
+            self.assertLessEqual(calls[0], 64)
             return original(sky, others, *args, **kwargs)
 
         candidates = []

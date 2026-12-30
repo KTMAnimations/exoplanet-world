@@ -121,6 +121,39 @@ class ComparisonStarTests(unittest.TestCase):
         self.assertEqual(result["stars"][0]["magnitude_band"], "Gaia G")
         self.assertEqual(result["target_color"], .8)
 
+    def test_motion_across_ra_zero_keeps_ranking_matches_and_warnings(self):
+        self.wcs.wcs.crval = [359.9999, 0.]
+        self.wcs.wcs.cdelt = [-.0005, .0005]
+        self.header["DATE-OBS"] = "2026-01-01T00:00:00"
+        points = [self.target, (108, 90), (175, 120), (170, 50), (70, 130)]
+        rows = []
+        for index, point in enumerate(points):
+            self.star(point)
+            sky = self.wcs.pixel_to_world(*point)
+            rows.append({"source_id": str(index), "ra": sky.ra.deg, "dec": sky.dec.deg,
+                         "ruwe": "1.0", "phot_g_mean_mag": 12., "bp_rp": .8, "phot_g_mean_flux_over_error": 500})
+        rows[1].update(ra=(rows[1]["ra"] - 7 / 3600) % 360, pmra=700, pmdec=None, ref_epoch="2016")
+        rows[3].update(ruwe="1.5", bp_rp=None, phot_g_mean_flux_over_error="bad", pmra="bad")
+        rows[4].update(phot_variable_flag="VARIABLE", phot_g_mean_mag=18.)
+        rows.extend([{"source_id": "missing", "ra": ""}, {"source_id": "bad", "ra": 0., "dec": 91.},
+                     {"source_id": "notfinite", "ra": 0., "dec": float("nan")}])
+        initial = [self.candidate(points[1], "existing")]
+        variables = [self.wcs.pixel_to_world(*points[2]), coordinate(float("nan"), 45.)]
+        with patch("app.comparison_stars.query_gaia", return_value=rows), \
+                patch("app.comparison_stars.query_vsp", return_value=initial), \
+                patch("app.comparison_stars.query_variables", return_value=variables):
+            result = recommend(self.data, self.data, self.header, self.wcs, self.target, "V", "hybrid", Event(), lambda _: None)
+        self.assertEqual([(star["label"], star["pixel"], star["reasons"], star["score"]) for star in result["stars"]], [
+            ("existing", [108, 90], ["Passes preview checks"], 1.005),
+            ("Gaia 2", [175, 120], ["Known variable star"], -1.214),
+            ("Gaia 4", [70, 130], ["Known variable star", "Catalog brightness differs from target"], -1.248),
+            ("Gaia 3", [170, 50], ["Gaia astrometric quality flag"], -1.363),
+        ])
+        self.assertEqual(result["rejected"], [{"label": "Gaia 0", "reason": "target position"}])
+        self.assertEqual(result["target_color"], .8)
+        self.assertEqual(len(result["warnings"]), 1)
+        self.assertIn("Quality flags are advisory", result["warnings"][0])
+
     def test_catalog_outage_reports_incomplete_checks_without_accepting_blank_positions(self):
         self.star(self.target)
         with patch("app.comparison_stars.query_gaia", side_effect=ValueError("fixture")), patch("app.comparison_stars.query_vsp", side_effect=ValueError("fixture")), patch("app.comparison_stars.query_variables", side_effect=ValueError("fixture")):

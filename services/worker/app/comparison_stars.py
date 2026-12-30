@@ -8,7 +8,7 @@ import json
 import math
 import re
 import time
-from collections import OrderedDict
+from collections import OrderedDict, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event, Lock
@@ -16,7 +16,7 @@ from threading import Event, Lock
 import astropy.units as u
 import numpy as np
 import requests
-from astropy.coordinates import SkyCoord
+from astropy.coordinates import SkyCoord, search_around_sky
 from astropy.io import fits
 from astropy.time import Time
 from astropy.wcs import WCS
@@ -211,25 +211,65 @@ def saturation_limit(header) -> float | None:
     return None
 
 
+def _positions(entries):
+    return SkyCoord([row["ra"] if "ra" in row else row["sky"].ra.deg for row in entries],
+                    [row["dec"] if "dec" in row else row["sky"].dec.deg for row in entries], unit=u.deg)
+
+
+def _matches(positions, reference, limit, event):
+    #nan coordinates never count as matches
+    finite = np.isfinite(positions.ra.deg) & np.isfinite(positions.dec.deg)
+    valid = np.flatnonzero(np.isfinite(reference.ra.deg) & np.isfinite(reference.dec.deg))
+    if len(valid) != len(reference):
+        reference = reference[valid]
+    #bound pairs even for coincident stars
+    batch = max(1, min(512, 131072 // max(1, len(reference))))
+    for start in range(0, len(positions), batch):
+        if event.is_set():
+            raise InterruptedError
+        stop = min(start + batch, len(positions))
+        indices = np.flatnonzero(finite[start:stop]) + start
+        #apply exact angular cutoff after lookup
+        first, second, separation, _ = search_around_sky(positions[indices], reference, (limit + 1e-6) * u.arcsec)
+        if event.is_set():
+            raise InterruptedError
+        distances = separation.arcsec
+        near = distances < limit
+        yield start, stop, indices[first[near]], valid[second[near]], distances[near]
+
+
+def _nearby(positions, reference, limit, event, *, minimum=None):
+    found = np.zeros(len(positions), dtype=bool)
+    if reference is not None and len(reference):
+        for _, _, indices, _, distances in _matches(positions, reference, limit, event):
+            found[indices if minimum is None else indices[distances > minimum]] = True
+    return found
+
+
 def append_gaia_candidates(catalog, candidates, target_mag, event):
-    """ordered 5 arcsecond dedupe with vector comparisons"""
+    """keep first match within five arcseconds"""
     if event.is_set():
         raise InterruptedError
     if not catalog:
         return
     initial_count = len(candidates)
-    #build coordinates once, crowded fields are slow
-    positions = SkyCoord([entry["sky"] for entry in [*candidates, *catalog]])
-    accepted = list(range(initial_count))
-    for index, entry in enumerate(catalog):
-        if event.is_set():
-            raise InterruptedError
-        magnitude = number(entry.get("phot_g_mean_mag"))
-        if accepted and np.any(entry["sky"].separation(positions[accepted]).arcsec < 5):
-            continue
-        candidates.append({**entry, "source": "Gaia", "label": "Gaia " + str(entry["source_id"])[-8:],
-                           "magnitude": magnitude, "magnitude_band": "Gaia G"})
-        accepted.append(initial_count + index)
+    positions = _positions([*candidates, *catalog])
+    accepted = set(range(initial_count))
+    for start, stop, indices, matches, _ in _matches(positions[initial_count:], positions, 5, event):
+        earlier = defaultdict(list)
+        for index, other in zip(indices, matches):
+            if other < initial_count + index:
+                earlier[index].append(other)
+        for index in range(start, stop):
+            if event.is_set():
+                raise InterruptedError
+            if not accepted.isdisjoint(earlier.get(index, ())):
+                continue
+            entry = catalog[index]
+            magnitude = number(entry.get("phot_g_mean_mag"))
+            candidates.append({**entry, "source": "Gaia", "label": "Gaia " + str(entry["source_id"])[-8:],
+                               "magnitude": magnitude, "magnitude_band": "Gaia G"})
+            accepted.add(initial_count + index)
 
 
 def measure_star(data: np.ndarray, x: float, y: float, *, saturation=None, raw=None, min_snr=25) -> dict:
@@ -295,18 +335,18 @@ def image_candidates(data, wcs, known, event):
     pixels = np.where(finite, data, -np.inf)
     peaks = np.argwhere((pixels == maximum_filter(pixels, size=9)) & (pixels > sky + 5 * noise))
     order = sorted(peaks, key=lambda point: pixels[tuple(point)], reverse=True)[:100]
+    points = [(int(x), int(y)) for y, x in order if left + 22 <= x < right - 22 and 22 <= y < data.shape[0] - 22]
+    if not points:
+        return []
+    positions = wcs.pixel_to_world(*zip(*points)).icrs
+    matched = _nearby(positions, _positions(known) if known else None, 5, event)
     result = []
-    known_sky = SkyCoord([entry["sky"] for entry in known]) if known else None
-    for y, x in order:
+    for index, (x, y) in enumerate(points):
         if event.is_set():
             raise InterruptedError
-        if not (left + 22 <= x < right - 22 and 22 <= y < data.shape[0] - 22):
+        if matched[index]:
             continue
-        sky_position = wcs.pixel_to_world(int(x), int(y)).icrs
-        #keep catalog identity and notes
-        if known_sky is not None and np.any(sky_position.separation(known_sky).arcsec < 5):
-            continue
-        result.append({"sky": sky_position, "source": "Image", "label": f"Image star {x}, {y}",
+        result.append({"sky": positions[index], "source": "Image", "label": f"Image star {x}, {y}",
                        "magnitude": None, "magnitude_band": None})
         if len(result) == 30:
             break
@@ -366,30 +406,31 @@ def recommend(data, raw, header, wcs, target, filter_name, method, event, progre
         dt = epoch - number(row.get("ref_epoch"), 2016) if epoch else 0
         ra += number(row.get("pmra"), 0) * dt / (3_600_000 * max(.0001, math.cos(math.radians(dec))))
         dec += number(row.get("pmdec"), 0) * dt / 3_600_000
-        try:
-            sky = coordinate(ra % 360, dec)
-        except ValueError:
-            continue
-        catalog.append({**row, "ra": ra % 360, "dec": dec, "sky": sky})
-    target_match = min(catalog, key=lambda row: target_sky.separation(row["sky"]).arcsec, default=None)
-    if target_match and target_sky.separation(target_match["sky"]).arcsec > 5:
-        target_match = None
+        if math.isfinite(ra) and -90 <= dec <= 90:
+            catalog.append({**row, "ra": ra % 360, "dec": dec})
+    catalog_sky = _positions(catalog) if catalog else None
+    target_match = None
+    if catalog_sky is not None:
+        separations = target_sky.separation(catalog_sky).arcsec
+        nearest = int(np.argmin(separations))
+        if separations[nearest] <= 5:
+            target_match = catalog[nearest]
     target_mag = number(target_match.get("phot_g_mean_mag")) if target_match else None
     target_color = number(target_match.get("bp_rp")) if target_match else None
-    catalog_sky = SkyCoord([entry["ra"] for entry in catalog], [entry["dec"] for entry in catalog], unit=u.deg) if catalog else None
     variable_sky = SkyCoord(variables) if variables else None
     for entry in candidates:
         if event.is_set():
             raise InterruptedError
-        entry["sky"] = coordinate(entry["ra"], entry["dec"])
-        separations = entry["sky"].separation(catalog_sky).arcsec if catalog_sky is not None else []
+        sky = coordinate(entry["ra"], entry["dec"])
+        separations = sky.separation(catalog_sky).arcsec if catalog_sky is not None else []
         match = catalog[int(np.argmin(separations))] if len(separations) else None
         if match and min(separations) < 5:
             entry.update({key: match.get(key) for key in ("bp_rp", "ruwe", "phot_g_mean_mag", "phot_variable_flag")})
-            entry.update(sky=match["sky"], ra=match["ra"], dec=match["dec"])
+            entry.update(ra=match["ra"], dec=match["dec"])
+    known = [*candidates, *catalog]
     append_gaia_candidates(catalog, candidates, target_mag, event)
     #catalog stars first, image detections fill in
-    candidates.extend(image_candidates(data, wcs, [*candidates, *catalog], event))
+    candidates.extend(image_candidates(data, wcs, known, event))
     limit = saturation_limit(header)
     if limit is None:
         warnings.append("Detector saturation limit is unavailable. Inspect recommended stars for saturation.")
@@ -401,10 +442,19 @@ def recommend(data, raw, header, wcs, target, filter_name, method, event, progre
         warnings.append("Target signal could not be validated. Confirm the target position and exposure before reduction.")
     progress(f"Measuring {len(candidates)} candidate stars in this frame…")
     accepted, rejected = [], []
-    for entry in candidates:
+    if candidates:
+        positions = _positions(candidates)
+        distorted = wcs.has_distortion
+        if not distorted:
+            xs, ys = wcs.world_to_pixel(positions)
+        distances = center.separation(positions).deg
+        variable = _nearby(positions, variable_sky, 5, event)
+        neighbors = _nearby(positions, catalog_sky, 15, event, minimum=.5)
+    for index, entry in enumerate(candidates):
         if event.is_set():
             raise InterruptedError
-        x, y = wcs.world_to_pixel(entry["sky"])
+        #preserve individual distortion convergence
+        x, y = wcs.world_to_pixel(positions[index]) if distorted else (xs[index], ys[index])
         if not np.isfinite([x, y]).all():
             rejected.append({"label": entry["label"], "reason": "outside the solved image"})
             continue
@@ -417,12 +467,11 @@ def recommend(data, raw, header, wcs, target, filter_name, method, event, progre
             continue
         notes = []
         flag = str(entry.get("phot_variable_flag", "")).upper()
-        if flag == "VARIABLE" or variable_sky is not None and np.any(entry["sky"].separation(variable_sky).arcsec < 5):
+        if flag == "VARIABLE" or variable[index]:
             notes.append("Known variable star")
         if np.hypot(x - target[0], y - target[1]) < max(12, 3 * target_fwhm):
             notes.append("Close to the target")
-        separations = entry["sky"].separation(catalog_sky).arcsec if catalog_sky is not None else np.array([])
-        if np.any((separations > .5) & (separations < 15)):
+        if neighbors[index]:
             notes.append("Nearby catalog neighbor")
         if number(entry.get("ruwe"), 1) >= 1.4:
             notes.append("Gaia astrometric quality flag")
@@ -453,7 +502,7 @@ def recommend(data, raw, header, wcs, target, filter_name, method, event, progre
         color_score = max(0, 1 - abs(color - target_color) / .6) if color is not None and target_color is not None else .5
         snr = psf["snr"]
         brightness = min(psf["flux"], target_flux) / max(psf["flux"], target_flux) if psf["flux"] and target_flux else min(1, (snr or 0) / 200)
-        centrality = max(0, 1 - float(center.separation(entry["sky"]).deg) / radius)
+        centrality = max(0, 1 - float(distances[index]) / radius)
         score = .30 * color_score + .30 * brightness + .25 * min(1, (snr or 0) / 200) + .15 * centrality
         if entry["source"] == "AAVSO":
             score += .1
