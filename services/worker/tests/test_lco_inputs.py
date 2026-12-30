@@ -63,6 +63,46 @@ class LazyLcoTests(unittest.TestCase):
         self.baseline = self.root / "baseline.fits"
         fits.writeto(self.baseline, self.expected, baseline_header)
 
+    def test_matching_readonly_masks_skip_inflation_and_keep_pixel_indices(self):
+        from app import lco_pixels
+        with patch.object(lco_pixels, "_previous_mask", None):
+            first, second = (self.dataset / f"science/{i}.fits.fz" for i in (0, 1))
+            with fits.open(first, memmap=False) as hdus:
+                array, _, _, count = lco_pixels.banzai_pixels(hdus)
+                self.assertTrue(hdus["BPM"]._data_loaded)
+                self.assertEqual(count, 2)
+                np.testing.assert_array_equal(array, self.expected)
+            for skip in (True, False):
+                with fits.open(second, memmap=False) as hdus:
+                    array, _, _, count = lco_pixels.banzai_pixels(hdus, metadata_only=skip)
+                    self.assertFalse(hdus["BPM"]._data_loaded)
+                    self.assertEqual(count, 2)
+                    if skip:
+                        self.assertIsNone(array)
+                    else:
+                        np.testing.assert_array_equal(array, self.expected)
+
+    def test_masks_with_same_shape_must_match_every_byte(self):
+        from app import lco_pixels
+        first = self.dataset / "science/0.fits.fz"
+        with patch.object(lco_pixels, "_previous_mask", None):
+            with fits.open(first) as hdus:
+                lco_pixels.banzai_pixels(hdus)
+                modified = self.root / "other.fits.fz"
+                hdus["BPM"].data[2, 3] = 0
+                hdus["BPM"].data[6, 7] = 1
+                hdus.writeto(modified)
+            with fits.open(modified) as hdus:
+                array, _, _, count = lco_pixels.banzai_pixels(hdus)
+                self.assertTrue(hdus["BPM"]._data_loaded)
+                self.assertEqual(count, 2)
+                self.assertTrue(np.isfinite(array[2, 3]))
+                self.assertTrue(np.isnan(array[6, 7]))
+                hdus["BPM"].data[8, 9] = 2
+                array, _, _, count = lco_pixels.banzai_pixels(hdus)
+                self.assertEqual(count, 3)
+                self.assertTrue(np.isnan(array[8, 9]))
+
     def test_exact_pixels_headers_times_and_upstream_photometry_match_staged_fits(self):
         #run image helpers without startup network io
         import ast
