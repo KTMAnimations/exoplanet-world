@@ -51,7 +51,8 @@ class PrefixStatistics:
         words = raw.view(np.dtype('u8').newbyteorder(raw.dtype.byteorder))
         magnitude = words & np.uint64(0x7fffffffffffffff)
         limit = np.float64(2**30).view(np.uint64)
-        if not raw.size or not np.all((magnitude > 0) & (magnitude <= limit)):
+        #only negative zero complicates tie breaking
+        if not raw.size or not np.all((words != np.uint64(0x8000000000000000)) & (magnitude <= limit)):
             return None
         distinct, inverse = np.unique(raw, return_inverse=True)
         ix, iy = int(np.round(xc)), int(np.round(yc))

@@ -90,7 +90,7 @@ class BackgroundPrefixTests(unittest.TestCase):
 
     def test_extra_pixels_are_checked_without_introducing_floating_point_warnings(self):
         for dtype in ('<f8', '>f8'):
-            for word in [0, 0x8000000000000000, 0x7ff0000000000042, 0xfff8000000000042,
+            for word in [0x8000000000000000, 0x7ff0000000000042, 0xfff8000000000042,
                          0x7ff0000000000000, 0x7fefffffffffffff]:
                 data = np.ones((300, 303), dtype=dtype)
                 data.view(np.dtype('u8').newbyteorder(data.dtype.byteorder))[126, 126] = word

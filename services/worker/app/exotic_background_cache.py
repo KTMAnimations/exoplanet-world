@@ -171,8 +171,8 @@ class FrameBackground:
             records = None
             safe_max = None
             below_count = None
-            #quicksort may pick different signed zero
-            if raw.size and not np.any(raw == 0):
+            #negative zero needs original ordering
+            if raw.size and not np.any(raw.view(np.uint64) == np.uint64(0x8000000000000000)):
                 if ordered:
                     from .exotic_sorted_boxes import sorted_unique
                     distinct, counts = sorted_unique(raw)

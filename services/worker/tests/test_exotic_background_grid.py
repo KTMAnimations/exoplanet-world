@@ -43,6 +43,18 @@ class BackgroundGridTests(unittest.TestCase):
             self.compare(np.full((80, 80), fill), {0: (40.25, 39.8)})
             self.assertEqual(self.background.grid.hits, 0)
 
+    def test_calibrated_positive_zeros_keep_batched_modes(self):
+        for dtype in ("<f8", ">f8"):
+            pixels = np.random.default_rng(538).normal(24., 9., (96, 97)).astype(dtype)
+            pixels[48, 48:51] = 0.
+            pixels[60, 60] = np.nan
+            self.compare(pixels, {0: (48.25, 48.75)})
+            self.assertGreater(self.background.grid.hits, 350)
+            pixels = pixels.copy()
+            pixels[48, 48] = -0.
+            self.compare(pixels, {0: (48.25, 48.75)})
+            self.assertEqual(self.background.grid.hits, 0)
+
     def test_outside_pinned_loop_and_nonstandard_grid_use_original(self):
         pixels = np.ones((96, 96))
         self.cached(pixels, 0, 20., 20., 4., 5.)
