@@ -1326,10 +1326,24 @@ export class BrowserWorkspace {
     return this.archivePreparation?.id === id ? "preparing" : undefined;
   }
 
+  //yield early checks to foreground reductions
+  private async warmIdleDownload(id: string) {
+    const release = await claimBackgroundComputation();
+    if (!release) return;
+    try {
+      const task = this.archivePreparation;
+      if (task?.id !== id || task.controller.signal.aborted || this.disposed || this.handingOff
+        || !this.hasControl() || this.jobs.has(id) || this.worker || this.active) return;
+      this.warmInterpreter(id, false);
+      await this.warming;
+    } finally { release(); }
+  }
+
   //copy archive import before opening it
-  async prepareObservation(id: string, sourceReady: boolean, downloadOnly = false) {
+  async prepareObservation(id: string, sourceReady: boolean, downloadOnly: boolean | "checks-only" = false) {
     if (!this.hasControl() || this.jobs.get(id) && !this.jobs.get(id)!.preparedOnly) return;
     if (!downloadOnly) this.warmInterpreter(id);
+    if (downloadOnly === "checks-only" && !sourceReady) void this.warmIdleDownload(id).catch(() => {});
     if (this.archivePreparation?.id === id) return this.archivePreparation.promise;
     const controller = new AbortController(), signal = controller.signal;
     let staged!: () => void;
@@ -1364,7 +1378,15 @@ export class BrowserWorkspace {
         }
       } finally { task.release?.(); task.release = null; }
     })().catch(() => { /*keep inputs and retry on open*/ })
-      .finally(() => { staged(); if (this.archivePreparation === task) this.archivePreparation = null; this.onChange(); });
+      .finally(() => {
+        staged();
+        if (this.archivePreparation === task) {
+          this.archivePreparation = null;
+          if (downloadOnly && !this.jobs.has(id) && !this.active && !this.importing.has(id)
+              && this.warmedFor?.id === id && !this.warmedFor.playback) this.stopWorker();
+        }
+        this.onChange();
+      });
     this.archivePreparation = task;
     return task.promise;
   }

@@ -4051,6 +4051,61 @@ test('only hidden downloads omit playback from warmed frame checks', async () =>
   }
 });
 
+test('idle Auto downloads warm one interpreter and check incoming frames without opening review', async () => {
+  for (const promote of [false, true]) {
+    const h = browserAdapter();
+    h.workspace.jobs.clear();
+    let resume, preparing, copies = 0;
+    const held = new Promise(resolve => { resume = resolve; });
+    h.workspace.prefetchObservation = async id => {
+      copies++;
+      preparing = h.workspace.prepareDuringDownload(id, new AbortController().signal);
+      await held;
+      preparing.close();
+    };
+    h.workspace.importOriginal = async (id, signal, preparedOnly, warm) => {
+      if (preparedOnly) {
+        assert.equal(warm, false);
+        h.workspace.jobs.set(id, h.job);
+      }
+      return h.job;
+    };
+    const transfer = h.workspace.prepareObservation(h.job.id, false, promote ? true : "checks-only");
+    if (promote) {
+      await new Promise(setImmediate);
+      assert.equal(h.workers.length, 0);
+      void h.workspace.prepareObservation(h.job.id, false, "checks-only");
+    }
+    await new Promise(setImmediate);
+    assert.equal(copies, 1);
+    assert.equal(h.workers.length, 1);
+    preparing.frameReady('science/one.fits', {file:h.file, sha256:'a'.repeat(64), key:'b'.repeat(64)});
+    await h.workspace.downloadFrameWork;
+    assert.deepEqual(h.commands.map(entry => entry.command), ['warmup', 'warm-archive-frame']);
+    assert.equal(h.commands[1].playback, false);
+    resume();
+    await transfer;
+    await h.workspace.mount(await h.workspace.importObservation(h.job.id, false, "checks-only"), false);
+    assert.equal(h.workers.length, 1);
+    assert.equal(h.networkCalls.length, 0);
+    h.workspace.dispose();
+  }
+});
+
+test('failed prefetch releases the idle interpreter without starting a reduction', async () => {
+  const h = browserAdapter();
+  h.workspace.jobs.clear();
+  h.workspace.prefetchObservation = async () => {
+    await new Promise(setImmediate);
+    throw new Error("archive unavailable");
+  };
+  await h.workspace.prepareObservation(h.job.id, false, "checks-only");
+  assert.deepEqual(h.commands.map(entry => entry.command), ['warmup']);
+  assert.equal(h.workers[0].terminated, true);
+  assert.equal(h.networkCalls.length, 0);
+  h.workspace.dispose();
+});
+
 test('a hidden transfer starts one interpreter only when an active lane selects it', async () => {
   for (const warm of [true, 'checks-only']) {
     const h = browserAdapter();

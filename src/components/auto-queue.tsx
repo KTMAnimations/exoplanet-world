@@ -72,7 +72,7 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   viewing?: string;
   startServer: (job: JobRecord, selection: ReductionSelection) => Promise<unknown>;
   //copy frames into browser before turn
-  prepare?: (id: string, sourceReady: boolean, downloadOnly: true) => Promise<void>;
+  prepare?: (id: string, sourceReady: boolean, downloadOnly: true | "checks-only") => Promise<void>;
   //progress of each observation being copied
   openingProgress?: Record<string, string>;
 }) {
@@ -202,18 +202,29 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   useEffect(() => { setConcurrentObservations(local); return () => setConcurrentObservations(1); }, [local]);
 
   //copy next night's frames while others run
-  const nightAhead = !owner || !enabled || !loaded || updating || moving ? null : autoDownloadAhead(items, lanes, jobs,
+  const nightAhead = !owner || !enabled || !loaded || updating || moving ? null : autoDownloadAhead(turn.candidates, lanes, jobs,
     new Set(browserJobs.filter(job => job.controlledHere).map(job => job.id)), stored);
   //copy ahead only with disk to spare
   const reserved = lanes.filter(item => item.execution === "browser").slice(1).reduce((sum, item) => sum + diskNeed(item), 0);
   const nextNight = nightAhead && disk && disk.used + reserved + autoDiskNeed(jobs.find(job => job.id === nightAhead.id)) > diskBudget ? null : nightAhead;
   const aheadId = nextNight?.id, aheadReady = nextNight?.ready ?? false;
-  const copied = useRef(new Set<string>());
+  //start checks during otherwise idle downloads
+  const warmChecks = aheadId === activeDownload && !aheadReady && !lanes.length && !viewing && capacity.memory >= 1.2
+    && !browserJobs.some(job => job.controlledHere && !job.serverMode && ["running", "queued"].includes(job.state));
+  const copied = useRef(new Map<string, Set<string>>());
   useEffect(() => {
-    if (!aheadId || !prepare || copied.current.has(`${aheadId}:${aheadReady}`)) return;
-    copied.current.add(`${aheadId}:${aheadReady}`);
-    void prepare(aheadId, aheadReady, true);
-  }, [aheadId, aheadReady, prepare]);
+    for (const id of copied.current.keys()) {
+      const job = jobs.find(job => job.id === id);
+      if (!job || !["queued", "running", "ready"].includes(job.state)) copied.current.delete(id);
+    }
+    if (!aheadId || !prepare) return;
+    const key = aheadReady ? "ready" : warmChecks ? "warm" : "copy";
+    const stages = copied.current.get(aheadId) ?? new Set<string>();
+    if (stages.has(key) || key === "copy" && stages.has("warm")) return;
+    stages.add(key);
+    copied.current.set(aheadId, stages);
+    void prepare(aheadId, aheadReady, warmChecks ? "checks-only" : true);
+  }, [aheadId, aheadReady, warmChecks, prepare, jobs]);
 
   //check metadata before restoring expired frames
   const reviews = useMemo(() => items.filter(item => (item.state === "review" || item.state === "waiting" && item.checkAt !== undefined) && item.id !== viewing && item.catalogChecked
