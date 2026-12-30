@@ -61,6 +61,7 @@ DOWNLOAD_ATTEMPTS, DOWNLOAD_WAITS = 4, (2, 5, 15)
 SEARCH_SECONDS = 600             #reuse a search ten minutes
 SEARCH_ROWS = 60_000             #rows kept across saved searches
 MISSING_CALIBRATION = "NOIRLab bias or flat frames are missing for this night."
+FLAT_EXPOSURE = "A NOIRLab flat frame is saturated or underexposed. Choose another night."
 #object frames mislabelled as calibrations
 CALIBRATION_LABEL = re.compile(r"(?:^|[^a-z])(?:d|dome|sky|tw|twilight)?[_\s-]?(?:flat|bias|zero|dark)", re.I)
 NOT_PUBLIC = "This NOIRLab file is not public yet."
@@ -721,6 +722,9 @@ def _transcode_verified(data, frame_entry, target, layout, host, *, inspect, til
                     or (role in {"science", "flat"} and (code is None or code != expected_code))
                     or (role == "bias") != (exposure == 0)):
                 raise ValueError("A NOIRLab image does not match the selected sequence.")
+            if role == "flat" and "dome_setup" in frame_entry:
+                from .noirlab_flats import validate_dome
+                validate_dome(headers, frame_entry)
             spec = LAYOUTS[key]
             pieces = []
             for index, (y0, y1, x0, x1), _, _ in spec["pieces"]:
@@ -744,7 +748,7 @@ def _transcode_verified(data, frame_entry, target, layout, host, *, inspect, til
                     if role == "bias" and abs(level - bias) > 300:
                         raise UnusableFrame("A NOIRLab bias frame records light. Choose another night.")
                     if role == "flat" and (level - bias < 1000 or level > 50000):
-                        raise UnusableFrame("A NOIRLab flat frame is saturated or underexposed. Choose another night.")
+                        raise UnusableFrame(FLAT_EXPOSURE)
             header = _merged_header(headers, key, frame_entry, role, code, source_sha, host)
     stored = io.BytesIO()
     with warnings.catch_warnings():
@@ -819,6 +823,9 @@ def check_manifest(manifest):
                 or item.get("url") != retrieve_url(item["id"])):
             raise ValueError("A NOIRLab download link does not match the selected frame.")
         stamp(item["observed_at"])
+    if "flat_replacement" in manifest:
+        from .noirlab_flats import validate_selection
+        validate_selection(manifest)
     return files
 
 
@@ -844,6 +851,9 @@ def import_archive(root: Path, progress, cancelled):
     try:
         manifest = json.loads((root / MANIFEST).read_text())
         files = check_manifest(manifest)
+        if "flat_replacement" in manifest:
+            from .noirlab_flats import activate
+            activate(root, manifest, cancelled)
         from .lco_downloads import DownloadCache
         from .lco_resources import check_import_space
         cache = DownloadCache(root, manifest, provider="noirlab")
@@ -941,17 +951,23 @@ def import_archive(root: Path, progress, cancelled):
                 reason = None if item["role"] == "science" else CALIBRATION_DAMAGED
                 return None, reason, hashlib.sha256(data).hexdigest(), None, None
 
+        retry_flats = None
         report("Downloading")
         with completed_downloads(len(files), fetch, requests.Session, cancelled, FrameQueue(pending), pipeline=True) as downloads:
             for index, (stored, header, source_sha, saved_digest, warning) in downloads:
                 check_cancelled(cancelled)
                 item = pending[index]
+                if "flat_sha256" in item and (stored is None or item["flat_source_sha256"] != source_sha):
+                    raise ValueError("The verified NOIRLab flat changed. Reimport the sequence.")
                 if stored is None and item["role"] != "science":
                     #stop once half becomes impossible
                     rejected[item["role"]] += 1
-                    if rejected[item["role"]] * 2 > counts[item["role"]]:
-                        raise ValueError(header)
                     unusable.append({**{k: v for k, v in item.items() if k != "url"}, "source_sha256": source_sha, "reason": header})
+                    if rejected[item["role"]] * 2 > counts[item["role"]]:
+                        if item["role"] == "flat" and header == FLAT_EXPOSURE and "flat_replacement" not in manifest:
+                            retry_flats = [record for record in unusable if record["role"] == "flat"]
+                            break
+                        raise ValueError(header)
                     cache.names.discard(f"{FOLDERS[item['role']]}/{item['filename']}")
                     report("Downloading")
                     continue
@@ -967,6 +983,8 @@ def import_archive(root: Path, progress, cancelled):
                     raise ValueError("NOIRLab sequence mixes detector configurations. No frames were skipped.")
                 signature = current
                 digest = saved_digest or hashlib.sha256(stored).hexdigest()
+                if "flat_sha256" in item and item["flat_sha256"] != digest:
+                    raise ValueError("The verified NOIRLab flat changed. Reimport the sequence.")
                 total += len(stored)
                 check_import_space(root, len(files), header["NAXIS1"], header["NAXIS2"], downloaded=len(provenance) + 1,
                                    total_bytes=total, written_bytes=cache.written_bytes)
@@ -985,6 +1003,40 @@ def import_archive(root: Path, progress, cancelled):
                                    "sha256": digest, "source_sha256": source_sha, "transform": transform_note(layout)})
                 report("Checking saved" if saved_digest else "Downloading")
         check_cancelled(cancelled)
+        if retry_flats:
+            from .noirlab_flats import alternatives, illumination, pin, staging
+            with _slot(TRANSFERS, cancelled):
+                pending = alternatives(root, manifest, retry_flats, client, cancelled)
+            if not pending:
+                raise ValueError(FLAT_EXPOSURE)
+            check_cancelled(cancelled)
+            remember_retry_warnings(cache.verified, checks)
+            original = cache
+            cache = staging(root, manifest, pending)
+            replacements, lighting = {}, None
+            report("Retrying")
+            with completed_downloads(len(pending), fetch, requests.Session, cancelled, FrameQueue(pending), pipeline=True) as downloads:
+                for index, (stored, header, source_sha, saved_digest, _) in downloads:
+                    check_cancelled(cancelled)
+                    if stored is None:
+                        raise ValueError(header)
+                    if lighting is None:
+                        lighting = illumination(header)
+                    elif illumination(header) != lighting:
+                        raise ValueError(FLAT_EXPOSURE)
+                    item = pending[index]
+                    total += len(stored)
+                    check_import_space(root, len(files) + len(pending), header["NAXIS1"], header["NAXIS2"],
+                                       downloaded=len(provenance) + len(replacements) + 1, total_bytes=total,
+                                       written_bytes=original.written_bytes + cache.written_bytes)
+                    digest = saved_digest or hashlib.sha256(stored).hexdigest()
+                    if saved_digest is None:
+                        cache.write(item, stored, digest)
+                    replacements[index] = {**item, "flat_source_sha256": source_sha, "flat_sha256": digest}
+                    del stored
+                    report("Retrying")
+            pin(root, manifest, original, retry_flats, [replacements[i] for i in range(len(pending))], cancelled)
+            return import_archive(root, progress, cancelled)
         #publish in the original observation order
         order = {item["id"]: index for index, item in enumerate(files)}
         for records in (provenance, damaged, unusable):
