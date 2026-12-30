@@ -932,7 +932,8 @@ test("a night refused while the server prepared it rejoins the queue once the se
   assert.equal(reconcileAuto([{ ...stopped, note: "Plate solving did not finish." }], facts({ state: "ready", execution: null }), 9_000)[0].state, "failed");
 });
 
-test("catalog checks survive reload and go behind new picks without blocking the queue", () => {
+test("catalog checks survive reload and go behind new picks without blocking the queue", async () => {
+  const { settleCatalogCheck, autoImportReady } = await import("../src/lib/auto-queue.ts");
   const pick = { provider: "lco", runId: "night", name: "TOI-900001.01", query: { start: "2026-06-01" } };
   const picks = addAutoImport(addAutoImport([], pick), { ...pick, runId: "next" });
   const decision = autoImportOutcome(409, { review: true, error: "Missing stellar parameters.", temporary: false });
@@ -949,7 +950,39 @@ test("catalog checks survive reload and go behind new picks without blocking the
   assert.equal(catalogRetryAt(false, 0), 21600000);
   const stop = autoReviewStop({ candidate: pick.name, temporary: true, message: "Candidate catalog request timed out." }, {}, 123);
   const [restored] = parseAutoQueue(JSON.stringify([item("night", stop)]));
-  assert.equal(restored.state, "review");
+  assert.equal(restored.state, "waiting");
   assert.equal(restored.candidate, pick.name);
   assert.equal(restored.checkAt, 300123);
+  const known = { local: { state: "ready" }, stored: true };
+  assert.equal(autoReady(restored, known, null, 300125), false);
+  const list = [restored];
+  assert.equal(settleCatalogCheck(list, "night", pick.name, 123, true, false), list);
+  const deferred = settleCatalogCheck(list, "night", pick.name, 300123, false, true, 300125);
+  assert.equal(deferred[0].state, "waiting");
+  assert.equal(deferred[0].checkAt, 600125);
+  const reopened = settleCatalogCheck(deferred, "night", pick.name, 600125, true, false);
+  assert.equal(autoReady(reopened[0], known), true);
+  assert.equal(reopened[0].note, undefined);
+  const transient = autoImportOutcome(409, { review: true, temporary: true, error: "Catalog lookup unavailable. Auto mode will retry." });
+  const delayed = parseAutoImports(JSON.stringify(settleAutoImport(picks, picks[0].key, transient, 100)));
+  assert.equal(autoQueueSummary([], delayed), "2 waiting");
+  assert.equal(delayed.find(autoImportReady).runId, "next");
+  assert.equal(recheckImports(delayed, 300099), delayed);
+  assert.deepEqual(recheckImports(delayed, 300100).filter(autoImportReady).map(item => item.runId), ["next", "night"]);
+  const stopped = [{ ...delayed[0], state: "review" }];
+  assert.equal(parseAutoImports(JSON.stringify(stopped))[0].state, "waiting");
+});
+
+test("individual refusals do not hold the next archive pick for an hour", async () => {
+  const { autoImportReady } = await import("../src/lib/auto-queue.ts");
+  const picks = addAutoImport(addAutoImport([], { provider: "lco", runId: "one", name: "A" }), { provider: "noirlab", runId: "two", name: "B" });
+  const later = autoImportOutcome(409, { error: "Archive still preparing the dataset." });
+  const waiting = settleAutoImport(picks, picks[0].key, later, 12);
+  assert.equal(waiting.find(autoImportReady).name, "B");
+  assert.equal(waiting[0].checkAt, 30012);
+  const retried = recheckImports(waiting, 30012);
+  assert.deepEqual(retried.filter(autoImportReady).map(item => item.name), ["B", "A"]);
+  const twice = settleAutoImport(retried, picks[0].key, later, 30012);
+  assert.equal(twice[1].checkAt, 90012);
+  assert.equal(twice[1].refusals, 2);
 });

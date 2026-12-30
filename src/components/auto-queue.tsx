@@ -16,7 +16,7 @@ import { reductionProgress } from "@/lib/reduction-progress";
 import { saveExecutionChoice } from "@/lib/reduction-execution";
 import { navigateInPlace } from "@/lib/in-place-navigation";
 import { AUTO_IMPORT_AHEAD, AUTO_IMPORT_ENDPOINT, autoOpenFailure, autoRetryLater, autoDiskBudget, autoDiskNeed, fitAutoDisk, autoDownloadAhead, appendAutoNote, autoOpeningMessage, withoutStallNote, autoQueueProgress, autoProgressTasks, autoCandidate, autoReclaims, autoImportOutcome, autoReady, autoStep, autoWeight, currentAutoItems, enqueueAuto, retryFailedAuto, retryFailedImports, reconcileAuto, removeAutoImport, retryStoppedAuto,
-  activeAutoDownload, autoImportPause, remainingImportPause, catalogRetryAt, recheckImports, settleAutoImport, updateAutoItem, type AutoFacts, type AutoImportProvider, type AutoQueueItem } from "@/lib/auto-queue";
+  activeAutoDownload, autoImportReady, autoImportPause, remainingImportPause, settleCatalogCheck, recheckImports, settleAutoImport, updateAutoItem, type AutoFacts, type AutoImportProvider, type AutoQueueItem } from "@/lib/auto-queue";
 import { backgroundTimeout } from "@/lib/background-timer";
 import { noteAutoImported, reportAutoReview, useBrowserDevice, setAutoHost, setAutoImportStage, setAutoLaneStage, setAutoQueueStage, useAutoCapacity, useAutoHost, useAutoImports, useAutoLane, useAutoMode, useAutoQueue, useAutoMoving, useAutoReviewMessage, useAutoStage, useSiteUpdating } from "@/lib/auto-mode";
 import { setConcurrentObservations } from "@/lib/local-compute-budget";
@@ -82,7 +82,7 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   const stage = useAutoStage();
   const device = useBrowserDevice(userId);
   const imports = useAutoImports(userId);
-  const nextImport = imports.items.find(item => item.state === "waiting");
+  const nextImport = imports.items.find(autoImportReady);
   const pending = enabled && (Boolean(nextImport) || items.some(item => item.state === "waiting" || item.state === "working"));
 
   //one tab runs the queue
@@ -136,14 +136,14 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   }, [loaded, enabled, stale, candidateKey, change]);
 
   //archive picks imported one at time
-  const ahead = items.filter(item => item.state === "waiting").length;
+  const ahead = items.filter(item => item.state === "waiting" && item.checkAt === undefined).length;
   const [importTick, setImportTick] = useState(0);
   const importing = useRef(false);
   const importAfter = useRef<ReturnType<typeof autoImportPause> | null>(null);
   const activeDownload = activeAutoDownload(jobs);
   const importKey = nextImport?.key;
   const changeImports = imports.change;
-  const checkAt = Math.min(...imports.items.map(item => item.state === "review" ? item.checkAt ?? Infinity : Infinity));
+  const checkAt = Math.min(...imports.items.map(item => item.state !== "failed" ? item.checkAt ?? Infinity : Infinity));
   useEffect(() => {
     if (!enabled || !loaded || !Number.isFinite(checkAt)) return;
     return backgroundTimeout(() => changeImports(list => recheckImports(list)), Math.max(0, checkAt - Date.now() + 50));
@@ -214,7 +214,7 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   }, [aheadId, aheadReady, prepare]);
 
   //check metadata before restoring expired frames
-  const reviews = useMemo(() => items.filter(item => item.state === "review" && item.id !== viewing && item.catalogChecked
+  const reviews = useMemo(() => items.filter(item => (item.state === "review" || item.state === "waiting" && item.checkAt !== undefined) && item.id !== viewing && item.catalogChecked
     && (item.candidate || item.note?.startsWith(candidateInformationPrefix))), [items, viewing]);
   const nextCheck = reviews.map(item => ({ id: item.id, name: item.candidate ?? jobs.find(job => job.id === item.id)?.target ?? item.name,
     at: item.checkAt ?? 0 })).filter(check => isCandidate(check.name)).sort((a, b) => a.at - b.at)[0];
@@ -231,15 +231,7 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
         ready = response.ok && body.ready === true;
         temporary = response.status !== 409 || body.temporary !== false;
       } catch { /*retry temporary catalog failures*/ }
-      if (!controller.signal.aborted) change(list => {
-        const item = list.find(entry => entry.id === checkId);
-        if (item?.state !== "review" || !item.catalogChecked || (item.checkAt ?? 0) !== due) return list;
-        if (ready) {
-          const queued = enqueueAuto(list, { id: item.id, name: item.name, execution: item.execution });
-          if (queued !== list) return queued;
-        }
-        return updateAutoItem(list, item.id, { candidate: checkName, checkAt: catalogRetryAt(ready || temporary) });
-      });
+      if (!controller.signal.aborted) change(list => settleCatalogCheck(list, checkId, checkName, due, ready, temporary));
     }, Math.max(0, due - Date.now()));
     return () => { controller.abort(); cancel(); };
   }, [enabled, loaded, checkId, checkName, due, change]);
@@ -548,7 +540,7 @@ export function AutoPickRows({ userId }: { userId: string }) {
   return <>{[...items].reverse().map(item => <div key={item.key} className="observation-row observation-row--pick">
     <span className={`job-state job-state--${item.state === "failed" ? "failed" : "queued"}`}>{item.state === "review" ? "Needs review" : item.state === "failed" ? "not imported" : "queued"}</span>
     <div><strong>{item.name}</strong><small>{ARCHIVE_NAME[item.provider]}{item.night ? ` · ${item.night}` : ""}</small>
-      {item.state !== "waiting" ? <small className="auto-queue-line auto-queue-line--stopped">{item.note}</small> : <small className="auto-queue-line">In the auto queue</small>}</div>
+      {item.state !== "waiting" ? <small className="auto-queue-line auto-queue-line--stopped">{item.note}</small> : <small className="auto-queue-line">{item.checkAt ? "Waiting to retry import" : "In the auto queue"}</small>}</div>
     <span>{item.frames ? `${item.frames} frames` : ""}</span><time>{new Date(item.addedAt).toLocaleDateString()}</time>
     <button type="button" className="observation-row__remove" aria-label={`Remove ${item.name}${item.night ? `, ${item.night},` : ""} from the queue`} title="Remove from the queue"
       onClick={() => change(list => removeAutoImport(list, item.key))}><X /></button>
@@ -563,7 +555,7 @@ export function AutoQueueRow({ userId, id, bad }: { userId: string; id: string; 
   const item = items.find(entry => entry.id === id);
   if (!item || item.state === "done") return bad ? <small className="auto-queue-line auto-queue-line--stopped">{bad}</small> : null;
   const live = item.state === "working" ? stage?.lanes.find(lane => lane.id === id) ?? null : null;
-  if (item.state === "waiting") return <small className="auto-queue-line">In the auto queue</small>;
+  if (item.state === "waiting") return <small className="auto-queue-line">{item.checkAt ? "Waiting for catalog data" : "In the auto queue"}</small>;
   if (item.state === "working" && !enabled) return <small className="auto-queue-line">Auto mode paused</small>;
   //started run waits for runs beside it
   const held = !live && stage && !stage.elsewhere && stage.lanes.length > 0;
