@@ -11,6 +11,19 @@ from app.preview import _overview_pixels, _pixel_preview
 
 
 class SharedImageAnalysisTests(unittest.TestCase):
+    def test_browser_statistics_admit_medium_native_planes_only(self):
+        from app import frame_statistics
+        with patch.object(frame_statistics, "sys", platform="emscripten"):
+            for shape in ((500, 600), (480, 640), (1023, 1024)):
+                plane = np.zeros(shape, dtype=np.float64)
+                self.assertTrue(frame_statistics._supported(plane))
+                self.assertFalse(frame_statistics._supported(plane[:, ::-1]))
+                self.assertFalse(frame_statistics._supported(plane.astype("f4")))
+            for shape in ((499, 600), (513, 513), (480, 640, 1)):
+                self.assertFalse(frame_statistics._supported(np.empty(shape, dtype=np.float64)))
+        with patch.object(frame_statistics, "sys", platform="linux"):
+            self.assertFalse(frame_statistics._supported(np.empty((480, 640), dtype=np.float64)))
+
     def test_browser_counts_reuse_exact_sky_without_eager_finite_copy(self):
         data = np.random.default_rng(84).normal(100, 3, (128, 129))
         data[2, :3] = np.nan, np.inf, -np.inf

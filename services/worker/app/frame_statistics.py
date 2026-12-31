@@ -116,7 +116,7 @@ def _verified_kernel():
 
 def _supported(data):
     return (sys.platform == "emscripten" and data.dtype == np.float64 and data.ndim == 2
-            and data.flags.c_contiguous and 1048576 <= data.size <= 4096 * 4112)
+            and data.flags.c_contiguous and 300_000 <= data.size <= 4096 * 4112)
 
 
 def frame_statistics(data):

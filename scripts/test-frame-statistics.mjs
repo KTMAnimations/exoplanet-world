@@ -94,7 +94,8 @@ check_peaks(bright, np.inf, False)
 check_peaks(bright[:, ::-1], 4., False)
 check_peaks(bright.astype(">f8"), 4., False)
 check_peaks(bright.astype(np.float32), 4., False)
-check_peaks(bright[:500], 4., False)
+check_peaks(bright[:500], 4.)
+check_peaks(bright[:250], 4., False)
 check_peaks(np.asfortranarray(bright), 4., False)
 limited = np.zeros((1024, 1024))
 limited.flat[::16] = 1.
@@ -132,5 +133,11 @@ with patch.object(kernel, "_compile", side_effect=MemoryError):
 kernel._verified_kernel.cache_clear()
 assert kernel._verified_kernel() is not None
 compare(pixels, True)
+for shape in ((480, 640), (1023, 1024), (500, 600), (499, 600), (513, 513)):
+    medium = rng.normal(700., 12., shape)
+    medium.flat[::19] = np.nan
+    medium.flat[::737] = 30000.
+    compare(medium, medium.size >= 300000)
+    check_peaks(medium, 760., medium.size >= 300000)
 print(f"Verified {verified} frame statistics and {verified_peaks} peak selection cases")
 `);
