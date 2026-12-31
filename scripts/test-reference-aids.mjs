@@ -2004,6 +2004,18 @@ test('full target checks preserve long sequences and reject incomplete or duplic
   cleanup();
 });
 
+test('a saturated reference needs a mask check even with twelve clean samples', async () => {
+  const h = targetCheckHarness(async () => Response.json({ state: 'warning', reason: 'saturated', scope: 'reference',
+    blocking: false, reference_file: 'frame.fits.fz', revision: 'a'.repeat(64), target: [1112, 1209],
+    frames: Array.from({ length: 12 }, (_, i) => ({ file: String(i), saturated: false, masked: false })),
+    measurement: { method: 'EXOTIC fit_centroid', runtime: 'wasm', available: false, parameters: [] } }));
+  h.component(h.props);
+  const cleanup = h.effects[0](); h.timers.shift()();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.lib.unmeasurableTarget(h.notifications.at(-1)), 'Target saturated');
+  cleanup();
+});
+
 test('alignment answers are limited to the requested files and selection', async () => {
   const h = targetCheckHarness(async (url, init) => {
     assert.deepEqual(JSON.parse(init.body).check_alignment, ['a', 'b']);

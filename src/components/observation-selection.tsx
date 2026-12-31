@@ -861,7 +861,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     && job.reviewedBy !== "person" && (recovery === "reference" || !manualParameters && (!chosenMidTransit || settings?.mid_transit_source)
       && (planetChoice?.source !== "manual" || recovery === "mask"));
   const realign = recovering && recovery === "reference" && !realigned;
-  const verifyMasks = Boolean(recovering && recovery === "mask");
+  const verifyMasks = Boolean(recovering && (recovery === "mask" || recovery === "reference" && realigned));
   const restoredClouds = useMemo(() => {
     if (!recovering || recovery !== "coverage" || !reference || frameChecksIncomplete || pairedTransit || !searchEphemeris?.duration)
       return new Set<string>();

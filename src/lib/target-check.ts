@@ -23,6 +23,7 @@ export type TargetCheckNotice = {
   message: string;
   //count of frames with unmeasurable target
   unmeasurable?: { flagged: number; sampled: number; saturated: boolean };
+  saturatedReference?: boolean;
   sequence?: TargetFrameFlag[];
   aligned?: string[];
 };
@@ -46,9 +47,10 @@ export function targetMaskSelection(files: string[], flags?: TargetFrameFlag[]) 
 }
 
 //warn when masks hide target in half
-export function nightTargetNotice(answer: { identity: string; state: TargetCheckResult["state"]; message: string; frames: TargetFrameFlag[]; complete?: boolean; aligned?: string[] }, excluded: string[]): TargetCheckNotice {
+export function nightTargetNotice(answer: { identity: string; state: TargetCheckResult["state"]; message: string; frames: TargetFrameFlag[]; complete?: boolean; aligned?: string[]; saturatedReference?: boolean }, excluded: string[]): TargetCheckNotice {
   const { identity, state, message } = answer;
   if (answer.complete) return { identity, state, message, sequence: answer.frames };
+  if (state === "warning" && answer.saturatedReference) return { identity, state, message, saturatedReference: true };
   const kept = answer.frames.filter(frame => !excluded.includes(frame.file));
   const flagged = kept.filter(frame => frame.saturated || frame.masked).length, saturated = kept.filter(frame => frame.saturated).length;
   if (state === "not_applicable" || kept.length < 4 || flagged * 2 < kept.length)
@@ -59,6 +61,7 @@ export function nightTargetNotice(answer: { identity: string; state: TargetCheck
 
 //bad data when target unmeasurable mostly
 export function unmeasurableTarget(notice: TargetCheckNotice | null): string | null {
+  if (notice?.saturatedReference) return "Target saturated";
   const share = notice?.unmeasurable;
   if (!share || share.flagged * 4 < share.sampled * 3) return null;
   return share.saturated ? "Target saturated" : "Target not measurable";

@@ -650,6 +650,7 @@ test('LCO target recovery solves once on a different clean reference and clears 
   }
   assert.equal(ui.node('ReferenceAids').props.reference.reference_file, 'b');
   assert.equal(ui.node('ReferenceAids').props.autoStart, true);
+  assert.equal(ui.node('ReferenceTargetCheck').props.verifySequence, true);
   assert.notEqual(driver().decision.step, 'frames');
   ui.pagehide();
   const saved = JSON.parse(ui.values.get(reviewDraftKey('job', 'rev')));
