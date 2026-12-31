@@ -1,6 +1,7 @@
 """disk storage checks for calibration groups"""
 import hashlib
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 import tempfile
@@ -17,13 +18,13 @@ from app.calibration_storage import CalibrationImages
 from astropy.nddata import CCDData, StdDevUncertainty
 
 
-def calibration_fixture(root, bias=True):
+def calibration_fixture(root, bias=True, *, flats=True):
     dataset = root / 'dataset'
     rng = np.random.default_rng(20261023)
     header = fits.Header({'OBJECT': 'Storage regression', 'EXPTIME': 120., 'FILTER': 'V',
                           'XBINNING': 1, 'YBINNING': 1, 'CCD-TEMP': -10.})
     for kind, count, base, exposure in [('science', 1, 2300., 120.), ('biases', 5 if bias else 0, 110., .001),
-                                        ('darks', 6, 170., 120.), ('flats', 5, 12000., 1.)]:
+                                        ('darks', 6, 170., 120.), ('flats', 5 if flats else 0, 12000., 1.)]:
         (dataset / kind).mkdir(parents=True, exist_ok=True)
         for index in range(count):
             pixels = (base + rng.normal(size=(17, 19)) * (7 + index)).astype(np.float32)
@@ -153,6 +154,80 @@ class CalibrationStorageTests(unittest.TestCase):
                 CalibrationImages.average = original
         #dark master shared across all flats
         self.assertEqual(averaged, [5, 6, 5])
+
+    def test_unscaled_raw_dark_is_immutable_and_shared_for_identical_groups(self):
+        for platform in ("linux", "emscripten"):
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as temporary, \
+                    patch("app.calibration.sys", SimpleNamespace(platform=platform)):
+                dataset = calibration_fixture(Path(temporary), bias=False, flats=False)
+                data, header = fits.getdata(dataset / "science/0.fits", header=True)
+                fits.writeto(dataset / "science/1.fits", data + 42., header)
+                session = CalibrationSession(dataset)
+                inputs = [dict(reference_file=f"science/{index}.fits", revision="fixture") for index in range(2)]
+                expected, _, report, masters = CalibrationSession(dataset).calibrate(inputs[1])
+                first = session.calibrate(inputs[0])[3]["dark"]
+                with patch.object(CalibrationImages, "average", side_effect=AssertionError):
+                    actual, _, updated, reused = session.calibrate(inputs[1])
+                    stored, saved = session.prepare(inputs[1])
+                self.assertEqual(actual.tobytes(), expected.tobytes())
+                self.assertEqual(report, updated)
+                self.assertEqual(saved["applied"], ["dark"])
+                np.testing.assert_array_equal(fits.getdata(stored), expected)
+                self.assertIs(reused["dark"], first)
+                self.assertEqual(first.data.tobytes(), masters["dark"].data.tobytes())
+                self.assertEqual(first.mask.tobytes(), masters["dark"].mask.tobytes())
+                self.assertFalse(first.data.flags.writeable)
+                self.assertFalse(first.mask.flags.writeable)
+                if platform == "linux":
+                    self.assertFalse(first.uncertainty.array.flags.writeable)
+                    self.assertEqual(first.uncertainty.array.tobytes(), masters["dark"].uncertainty.array.tobytes())
+                self.assertEqual(session.read.cache_info().currsize, 0)
+                retained = weakref.ref(first)
+                del first, reused
+                session.release_images()
+                self.assertIsNone(retained())
+
+    def test_changed_raw_dark_cannot_reuse_combination_with_restored_mtime(self):
+        for platform in ("linux", "emscripten"):
+            runtime = SimpleNamespace(platform=platform)
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as temporary, \
+                    patch("app.file_integrity_receipts.sys", runtime), patch("app.calibration.sys", runtime):
+                dataset = calibration_fixture(Path(temporary), bias=False, flats=False)
+                ref = dict(reference_file="science/0.fits", revision="fixture")
+                session = CalibrationSession(dataset)
+                before = session.calibrate(ref)[0]
+                file = dataset / "darks/0.fits"
+                stamp = file.stat()
+                with fits.open(file, mode="update") as dark:
+                    dark[0].data[4, 5] += 60.
+                os.utime(file, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+                with self.assertRaisesRegex(ValueError, "Calibration inputs changed"):
+                    session.calibrate(ref)
+                self.assertIsNone(session._masters)
+                expected = CalibrationSession(dataset).calibrate(ref)[0]
+                self.assertNotEqual(before[4, 5], expected[4, 5])
+                np.testing.assert_array_equal(session.calibrate(ref)[0], expected)
+
+    def test_unscaled_dark_switches_groups_for_temperature_and_exposure(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            dataset = calibration_fixture(Path(temporary), bias=False, flats=False)
+            data, header = fits.getdata(dataset / "science/0.fits", header=True)
+            for index, (temperature, exposure) in enumerate(((-15., 120.), (-15., 60.), (-10., 1.)), 1):
+                header["CCD-TEMP"], header["EXPTIME"] = temperature, exposure
+                fits.writeto(dataset / f"science/{index}.fits", data, header)
+                if index < 3:
+                    with fits.open(dataset / f"darks/{index}.fits", mode="update") as dark:
+                        dark[0].header["CCD-TEMP"] = temperature
+                        dark[0].header["EXPTIME"] = exposure
+            session = CalibrationSession(dataset)
+            for index, count in ((0, 4), (1, 1), (2, 1), (3, 0), (0, 4)):
+                ref = dict(reference_file=f"science/{index}.fits", revision="fixture")
+                actual, _, report, masters = session.calibrate(ref)
+                expected = CalibrationSession(dataset).calibrate(ref)[0]
+                self.assertEqual(actual.tobytes(), expected.tobytes())
+                self.assertEqual(report["counts"]["dark"], count)
+                self.assertEqual(report["applied"], ["dark"] if count else [])
+                self.assertEqual("dark" in masters, bool(count))
 
     def test_single_input_average_matches_disk_combination(self):
         data = np.arange(259*29, dtype=float).reshape(259, 29)

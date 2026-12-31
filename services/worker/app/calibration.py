@@ -210,13 +210,13 @@ class CalibrationSession:
         from .file_integrity_receipts import VerifiedInputs
         receipts = VerifiedInputs(dataset.parent)
 
-        @lru_cache(maxsize=1024)
         def digest(file):
             with file.open("rb") as handle:
                 return receipts.digest(handle)
 
         #avoid retaining masters through bound methods
-        self.digest = digest
+        self.digest = lru_cache(maxsize=1024)(digest)
+        self._check_digest = digest
         self._masters = None
         self._master_digests = {}
 
@@ -238,18 +238,42 @@ class CalibrationSession:
     def prepare(self, reference, *, decoded=None):
         return prepare_frame(self.dataset, reference, session=self, decoded=decoded)
 
-    def masters(self, frames, shape, images):
+    def masters(self, frames, shape, images, exposure):
         """calibration group masters built once"""
-        key = json.dumps([list(shape), {kind: [[entry["file"], entry["master"], entry["exposure"]] for entry in group]
-                                        for kind, group in sorted(frames.items())}], sort_keys=True)
-        for file in sorted({entry["file"] for group in frames.values() for entry in group}):
-            key += self.digest(self.dataset / file)
+        raw = bool(frames["dark"]) and not frames["bias"]
+        selected = {kind: [[entry["file"], entry["master"], entry["exposure"]] for entry in group]
+                    for kind, group in sorted(frames.items())}
+        files = sorted({self.dataset / entry["file"] for group in frames.values() for entry in group})
+        key = json.dumps([list(shape), selected, exposure if raw else None, images.browser_stack], sort_keys=True)
+        for file in files:
+            key += self.digest(file)
         if self._masters is not None and self._masters[0] == key:
+            if raw and any(self._check_digest(file) != self.digest(file) for file in files):
+                self.release_images()
+                self.digest.cache_clear()
+                self.header.cache_clear()
+                raise ValueError("Calibration inputs changed during frame preparation.")
             return self._masters[1]
         self.release_images()
         built = _build_masters(self, frames, images)
-        self._masters = (key, built) if frames.get("bias") or not built["darks"] else None
-        if images.browser_stack:
+        retained = 0
+        if raw and built["darks"]:
+            #same exposure raw dark removes bias too
+            matching = [image for image, seconds, _ in built["darks"]
+                        if exposure is not None and np.isclose(seconds, exposure, rtol=0, atol=.001)]
+            if matching:
+                dark = images.average(matching)
+                uncertainty = dark.uncertainty.array if dark.uncertainty is not None else None
+                for values in (dark.data, dark.mask, uncertainty):
+                    if values is not None:
+                        values.flags.writeable = False
+                        retained += values.nbytes
+                built["raw_dark"] = dark
+            #drop temporary images before storage closes
+            built["darks"] = [(None, seconds, header) for _, seconds, header in built["darks"]]
+        if not raw or (not frames["flat"] and retained <= 32 * 1024**2):
+            self._masters = (key, built)
+        if images.browser_stack or raw:
             self.read.cache_clear()
         return built
 
@@ -446,7 +470,8 @@ def _calibrate_stored(session: CalibrationSession, data, header, inventory, imag
     frames = inventory["frames"]
     warnings = list(inventory["warnings"])
     steps, masters = [], {}
-    built = session.masters(frames, data.shape, images)
+    exposure = _exposure(header)
+    built = session.masters(frames, data.shape, images, exposure)
     bias, darks, dark_rate = built["bias"], built["darks"], built["dark_rate"]
     if bias is not None:
         steps.append("bias")
@@ -457,19 +482,17 @@ def _calibrate_stored(session: CalibrationSession, data, header, inventory, imag
     if dark_rate is not None:
         masters["dark-1s"] = dark_rate
 
-    exposure = _exposure(header)
     dark = None
     if darks and exposure is None:
         warnings.append("Reference: dark subtraction skipped because exposure time is missing.")
     elif dark_rate is not None:
         dark = dark_rate
     elif darks:
-        #same exposure raw dark removes bias too
-        matching = [image for image, seconds, _ in darks if np.isclose(seconds, exposure, rtol=0, atol=0.001)]
-        if not matching:
+        dark = built.get("raw_dark")
+        if dark is None:
             warnings.append("Reference: no same-exposure dark; scaling requires a master bias.")
         else:
-            dark = masters["dark"] = images.average(matching)
+            masters["dark"] = dark
     if dark is not None:
         steps.append("dark")
     warnings += built["flat_warnings"]
