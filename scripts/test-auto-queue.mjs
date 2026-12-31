@@ -79,7 +79,7 @@ test("one prior calibration stop can search for matching dome flats before publi
 test("SOAR detector updates revisit only automatic tracking failures and missed targets", async () => {
   const { NOIRLAB_RETRY_VERSION } = await import("../src/lib/auto-queue.ts");
   const job = { state: "ready", sourceName: "NOIRLab-night.zip", telescope: "SOAR 4.1 m" };
-  const old = item("old", { state: "failed", noirlabRetryVersion: 5, bad: "Target star not found",
+  const old = item("old", { state: "failed", noirlabRetryVersion: 6, bad: "Target star not found",
     note: "The target star was not located on the solved image. Select it yourself." });
   const error = "EXOTIC lost the target star in 19 of 189 frames. Check the target position and image alignment.";
   const lost = { ...old, note: error, bad: "Target lost", rotationRecovery: "tried" };

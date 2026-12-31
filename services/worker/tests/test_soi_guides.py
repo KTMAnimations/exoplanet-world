@@ -51,8 +51,10 @@ def field():
     return ref, image, header, request, saved, catalog
 
 
-def test_auto_verifies_other_chip_and_keeps_manual_solution(tmp_path, field, engine):
+@pytest.mark.parametrize(("instrument", "layout"), [("SOI", "soi-563"), ("soi", "soi-568")])
+def test_auto_verifies_other_chip_and_keeps_manual_solution(tmp_path, field, engine, instrument, layout):
     ref, data, header, request, saved, catalog = field
+    header["INSTRUME"], header["NLLAYOUT"] = instrument, layout
     auto = {**request, "automatic_soi": True}
     with patch.object(engine, "_reference_image", return_value=(ref, data, header)), \
             patch.object(engine, "chart", return_value=catalog[0]) as chart, \

@@ -383,7 +383,7 @@ def _soi_guides(root, saved, reference, data, header, wcs, planet, *, guides=Non
             or saved.get("frame_review_revision") != reference["revision"]
             or not re.fullmatch(r"science/noirlab-[a-f0-9]{32}\.fits\.fz", reference["reference_file"])
             or data.shape != (2028, 2048) or header.get("NLLAYOUT") not in ("soi-563", "soi-568")
-            or header.get("INSTRUME") != "SOI" or not header.get("DATE-OBS")
+            or str(header.get("INSTRUME")).strip().lower() != "soi" or not header.get("DATE-OBS")
             or wcs.wcs.name not in ("SOI-LEFT", "SOI-RIGHT")):
         return None
     frame = {"width": data.shape[1], "height": data.shape[0]}

@@ -297,7 +297,7 @@ export const AUTO_RETRIES = 2;
 const NOIRLAB_MEMORY_VERSION = 2;
 const NOIRLAB_FIELD_VERSION = 4;
 const NOIRLAB_PAIRED_VERSION = 5;
-export const NOIRLAB_RETRY_VERSION = 6;
+export const NOIRLAB_RETRY_VERSION = 7;
 export const AUTO_MEMORY_STOP = "Not enough memory to finish this operation.";
 //max restores after reload
 export const AUTO_INTERRUPTIONS = 8;
