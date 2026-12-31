@@ -192,16 +192,24 @@ test('observation lists batch expiry checks for this owner without changing sour
     '@/lib/jobs':{serializeJob:job=>job},'@/lib/job-status':{},
     '@/lib/observation-inputs':{showsInputExpiry},
     '@/lib/aavso-submission-state':{reconcileAavsoSubmission:async job=>job},
-    '@/lib/worker':{observationInputStatuses:async ids=>{calls.push([...ids]);if(unavailable) throw Error('offline');return{ready:{expired:false,expires_at:123},failed:{expired:true,expires_at:1}};}},
+    '@/lib/worker':{observationInputStatuses:async ids=>{calls.push([...ids]);if(unavailable) throw Error('offline');return{ready:{expired:false,expires_at:123},failed:{expired:true,expires_at:1},lost:{expired:true,restore:'archive'}};}},
   });
   let response=await route.GET(), data=await response.json();
   assert.equal(response.headers.get('Cache-Control'),'private, no-store');
   assert.deepEqual(calls,[['ready','failed']]);
   assert.equal(data.jobs[0].inputs.expires_at,123);assert.equal(data.jobs[1].inputs.expired,true);
   assert.ok(data.jobs.slice(2).every(job=>!('inputs' in job)));
+  const browser = { ...jobs[4], sourceName:'LCO-WASP-1.zip', reviewedBy:'auto' };
+  jobs.push({ ...browser, id:'lost' }, { ...browser, id:'manual', reviewedBy:'person' },
+    { ...browser, id:'submitted', submission:{state:'submitted'} });
+  data=await (await route.GET()).json();
+  assert.deepEqual(calls.at(-1),['ready','failed','lost']);
+  assert.equal(data.jobs[5].inputs.restore,'archive');
+  assert.equal(inputExpiryLabel(data.jobs[5]),null);
+  assert.ok(data.jobs.slice(6).every(job=>!('inputs' in job)));
   unavailable=true; data=await (await route.GET()).json();
-  assert.equal(data.jobs.length,5);assert.equal(data.jobs[0].inputs,null,'An unavailable worker preserves the list without inventing a timer');
-  owner=false;await route.GET();assert.equal(calls.length,2,'No jobs means no worker request');
+  assert.equal(data.jobs.length,8);assert.equal(data.jobs[0].inputs,null,'An unavailable worker preserves the list without inventing a timer');
+  owner=false;await route.GET();assert.equal(calls.length,3,'No jobs means no worker request');
 });
 
 test('opening and final status polling preserve the authoritative expiry in the observation list', async () => {

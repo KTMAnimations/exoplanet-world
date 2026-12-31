@@ -56,13 +56,17 @@ export async function GET(request?: Request) {
       //poll must not replace active log
       return { ...serializeJob(await withImportQueuePosition(current)), ...(status ? { logTail: status.logTail } : {}) };
     }));
-    const expiring = jobs.filter(showsInputExpiry);
+    //lost browser copies need archive availability
+    const expiring = new Set(jobs.filter(job => showsInputExpiry(job)
+      || job.execution?.runtime === "browser" && job.sourceName?.startsWith("LCO-") && !job.submission
+        && job.reviewedBy !== "person" && (job.state === "ready" || job.state === "failed"))
+      .map(job => job.id));
     //one bounded read per owner list
-    const inputs: Record<string, ObservationInputs> = expiring.length
-      ? await observationInputStatuses(expiring.map(job => job.id)).catch(() => ({})) : {};
+    const inputs: Record<string, ObservationInputs> = expiring.size
+      ? await observationInputStatuses(Array.from(expiring)).catch(() => ({})) : {};
     //auto mode pauses during deployment
     const updating = await siteUpdating();
-    return NextResponse.json({ jobs: jobs.map(job => showsInputExpiry(job) ? { ...job, inputs: inputs[job.id] ?? null } : job), ...(updating ? { updating } : {}) }, { headers: { "Cache-Control": "private, no-store" } });
+    return NextResponse.json({ jobs: jobs.map(job => expiring.has(job.id) ? { ...job, inputs: inputs[job.id] ?? null } : job), ...(updating ? { updating } : {}) }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     if (error instanceof Response) return error;
     return NextResponse.json({ error: "Could not load observations." }, { status: 500 });
