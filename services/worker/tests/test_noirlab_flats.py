@@ -68,6 +68,41 @@ class DomeTests(unittest.TestCase):
     def candidates(self):
         return flats.alternatives(self.root, self.manifest, self.failed, self, self.cancelled)
 
+    def test_y4kcam_prefers_complete_series_to_mixed_flat_labels(self):
+        for index, row in enumerate(self.rows[-14:]):
+            row.update(OBJECT="flat2x2i" if index < 5 else "flat2i" if index < 7 else "flati2",
+                       EXPTIME=5., obs_type="flat")
+        run = next(run for run in nl.group_runs(self.rows) if not run["import_error"])
+        chosen = nl.calibration_for(run, self.rows[::-1])["flat"]
+        self.assertEqual([item["md5"] for item in chosen], [row["md5sum"] for row in self.rows[-7:]])
+        for change in ({"proposal": "other"}, {"OBJECT": "flatr2"}, {"EXPTIME": 10.},
+                       {"DATE-OBS": "2009-10-28T21:45:00"}, {"release_date": "2099-01-01"}):
+            with patch.dict(self.rows[-1], change):
+                original = nl.calibration_for(run, self.rows)["flat"]
+                self.assertEqual([item["md5"] for item in original], [row["md5sum"] for row in self.rows[-14:-7]])
+
+    def test_y4kcam_retry_checks_flat_type_shutter_and_band(self):
+        self.manifest["band"] = "I"
+        (self.root / nl.MANIFEST).write_text(json.dumps(self.manifest))
+        for row in self.rows[-7:]:
+            row.update(OBJECT="flati2", obs_type="flat")
+        candidates = self.candidates()
+        self.assertEqual(len(candidates), 7)
+        raw = copy.deepcopy(self.headers)
+        raw[1].update(OBJECT="flati2", IMGTYPE="FLAT", OBSTYPE="FLAT", SHUTTER="OPEN", EXPTIME=9.)
+        flats.validate_dome(raw, candidates[0])
+        for change in ({"IMGTYPE": "OBJECT"}, {"SHUTTER": "CLOSED"}, {"CCDSUM": "1 1"}, {"FILTERID": "R"}):
+            with patch.dict(raw[1], change), self.assertRaisesRegex(ValueError, "saturated or underexposed"):
+                flats.validate_dome(raw, candidates[0])
+        for label in ("flatr2", "flati1", "sky flat", "test flati2"):
+            with patch.dict(self.rows[-1], OBJECT=label):
+                self.assertFalse(self.candidates())
+        self._run()
+        saved = json.loads((self.root / nl.MANIFEST).read_text())
+        nl.check_manifest(saved)
+        with patch.dict(saved, band="R"), self.assertRaisesRegex(ValueError, "flat selection changed"):
+            nl.check_manifest(saved)
+
     def test_requires_complete_public_same_program_dome_series(self):
         for layout in ("y4kcam-2x2", "soi-568"):
             self.night(layout)

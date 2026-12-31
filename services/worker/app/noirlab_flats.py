@@ -1,4 +1,4 @@
-"""verify replacement dome flats before publication"""
+"""select consistent flat stacks before publication"""
 from collections import defaultdict
 import hashlib
 import json
@@ -25,10 +25,19 @@ def setup_signature(headers):
     return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
 
 
+def _replacement_label(label, layout, band):
+    #y4kcam labels encode filter and binning
+    return bool(DOMES.fullmatch(label) or (
+        layout == "y4kcam-2x2" and band in ("B", "V", "R", "I") and label == f"flat{band.lower()}2"))
+
+
 def validate_dome(headers, item):
     merged = {**headers[0], **headers[1]}
     label = nl.text(merged.get("OBJECT")).lower()
-    if (not DOMES.fullmatch(label) or label != item["dome_label"]
+    if (not _replacement_label(label, nl.layout_for(headers), nl.band(merged, "flat"))
+            or label != item["dome_label"]
+            or (not DOMES.fullmatch(label) and (nl.text(merged.get("IMGTYPE")).upper() != "FLAT"
+                                               or nl.text(merged.get("SHUTTER")).upper() != "OPEN"))
             or nl.text(merged.get("OBSTYPE")).lower() not in {"flat", "dflat", "dome flat"}
             or float(merged["EXPTIME"]) != item["exposure"]
             or setup_signature(headers) != item["dome_setup"]):
@@ -51,8 +60,34 @@ def _eligible(root, manifest):
                                      "input-restore-review.json", "input-restore-state.json")))
 
 
+def _best_block(groups, size, middle):
+    blocks = []
+    for matches in groups:
+        matches.sort(key=lambda item: (item["observed"], item["md5"]))
+        for start in range(len(matches) - size + 1):
+            block = matches[start:start + size]
+            if block[-1]["observed"] - block[0]["observed"] <= 600:
+                distance = abs(median([item["observed"] for item in block]) - middle)
+                blocks.append((-len(matches), distance, block[0]["md5"], block))
+    return min(blocks)[3] if blocks else []
+
+
+def consistent_flats(run, flats, size, middle):
+    """prefer one burst over mixed calibration sets"""
+    selected = flats[:size]
+    if len({(f["object"], f["exposure"]) for f in selected}) <= 1:
+        return selected
+    groups = defaultdict(list)
+    for item in flats:
+        if (_replacement_label(item["object"].lower(), run["layout"], run["band"])
+                and item["label"] == run["archive_filter"] and item["proposal"]
+                and f"{item['proposal']}:y4kcam" == run["dataset_scope"]):
+            groups[item["object"], item["exposure"]].append(item)
+    return _best_block(groups.values(), size, middle) or selected
+
+
 def alternatives(root, manifest, rejected, source, cancelled):
-    """choose one separate homogeneous dome sequence"""
+    """choose one separate homogeneous flat sequence"""
     search = manifest.get("query") or {}
     if (not _eligible(root, manifest) or search.get("instrument") not in {"y4kcam", "soi"}
             or search.get("target") != manifest["target"] or search.get("night") != manifest["night"]
@@ -83,21 +118,15 @@ def alternatives(root, manifest, rejected, source, cancelled):
         label = item["object"].lower()
         group = (item["exposure"], label)
         if (item["role"] == "flat" and item["md5"] not in used and group not in failed
-                and DOMES.fullmatch(label) and item["proposal"] == program and item["night"] == manifest["night"]
+                and _replacement_label(label, manifest["layout"], science["band"])
+                and item["proposal"] == program and item["night"] == manifest["night"]
                 and item["telescope"] == search["telescope"] and item["instrument"] == search["instrument"]
                 and item["layout"] in (manifest["layout"], "") and item["band"] == science["band"]
                 and item["label"] == science["label"] and 0 < item["bytes"] <= nl.MAX_FILE):
             groups[group].append(item)
     middle = (nl.stamp(manifest["start"]) + nl.stamp(manifest["end"])) / 2
-    blocks = []
-    for matches in groups.values():
-        matches.sort(key=lambda item: (item["observed"], item["md5"]))
-        for start in range(len(matches) - len(previous) + 1):
-            block = matches[start:start + len(previous)]
-            if block[-1]["observed"] - block[0]["observed"] <= 600:
-                distance = abs(median([item["observed"] for item in block]) - middle)
-                blocks.append((-len(matches), distance, block[0]["md5"], block))
-    if not blocks:
+    block = _best_block(groups.values(), len(previous), middle)
+    if not block:
         return []
     check_cancelled(cancelled)
     headers = source.header(science["md5"])
@@ -109,7 +138,7 @@ def alternatives(root, manifest, rejected, source, cancelled):
         return []
     signature = setup_signature(headers)
     return [{**nl.entry(item), "dome_setup": signature, "dome_label": item["object"].lower()}
-            for item in min(blocks)[3]]
+            for item in block]
 
 
 def validate_selection(manifest):
@@ -123,7 +152,7 @@ def validate_selection(manifest):
                 or sum(item.get("reason") == nl.FLAT_EXPOSURE for item in originals) * 2 <= len(originals)
                 or ids.intersection(item["id"] for item in manifest["files"])
                 or len({(item["dome_setup"], item["dome_label"], item["exposure"]) for item in flats}) != 1
-                or not DOMES.fullmatch(flats[0]["dome_label"])
+                or not _replacement_label(flats[0]["dome_label"], manifest["layout"], manifest.get("band"))
                 or not all(re.fullmatch("[a-f0-9]{64}", item[key]) for item in flats
                            for key in ("dome_setup", "flat_source_sha256", "flat_sha256"))):
             raise ValueError

@@ -425,6 +425,9 @@ def _choose_calibration(run, frames):
     flats = [item for item in same if item["role"] == "flat" and item["exposure"] > 0 and item["band"] == run["band"]]
     sizes = Counter(round(item["exposure"], 2) for item in flats)
     groups["flat"] = sorted(flats, key=lambda item: (-sizes[round(item["exposure"], 2)], abs(item["observed"] - middle), item["md5"]))
+    if run.get("layout") == "y4kcam-2x2" and len(flats) > limit:
+        from .noirlab_flats import consistent_flats
+        groups["flat"] = consistent_flats(run, groups["flat"], limit, middle)
     chosen = {role: sorted(items[:limit], key=lambda item: (item["observed"], item["md5"])) for role, items in groups.items()}
     if not chosen["bias"] or not chosen["flat"]:
         raise ValueError(MISSING_CALIBRATION)
