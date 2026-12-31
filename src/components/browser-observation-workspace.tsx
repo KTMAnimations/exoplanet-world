@@ -277,7 +277,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
     try { await (await ensureClient(id, false)).prefetchObservation(id); }
     catch { /*other tab keeps normal import path*/ }
   }, [ensureClient]);
-  const prepare = useCallback(async (id: string, sourceReady: boolean, downloadOnly: boolean | "checks-only" = false) => {
+  const prepare = useCallback(async (id: string, sourceReady: boolean, downloadOnly: boolean | "checks-only" | "recent" = false) => {
     try {
       if (!downloadOnly) setPreparation(current => ({...current,[id]:current[id] ?? "preparing"}));
       await (await ensureClient(id, false)).prepareObservation(id, sourceReady, downloadOnly);

@@ -718,7 +718,7 @@ export class BrowserWorkspace {
   private artifactLoads = new Map<string, Promise<void>>();
   private importing = new Map<string, AbortController>();
   private importSettled = new Map<string, Promise<void>>();
-  private archivePrefetch: {id: string; controller: AbortController; promise: Promise<void>} | null = null;
+  private archivePrefetch: {id: string; controller: AbortController; promise: Promise<void>; recentOnly: boolean} | null = null;
   private localPlates = new Map<string, LocalPlateSolve>();
   private plateOperations = new Map<string, Promise<Json>>();
   private plateCancellations = new Map<string, Set<AbortController>>();
@@ -1340,8 +1340,12 @@ export class BrowserWorkspace {
   }
 
   //copy archive import before opening it
-  async prepareObservation(id: string, sourceReady: boolean, downloadOnly: boolean | "checks-only" = false) {
+  async prepareObservation(id: string, sourceReady: boolean, downloadOnly: boolean | "checks-only" | "recent" = false) {
     if (!this.hasControl() || this.jobs.get(id) && !this.jobs.get(id)!.preparedOnly) return;
+    if (downloadOnly === "recent") {
+      if (!sourceReady && !this.archivePreparation && !this.importing.has(id)) await this.prefetchObservation(id, true);
+      return;
+    }
     if (!downloadOnly) this.warmInterpreter(id);
     if (downloadOnly === "checks-only" && !sourceReady) void this.warmIdleDownload(id).catch(() => {});
     if (this.archivePreparation?.id === id) return this.archivePreparation.promise;
@@ -1542,13 +1546,16 @@ export class BrowserWorkspace {
     };
   }
 
-  prefetchObservation(id: string): Promise<void> {
+  prefetchObservation(id: string, recentOnly = false): Promise<void> {
     if (!browserDiskAvailable() || !this.hasControl() || this.jobs.has(id)) return Promise.resolve();
-    if (this.archivePrefetch?.id === id) return this.archivePrefetch.promise;
+    if (this.archivePrefetch?.id === id) {
+      if (!recentOnly) this.archivePrefetch.recentOnly = false;
+      return this.archivePrefetch.promise;
+    }
     const controller = new AbortController();
     this.message = "Copying downloaded inputs…"; this.onChange();
     const signal = controller.signal;
-    const task = {id, controller, promise: Promise.resolve()};
+    const task = {id, controller, promise: Promise.resolve(), recentOnly};
     task.promise = (async () => {
       const generation = currentGeneration(id), key = await localStorageKey(this.user.id, generation);
       const cacheId = `prefetch:${generation}`;
@@ -1558,7 +1565,7 @@ export class BrowserWorkspace {
       await checkBrowserStorage(0,0);
       const url = `/api/jobs/${id}/browser-prefetch`;
       const preparation = this.prepareDuringDownload(id, signal);
-      await prefetchArchive({saved,signal,frameReady:preparation.frameReady,
+      await prefetchArchive({saved,signal,frameReady:preparation.frameReady, recentOnly: () => task.recentOnly,
         status: async transferSignal => readApiResponse<ArchivePrefetchStatus | {pending: true}>(await this.network(url, {cache:"no-store", signal:transferSignal}), "Could not copy downloaded inputs"),
         download: async (query, name, transferSignal, bytes, checksum) => {
           if (!this.hasControl()) throw new Error("Control moved to another tab.");
@@ -1599,6 +1606,7 @@ export class BrowserWorkspace {
     if (this.disposed) throw new Error("Browser workspace closed");
     if (this.observationId && id !== this.observationId) throw new Error("Open this observation in its own workspace.");
     const preparing = this.archivePreparation, prefetch = this.archivePrefetch;
+    if (prefetch?.id === id) prefetch.recentOnly = false;
     const cancelled = () => {
       const task = preparing ?? this.archivePreparation;
       return (task?.id === id && task.controller.signal.aborted) || (prefetch?.id === id && prefetch.controller.signal.aborted);

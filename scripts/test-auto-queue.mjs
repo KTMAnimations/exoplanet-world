@@ -1314,6 +1314,29 @@ test("the next archive night is copied ahead only once every observation in hand
   }
 });
 
+test("during one LCO handoff only a growing LCO sequence can copy fresh frames", async () => {
+  const { autoDownloadAhead } = await import("../src/lib/auto-queue.ts");
+  const first = item("older", { state: "working" });
+  const next = item("new");
+  const opening = { id: first.id, sourceName: "LCO-older.zip", state: "ready", progress: 18, sourceSize: 0 };
+  const incoming = { ...opening, id: next.id, sourceName: "LCO-new.zip", state: "running", progress: 6 };
+  const none = new Set();
+  const plan = (old = opening, job = incoming, lanes = [first], queued = next, saved = none) =>
+    autoDownloadAhead([...lanes, queued], lanes, [old, job], none, saved);
+  assert.deepEqual(plan(), { id: "new", ready: false, recent: true });
+  for (const change of [{ state: "ready" }, { state: "failed" }, { state: "queued" }, { progress: 16 }, { progress: 1 },
+      { sourceName: "NOIRLab-other.zip" }, { sourceSize: 100 }, { execution: { runtime: "browser" } }, { submission: {} }])
+    assert.equal(plan(opening, { ...incoming, ...change }), null);
+  for (const change of [{ inputs: { expired: true } }, { state: "failed" }, { submission: {} },
+      { sourceName: "other.zip" }, { sourceSize: 100 }, { execution: { runtime: "browser" } }])
+    assert.equal(plan({ ...opening, ...change }), null);
+  for (const lanes of [[first, item("other")], [{ ...first, memoryRetry: true }], [{ ...first, state: "waiting" }]])
+    assert.equal(plan(opening, incoming, lanes), null);
+  assert.equal(plan(opening, incoming, [first], { ...next, memoryRetry: true }), null);
+  for (const id of [first.id, next.id]) assert.equal(plan(opening, incoming, [first], next, new Set([id])), null);
+  assert.deepEqual(autoDownloadAhead([first, next], [first], [opening, incoming], new Set([first.id]), none), { id: "new", ready: false });
+});
+
 test("a paused storage or archive retry leaves the next download free to copy", async () => {
   const { autoDownloadAhead } = await import("../src/lib/auto-queue.ts");
   const now = Date.now(), none = new Set();

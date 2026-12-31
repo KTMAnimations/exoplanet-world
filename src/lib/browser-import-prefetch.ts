@@ -11,6 +11,7 @@ export type ArchivePrefetchStatus = {version: number; provider: ArchiveProvider;
 
 type PrefetchOptions = {
   saved: ArchivePrefetch; signal: AbortSignal;
+  recentOnly?: () => boolean;
   status: (signal: AbortSignal) => Promise<ArchivePrefetchStatus | {pending: true}>;
   download: (query: URLSearchParams, name: string, signal: AbortSignal, bytes?: number, sha256?: string) => Promise<LocalSource>;
   frameReady?: (path: string, source: LocalSource) => void;
@@ -55,14 +56,15 @@ export async function prefetchArchive(options: PrefetchOptions) {
     }
     downloadSignal.throwIfAborted();
     const source = saved.files[frame.path];
-    if (!offered.has(source)) {
+    if (frameReady && !offered.has(source)) {
       offered.add(source);
-      frameReady?.(frame.path, source);
+      frameReady(frame.path, source);
     }
   };
 
   async function receive() {
     let zipFailures = 0;
+    let newest = -1, aheadBytes = 0;
     while (!downloadSignal.aborted) {
       //count fetch and save time in poll
       const polledAt = performance.now();
@@ -81,6 +83,8 @@ export async function prefetchArchive(options: PrefetchOptions) {
       series ??= {provider:current.provider, total:current.total};
       saved.selection = current.selection;
       if (["failed","cancelled","deleting"].includes(current.state)) return;
+      const recent = options.recentOnly?.();
+      if (recent && (current.provider !== "lco" || current.complete || current.state !== "running")) return;
       if (current.provider === "microobservatory") {
         const zip = current.zip;
         if (zip) {
@@ -122,10 +126,23 @@ export async function prefetchArchive(options: PrefetchOptions) {
             : paths.has(frame.path) || current.complete) throw new Error("The selected archive sequence changed.");
         }
         const growing = current.provider === "lco" && !current.complete && current.files.length < current.total;
+        //one fresh frame per poll
+        if (recent) {
+          const latest = current.files.reduce<ArchiveFrame | undefined>((last, frame) =>
+            !last || frame.index > last.index ? frame : last, undefined);
+          if (latest && latest.index > newest) {
+            newest = latest.index;
+            aheadBytes += latest.bytes;
+            if (aheadBytes > 2e9) return;
+            await copy(latest, current.selection, undefined);
+          }
+          await waitForNextPoll();
+          continue;
+        }
         let started = 0;
         for (const frame of frameTransferOrder(current.provider, current.files)) {
           const cached = saved.files[frame.path];
-          if (active.has(frame.path) || (verified.has(cached) && matches(cached, frame))) continue;
+          if (active.has(frame.path) || (verified.has(cached) && matches(cached, frame) && (!frameReady || offered.has(cached)))) continue;
           if (active.size === ORIGINAL_DOWNLOAD_CONCURRENCY) await waitForSlot();
           downloadSignal.throwIfAborted();
           //refresh arrivals during long transfers

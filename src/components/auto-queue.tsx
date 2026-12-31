@@ -72,7 +72,7 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   viewing?: string;
   startServer: (job: JobRecord, selection: ReductionSelection) => Promise<unknown>;
   //copy frames into browser before turn
-  prepare?: (id: string, sourceReady: boolean, downloadOnly: true | "checks-only") => Promise<void>;
+  prepare?: (id: string, sourceReady: boolean, downloadOnly: true | "checks-only" | "recent") => Promise<void>;
   //progress of each observation being copied
   openingProgress?: Record<string, string>;
 }) {
@@ -209,9 +209,11 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   const nightAhead = !owner || !enabled || !loaded || updating || moving ? null : autoDownloadAhead(turn.candidates, lanes, jobs,
     new Set(browserJobs.filter(job => job.controlledHere).map(job => job.id)), stored);
   //copy ahead only with disk to spare
-  const reserved = lanes.filter(item => item.execution === "browser").slice(1).reduce((sum, item) => sum + diskNeed(item), 0);
-  const nextNight = nightAhead && disk && disk.used + reserved + autoDiskNeed(jobs.find(job => job.id === nightAhead.id)) > diskBudget ? null : nightAhead;
+  const reserved = lanes.filter(item => item.execution === "browser").slice(nightAhead?.recent ? 0 : 1).reduce((sum, item) => sum + diskNeed(item), 0);
+  const nextNight = nightAhead?.recent && (!disk || viewing || capacity.memory < 2)
+    || nightAhead && disk && disk.used + reserved + autoDiskNeed(jobs.find(job => job.id === nightAhead.id)) > diskBudget ? null : nightAhead;
   const aheadId = nextNight?.id, aheadReady = nextNight?.ready ?? false;
+  const recent = nextNight?.recent;
   //start checks during otherwise idle downloads
   const warmChecks = aheadId === activeDownload && !aheadReady && !lanes.length && !viewing && capacity.memory >= 1.2
     && !browserJobs.some(job => job.controlledHere && !job.serverMode && ["running", "queued"].includes(job.state));
@@ -222,13 +224,13 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
       if (!job || !["queued", "running", "ready"].includes(job.state)) copied.current.delete(id);
     }
     if (!aheadId || !prepare) return;
-    const key = aheadReady ? "ready" : warmChecks ? "warm" : "copy";
+    const key = recent ? "recent" : aheadReady ? "ready" : warmChecks ? "warm" : "copy";
     const stages = copied.current.get(aheadId) ?? new Set<string>();
-    if (stages.has(key) || key === "copy" && stages.has("warm")) return;
+    if (stages.has(key) || key === "copy" && stages.has("warm") || recent && stages.size) return;
     stages.add(key);
     copied.current.set(aheadId, stages);
-    void prepare(aheadId, aheadReady, warmChecks ? "checks-only" : true);
-  }, [aheadId, aheadReady, warmChecks, prepare, jobs]);
+    void prepare(aheadId, aheadReady, recent ? "recent" : warmChecks ? "checks-only" : true);
+  }, [aheadId, aheadReady, recent, warmChecks, prepare, jobs]);
 
   //check metadata before restoring expired frames
   const reviews = useMemo(() => items.filter(item => (item.state === "review" || item.state === "waiting" && item.checkAt !== undefined) && item.id !== viewing && item.catalogChecked

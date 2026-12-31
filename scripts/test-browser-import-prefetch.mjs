@@ -45,6 +45,43 @@ test('archive checks subtract elapsed work without adding delay after a slow dow
   assert.deepEqual(pauses,[800,250]);
 });
 
+test('a competing transfer copies only new arrivals and leaves the backlog for normal handoff',async()=>{
+  const saved=initial(), fetched=[], checks=[];
+  const polls=[status([]),status([frames[2],frames[0]]),status(frames.slice(0,3)),status(frames.slice(0,5)),status(frames,true)];
+  const download=async query=>{const index=Number(query.get('frame'));fetched.push(index);return source(frames[index]);};
+  await prefetchArchive({...defaults(saved),recentOnly:()=>true,status:async()=>polls.shift(),download,
+    frameReady:path=>checks.push(path)});
+  assert.deepEqual(fetched,[2,4]);
+  assert.deepEqual(checks,[]);
+  assert.equal(Object.keys(saved.files).length,2);
+  await prefetchArchive({...defaults(saved),status:async()=>status(frames,true),download,frameReady:path=>checks.push(path)});
+  assert.deepEqual(fetched.sort(),[0,1,2,3,4,5]);
+  assert.deepEqual(checks.sort(),frames.map(f=>f.path).sort());
+});
+
+test('promoting a growing transfer reuses verified files and delivers every frame once',async()=>{
+  const saved=initial(), downloaded=[], ready=[];
+  let recent=true;
+  await prefetchArchive({...defaults(saved),recentOnly:()=>recent,status:async()=>recent?status(frames.slice(0,4)):status(frames,true),
+    download:async query=>{const index=Number(query.get('frame'));downloaded.push(index);return source(frames[index]);},
+    pause:async()=>{recent=false;},frameReady:path=>ready.push(path)});
+  assert.equal(downloaded[0],3);
+  assert.deepEqual(downloaded.sort(),[0,1,2,3,4,5]);
+  assert.equal(new Set(ready).size,6);
+  assert.equal(ready.length,6);
+});
+
+test('the limited copy stops before exceeding its budget or copying another provider',async()=>{
+  const large=frames.map(frame=>({...frame,bytes:700_000_000}));
+  let calls=0, copies=0;
+  await prefetchArchive({...defaults(initial()),recentOnly:()=>true,status:async()=>status(large.slice(0,++calls)),
+    download:async query=>{copies++;return source(large[Number(query.get('frame'))]);}});
+  assert.equal(copies,2);
+  assert.equal(calls,3);
+  await prefetchArchive({...defaults(initial()),recentOnly:()=>true,status:async()=>({...status(frames),provider:'microobservatory'}),
+    download:async()=>assert.fail('unexpected zip transfer')});
+});
+
 test('a slow LCO backlog picks up recent arrivals without losing earlier frames',async t=>{
   const all=Array.from({length:48},(_,index)=>({...frames[0],index,path:`science/frame-${index}-e91.fits.fz`}));
   const saved=initial(),downloads=[],offered=[],polls=[];

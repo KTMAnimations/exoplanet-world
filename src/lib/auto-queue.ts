@@ -169,8 +169,14 @@ export function fitAutoDisk(chosen: AutoQueueItem[], used: number, budget: numbe
 
 //next night to copy while others reduce
 export function autoDownloadAhead(items: AutoQueueItem[], lanes: AutoQueueItem[], jobs: readonly JobRecord[],
-  openHere: ReadonlySet<string>, savedHere: ReadonlySet<string>): { id: string; ready: boolean } | null {
-  if (lanes.some(item => item.execution === "browser" && !openHere.has(item.id))) return null;
+  openHere: ReadonlySet<string>, savedHere: ReadonlySet<string>): { id: string; ready: boolean; recent?: true } | null {
+  const opening = lanes.filter(item => item.execution === "browser" && !openHere.has(item.id));
+  if (opening.length) {
+    const current = jobs.find(job => job.id === opening[0].id);
+    if (opening.length !== 1 || opening[0].state !== "working" || lanes.some(autoAlone) || savedHere.has(opening[0].id)
+        || current?.state !== "ready" || current.execution || current.submission || current.inputs?.expired
+        || current.sourceSize !== 0 || archiveProviderOf(current.sourceName) !== "lco") return null;
+  }
   const taken = new Set(lanes.map(item => item.id));
   const now = Date.now();
   for (const item of items) {
@@ -179,6 +185,10 @@ export function autoDownloadAhead(items: AutoQueueItem[], lanes: AutoQueueItem[]
     if (!job || !isArchiveSource(job.sourceName) || job.progress >= 19) return null;
     //skip only paused archive retries
     if ((needsRoom(job) || deliveryDelayed(job)) && !autoReady(item, { account: job, stored: false }, undefined, now)) continue;
+    //copy only fresh arrivals during handoff
+    if (opening.length) return job.state === "running" && job.progress >= 3 && job.progress < 16 && !job.submission
+      && !autoAlone(item) && canPrefetchArchive(job, "browser") && archiveProviderOf(job.sourceName) === "lco"
+      ? { id: job.id, ready: false, recent: true } : null;
     //overlap first import with browser transfer
     if (!lanes.length && (items.some(entry => entry.state === "working") || !canPrefetchArchive(job, "browser"))) return null;
     if (!["queued", "running", "ready"].includes(job.state)) return null;

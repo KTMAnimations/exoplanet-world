@@ -4340,6 +4340,23 @@ test('idle Auto downloads warm one interpreter and check incoming frames without
   }
 });
 
+test('limited LCO copies cannot open a job, start an interpreter or compete with foreground imports', async () => {
+  const h = browserAdapter();
+  h.workspace.jobs.clear();
+  const copies = [];
+  h.workspace.prefetchObservation = async (...args) => { copies.push(args); };
+  await h.workspace.prepareObservation(h.job.id, false, 'recent');
+  await h.workspace.prepareObservation(h.job.id, true, 'recent');
+  h.workspace.importing.set(h.job.id, new AbortController());
+  await h.workspace.prepareObservation(h.job.id, false, 'recent');
+  h.workspace.importing.clear();
+  assert.deepEqual(copies, [[h.job.id, true]]);
+  assert.equal(h.workspace.jobs.size, 0);
+  assert.equal(h.workers.length, 0);
+  assert.equal(h.networkCalls.length, 0);
+  h.workspace.dispose();
+});
+
 test('failed prefetch releases the idle interpreter without starting a reduction', async () => {
   const h = browserAdapter();
   h.workspace.jobs.clear();
