@@ -5,6 +5,11 @@ from types import FunctionType
 
 import numpy as np
 
+try:
+    from .alignment_sources import prepared_sources
+except ImportError:
+    from alignment_sources import prepared_sources
+
 
 def _plain_positions(points):
     return (type(points) is np.ndarray and points.dtype == np.dtype("float64") and points.ndim == 2
@@ -107,5 +112,5 @@ class ReferenceAlignment:
         if (self._find is not None and self.library.find_transform is self._original_find
                 and self.library._generate_invariants is self._original_generate
                 and self._settings() == self._pattern_settings):
-            return self._find(self.source, target)
+            return self._find(self.source, prepared_sources(self.library, target))
         return self.library.find_transform(self.source, target)

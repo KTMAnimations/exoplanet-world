@@ -1,4 +1,6 @@
+from collections import OrderedDict
 import unittest
+import weakref
 import warnings
 from unittest.mock import patch
 
@@ -6,6 +8,8 @@ import astroalign
 import numpy as np
 from scipy.ndimage import shift
 
+from app import alignment_sources as sources
+from app.exotic_alignment import accelerated_alignment
 from app.alignment_reference import ReferenceAlignment, _plain_positions, _triangle_patterns
 
 
@@ -54,6 +58,93 @@ class ReferenceAlignmentTests(unittest.TestCase):
             except (ValueError, TypeError, astroalign.MaxIterError) as exc:
                 result = (type(exc), str(exc))
         return result, [(type(w.message), str(w.message)) for w in caught], rng.bit_generator.state
+
+    def enable_idle_detections(self):
+        self.enterContext(patch.object(sources, "_headroom", return_value=True))
+        self.enterContext(patch.object(sources, "_owner", None))
+        self.enterContext(patch.object(sources, "_pending", None))
+        self.enterContext(patch.object(sources, "_detections", OrderedDict()))
+
+    def test_idle_detections_keep_exact_positions_transforms_warnings_and_rng(self):
+        self.enable_idle_detections()
+        target = shift(self.image, (.3, .7), order=1)
+        reference = ReferenceAlignment(self.image)
+        expected = self.signature(lambda: reference.find(target), 491)
+        sources.offer_frame("job", target.astype(">f8"))
+        self.assertTrue(sources.finish_frame(True))
+        self.assertIsNone(sources._pending)
+        self.assertEqual(len(sources._detections), 1)
+        self.assertEqual(self.signature(lambda: reference.find(target), 491), expected)
+        self.assertFalse(sources._detections)
+
+    def test_cache_requires_every_detector_pixel_and_unchanged_settings(self):
+        self.enable_idle_detections()
+        sources.offer_frame("job", self.image)
+        self.assertTrue(sources.finish_frame(True))
+        changed = self.image.copy()
+        changed[1, 1] += 1
+        self.assertEqual(sources._index(self.image), sources._index(changed))
+        self.assertIs(sources.prepared_sources(astroalign, changed), changed)
+        for guard in (patch.object(astroalign, "__version__", "other"),
+                      patch.object(astroalign, "_find_sources"),
+                      patch.object(sources, "_signature", side_effect=MemoryError),
+                      np.errstate(invalid="raise")):
+            with guard:
+                self.assertIs(sources.prepared_sources(astroalign, self.image), self.image)
+        actual = sources.prepared_sources(astroalign, self.image)
+        self.assertFalse(actual.flags.writeable)
+        self.assertEqual(actual.tobytes(), astroalign._find_sources(self.image)[:50].tobytes())
+
+    def test_cancelled_busy_and_oversized_frames_release_memory(self):
+        self.enable_idle_detections()
+        temporary = self.image.copy()
+        ref = weakref.ref(temporary)
+        sources.offer_frame("job", temporary)
+        del temporary
+        self.assertIsNotNone(ref())
+        with patch.object(astroalign, "_find_sources", side_effect=AssertionError) as detect:
+            self.assertFalse(sources.finish_frame(False))
+            self.assertIsNone(ref())
+            for guard in (patch.object(sources, "_headroom", return_value=False),
+                          patch.object(sources, "_headroom", side_effect=MemoryError),
+                          patch.object(sources, "_MAX_PIXELS", 1)):
+                with guard:
+                    sources.offer_frame("job", self.image)
+                    self.assertFalse(sources.finish_frame(True))
+            detect.assert_not_called()
+
+    def test_alignment_error_releases_all_unused_frames(self):
+        self.enable_idle_detections()
+        sources.offer_frame("job", self.image)
+        self.assertTrue(sources.finish_frame(True))
+        sources.offer_frame("job", self.image)
+        namespace = {}
+        exec("def transformation(*args): pass", namespace)
+        namespace["view_as_windows"] = object()
+        with self.assertRaisesRegex(RuntimeError, "stopped"):
+            with accelerated_alignment(namespace):
+                raise RuntimeError("stopped")
+        self.assertFalse(sources._detections)
+        self.assertIsNone(sources._owner)
+        self.assertIsNone(sources._pending)
+
+    def test_warnings_errors_and_expired_jobs_retain_ordinary_detection(self):
+        self.enable_idle_detections()
+        def warn(*args, **kwargs):
+            warnings.warn("no source", RuntimeWarning)
+        for side_effect in (MemoryError, ValueError, warn):
+            with patch.object(astroalign, "_find_sources", side_effect=side_effect):
+                sources.offer_frame("job", self.image)
+                self.assertFalse(sources.finish_frame(True))
+        with patch.object(sources, "_MAX_FRAMES", 2):
+            for offset in range(3):
+                sources.offer_frame("job", self.image + offset)
+                self.assertTrue(sources.finish_frame(True))
+        self.assertEqual(len(sources._detections), 2)
+        self.assertIs(sources.prepared_sources(astroalign, self.image), self.image)
+        sources.offer_frame("other", self.image)
+        self.assertFalse(sources._detections)
+        sources.finish_frame(False)
 
     def test_transforms_matches_random_draws_and_failures_are_exact_with_one_reference_detection(self):
         targets = [shift(self.image, (.3,.7), order=1), shift(self.image, (-1,2), order=1), np.zeros_like(self.image)]

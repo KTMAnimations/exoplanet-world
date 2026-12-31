@@ -1479,6 +1479,28 @@ export class BrowserWorkspace {
     const queue: {path: string; source: LocalSource}[] = [];
     let closed = false, draining = false;
     const current = () => !closed && !signal.aborted && !this.active && this.hasControl() && this.warmedFor?.id === id;
+    let cancelTimer: (() => void) | undefined;
+    const cancel = () => { cancelTimer?.(); cancelTimer = undefined; };
+    const idle = () => current() && !this.disposed && !this.handingOff && !!this.worker && !this.pending.size
+      && !queue.length && coresPerObservation() >= 4 && ((navigator as Navigator & {deviceMemory?:number}).deviceMemory ?? 0) >= 8;
+    const schedule = (sha256: string) => {
+      cancel();
+      const worker = this.worker;
+      cancelTimer = backgroundTimeout(() => {
+        cancelTimer = undefined;
+        if (this.worker !== worker || !idle() || draining || this.downloadFrameWork) return;
+        //new frames wait for lock release
+        const work = claimBackgroundComputation().then(async release => {
+          if (!release) return;
+          try { if (this.worker === worker && idle() && !draining) await this.rpc("warm-registration", {id}, {sha256}); }
+          finally { release(); }
+        }).catch(() => { /*registration can detect stars later*/ }).finally(() => {
+          if (this.downloadFrameWork === work) this.downloadFrameWork = null;
+        });
+        this.downloadFrameWork = work;
+      }, 75);
+    };
+    signal.addEventListener("abort", cancel, {once:true});
     const drain = async () => {
       let release: (() => void) | null = null;
       try {
@@ -1492,9 +1514,11 @@ export class BrowserWorkspace {
           if (this.warmedSources.has(identity)) continue;
           const file = await readLocalSource(source);
           if (!current()) return;
-          if (await this.rpc("warm-archive-frame", {id}, {path, source:file, sha256:source.sha256, storageKey:source.key,
+          const alignment = idle() && !!source.sha256;
+          if (await this.rpc("warm-archive-frame", {id}, {path, source:file, sha256:source.sha256, storageKey:source.key, alignment,
             ...(this.warmedFor?.playback ? {} : {playback:false})})) {
             this.warmedSources.add(identity);
+            if (alignment && source.sha256 && idle()) schedule(source.sha256);
           }
         }
       } catch { /*manifest still takes verified preparation path*/ }
@@ -1503,6 +1527,7 @@ export class BrowserWorkspace {
     return {
       frameReady: (path: string, source: LocalSource) => {
         if (!current()) return;
+        cancel();
         queue.push({path, source});
         if (!draining) {
           draining = true;
@@ -1513,7 +1538,7 @@ export class BrowserWorkspace {
           this.downloadFrameWork = work;
         }
       },
-      close: () => { closed = true; queue.length = 0; },
+      close: () => { closed = true; queue.length = 0; cancel(); signal.removeEventListener("abort", cancel); },
     };
   }
 

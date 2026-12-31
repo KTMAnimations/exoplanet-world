@@ -195,7 +195,7 @@ class FramePreparation:
         future.result()
 
     @staticmethod
-    def measure(frame, session, revision, *, overview=None, playback=True):
+    def measure(frame, session, revision, *, overview=None, playback=True, observe=None):
         """one independent frame, screening runs later"""
         info = {"view": "uploaded", "warning": frame.get("warning"), "uploaded_warning": frame.get("warning")}
         if frame.get("error"):
@@ -254,6 +254,8 @@ class FramePreparation:
                 basis = [report.get("applied", []), report.get("existing_steps", []), bool(report.get("approximate"))]
                 measured["group"] = json.dumps([measured["group"], basis])
                 measured["pixel_basis"] = info["view"]
+            if observe is not None and pixels is not None:
+                observe(pixels)
             return info, measured
         except (OSError, ValueError, TypeError) as exc:
             return {**info, "calibration_error": str(exc), "warning": f"Calibration unavailable: {exc}"}, {"unavailable": str(exc)}

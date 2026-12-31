@@ -12,9 +12,11 @@ import numpy as np
 
 try:
     from .alignment_reference import ReferenceAlignment
+    from .alignment_sources import clear_sources
     from .soi_registration import checked_alignment
 except ImportError:
     from alignment_reference import ReferenceAlignment
+    from alignment_sources import clear_sources
     from soi_registration import checked_alignment
 
 
@@ -234,4 +236,5 @@ def accelerated_alignment(namespace, *, workers=None):
         yield
     finally:
         namespace["transformation"] = original
+        clear_sources()
         adapter.close()

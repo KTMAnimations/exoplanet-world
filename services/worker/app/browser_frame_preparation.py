@@ -74,7 +74,7 @@ def read_archive_preview(file, *, playback=True):
     return saved
 
 
-def warm_archive_frame(root, runtime, path, checksum, source, *, playback=True):
+def warm_archive_frame(root, runtime, path, checksum, source, *, playback=True, alignment=False):
     from app.archive_providers import PROVIDERS, filename_pattern
     from app.browser_lco_inputs import SHA256
     name = Path(path).name
@@ -97,7 +97,10 @@ def warm_archive_frame(root, runtime, path, checksum, source, *, playback=True):
         try:
             if session.files:
                 return False
-            info, measurement = FramePreparation.measure({"path": path}, session, checksum, overview=overview, playback=playback)
+            from app.alignment_sources import offer_frame
+            observe = (lambda data: offer_frame((root, runtime), data)) if alignment else None
+            info, measurement = FramePreparation.measure({"path": path}, session, checksum, overview=overview,
+                                                         playback=playback, observe=observe)
         finally:
             session.read.cache_clear()
         report = info.get("calibration", {})

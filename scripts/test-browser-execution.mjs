@@ -414,7 +414,7 @@ test('a pinned science manifest stays available after its deployment files are r
   assert.equal(requests.length, 2, 'Missing retired assets need a reload, not repeated download attempts');
 });
 
-function browserAdapter({ storage, disk, diagnosticsStatus = { state: "idle" }, timers = { setTimeout, clearTimeout }, channel, holdSnapshot = false, failFirstMount = false, rejectReplacement = false, holdSolveStatus = false, holdLocalSolve = false, holdMount = false, holdPreparation = false, requireReview = false, networkOverride, targetCheckResult = { state: 'clear' }, workspaceState = { version: 1, excluded_frames: ["excluded.fits"], solutions: [{ wcs_header: "solved WCS" }] } } = {}) {
+function browserAdapter({ storage, disk, compute, diagnosticsStatus = { state: "idle" }, timers = { setTimeout, clearTimeout }, channel, holdSnapshot = false, failFirstMount = false, rejectReplacement = false, holdSolveStatus = false, holdLocalSolve = false, holdMount = false, holdPreparation = false, requireReview = false, networkOverride, targetCheckResult = { state: 'clear' }, workspaceState = { version: 1, excluded_frames: ["excluded.fits"], solutions: [{ wcs_header: "solved WCS" }] } } = {}) {
   const exports = {}, workers = [], commands = [], networkCalls = [];
   let releaseSolve, solveStarted = false;
   const solveGate = new Promise(resolve => { releaseSolve = resolve; });
@@ -479,7 +479,7 @@ function browserAdapter({ storage, disk, diagnosticsStatus = { state: "idle" }, 
       timer?.unref?.();
       return () => timers.clearTimeout(timer);
     } },
-    '@/lib/local-compute-budget': {claimBackgroundComputation: async () => () => {}, watchForegroundComputation: () => () => {}, coresPerObservation: () => 8},
+    '@/lib/local-compute-budget': {claimBackgroundComputation: async () => () => {}, watchForegroundComputation: () => () => {}, coresPerObservation: () => 8, ...compute},
     '@/lib/api-response': { apiErrorMessage: error => String(error.message), readApiResponse: async response => {
       const data = await response.json(); if (!response.ok) throw new ApiResponseError(response.status,data.error); return data;
     }, ApiResponseError, scienceRuntimeNeedsReload }, '@/lib/browser-reference-image': { browserReferenceImage }, '@/lib/observation-review-draft': { seedReviewSession() {} },
@@ -4032,6 +4032,83 @@ test('choosing Server stops private preparation without registering or transferr
   assert.equal(h.workers[0].terminated,true);
   assert.deepEqual(h.networkCalls.map(call=>call.url),['/api/jobs/job']);
   h.workspace.dispose();
+});
+
+test('idle registration reserves spare work and cancels on incoming frames or foreground work', async () => {
+  for (const mode of ['idle','denied','new-frame','foreground','abort','close','dispose','low-cores']) {
+    const timers = new Map();
+    let claims = 0, releases = 0;
+    const h = browserAdapter({
+      timers: {
+        setTimeout(callback, delay) { timers.set(callback, delay); return callback; },
+        clearTimeout(callback) { timers.delete(callback); },
+      },
+      compute: {
+        coresPerObservation: () => mode === 'low-cores' ? 2 : 8,
+        claimBackgroundComputation: async () => {
+          if (++claims === 2 && mode === 'denied') return null;
+          if (claims === 2 && mode === 'foreground') h.workspace.active = h.job.id;
+          return () => { releases++; };
+        },
+      },
+    });
+    const controller = new AbortController();
+    h.workspace.warmInterpreter(h.job.id, false);
+    const preparation = h.workspace.prepareDuringDownload(h.job.id, controller.signal);
+    const frame = n => preparation.frameReady('science/' + n, { file:h.file, sha256:String(n).repeat(64), key:'a'.repeat(64) });
+    frame(1);
+    frame(2);
+    await h.workspace.downloadFrameWork;
+    const archive = h.commands.filter(request => request.command === 'warm-archive-frame');
+    assert.deepEqual(archive.map(request => request.alignment), [false, mode !== 'low-cores']);
+    if (mode === 'new-frame') { frame(3); await h.workspace.downloadFrameWork; }
+    if (mode === 'abort') controller.abort();
+    if (mode === 'close') preparation.close();
+    if (mode === 'dispose') h.workspace.dispose();
+    for (const [callback, delay] of timers) if (delay === 75) callback();
+    await h.workspace.downloadFrameWork;
+    const expected = mode === 'idle' ? ['2'.repeat(64)] : mode === 'new-frame' ? ['3'.repeat(64)] : [];
+    assert.deepEqual(h.commands.filter(request => request.command === 'warm-registration').map(item => item.sha256), expected, mode);
+    assert.equal(releases, claims - Number(mode === 'denied'));
+    assert.equal(h.workers.length, 1);
+    preparation.close();
+    if (mode !== 'dispose') h.workspace.dispose();
+  }
+});
+
+test('registration consumes one idle frame and drops stale or expired pixels', async () => {
+  const source = readFileSync(new URL('../services/browser_runner/worker.js', import.meta.url), 'utf8');
+  const jobId = '11111111-1111-4111-8111-111111111111', sha256 = 'a'.repeat(64);
+  for (const mode of ['idle','busy','expired','wrong-source','wrong-job','failure']) {
+    const replies = [], calls = [];
+    let timeout;
+    const context = vm.createContext({
+      Blob, postMessage: value => replies.push(value),
+      setTimeout(callback) { timeout = callback; return callback; },
+      clearTimeout(callback) { assert.equal(callback, timeout); timeout = undefined; },
+      science: {
+        FS: { mkdirTree(){}, mount(){}, unmount(){}, filesystems:{WORKERFS:{}} }, globals:{ set(){} },
+        runPython(code) {
+          if (!code.startsWith('_finish_frame(')) return true;
+          calls.push(code);
+          if (mode === 'failure') throw Error('unavailable');
+          return code === '_finish_frame(True)';
+        },
+      },
+    });
+    vm.runInContext(source + '\nboot=Promise.resolve(); initialized=true; diskStore={checkpoint(){}}; python=science; globalThis.rpc=execute;', context);
+    await context.rpc({ id:1, jobId, command:'warm-archive-frame', alignment:true, sha256, source:new Blob() });
+    assert.equal(calls.length, 0);
+    if (mode === 'expired') timeout();
+    if (mode === 'busy') await context.rpc({ id:2, jobId, command:'warmup' });
+    await context.rpc({ id:3, command:'warm-registration', jobId:mode === 'wrong-job' ? jobId.replace('1','2') : jobId,
+      sha256:mode === 'wrong-source' ? 'b'.repeat(64) : sha256 });
+    assert.equal(replies.at(-1).result, mode === 'idle', mode);
+    assert.equal(timeout, undefined);
+    await context.rpc({ id:4, jobId, command:'warm-registration', sha256 });
+    assert.equal(replies.at(-1).result, false);
+    assert.deepEqual(calls, [mode === 'idle' || mode === 'failure' ? '_finish_frame(True)' : '_finish_frame(False)']);
+  }
 });
 
 test('only hidden downloads omit playback from warmed frame checks', async () => {

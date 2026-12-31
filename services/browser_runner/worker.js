@@ -18,6 +18,16 @@ function forgetBrowserVerifiedFrames() {
 }
 let chain = Promise.resolve();
 let preparationInput = null;
+let pendingRegistration;
+function finishRegistration(message) {
+  if (!pendingRegistration) return false;
+  const { jobId, sha256, timer } = pendingRegistration;
+  pendingRegistration = undefined;
+  clearTimeout(timer);
+  const idle = message?.command === "warm-registration" && jobId === message.jobId && sha256 === message.sha256;
+  try { return python.runPython(idle ? "_finish_frame(True)" : "_finish_frame(False)"); }
+  catch { return false; }
+}
 let preparationOnly = false;
 let candidateOnly = false;
 let fitReady = false;
@@ -233,6 +243,8 @@ const DISK_RUNTIME_WAITS = [2, 5, 10, 20];
 async function execute(message) {
   const { id, command, jobId } = message;
   if (!/^[a-f0-9-]{36}$/.test(jobId)) throw new Error("Invalid browser observation");
+  const registered = finishRegistration(message);
+  if (command === "warm-registration") return send({id, result:registered});
   if (command === "fit-candidates") {
     if (message.origin !== location.origin || (boot && !candidateOnly)) throw new Error("Expected an isolated fitting worker.");
     candidateOnly = true;
@@ -320,23 +332,30 @@ async function execute(message) {
     fs.mkdirTree(input);
     fs.mount(fs.filesystems.WORKERFS, {blobs:[{name:"original",data:message.source}]}, input);
     try {
-      python.globals.set("_archive_frame", JSON.stringify([root, message.path, message.sha256, message.playback !== false]));
+      python.globals.set("_archive_frame", JSON.stringify([root, message.path, message.sha256, message.playback !== false, message.alignment === true]));
       const prepared = python.runPython(`
 from pathlib import Path
 from app.browser_frame_preparation import warm_archive_frame
+from app.alignment_sources import finish_frame as _finish_frame
 from app.file_integrity import add_browser_frames, browser_verified
-_warm_root, _warm_path, _warm_sha, _warm_playback = json.loads(_archive_frame)
+_warm_root, _warm_path, _warm_sha, _warm_playback, _warm_alignment = json.loads(_archive_frame)
 _warm_source = Path('/tmp/archive-frame/original')
 add_browser_frames({str(_warm_source): [_warm_source.stat().st_size, _warm_sha]})
 try:
-    _warm_result = warm_archive_frame(Path(_warm_root), _runtime_digest, _warm_path, _warm_sha, _warm_source, playback=_warm_playback)
+    _warm_result = warm_archive_frame(Path(_warm_root), _runtime_digest, _warm_path, _warm_sha, _warm_source, playback=_warm_playback, alignment=_warm_alignment)
 finally:
     browser_verified.pop(str(_warm_source.resolve()), None)
 _warm_result
 `);
       diskStore.checkpoint();
       return send({id, result:prepared});
-    } finally { fs.unmount(input); }
+    } finally {
+      if (message.alignment === true) {
+        //release unused frame after idle window
+        pendingRegistration = {jobId, sha256:message.sha256, timer:setTimeout(() => finishRegistration(), 500)};
+      }
+      fs.unmount(input);
+    }
   }
   if (command === "mount") {
     mountedZip = false;
