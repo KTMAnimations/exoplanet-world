@@ -81,15 +81,37 @@ assert fast(image, xy, 0, custom).tobytes() == original(image, xy, 0, custom).to
 assert fast(image, xy, 0, box=18).tobytes() == original(image, xy, 0, box=18).tobytes()
 integer = image.astype(">u2")
 assert fast(integer, xy, 0).tobytes() == original(integer, xy, 0).tobytes()
-masked = image.copy()
-masked[18, 33] = np.nan
-assert np.isfinite(fast(masked, xy, 0)).all() and fast.masked_fits == 1
 assert calls == before
+slow = guarded(None)
+for i in range(16):
+    masked = image.astype(("<f4", "<f8", ">f4", ">f8")[i % 4])
+    masked[18 + i // 4, 33:42] = np.nan
+    masked[37, 43] = np.inf
+    count_before = calls
+    before = masked.tobytes()
+    expected = slow(masked, xy, 0)
+    actual = fast(masked, xy, 0)
+    assert np.isfinite(actual).all() and expected.tobytes() == actual.tobytes(), i
+    assert calls > count_before and masked.tobytes() == before
+assert fast.masked_fits == slow.masked_fits == 16
+count_before = calls
+assert fast(masked, xy, 0, custom).tobytes() == slow(masked, xy, 0, custom).tobytes()
+assert calls == count_before
+on_core = masked.copy()
+on_core[int(xy[1]), int(xy[0])] = np.nan
+assert np.isnan(fast(on_core, xy, 1)).all() and calls == count_before
+
+def wrong_on_mask(packed, n):
+    return np.zeros((n, 7)) if n < 961 else measured(packed, n)
+independent = guarded(wrong_on_mask)
+assert independent(image, xy, 0).tobytes() == original(image, xy, 0).tobytes()
+assert independent(masked, xy, 0).tobytes() == slow(masked, xy, 0).tobytes()
 
 def broken(*args):
     raise RuntimeError("kernel unavailable")
 for unavailable in (broken, lambda packed, n: np.zeros((n, 7))):
     fallback = guarded(unavailable)
     assert original(image, xy, 0).tobytes() == fallback(image, xy, 0).tobytes()
-print(f"Verified 500 Gaussian Jacobians and 40 complete fits with {calls} kernel calls, masked wings and fallback.")
+    assert fallback(masked, xy, 0).tobytes() == slow(masked, xy, 0).tobytes()
+print(f"Verified 500 Gaussian Jacobians, 40 complete and 16 masked fits with {calls} kernel calls and fallback.")
 `);

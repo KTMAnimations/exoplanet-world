@@ -138,11 +138,12 @@ def accelerated_centroid(original):
         kernel = centroid_kernel()
     except Exception:
         return original
-    verified = False
+    verified = set()
 
     def solve(fn, *args, **kwargs):
+        layout = fn.__code__.co_freevars
         if (kernel is None or kwargs.get("method") != "trf" or np.geterr()["under"] != "ignore"
-                or fn.__code__.co_freevars != ("psf_function", "subarray", "xv", "yv")):
+                or layout not in (("psf_function", "subarray", "xv", "yv"), ("psf", "values", "x", "y"))):
             return least_squares(fn, *args, **kwargs)
         model, data, xv, yv = (cell.cell_contents for cell in fn.__closure__)
         n = data.size
@@ -154,7 +155,7 @@ def accelerated_centroid(original):
         packed[21:-n].reshape(3, n)[:] = xv.ravel(), yv.ravel(), data.ravel()
 
         def dense(fun, x0, f0, h, use_one_sided, method):
-            nonlocal kernel, verified
+            nonlocal kernel
             if (kernel is not None and method == "3-point" and x0.shape == h.shape == use_one_sided.shape == (7,)
                     and f0.shape == (n,) and x0.dtype == h.dtype == f0.dtype == np.float64):
                 try:
@@ -164,12 +165,13 @@ def accelerated_centroid(original):
                 except Exception:
                     kernel = result = None
                 if result is not None:
-                    if verified:
+                    if layout in verified:
                         return result
-                    #verify the first actual star
+                    #verify masked and complete stars independently
                     expected = standard(fun, x0, f0, h, use_one_sided, method)
-                    verified = result.tobytes() == expected.tobytes()
-                    if not verified:
+                    if result.tobytes() == expected.tobytes():
+                        verified.add(layout)
+                    else:
                         kernel = None
                     return expected
             return standard(fun, x0, f0, h, use_one_sided, method)
@@ -177,11 +179,14 @@ def accelerated_centroid(original):
         derivative = bounded_derivative(approximate, dense)
         solver = fitted_solver(least_squares, derivative)
         return solver(fn, *args, **kwargs)
-    return with_globals(original, least_squares=solve)
+    accelerated = with_globals(original, least_squares=solve)
+    accelerated._masked_wings = with_globals(fit_masked_wings, least_squares=solve)
+    return accelerated
 
 
 def guarded_centroid(original, mesh_box, status):
     measure = accelerated_centroid(original)
+    fit_wings = fit_masked_wings if measure is original else measure._masked_wings
 
     @wraps(original)
     def fit(data, pos, starIndex, *args, **kwargs):
@@ -191,7 +196,7 @@ def guarded_centroid(original, mesh_box, status):
         patch = data[yv, xv]
         if patch.size and not np.isfinite(patch).all():
             psf = kwargs.get("psf_function", args[0] if args else original.__defaults__[0])
-            parameters = fit_masked_wings(data, pos, xv, yv, box, psf)
+            parameters = fit_wings(data, pos, xv, yv, box, psf)
             if parameters is not None:
                 fit.masked_fits += 1
                 return parameters
