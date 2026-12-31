@@ -163,7 +163,7 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   }, [enabled, loaded, checkAt, changeImports]);
   useEffect(() => {
     if (!owner || !enabled || !loaded || !nextImport || importing.current || !canImport) return;
-    const wait = remainingImportPause(importAfter.current, activeDownload, Date.now(), held);
+    const wait = remainingImportPause(importAfter.current, activeDownload, undefined, held);
     if (wait > 0) return backgroundTimeout(() => setImportTick(tick => tick + 1), wait);
     const storageWaits = importAfter.current?.storageWaits;
     importAfter.current = null;
@@ -185,7 +185,7 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
         if (outcome.kind === "confirm") outcome = await ask(true);
         if (outcome.kind === "confirm") outcome = { kind: "later", message: "The server asked twice to confirm this import." };
         if (outcome.kind === "imported") { if (userId) noteAutoImported(userId, item.key, outcome.job.id); onImported(outcome.job); }
-        else if (outcome.kind === "later") importAfter.current = autoImportPause(outcome, activeDownload, Date.now(), { held, storageWaits });
+        else if (outcome.kind === "later") importAfter.current = autoImportPause(outcome, activeDownload, undefined, { held, storageWaits });
         setAutoImportStage({ note: outcome.kind === "later" ? outcome.message : null });
         changeImports(list => settleAutoImport(list, item.key, outcome));
       } catch {
