@@ -1,11 +1,12 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 from astropy.io import fits
 
-from app.sequence_screening import FLAG_SIGMA, measure_background, screen_sequence
+from app.sequence_screening import FLAG_SIGMA, _exact_bright_mean, measure_background, screen_sequence, star_signal
 
 
 class SequenceScreeningTests(unittest.TestCase):
@@ -27,7 +28,6 @@ class SequenceScreeningTests(unittest.TestCase):
         self.assertFalse(any(row["star_warning"] for row in screen_sequence(self.rows([100.] * 12)).values()))
 
     def test_star_signal_ignores_single_hot_pixels(self):
-        from app.sequence_screening import star_signal
         image = np.full((200, 200), 100.)
         image[::7, ::7] = 60000.
         self.assertEqual(star_signal(image), 0.)
@@ -35,7 +35,6 @@ class SequenceScreeningTests(unittest.TestCase):
         self.assertGreater(star_signal(image), 100.)
 
     def test_adjacent_pixel_minima_match_original_block_reduction(self):
-        from app.sequence_screening import star_signal
         for dtype in (np.uint16, np.float32, np.float64):
             image = np.random.default_rng(88).normal(100, 15, (513, 515)).astype(dtype)
             if np.issubdtype(dtype, np.floating):
@@ -49,6 +48,38 @@ class SequenceScreeningTests(unittest.TestCase):
             expected = np.partition(low, len(low) - count)[-count:].mean() - np.median(low)
             self.assertEqual(star_signal(image), expected)
             np.testing.assert_array_equal(image, original)
+
+    def test_large_frame_bright_mean_matches_full_rank_and_order(self):
+        rng = np.random.default_rng(462)
+        for data in (rng.integers(1, 65535, (1023, 1024)), rng.normal(300., 45., (1024, 1024)).astype("f4")):
+            data = data.astype(float)
+            data[::41, ::37] = np.nan
+            data[::67, ::91] = np.inf
+            original = data.copy()
+            low = data[:len(data)//2*2].reshape(len(data)//2, 2, 512, 2).min(axis=(1, 3))
+            low = low[np.isfinite(low)]
+            count = max(50, len(low)//5000)
+            expected = np.partition(low, len(low)-count)[-count:].mean()
+            self.assertEqual(_exact_bright_mean(low, count).tobytes(), expected.tobytes())
+            self.assertEqual(star_signal(data).hex(), float(expected - np.median(low)).hex())
+            np.testing.assert_array_equal(data, original)
+
+    def test_uncertain_rank_precision_or_allocation_keeps_original_order(self):
+        values = np.arange(1., 262145.)
+        count = len(values)//5000
+        sparse = np.zeros_like(values)
+        sparse[:32*16:16] = 100.
+        imprecise = values.copy()
+        imprecise[1] = np.nextafter(values[-1], np.inf)
+        self.assertIsNone(_exact_bright_mean(imprecise, count))
+        self.assertIsNone(_exact_bright_mean(sparse, count))
+        self.assertIsNone(_exact_bright_mean(np.ones_like(values), count))
+        self.assertIsNone(_exact_bright_mean(-values, count))
+        with patch("app.sequence_screening.np.partition", side_effect=MemoryError):
+            self.assertIsNone(_exact_bright_mean(values, count))
+        image = np.repeat(np.repeat(imprecise.reshape(512, 512), 2, axis=1), 2, axis=0)
+        expected = np.partition(imprecise, len(values)-count)[-count:].mean() - np.median(imprecise)
+        self.assertEqual(star_signal(image).hex(), float(expected).hex())
 
     def test_conservative_rule_for_odd_even_and_quantized_sequences(self):
         for values in [[100.] * 8 + [150., 300.], [100., 101., 102., 103., 104., 105., 110.],

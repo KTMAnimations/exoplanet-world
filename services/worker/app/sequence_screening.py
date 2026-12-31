@@ -1,5 +1,6 @@
 """read only sky background and star checks"""
 import json
+import math
 from pathlib import Path
 
 import numpy as np
@@ -42,6 +43,32 @@ def current_screening(saved):
                    if isinstance(frame, dict))
 
 
+def _exact_bright_mean(values, count):
+    """try a smaller partition without changing summation"""
+    if len(values) < 131072:
+        return None
+    try:
+        sample = values[::len(values) // 16384]
+        threshold = np.partition(sample, -32)[-32]
+        #skip unlikely full precision candidates
+        if threshold <= 0 or math.fmod(threshold, math.ulp(float(threshold) * count)):
+            return None
+        mask = values >= threshold
+        selected = np.count_nonzero(mask)
+        #verify coverage independently of sampling
+        if count <= selected <= 16384:
+            candidates = values[mask]
+            candidates.partition(selected - count)
+            top = candidates[-count:]
+            #all positive partial sums fit exactly
+            bound = float(top.max()) * count
+            if math.isfinite(bound) and not np.any(np.remainder(top, math.ulp(bound))):
+                return top.mean()
+    except (MemoryError, FloatingPointError):
+        pass  #keep original order on failure
+    return None
+
+
 def star_signal(data) -> float | None:
     """mean of brightest pixels above typical"""
     height, width = data.shape[0] // 2 * 2, data.shape[1] // 2 * 2
@@ -57,7 +84,10 @@ def star_signal(data) -> float | None:
     if len(low) < 1000:
         return None
     count = max(50, len(low) // 5000)
-    return float(np.partition(low, len(low) - count)[-count:].mean() - _median(low, overwrite_input=True))
+    bright = _exact_bright_mean(low, count)
+    if bright is None:
+        bright = np.partition(low, len(low) - count)[-count:].mean()
+    return float(bright - _median(low, overwrite_input=True))
 
 
 def _upper_median(values: np.ndarray) -> float:
