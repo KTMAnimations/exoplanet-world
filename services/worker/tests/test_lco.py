@@ -63,9 +63,9 @@ class LcoCapacityTests(unittest.TestCase):
         self.enterContext(patch("app.storage.shutil.disk_usage")).return_value.free = 2 * 1024**3
         self.enterContext(patch.dict("os.environ", {"EXOPLANET_WORLD_MIN_FREE_BYTES": str(1024**3)}))
 
-    def test_first_image_uses_only_a_fresh_idle_link_without_consuming_it(self):
-        from app.lco import IMPORT_LOCK
-        with IMPORT_LOCK:
+    def test_first_image_uses_fresh_links_without_overlapping_probes_or_consuming_links(self):
+        from app.lco import PROBE_LOCK
+        with PROBE_LOCK:
             self.assertIsNone(self.archive.first_image(self.run, self.root, 0))
         changed = {**self.run, "files": self.run["files"][1:]}
         self.assertIsNone(self.archive.first_image(changed, self.root, 0))
@@ -113,6 +113,14 @@ class LcoCapacityTests(unittest.TestCase):
         self.assertEqual(len(self.archive.take_verified_links(self.run)), 6)
 
     def test_capacity_refusal_precedes_job_creation_and_retry_can_proceed(self):
+        self.check_capacity_refusal()
+
+    def test_capacity_refusal_while_another_sequence_downloads(self):
+        from app.lco import IMPORT_LOCK
+        with IMPORT_LOCK:
+            self.check_capacity_refusal()
+
+    def check_capacity_refusal(self):
         from fastapi.testclient import TestClient
         with patch.dict("os.environ", {"EXOPLANET_WORLD_WORKER_TOKEN": "test-capacity",
                                        "EXOPLANET_WORLD_WORK_ROOT": str(self.root / "work"),

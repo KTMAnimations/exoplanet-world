@@ -33,6 +33,8 @@ PAGE_SIZE = 100
 MAX_PAGES = 10
 MAX_SEQUENCE_PAGES = 100
 IMPORT_LOCK = Lock()
+#check space during other downloads
+PROBE_LOCK = Lock()
 
 
 def query(target: str, start: str = "", end: str = "", request_id: str = "", *,
@@ -362,7 +364,7 @@ class Archive:
             return None
         except StorageFullError:
             require_space(root, pending + initial_import_bytes(manifest))
-        if not IMPORT_LOCK.acquire(blocking=False):
+        if not PROBE_LOCK.acquire(blocking=False):
             return None
         try:
             first = manifest["files"][0]
@@ -376,7 +378,7 @@ class Archive:
             #fall back without logging signed links
             return None
         finally:
-            IMPORT_LOCK.release()
+            PROBE_LOCK.release()
 
     def select(self, run_id: str, search: dict):
         clean = query(**search)
