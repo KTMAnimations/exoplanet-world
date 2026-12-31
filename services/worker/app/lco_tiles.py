@@ -6,6 +6,7 @@ import numpy as np
 
 _verified = {}
 _COLUMNS = ("COMPRESSED_DATA", "GZIP_COMPRESSED_DATA", "ZSCALE", "ZZERO")
+_RICE_COLUMNS = ("COMPRESSED_DATA", "ZSCALE", "ZZERO")
 
 
 def _layout(image):
@@ -24,12 +25,20 @@ def _layout(image):
     required = {"ZIMAGE": True, "ZCMPTYPE": "RICE_1", "ZBITPIX": -32, "ZNAXIS": 2,
                 "ZNAXIS1": width, "ZNAXIS2": height, "ZTILE1": width, "ZTILE2": 1,
                 "ZNAME1": "BLOCKSIZE", "ZVAL1": 32, "ZNAME2": "BYTEPIX", "ZVAL2": 4,
-                "ZQUANTIZ": "SUBTRACTIVE_DITHER_1", "NAXIS1": 32, "NAXIS2": height,
-                "TFIELDS": 4, "TFORM2": "1PB(0)", "TFORM3": "1D", "TFORM4": "1D"}
+                "ZQUANTIZ": "SUBTRACTIVE_DITHER_1", "NAXIS2": height}
+    if table.get("TFIELDS") == 3:
+        #older science rows omit gzip
+        required.update(NAXIS1=24, TFORM2="1D", TFORM3="1D")
+        if table.get("BSCALE", 1) != 1 or table.get("BZERO", 0) != 0:
+            return None
+    else:
+        required.update(NAXIS1=32, TFIELDS=4, TFORM2="1PB(0)", TFORM3="1D", TFORM4="1D")
+        if "BZERO" in table or "BSCALE" in table:
+            return None
     if (any(table.get(key) != value for key, value in required.items())
             or not table["TFORM1"].startswith("1PB(") or type(table["ZDITHER0"]) is not int
             or not 1 <= table["ZDITHER0"] <= 10000 or not 0 < table["PCOUNT"] <= 96 * 1024**2
-            or any(key in table for key in ("ZBLANK", "BLANK", "THEAP", "BZERO", "BSCALE"))
+            or any(key in table for key in ("ZBLANK", "BLANK", "THEAP"))
             or any(key.startswith(("TZERO", "TSCAL", "TNULL", "TDIM")) for key in table)):
         return None
     return height, width
@@ -43,7 +52,8 @@ def _decode(image, shape):
     table = image._header
     _check_compressed_header(table)
     rows = image.compressed_data
-    if rows.dtype.names != _COLUMNS or len(rows) != height or image._theap != 32 * height:
+    columns = _RICE_COLUMNS if table["TFIELDS"] == 3 else _COLUMNS
+    if rows.dtype.names != columns or len(rows) != height or image._theap != table["NAXIS1"] * height:
         return None
     #require contiguous rice tiles without gaps
     size = table["PCOUNT"]
@@ -52,7 +62,8 @@ def _decode(image, shape):
         return None
     ends = indices.sum(axis=1)
     if (np.min(indices[:, 0]) < 4 or indices[0, 1] != 0 or ends[-1] != size
-            or not np.array_equal(ends[:-1], indices[1:, 1]) or np.any(rows["GZIP_COMPRESSED_DATA"])):
+            or not np.array_equal(ends[:-1], indices[1:, 1])
+            or ("GZIP_COMPRESSED_DATA" in columns and np.any(rows["GZIP_COMPRESSED_DATA"]))):
         return None
     scales, offsets = rows["ZSCALE"], rows["ZZERO"]
     if not (np.all(np.isfinite(scales)) and np.all(scales > 0) and np.all(np.isfinite(offsets))):
@@ -78,15 +89,16 @@ def science_pixels(image):
     """verify first frame against stock astropy"""
     try:
         shape = _layout(image)
-        if shape and _verified.get(shape, True):
+        key = (*shape, image._header["TFIELDS"]) if shape else None
+        if key and _verified.get(key, True):
             decoded = _decode(image, shape)
             if decoded is not None:
-                if shape in _verified:
+                if key in _verified:
                     return decoded
                 original = image.data
                 same = original.dtype == decoded.dtype and np.array_equal(original.view("u4"), decoded.view("u4"))
                 if len(_verified) < 32:
-                    _verified[shape] = same
+                    _verified[key] = same
                 return original
     except (ImportError, AttributeError, KeyError, TypeError, ValueError, IndexError, OverflowError, OSError, RuntimeError):
         pass
