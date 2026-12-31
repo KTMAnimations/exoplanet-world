@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import tempfile
 from threading import Event
+import time
 import unittest
 from unittest.mock import MagicMock, patch
 import zipfile
@@ -120,7 +121,26 @@ class LcoCapacityTests(unittest.TestCase):
         with IMPORT_LOCK:
             self.check_capacity_refusal()
 
-    def check_capacity_refusal(self):
+    def test_capacity_retry_stays_blocked_after_link_expiry(self):
+        self.check_capacity_refusal(retry=True)
+
+    def test_estimate_cannot_outlive_or_cross_a_listing(self):
+        estimate = (13314240, 14, 12)
+        self.assertEqual(self.archive.first_image(self.run, self.root, 0), estimate)
+        with patch("app.lco.time") as clock:
+            clock.monotonic.return_value = time.monotonic() + 60
+            changed = {**self.run, "files": self.run["files"][1:]}
+            self.assertIsNone(self.archive.first_image(changed, self.root, 0))
+            self.assertEqual(self.archive.first_image(self.run, self.root, 0), estimate)
+            clock.monotonic.return_value += 300
+            self.assertIsNone(self.archive.first_image(self.run, self.root, 0))
+        self.get.assert_called_once()
+        self.archive.listing(**self.search, refresh=True)
+        self.get.side_effect = requests.Timeout()
+        self.assertIsNone(self.archive.first_image(self.run, self.root, 0))
+        self.assertEqual(self.get.call_count, 2)
+
+    def check_capacity_refusal(self, retry=False):
         from fastapi.testclient import TestClient
         with patch.dict("os.environ", {"EXOPLANET_WORLD_WORKER_TOKEN": "test-capacity",
                                        "EXOPLANET_WORLD_WORK_ROOT": str(self.root / "work"),
@@ -137,6 +157,13 @@ class LcoCapacityTests(unittest.TestCase):
                 response = client.post("/jobs", headers=headers, json=request)
                 self.assertEqual(response.status_code, 503)
                 self.assertEqual(response.headers.get("X-Archive-Retry"), "capacity")
+                if retry:
+                    with patch("app.lco.time") as clock:
+                        clock.monotonic.return_value = time.monotonic() + 60
+                        response = client.post("/jobs", headers=headers, json=request)
+                        self.assertEqual(response.status_code, 503)
+                        self.assertEqual(response.headers.get("X-Archive-Retry"), "capacity")
+                        self.assertIsNone(self.archive.take_verified_links(self.run))
                 self.assertIsNone(main.store.get("night-1"))
                 self.assertFalse((main.store.path.parent / "night-1").exists())
                 submit.assert_not_called()

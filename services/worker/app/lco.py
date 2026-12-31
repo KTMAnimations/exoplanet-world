@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 import hashlib
 import io
@@ -29,6 +30,7 @@ MANIFEST = "lco-source.json"
 MAX_PIXELS = 4096 * 4096
 MAX_FILE = 256 * 1024**2
 PROBE_BYTES = 32 * 1024
+LISTING_TTL = 300
 PAGE_SIZE = 100
 MAX_PAGES = 10
 MAX_SEQUENCE_PAGES = 100
@@ -180,6 +182,16 @@ def group_runs(frames: list[dict], incomplete_night: str | None = None, leading_
     return sorted(runs, key=lambda run: run["start"], reverse=True)
 
 
+@dataclass
+class _Batch:
+    started: float
+    links: dict
+    estimates: dict[str, tuple[int, int, int]] = field(default_factory=dict)
+
+    def fresh_links(self):
+        return self.links if time.monotonic() - self.started < 20 else None
+
+
 class Archive:
     def __init__(self, *, api=None, remember=True, page_size=None):
         self.api = api
@@ -207,7 +219,7 @@ class Archive:
         key = json.dumps(search, sort_keys=True)
         with self.lock:
             cached = self.cache.get(key)
-            if not refresh and cached and time.monotonic() - cached[0] < 300:
+            if not refresh and cached and time.monotonic() - cached[0] < LISTING_TTL:
                 self.cache.move_to_end(key)
                 return self.visible(cached[1])
         #browser pages fixed while checks use more
@@ -301,7 +313,7 @@ class Archive:
         with self.lock:
             self._links.pop(key, None)
             if exact and frames and not has_more and len(links) == len(frames):
-                self._links[key] = (started, links)
+                self._links[key] = _Batch(started, links)
             self.cache[key] = (time.monotonic(), result)
             self.cache.move_to_end(key)
             while len(self.cache) > 12:
@@ -334,19 +346,20 @@ class Archive:
 
     def take_verified_links(self, manifest):
         """one handoff per identical complete sequence"""
-        return self._verified_links(manifest, take=True)
-
-    def _verified_links(self, manifest, *, take):
-        key = json.dumps(manifest["query"], sort_keys=True)
         with self.lock:
-            batch = self._links.pop(key, None) if take else self._links.get(key)
-            cached = self.cache.get(key)
-            if not batch or not cached or time.monotonic() - batch[0] >= 20:
-                return None
-            for run in cached[1]["runs"]:
-                if (run["id"] == manifest["id"] and not run["import_error"]
-                        and run["files"] == manifest["files"] and run["night"] == manifest["query"]["start"]):
-                    return batch[1]
+            batch = self._verified_batch_locked(manifest, take=True)
+            return batch.fresh_links() if batch else None
+
+    def _verified_batch_locked(self, manifest, *, take=False):
+        key = json.dumps(manifest["query"], sort_keys=True)
+        batch = self._links.pop(key, None) if take else self._links.get(key)
+        cached = self.cache.get(key)
+        if not batch or not cached or time.monotonic() - cached[0] >= LISTING_TTL:
+            return None
+        for run in cached[1]["runs"]:
+            if (run["id"] == manifest["id"] and not run["import_error"]
+                    and run["files"] == manifest["files"] and run["night"] == manifest["query"]["start"]):
+                return batch
         return None
 
     def first_image(self, manifest, root, pending):
@@ -355,9 +368,16 @@ class Archive:
         from .storage import StorageFullError, require_space
         if not manifest.get("files") or not manifest.get("query"):
             return None
-        links = self._verified_links(manifest, take=False)
-        if not links:
-            return None
+        with self.lock:
+            batch = self._verified_batch_locked(manifest)
+            if not batch:
+                return None
+            #retry estimates outlive signed link handoff
+            if manifest["id"] in batch.estimates:
+                return batch.estimates[manifest["id"]]
+            links = batch.fresh_links()
+            if not links:
+                return None
         #only probe under disk pressure
         try:
             require_space(root, pending + initial_import_bytes(manifest, (4 * MAX_PIXELS, 4096, 4096)))
@@ -371,8 +391,10 @@ class Archive:
             url = links[first["id"]]["url"]
             if safe_download(url, first["filename"]):
                 size = _measure_first_image(url, first)
-                if self._verified_links(manifest, take=False) is links:
-                    return size
+                with self.lock:
+                    if size and self._verified_batch_locked(manifest) is batch and batch.fresh_links():
+                        batch.estimates[manifest["id"]] = size
+                        return size
         except (requests.RequestException, OSError, ValueError, KeyError, TypeError, OverflowError,
                 EOFError, IndexError, AttributeError, fits.verify.VerifyError):
             #fall back without logging signed links
@@ -385,7 +407,7 @@ class Archive:
         key = json.dumps(clean, sort_keys=True)
         with self.lock:
             cached = self.cache.get(key)
-        if not cached or time.monotonic() - cached[0] >= 300:
+        if not cached or time.monotonic() - cached[0] >= LISTING_TTL:
             self.listing(**clean)
         with self.lock:
             cached = self.cache.get(key)
