@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { LockKeyhole } from "lucide-react";
+import Link from "next/link";
+import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { ArrowLeft, LockKeyhole } from "lucide-react";
 import styles from "./access.module.css";
 
 const access = "/api/roman/access";
@@ -53,6 +54,16 @@ export function RomanPassword() {
   </div>;
 }
 
+export const LockAction = createContext<ReactNode>(null);
+
+export function Back({ href = "/roman", children = "Roman" }: { href?: string; children?: ReactNode }) {
+  const lock = useContext(LockAction);
+  return <div className={styles.bar}>
+    <Link href={href} prefetch={false}><ArrowLeft size={16} aria-hidden />{children}</Link>
+    {lock}
+  </div>;
+}
+
 export function RomanGrant({ expires, children }: { expires: number; children: ReactNode }) {
   const [locked, setLocked] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -101,13 +112,11 @@ export function RomanGrant({ expires, children }: { expires: number; children: R
     }
   }
   if (locked) return <RomanPassword />;
-  return <>
-    <div className={styles.lock}>
-      {error && <span role="alert">Could not lock. Try again.</span>}
-      <button type="button" className="text-button" onClick={lock} disabled={busy}>
-        <LockKeyhole aria-hidden="true" size={15} /> Lock workspace
-      </button>
-    </div>
-    {children}
-  </>;
+  const action = <div className={styles.lock}>
+    {error && <span role="alert">Could not lock. Try again.</span>}
+    <button type="button" className="text-button" onClick={lock} disabled={busy} aria-label="Lock workspace" title="Lock workspace">
+      <LockKeyhole aria-hidden="true" size={15} /><span>Lock workspace</span>
+    </button>
+  </div>;
+  return <LockAction.Provider value={action}>{children}</LockAction.Provider>;
 }

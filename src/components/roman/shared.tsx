@@ -1,5 +1,4 @@
-import Link from "next/link";
-import { ArrowLeft, Download, LoaderCircle } from "lucide-react";
+import { Download, LoaderCircle } from "lucide-react";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiResponseError, apiErrorMessage, readApiResponse } from "@/lib/api-response";
 import { romanRead } from "@/lib/roman-client";
@@ -31,9 +30,9 @@ export function format(value: unknown, digits = 2) {
 export const withUnit = (value: unknown, unit: string, digits = 2) =>
   typeof value === "number" && Number.isFinite(value) ? `${format(value, digits)} ${unit}` : "—";
 
-export function utc(value: string) {
+export function utc(value: string, showZone = true) {
   const time = new Date(value);
-  return Number.isNaN(time.getTime()) ? "—" : time.toISOString().slice(0, 16).replace("T", " ") + " UTC";
+  return Number.isNaN(time.getTime()) ? "—" : time.toISOString().slice(0, 16).replace("T", " ") + (showZone ? " UTC" : "");
 }
 
 export function ArchiveInventory({ info, preview = false }: { info: RomanInventory; preview?: boolean }) {
@@ -134,14 +133,18 @@ export function Problem({ error, retry }: { error: unknown; retry?: () => void }
   </div>;
 }
 
-export function Back({ href = "/roman", children = "Roman searches" }: { href?: string; children?: ReactNode }) {
-  return <Link className={styles.back} href={href}><ArrowLeft size={15} aria-hidden />{children}</Link>;
-}
-
 export function Metrics({ items }: { items: Record<string, ReactNode> }) {
   return <dl className={styles.metrics}>
     {Object.entries(items).map(([label, value]) => value != null && <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
   </dl>;
+}
+
+export function Warnings({ messages }: { messages: string[] }) {
+  if (messages.length <= 2) return <Notices messages={messages} />;
+  return <details className={styles.warnings}>
+    <summary>{messages.length} warnings · {messages[0]}</summary>
+    <Notices messages={messages.slice(1)} />
+  </details>;
 }
 
 export function Notices({ messages }: { messages: string[] }) {

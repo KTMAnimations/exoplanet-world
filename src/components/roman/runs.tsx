@@ -6,9 +6,10 @@ import { replaceInPlace } from "@/lib/in-place-navigation";
 import { filters, pageSize, querySuffix, romanPost, runActions, type RomanFilter, type RomanQuery } from "@/lib/roman-client";
 import type { RomanCoverage, RomanExposureChecks, RomanMetric, RomanRun, RomanRunDetail } from "@/lib/roman-types";
 import {
-  ArchiveInventory, Back, ExportButton, Loading, Metrics, Notices, Problem, dataKinds, decisions, dispositions, format, kinds,
+  ArchiveInventory, ExportButton, Loading, Metrics, Notices, Problem, Warnings, dataKinds, decisions, dispositions, format, kinds,
   useRomanRead, utc, withUnit,
 } from "./shared";
+import { Back } from "./access";
 import styles from "./roman.module.css";
 
 const states: Record<RomanRun["state"], string> = {
@@ -60,19 +61,26 @@ function Controls({ run, onChange }: { run: RomanRun; onChange: (updated: RomanR
       setPending(undefined);
     }
   }
+  if (!available.length) return null;
+  const buttons = <div className={styles.actions}>
+    {available.map(key => <button type="button" key={key} disabled={!!pending}
+      className={key === "cancel" ? styles.cancel : "secondary-button"} onClick={() => act(key)}>
+      {pending === key && <LoaderCircle className="spin" size={15} aria-hidden />}{actions[key]}
+    </button>)}
+  </div>;
   return <>
-    {available.length > 0 && <div className={styles.actions}>
-      {available.map(key => <button type="button" key={key} disabled={!!pending}
-        className={key === "cancel" ? styles.cancel : "secondary-button"} onClick={() => act(key)}>
-        {pending === key && <LoaderCircle className="spin" size={15} aria-hidden />}{actions[key]}
-      </button>)}
-    </div>}
+    {available.length > 1 && !available.includes("resume") ? <details className={styles.parameters}>
+      <summary>Search controls</summary>
+      {buttons}
+    </details> : buttons}
     <Problem error={error} />
   </>;
 }
 
 function RunSummary({ run, query, onChange }: { run: RomanRunDetail; query: RomanQuery; onChange: (updated: RomanRun) => void }) {
   const { counts, config } = run;
+  const unreviewed = Math.max(0, counts.signals - counts.reviewed);
+  const unreviewedLink = `/roman/${run.id}${querySuffix({ filter: "unreviewed", revision: query.revision, q: "", offset: 0 })}`;
   const latest = run.revision === run.latest_revision;
   const revisionHref = (revision?: number) => `/roman/${run.id}${querySuffix({ ...query, offset: 0, revision })}`;
   const archive = run.mode === "archive" || run.mode === "commissioning";
@@ -103,18 +111,23 @@ function RunSummary({ run, query, onChange }: { run: RomanRunDetail; query: Roma
       <div className={styles.row}>
         <div role="status" className={styles.runStatus}>
           {!latest ? <strong>Archived</strong> : <RunState run={run} />}
-          <span>{run.message || run.stage}</span>
+          <p>Updated {utc(run.updated_at)}{run.watch && (run.next_check ? ` · Next check ${utc(run.next_check)}` : run.watch_seconds === 60 ? " · Checks every minute" : " · Hourly checks")}</p>
         </div>
         {latest && <Controls run={run} onChange={onChange} />}
       </div>
+      {(run.mode === "benchmark" || run.error || !run.revision || !["complete", "waiting"].includes(run.state)) &&
+        <p>{run.message || run.stage}</p>}
       {run.state === "running" && <progress aria-label="Search progress" value={run.progress} max={100} />}
       {run.error && <div className={styles.problem} role="alert">{run.error}</div>}
       {run.mode !== "benchmark" && <Metrics items={{
-        Exposures: archive ? counts.exposures : undefined, "Sources searched": `${counts.searched} / ${counts.sources}`,
-        Signals: counts.signals, Flagged: counts.flagged, Reviewed: counts.reviewed, Failed: counts.failed,
+        Exposures: archive ? counts.exposures : undefined,
+        "Stars searched": `${counts.searched.toLocaleString("en-US")} / ${counts.sources.toLocaleString("en-US")}`,
+        Signals: counts.searched || counts.signals ? counts.signals : "—",
+        Unreviewed: unreviewed ? <Link className={styles.text} href={unreviewedLink} prefetch={false}>{unreviewed}</Link> : counts.signals ? 0 : null,
+        Reviewed: counts.signals ? counts.reviewed : null, "Flagged signals": counts.flagged || null, "Failed sources": counts.failed || null,
       }} />}
       <div className={styles.row}>
-        <p>Updated {utc(run.updated_at)}{run.watch && (run.next_check ? ` · Next check ${utc(run.next_check)}` : run.watch_seconds === 60 ? " · Checks every minute" : " · Hourly checks")}</p>
+        {run.coverage && <Coverage report={run.coverage} run={run} />}
         <details className={styles.parameters}>
           <summary>Search settings</summary>
           <Metrics items={{
@@ -134,8 +147,7 @@ function RunSummary({ run, query, onChange }: { run: RomanRunDetail; query: Roma
         </details>
       </div>
     </section>
-    <Notices messages={run.warnings} />
-    {run.coverage && <Coverage report={run.coverage} run={run} />}
+    <Warnings messages={run.warnings} />
   </>;
 }
 
@@ -219,7 +231,7 @@ function Coverage({ report, run }: { report: RomanCoverage; run: RomanRunDetail 
   const precision = (values: RomanCoverage["valid_points"]) =>
     values.count ? `${withUnit(values.median, "ppm", 1)} · ${values.count} sources` : "Insufficient coverage";
   const repeated = span.periods.some(row => row.two_fraction != null && row.two_fraction > 0);
-  return <details className={styles.section}>
+  return <details className={styles.parameters}>
     <summary>Sampling and scatter · {report.valid_measurements.toLocaleString("en-US")} of {report.measurements.toLocaleString("en-US")} measurements usable
       {checks && checks.flagged > 0 && ` · ${checks.flagged} flagged exposure${checks.flagged === 1 ? "" : "s"}`}
     </summary>
@@ -311,6 +323,7 @@ function ResultList({ run, query }: { run: RomanRunDetail; query: RomanQuery }) 
         href={`${path}/results/${result.id}${querySuffix(query)}`}>
         <span className={styles.source}><strong>{result.source_id}</strong><small>{result.usable} / {result.total} usable</small></span>
         <span className={styles.signal}>{kinds[result.kind]}
+          {result.kind === "transit" && result.event_count > 0 && ` · ${result.event_count} ${result.event_count === 1 ? "event" : "events"}`}
           {result.disposition && result.disposition !== "review" && <small>{dispositions[result.disposition]}</small>}
           {result.flags.length > 0 && <small title={result.flags.join("\n")}><TriangleAlert size={13} aria-hidden />{result.flags.length} {result.flags.length === 1 ? "flag" : "flags"}</small>}
         </span>

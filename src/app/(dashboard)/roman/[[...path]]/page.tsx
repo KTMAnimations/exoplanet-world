@@ -12,12 +12,18 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-export default async function RomanPage({ params }: { params: Promise<{ path?: string[] }> }) {
+export default async function RomanPage({ params, searchParams }: {
+  params: Promise<{ path?: string[] }>;
+  searchParams: Promise<{ product?: string | string[] }>;
+}) {
   const { path = [] } = await params;
   const watch = path.length === 1 && path[0] === "watch";
-  if (!watch && path.length && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(path[0])) notFound();
+  const create = path.length === 1 && path[0] === "new";
+  if (!watch && !create && path.length && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(path[0])) notFound();
   if (path.length > 1 && !(path.length === 3 && path[1] === "results" && /^[0-9a-f]{24}$/.test(path[2]))) notFound();
   const expires = await romanAccessExpires();
   if (!expires) return <RomanPassword />;
-  return <RomanGrant expires={expires}>{watch ? <ReleaseWatch /> : <RomanWorkspace home={!path.length} />}</RomanGrant>;
+  return <RomanGrant expires={expires}>
+    {watch ? <ReleaseWatch catalogFirst={(await searchParams).product === "catalog"} /> : <RomanWorkspace path={path} />}
+  </RomanGrant>;
 }

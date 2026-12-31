@@ -15,7 +15,7 @@
 
 On 29 December 2026 at 10:53 UTC, a [MAST Roman WFI](https://mast.stsci.edu/search/ui/#/roman_wfi) query with only the program number returned zero records for 1420. A more specific detector imaging query also returned zero. The same detector imaging query returned 17,604 records for commissioning program 1054. These are file-set counts. A single observation can yield multiple products. This snapshot says nothing about unreleased observations.
 
-The production web form begins with commissioning data. Selecting **WFI archive** starts with images for program 1420. Scripts should pass `--product image` explicitly. The catalog option searches for per-detector `_cat.parquet` products. Their presence in commissioning data does not guarantee the same product in a bulge field. The first dedicated MSOS files still require a check against delivered data.
+The [web form](https://exoplanet.world/roman/new) opens on **WFI archive** with images for program 1420. For the commissioning rehearsal, choose **1054 · Commissioning field 3** under **Program**. Scripts should pass `--product image` explicitly. The catalog option searches for per-detector `_cat.parquet` products. Their presence in commissioning data does not guarantee the same product in a bulge field. The first dedicated MSOS files still require a check against delivered data.
 
 ## Select a field before measuring
 

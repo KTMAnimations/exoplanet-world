@@ -1,7 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
-import { ArrowUpRight, Check, LoaderCircle } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Check, LoaderCircle } from "lucide-react";
 import { activeTask, querySuffix, readCSV, romanPost, type RomanQuery } from "@/lib/roman-client";
 import type { RomanDecision, RomanPlot, RomanResultDetail } from "@/lib/roman-types";
 import {
@@ -10,8 +10,9 @@ import {
 import { CsvField } from "./request";
 import { OtherObservations } from "./other-observations";
 import {
-  Back, ExportButton, Loading, Notices, Problem, dataKinds, decisions, format, kinds, useRomanRead, utc,
+  ExportButton, Loading, Notices, Problem, dataKinds, decisions, format, kinds, useRomanRead, utc,
 } from "./shared";
+import { Back } from "./access";
 import styles from "./roman.module.css";
 
 const plotLabels: Record<RomanPlot, string> = {
@@ -122,7 +123,23 @@ function FitLens({ result, status, submit }: ActionProps & { result: RomanResult
   </section>;
 }
 
-function Review({ result, status, submit }: ActionProps & { result: RomanResultDetail }) {
+function NextReview({ runId, query, result }: { runId: string; query: RomanQuery; result: RomanResultDetail }) {
+  // Read after saving so a changed watch cannot advance the reviewer to another revision.
+  const suffix = querySuffix({ ...query, filter: "unreviewed", offset: 0, revision: result.revision });
+  const { data, error, retry } = useRomanRead<{ results: { id: string }[] }>(`/${runId}${suffix}&limit=1`);
+  if (error) return <Problem error={error} retry={retry} />;
+  if (!data) return null;
+  const next = data.results[0];
+  if (!next) return <p>No unreviewed signals left{query.q ? " for this source filter" : " in this revision"}.</p>;
+  if (next.id === result.id) return null;
+  return <Link className={styles.reviewNext} prefetch={false} href={`/roman/${runId}/results/${next.id}${suffix}`}>
+    Next unreviewed signal <ArrowRight size={15} aria-hidden />
+  </Link>;
+}
+
+function Review({ result, status, submit, query, runId }: ActionProps & {
+  result: RomanResultDetail; query: RomanQuery; runId: string;
+}) {
   const [decision, setDecision] = useState(result.review.decision);
   const [note, setNote] = useState(result.review.note);
   const changed = decision !== result.review.decision || note !== result.review.note;
@@ -130,8 +147,7 @@ function Review({ result, status, submit }: ActionProps & { result: RomanResultD
     event.preventDefault();
     void submit({ action: "review", decision, note });
   }
-  return <form id="review" className={styles.review} onSubmit={save}>
-    <h2>Review</h2>
+  return <form className={styles.review} onSubmit={save} aria-label="Review">
     <label>Decision
       <select value={decision} onChange={event => setDecision(event.target.value as RomanDecision)} disabled={status.pending === "review"}>
         {Object.entries(decisions).map(([key, value]) => <option key={key} value={key}>{value}</option>)}
@@ -149,7 +165,9 @@ function Review({ result, status, submit }: ActionProps & { result: RomanResultD
     </div>
     {(!changed || !!status.error) && <Feedback action="review" status={status} success="Review saved" />}
     {result.review.updated_at && <p>Last saved {utc(result.review.updated_at)}</p>}
-    <p>Saved in your account. No report is sent.</p>
+    {!changed && status.last === "review" && !status.error && decision !== "unreviewed" &&
+      (query.filter === "signals" || query.filter === "unreviewed") &&
+      <NextReview result={result} runId={runId} query={query} />}
   </form>;
 }
 
@@ -227,6 +245,7 @@ function CheckImages({ result, status, submit }: ActionProps & { result: RomanRe
 
 function CheckSource({ result, status, submit }: ActionProps & { result: RomanResultDetail }) {
   const canQuery = result.ra_deg != null && result.dec_deg != null && result.data_kind !== "synthetic";
+  if (!canQuery && !result.catalogs && !result.localization && !result.historical) return null;
   return <section className={styles.section}>
     <h2>Catalogs and position</h2>
     <CatalogDetails result={result} />
@@ -264,7 +283,7 @@ function OgleCheck({ result, status, submit }: ActionProps & { result: RomanResu
   </section>;
 }
 
-function Details({ result, path, runId, onChange }: { result: RomanResultDetail; path: string; runId: string; onChange: (data: RomanResultDetail) => void }) {
+function Details({ result, path, runId, query, onChange }: { result: RomanResultDetail; path: string; runId: string; query: RomanQuery; onChange: (data: RomanResultDetail) => void }) {
   const [request, setStatus] = useState<Status>({});
   const status = { ...request, activity: result.activity };
   const task = activeTask(result);
@@ -313,11 +332,14 @@ function Details({ result, path, runId, onChange }: { result: RomanResultDetail;
           Original result · {kinds[original.kind]}{" "}
         </Link>) : <Link className={styles.text} href={`/roman/${result.field_refit.run_id}?revision=${result.field_refit.revision}`}>Original search</Link>}
     </p>}
-    {candidate && <Assessment result={result} />}
     {result.flags.length > 3 ? <details className={styles.diagnostics}><summary>{result.flags.length} diagnostic flags</summary><Notices messages={result.flags} /></details> : <Notices messages={result.flags} />}
-    <div className={styles.detailGrid}>
+    <div className={candidate ? styles.detailGrid : styles.detailSingle}>
+      <Figure key={fitVersion} path={path} result={result} />
+      {candidate && <aside className={styles.reviewColumn} id="review" aria-label="Signal review">
+        <Assessment result={result} />
+        <Review result={result} status={status} submit={submit} query={query} runId={runId} />
+      </aside>}
       <div className={styles.primary}>
-        <Figure key={fitVersion} path={path} result={result} />
         {!candidate && <SearchDiagnostics result={result} />}
         <PreviousTests result={result} runId={runId} />
         {candidate && transit && <TransitDiagnostics result={result} />}
@@ -336,7 +358,6 @@ function Details({ result, path, runId, onChange }: { result: RomanResultDetail;
         {candidate && <CheckSource status={status} result={result} submit={submit} />}
         <OgleCheck status={status} result={result} submit={submit} />
       </div>
-      {candidate && <Review result={result} status={status} submit={submit} />}
     </div>
   </>;
 }
@@ -347,6 +368,6 @@ export function ResultView({ runId, resultId, query }: { runId: string; resultId
   return <>
     <Back href={`/roman/${runId}${querySuffix(data?.data_kind === "science" || data?.data_kind === "commissioning" ? { ...query, revision: data.revision } : query)}`}>{data?.run_name || "Search results"}</Back>
     <Problem error={error} retry={retry} />
-    {data ? <Details result={data} path={path} runId={runId} onChange={replace} /> : !error && <Loading>Loading source…</Loading>}
+    {data ? <Details result={data} path={path} runId={runId} query={query} onChange={replace} /> : !error && <Loading>Loading source…</Loading>}
   </>;
 }

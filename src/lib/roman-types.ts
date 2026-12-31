@@ -137,6 +137,11 @@ export type RomanWatchStatus = Pick<RomanRun, "state" | "progress" | "revision" 
   total_results: number;
   has_error: boolean;
 };
+export type RomanWatchSignal = Pick<RomanResult, "id" | "source_id" | "kind" | "disposition" | "snr" | "period_days" | "duration_hours" | "event_count">;
+export type RomanWatchPreview = Omit<RomanWatchStatus, "status_only"> & {
+  results: RomanWatchSignal[];
+  warnings: number;
+};
 export type RomanRunDetail = RomanRun & {
   latest_revision: number;
   inventory?: RomanInventory;
