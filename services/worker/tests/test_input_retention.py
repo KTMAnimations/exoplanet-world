@@ -232,6 +232,74 @@ class InputRetentionTests(unittest.TestCase):
                 np.testing.assert_allclose(new_wcs.all_pix2world([[0, 0], [64, 48]], 0), old_wcs.all_pix2world([[0, 0], [64, 48]], 0), atol=1e-10)
                 self.assertEqual(load_exclusions(root, review, review_revision(review)), ['science/1.fits'])
 
+    def test_restore_verifies_saved_hashes_without_reading_unchanged_imports_twice(self):
+        from app.file_integrity_receipts import VerifiedInputs
+        with tempfile.TemporaryDirectory() as folder:
+            root, review = self.observation(folder)
+            receipts = VerifiedInputs(root)
+            files = []
+            for frame in review['frames']:
+                with (root / 'dataset' / frame['path']).open('rb') as stream:
+                    files.append({'path': frame['path'], 'sha256': receipts.digest(stream)})
+            receipts.flush()
+            retention.write(root / 'input-provenance.json', {'files': files})
+            with patch('app.file_integrity_receipts.file_sha256', side_effect=AssertionError('reread')), \
+                 patch('hashlib.file_digest', side_effect=AssertionError('reread')):
+                retention.finish_restore(root, review)
+                files[-1]['sha256'] = 'b' * 64
+                retention.write(root / 'input-provenance.json', {'files': files})
+                with self.assertRaisesRegex(ValueError, 'pixels changed'):
+                    retention.finish_restore(root, review)
+
+    def test_restore_rechecks_changed_files_and_rejects_replacement_during_validation(self):
+        from app.file_integrity import file_sha256
+        from app.file_integrity_receipts import VerifiedInputs
+        for change in ('rewrite', 'replace', 'corrupt receipt', 'during check'):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as folder:
+                root, review = self.observation(folder)
+                name = review['frames'][0]['path']
+                path = root / 'dataset' / name
+                saved = path.stat()
+                receipts = VerifiedInputs(root)
+                with path.open('rb') as stream:
+                    digest = receipts.digest(stream)
+                receipts.flush()
+                retention.write(root / 'input-provenance.json', {'files': [{'path': name, 'sha256': digest}]})
+                retention.write(root / retention.MARKER, {'expired_at': 100, 'last_used_at': 100})
+
+                def replace():
+                    other = path.with_suffix('.new')
+                    other.write_bytes(b'modified FITS pixels')
+                    os.utime(other, ns=(saved.st_atime_ns, saved.st_mtime_ns))
+                    other.replace(path)
+
+                if change == 'replace':
+                    replace()
+                elif change == 'during check':
+                    original = VerifiedInputs.digest
+
+                    def swap(cache, stream):
+                        result = original(cache, stream)
+                        replace()
+                        return result
+
+                    with patch.object(VerifiedInputs, 'digest', swap), self.assertRaisesRegex(ValueError, 'pixels changed'):
+                        retention.finish_restore(root, review)
+                    self.assertTrue(retention.status(root)['expired'])
+                    continue
+                elif change == 'corrupt receipt':
+                    receipts.path.write_text('{')
+                    retention.write(root / 'input-provenance.json', {'files': [{'path': name, 'sha256': 'c' * 64}]})
+                else:
+                    path.write_bytes(b'modified FITS pixels')
+                    os.utime(path, ns=(saved.st_atime_ns, saved.st_mtime_ns))
+                self.assertEqual(path.stat().st_size, saved.st_size)
+                with patch('app.file_integrity_receipts.file_sha256', wraps=file_sha256) as read, \
+                     self.assertRaisesRegex(ValueError, 'pixels changed'):
+                    retention.finish_restore(root, review)
+                read.assert_called_once()
+                self.assertTrue(retention.status(root)['expired'])
+
     def test_changed_archive_pixels_cannot_reuse_existing_selections(self):
         with tempfile.TemporaryDirectory() as folder:
             root, review = self.observation(folder)

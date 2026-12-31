@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import time
@@ -185,14 +186,20 @@ def finish_restore(root, old_review=None):
         frame_map(old_review["frames"], current["frames"])
         provenance = root / "input-provenance.json"
         if provenance.is_file():
+            from .file_integrity_receipts import VerifiedInputs, identity
+            #reuse checks from this import
+            receipts = VerifiedInputs(root)
+            dataset = (root / "dataset").resolve()
             for frame in json.loads(provenance.read_text()).get("files", []):
                 if frame.get("sha256"):
-                    path = root / "dataset" / frame["path"]
-                    if not path.resolve().is_relative_to((root / "dataset").resolve()):
+                    path = dataset / frame["path"]
+                    if not path.resolve().is_relative_to(dataset):
                         raise ValueError("Invalid saved archive frame.")
                     with path.open("rb") as stream:
-                        if hashlib.file_digest(stream, "sha256").hexdigest() != frame["sha256"]:
+                        checked = identity(os.fstat(stream.fileno()))
+                        if receipts.digest(stream) != frame["sha256"] or identity(path.stat()) != checked:
                             raise ValueError("The archive's pixels changed. Import it as a new observation before reusing star selections.")
+            receipts.flush()
         write(root / "observation-review.json", old_review)
         workspace = root / "input-restore-workspace.json"
         if workspace.is_file():
