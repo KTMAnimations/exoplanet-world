@@ -27,7 +27,7 @@ _KINDS = (float, np.float64, int)
 _HEADER = 2 + len(_PRIOR) + 2 * len(_FREE)
 _MAX_BATCH = 128
 _MAX_ROWS = 50_000
-host_submit = host_close = None
+host_start = host_submit = host_close = None
 share_owner = False
 
 
@@ -190,6 +190,8 @@ class CandidateBatches:
         if not can_run_sync():
             raise RuntimeError("Cannot suspend this interpreter")
         if self.solve is None:
+            if host_start is not None and not run_sync(host_start()):
+                raise RuntimeError("No spare interpreter available")
             self.solve = worker_kernel()
         #two helpers alongside the owning interpreter
         indices = np.arange(len(rows))

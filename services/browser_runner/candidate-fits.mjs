@@ -1,8 +1,10 @@
 //two helpers share the optimizer work
 export function eligible(message, environment = globalThis) {
   const { navigator, WebAssembly, Worker } = environment;
+  const cores = navigator?.hardwareConcurrency;
+  const shared = cores >= 8 && navigator.deviceMemory >= 16 && message.fitCores >= cores / 2;
   return !message.report && navigator?.hardwareConcurrency >= 6 && navigator.deviceMemory >= 8
-    && message.fitCores >= navigator.hardwareConcurrency && typeof navigator.locks?.request === "function"
+    && (message.fitCores >= cores || shared) && typeof navigator.locks?.request === "function"
     && typeof Worker === "function" && typeof WebAssembly?.promising === "function"
     && typeof WebAssembly.Suspending === "function";
 }
@@ -88,25 +90,41 @@ export class Helpers {
 export async function dispatch(python, message, code) {
   const spare = () => python._module?.HEAP8?.byteLength <= 1024 ** 3;
   if (!eligible(message) || !spare()) return python.runPython(code);
-  let release, helpers, probe, run;
+  let helpers, probe, run, attached = false, closed = false;
+  const close = () => { closed = true; helpers?.close(); };
+  const start = async () => {
+    if (closed || !spare()) return false;
+    if (helpers) return true;
+    const release = await claim();
+    if (!release) return false;
+    try {
+      if (closed || !spare()) return false;
+      helpers = new Helpers(message.jobId, python.globals.get("_runtime_digest"), release);
+      return true;
+    } finally {
+      if (!helpers) release();
+    }
+  };
   try {
     try {
       probe = python.runPython("from pyodide.ffi import can_run_sync\nlambda: can_run_sync()");
-      if (await probe.callPromising()) release = await claim();
-      if (release) {
-        helpers = new Helpers(message.jobId, python.globals.get("_runtime_digest"), release);
-        python.globals.set("_dispatch_fits", (...args) => spare() ? helpers.submit(...args) : null);
-        python.globals.set("_finish_fits", () => helpers.close());
+      if (await probe.callPromising()) {
+        //reserve helpers only during long searches
+        attached = true;
+        python.globals.set("_start_fits", start);
+        python.globals.set("_dispatch_fits", (...args) => helpers && spare() ? helpers.submit(...args) : null);
+        python.globals.set("_finish_fits", close);
         run = python.runPython("lambda: " + code);
         python.runPython(`
 from app import exotic_fit_batches
+exotic_fit_batches.host_start = _start_fits
 exotic_fit_batches.host_submit = _dispatch_fits
 exotic_fit_batches.host_close = _finish_fits
 exotic_fit_batches.share_owner = True
 `);
       }
     } catch {
-      helpers?.close();
+      close();
       run?.destroy?.();
       run = null;
     }
@@ -115,11 +133,11 @@ exotic_fit_batches.share_owner = True
   } finally {
     probe?.destroy?.();
     run?.destroy?.();
-    helpers?.close();
-    if (release && !helpers) release();
-    if (helpers) {
+    close();
+    if (attached) {
       try {
-        python.runPython("if 'exotic_fit_batches' in globals():\n    exotic_fit_batches.host_submit = exotic_fit_batches.host_close = None\n    exotic_fit_batches.share_owner = False");
+        python.runPython("if 'exotic_fit_batches' in globals():\n    exotic_fit_batches.host_start = exotic_fit_batches.host_submit = exotic_fit_batches.host_close = None\n    exotic_fit_batches.share_owner = False");
+        python.globals.delete("_start_fits");
         python.globals.delete("_dispatch_fits");
         python.globals.delete("_finish_fits");
       } catch { /*preserve any original interpreter failure*/ }

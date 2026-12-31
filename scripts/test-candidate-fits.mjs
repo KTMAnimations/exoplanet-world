@@ -12,7 +12,7 @@ function browser() {
   };
 }
 
-test("extra interpreters require one observation lane and sufficient hardware", () => {
+test("extra interpreters require available cores and memory", () => {
   assert.equal(eligible(job, browser()), true);
   for (const settings of [{ fitCores: 4 }, { report: true }, { fitCores: undefined }]) {
     assert.equal(eligible({ ...job, ...settings }, browser()), false);
@@ -25,6 +25,16 @@ test("extra interpreters require one observation lane and sufficient hardware", 
   for (const missing of [{ Worker: undefined }, { WebAssembly: {} }]) {
     assert.equal(eligible(job, { ...browser(), ...missing }), false);
   }
+  const large = browser();
+  large.navigator.deviceMemory = 16;
+  assert.equal(eligible({ ...job, fitCores: 4 }, large), true);
+  assert.equal(eligible({ ...job, fitCores: 3 }, large), false);
+  assert.equal(eligible({ ...job, fitCores: 4, report: true }, large), false);
+  large.navigator.hardwareConcurrency = 12;
+  assert.equal(eligible({ ...job, fitCores: 4 }, large), false);
+  assert.equal(eligible({ ...job, fitCores: 6 }, large), true);
+  large.navigator.hardwareConcurrency = 6;
+  assert.equal(eligible({ ...job, fitCores: 3 }, large), false);
 });
 
 function install(t, values) {
@@ -117,7 +127,7 @@ test("worker loss or malformed output cancels outstanding work", async t => {
 test("unavailable helpers use serial dispatch, started reductions never restart", async t => {
   const environment = browser();
   install(t, environment);
-  for (const mode of ["low memory", "no suspension", "busy", "setup failed", "science failed", "ok"]) {
+  for (const mode of ["low memory", "no suspension", "busy", "short", "heap grew", "setup failed", "science failed", "ok"]) {
     let claimed = 0, released = 0, direct = 0, suspended = 0;
     environment.navigator.locks.request = async (name, options, run) => {
       assert.equal(options.ifAvailable, true);
@@ -135,8 +145,16 @@ test("unavailable helpers use serial dispatch, started reductions never restart"
         if (code === "lambda: reduce()") return { callPromising: async () => {
           suspended++;
           assert.equal(typeof python.globals.get("_dispatch_fits"), "function");
+          assert.equal(claimed, 0);
+          if (mode === "short") return "serial";
+          if (mode === "heap grew") python._module.HEAP8.byteLength = 2 ** 31;
+          const start = python.globals.get("_start_fits");
+          if (!await start()) return "serial";
+          assert.equal(await start(), true);
+          assert.equal(claimed, 1);
           if (mode === "science failed") throw Error("science failed");
           python.globals.get("_finish_fits")();
+          assert.equal(await start(), false);
           return "shared";
         } };
         if (mode === "setup failed" && code.includes("from app import")) throw Error("missing callbacks");
@@ -146,6 +164,7 @@ test("unavailable helpers use serial dispatch, started reductions never restart"
     if (mode === "science failed") await assert.rejects(result, /science failed/);
     else assert.equal(await result, mode === "ok" ? "shared" : "serial");
     assert.equal(direct + suspended, 1);
+    assert.equal(claimed, Number(mode === "ok" || mode === "science failed"));
     assert.equal(released, claimed);
     assert.equal(python.globals.size, 1);
   }
