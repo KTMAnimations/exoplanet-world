@@ -45,6 +45,32 @@ test('archive checks subtract elapsed work without adding delay after a slow dow
   assert.deepEqual(pauses,[800,250]);
 });
 
+test('a slow LCO backlog picks up recent arrivals without losing earlier frames',async t=>{
+  const all=Array.from({length:48},(_,index)=>({...frames[0],index,path:`science/frame-${index}-e91.fits.fz`}));
+  const saved=initial(),downloads=[],offered=[],polls=[];
+  let now=0;
+  t.mock.method(performance,'now',()=>now);
+  await prefetchArchive({...defaults(saved),
+    status:async()=>{
+      polls.push(downloads.length);
+      const complete=polls.length>1;
+      return {...status(complete?all:all.slice(0,32),complete),total:all.length};
+    },
+    download:async query=>{
+      const index=Number(query.get('frame'));
+      downloads.push(index);now+=1000;
+      return source(all[index]);
+    },
+    frameReady:path=>offered.push(path),
+  });
+  assert.deepEqual(polls,[0,16]);
+  assert.deepEqual(downloads.slice(0,6),[0,1,2,3,31,30]);
+  assert.deepEqual(downloads.slice(16,19),[47,46,45]);
+  assert.deepEqual(downloads.sort((a,b)=>a-b),all.map(frame=>frame.index));
+  assert.deepEqual(offered.sort(),all.map(frame=>frame.path).sort());
+  for(const frame of all)assert.deepEqual(saved.files[frame.path],source(frame));
+});
+
 test('verified frames reach client storage before the archive finishes and are not downloaded twice',async()=>{
   const saved=initial(),downloads=[],offered=[],checkpoints=[];let finalFrameReady=false;
   await prefetchArchive({...defaults(saved),

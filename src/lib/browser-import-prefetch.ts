@@ -1,5 +1,5 @@
 import type { LocalSource } from "./browser-disk-storage";
-import { frameCheckpoint, ORIGINAL_DOWNLOAD_CONCURRENCY } from "./browser-directory-transfer.ts";
+import { frameCheckpoint, frameTransferOrder, ORIGINAL_DOWNLOAD_CONCURRENCY } from "./browser-directory-transfer.ts";
 import { ARCHIVE_DIRECTORIES, archiveFrameName, archiveFramePath, isDirectoryProvider, type ArchiveProvider } from "./archive-providers.ts";
 
 export type ArchivePrefetch = {id: string; userId: string; key: string; selection?: string;
@@ -121,16 +121,21 @@ export async function prefetchArchive(options: PrefetchOptions) {
           if (next ? next.path !== frame.path || next.role !== frame.role || next.sha256 !== frame.sha256 || next.bytes !== frame.bytes
             : paths.has(frame.path) || current.complete) throw new Error("The selected archive sequence changed.");
         }
-        for (const frame of current.files) {
+        const growing = current.provider === "lco" && !current.complete && current.files.length < current.total;
+        let started = 0;
+        for (const frame of frameTransferOrder(current.provider, current.files)) {
           const cached = saved.files[frame.path];
           if (active.has(frame.path) || (verified.has(cached) && matches(cached, frame))) continue;
           if (active.size === ORIGINAL_DOWNLOAD_CONCURRENCY) await waitForSlot();
           downloadSignal.throwIfAborted();
+          //refresh arrivals during long transfers
+          if (growing && started >= 16 && performance.now() - polledAt >= 8_000) break;
           const done = copy(frame, current.selection, frameReady).catch(error => controller.abort(error)).finally(() => {
             active.delete(frame.path);
             wake?.(); wake = undefined;
           });
           active.set(frame.path, {frame, done});
+          started++;
         }
         if (current.complete && current.files.length === current.total) {
           await drain();

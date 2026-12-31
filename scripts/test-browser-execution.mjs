@@ -3625,6 +3625,25 @@ test('downloads overlap with a fixed bound and preserve original order despite r
   assert.deepEqual(h.progress.map(([n]) => n), Array.from({ length: 10 }, (_, i) => i));
 });
 
+test('large LCO transfers favor recent originals while checkpoints retain manifest order', async () => {
+  for (const kind of ['lco-directory', 'liverpool-directory']) {
+    const h = directoryTransferFixture(24, kind), requested = [];
+    if (kind === 'liverpool-directory') {
+      for (const frame of h.descriptor.files) frame.path = `science/h_e_20201221_117_${frame.index}_1_1.fits.gz`;
+    }
+    const original = structuredClone(h.descriptor.files);
+    h.files[22] = h.source(original[22]);
+    h.options.download = async frame => { requested.push(frame.index); return h.source(frame); };
+    await downloadDirectoryFrames(h.options);
+    const indices = original.map(frame => frame.index).filter(index => index !== 22);
+    assert.deepEqual(requested, kind === 'lco-directory' ? [...indices.slice(0,4), ...indices.slice(4).reverse()] : indices);
+    assert.deepEqual(h.descriptor.files, original);
+    assert.deepEqual(h.files, original.map(h.source));
+    assert.deepEqual(h.saved.at(-1), h.files);
+    for (const snapshot of h.saved) snapshot.forEach((file, i) => assert.deepEqual(file, h.source(original[i])));
+  }
+});
+
 test('resume skips verified saved originals and replaces only missing or mismatched files', async () => {
   const h = directoryTransferFixture(4), requested = [];
   h.files.push(...h.descriptor.files.map(h.source));

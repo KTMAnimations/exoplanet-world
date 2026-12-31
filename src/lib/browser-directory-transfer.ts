@@ -1,8 +1,17 @@
 import type { LocalDirectoryDescriptor, LocalSource } from "./browser-disk-storage";
-import { ARCHIVE_DIRECTORIES, archiveFrameName, archiveFramePath, directoryProvider } from "./archive-providers.ts";
+import { ARCHIVE_DIRECTORIES, archiveFrameName, archiveFramePath, directoryProvider, type DirectoryProvider } from "./archive-providers.ts";
 
 //bound download connections and hashers
 export const ORIGINAL_DOWNLOAD_CONCURRENCY = 4;
+
+export function frameTransferOrder<T extends {index: number}>(provider: DirectoryProvider, frames: readonly T[]) {
+  if (provider !== "lco" || frames.length <= 2 * ORIGINAL_DOWNLOAD_CONCURRENCY) return frames;
+  //keep the first reference frames
+  //then favor recently written originals
+  return [...frames].sort((a, b) =>
+    a.index < ORIGINAL_DOWNLOAD_CONCURRENCY || b.index < ORIGINAL_DOWNLOAD_CONCURRENCY
+      ? a.index - b.index : b.index - a.index);
+}
 
 //combine frames waiting behind one write
 export function frameCheckpoint(save: () => Promise<unknown>) {
@@ -90,12 +99,13 @@ export async function downloadDirectoryFrames(options: {
       }
     }
   };
+  const order = frameTransferOrder(provider, descriptor.files);
   options.onProgress(0, descriptor.files.length);
   const worker = async () => {
     try {
-      while (next < descriptor.files.length) {
+      while (next < order.length) {
         signal.throwIfAborted();
-        const index = next++, frame = descriptor.files[index], cached = files[index];
+        const frame = order[next++], index = frame.index, cached = files[index];
         let valid = false;
         if (cached?.key === key && cached.size === frame.bytes && cached.sha256 === frame.sha256
           && cached.name === archiveFrameName(frame.path)) {
