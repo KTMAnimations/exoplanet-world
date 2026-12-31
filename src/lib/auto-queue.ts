@@ -359,6 +359,7 @@ const needsRoom = (job: JobFacts) => !job.execution && job.state === "failed" &&
 
 //failure kinds for auto mode
 export type AutoFailure = { kind: "data"; reason: string } | { kind: "person" } | { kind: "reload" } | { kind: "interrupted" } | { kind: "retry" };
+const REFERENCE_ALIGNMENT = "Reference alignment failed";
 const DATA_FAILURES: [RegExp, string][] = [
   [/A NOIRLab flat frame is saturated or underexposed\./, "Unusable flat frames"],
   [/A NOIRLab bias frame records light\./, "Unusable bias frames"],
@@ -372,8 +373,10 @@ const DATA_FAILURES: [RegExp, string][] = [
 ];
 const PERSON_FAILURES = /no transiting-planet parameter row|Insufficient candidate information: |Report lacks refit metadata|requires comma-separated BJD_TDB|Ambiguous NASA target|Connect your AAVSO observer code/;
 //says if saturation warning was accepted
-export function autoFailure(job: Pick<JobFacts, "error" | "message">, note?: string): AutoFailure {
+export function autoFailure(job: Pick<JobFacts, "error" | "message" | "sourceName">, note?: string): AutoFailure {
   const text = job.error ?? "";
+  if (archiveProviderOf(job.sourceName) === "lco" && text.includes("Could not align the star-selection frame with the earliest retained frame."))
+    return { kind: "data", reason: REFERENCE_ALIGNMENT };
   const data = DATA_FAILURES.find(([pattern]) => pattern.test(text));
   if (data) return { kind: "data", reason: data[1] === "Target not measurable" && /saturated/i.test(note ?? "") ? "Target saturated" : data[1] };
   if (PERSON_FAILURES.test(text)) return { kind: "person" };
@@ -382,7 +385,7 @@ export function autoFailure(job: Pick<JobFacts, "error" | "message">, note?: str
   return { kind: "retry" };
 }
 //reason data is unusable
-export function badDataReason(job: { state: string; error?: string | null; message?: string | null }, note?: string): string | null {
+export function badDataReason(job: Pick<JobFacts, "state" | "error" | "message" | "sourceName">, note?: string): string | null {
   if (job.state !== "failed") return null;
   const failure = autoFailure(job, note);
   return failure.kind === "data" ? failure.reason : null;
@@ -390,6 +393,7 @@ export function badDataReason(job: { state: string; error?: string | null; messa
 
 //processing failures cannot establish bad inputs
 const reviewReasons = new Set([
+  REFERENCE_ALIGNMENT,
   "Target lost", "Target not measurable", "Target saturated", "Target star not found", "Star field not recognised",
   "No comparison stars", "No usable reference frame", "Too few usable measurements", "Too few usable frames",
   "No transit in these frames", "Mid-transit not in these frames", "Too little transit coverage", "Too short for a transit",
@@ -719,18 +723,18 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
       const eligible = item.execution === "browser" && (!item.recovery || blockedReference || checkAlignment || checkMotion) && provider === "lco" && account && !account.submission && !job.submission
         && account.telescope?.startsWith("LCO ") && account.reviewedBy !== "person" && job.reviewedBy !== "person"
         && (!account.execution || account.execution.runtime === "browser") && available;
-      const lost = eligible && reason === "Target lost" && account.reviewedBy === "auto"
+      const retryReference = eligible && (reason === "Target lost" || reason === REFERENCE_ALIGNMENT) && account.reviewedBy === "auto"
         && account.execution?.runtime === "browser" && badDataReason(account) === reason
         && (badDataReason(job) === reason || blockedReference && job.state === "ready");
       const mask = eligible && job.state === "ready" && account.state === "ready"
         && (reason === "Target saturated" || reason === "Target not measurable");
       const coverage = eligible && job.state === "ready" && account.state === "ready"
         && ["Mid-transit not in these frames", "No transit in these frames", "Too little transit coverage", "Too few usable frames"].includes(reason);
-      if (!lost && !coverage && !mask && item.state === "review") return [item];
+      if (!retryReference && !coverage && !mask && item.state === "review") return [item];
       changed = true;
-      if (lost || coverage || mask) return [{ ...item, state: "waiting", note: undefined, bad: undefined, reviewReason: undefined, stops: undefined,
-        retriedAt: undefined, recovery: lost && !checkMotion ? "reference" : mask ? "mask" : "coverage",
-        ...(lost ? { lcoMaskRecovery: "pending" as const, referenceRechecked: true } : {}),
+      if (retryReference || coverage || mask) return [{ ...item, state: "waiting", note: undefined, bad: undefined, reviewReason: undefined, stops: undefined,
+        retriedAt: undefined, recovery: retryReference && !checkMotion ? "reference" : mask ? "mask" : "coverage",
+        ...(retryReference ? { lcoMaskRecovery: "pending" as const, referenceRechecked: true } : {}),
         ...(coverage || checkMotion ? { alignmentChecked: true, motionChecked: true } : {}) }];
       return [{ ...item, state: "review", reviewReason: reason, note: item.note || reason, bad: undefined, checkAt: undefined }];
     }
@@ -778,6 +782,9 @@ function failedStep(item: AutoQueueItem, job: JobFacts, where: "local" | "accoun
   if (where === "local" && (item.rotationRecovery === "pending" || item.iooRecovery === "pending"
       || item.microRecovery === "pending" || item.lcoMaskRecovery === "pending")
       && failure.kind === "data" && failure.reason === "Target lost")
+    return { kind: "restore", count: "attempts" };
+  if (where === "local" && item.lcoMaskRecovery === "pending" && item.recovery === "reference"
+      && failure.kind === "data" && failure.reason === REFERENCE_ALIGNMENT)
     return { kind: "restore", count: "attempts" };
   if (failure.kind === "data") return { kind: "settle", state: "failed", note, bad: failure.reason };
   if (failure.kind === "person") return { kind: "settle", state: "review", note };

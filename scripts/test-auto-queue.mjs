@@ -949,6 +949,48 @@ test("an old server launcher failure gets one automatic recovery with available 
     assert.equal(reconcileAuto([{ ...old, ...override }], () => ({ account }))[0].state, override.bad ? "review" : "failed");
 });
 
+test("LCO frame alignment takes one alternate reference instead of repeating the same selection", async () => {
+  const { bulkBadData } = await import("../src/lib/auto-queue.ts");
+  const error = "EXOTIC reduction failed: Could not align the star-selection frame with the earliest retained frame. Choose another frame or exclude the earliest frame.";
+  const account = { state: "failed", progress: 19, sourceName: "LCO-night.zip", telescope: "LCO ELP 0m4a", error,
+    reviewedBy: "auto", execution: { runtime: "browser", deviceId: "here", attempt: "first" } };
+  const facts = { local: account, account, stored: true };
+  const start = item("night");
+  const stop = autoStep(start, account, account, true);
+  assert.equal(stop.kind, "settle");
+  assert.equal(stop.bad, "Reference alignment failed");
+  assert.equal(bulkBadData(account, stop.bad), null);
+  const stopped = { ...start, state: stop.state, note: stop.note, bad: stop.bad };
+  const [next] = reconcileAuto([stopped], () => facts);
+  assert.equal(next.state, "waiting");
+  assert.equal(next.recovery, "reference");
+  assert.equal(next.lcoMaskRecovery, "pending");
+  assert.equal(autoStep(next, account, account, true).kind, "restore");
+  const tried = { ...next, lcoMaskRecovery: "tried" };
+  const repeat = autoStep(tried, account, account, true);
+  assert.equal(repeat.kind, "settle");
+  const [review] = reconcileAuto([{ ...tried, state: repeat.state, note: repeat.note, bad: repeat.bad }], () => facts);
+  assert.equal(review.state, "review");
+  assert.equal(review.bad, undefined);
+  assert.equal(review.reviewReason, "Reference alignment failed");
+  const saved = parseAutoQueue(JSON.stringify([review]));
+  assert.equal(saved[0].state, "review");
+  assert.equal(reconcileAuto(saved, () => facts), saved);
+  assert.equal(currentAutoItem([...saved, item("next")]).id, "next");
+
+  for (const change of [{ reviewedBy: "person" }, { submission: {} }, { state: "running" },
+    { error: "A different failure" }, { execution: undefined }]) {
+    const [held] = reconcileAuto([stopped], () => ({ ...facts, account: { ...account, ...change } }));
+    assert.equal(held.state, "review");
+  }
+  const [manual] = reconcileAuto([stopped], () => ({ ...facts, local: { ...account, reviewedBy: "person" } }));
+  assert.equal(manual.state, "review");
+  const [server] = reconcileAuto([{ ...stopped, execution: "server" }], () => facts);
+  assert.equal(server.state, "review");
+  assert.equal(autoFailure({ ...account, sourceName: "NOIRLab-night.zip" }).kind, "retry");
+  assert.equal(autoFailure({ ...account, error: "Could not align the preview." }).kind, "retry");
+});
+
 test("LCO target losses get one new reference even after the older mask retry", () => {
   const error = "EXOTIC lost the target star in 8 of 60 frames. Check the target position and image alignment.";
   const account = { state: "failed", sourceName: "LCO-WASP-1 b-2023-11-03.zip", error, telescope: "LCO ELP 0m4a",
