@@ -28,7 +28,7 @@ import numpy as np
 from scipy.stats import mode
 from photutils.aperture import CircularAperture
 from app import exotic_host_photometry as host
-from app.exotic_aperture_cache import cached_aperture_kernel
+from app.exotic_aperture_cache import cached_aperture_kernel, measure_frame
 host.host_measure = _batch
 source = Path(importlib.util.find_spec('exotic.exotic').origin)
 names = {'mesh_box', 'aperPhot', 'skybg_phot'}
@@ -70,10 +70,43 @@ for dtype in ('<f8', '>f8'):
     large[180, 200] = np.nan
     assert grid(parallel, large).tobytes() == grid(serial, large).tobytes()
     assert len(parallel.results) == 1140
+
+def frame(kernel, pixels):
+    i = 1
+    names = ('target', 'comp1', 'comp2')
+    centers = ((200.125, 200.75), (340.125, 300.75), (120.125, 370.75))
+    psf_data = {name: np.zeros((2, 7)) for name in names}
+    aper_data = {name + suffix: np.full((2, 20, 19), -1.) for name in names for suffix in ('', '_bg')}
+    exotic_infoDict = {'comp_stars': [1, 2]}
+    apers, annuli = np.linspace(1.5, 6, 20), np.linspace(6, 15, 19)
+    for name, xy in zip(names, centers):
+        psf_data[name][i, :2] = xy
+    filled = measure_frame(kernel, pixels, i, psf_data, aper_data, 2)
+    assert all(np.all(out[0] == -1) for out in aper_data.values())
+    if not filled:
+        assert all(np.all(out[i] == -1) for out in aper_data.values())
+        return False, np.asarray([kernel(pixels, star, *center, r, dr)
+                                  for r in apers for dr in annuli for star, center in enumerate(centers)])
+    assert not kernel.results
+    return True, np.stack([aper_data[name + suffix][i] for name in names for suffix in ('', '_bg')], axis=2).reshape(-1, 2)
+
+direct = host.HostPhotometry(namespace['aperPhot'], frame.__code__)
+for sample in (pixels, large):
+    filled, actual = frame(direct, sample)
+    assert filled and '_frame_grid' not in vars(direct)
+    assert actual.tobytes() == grid(serial, sample).tobytes()
+with warnings.catch_warnings(record=True) as retried:
+    warnings.simplefilter('always')
+    filled, actual = frame(direct, data)
+assert not filled and actual.tobytes() == expected.tobytes()
+assert [(type(w.message), str(w.message)) for w in retried] == [(type(w.message), str(w.message)) for w in expected_warnings]
+host.host_measure = lambda *args: None
+filled, actual = frame(direct, pixels)
+assert filled and actual.tobytes() == grid(serial, pixels).tobytes()
 `);
-  assert.equal(batches, 7);
-  assert.equal(reused, 6);
-  assert.equal(packed, 2);
+  assert.equal(batches, 10);
+  assert.equal(reused, 8);
+  assert.equal(packed, 3);
   assert.equal(pool.workers.length, 2);
   python.globals.set("_fit_batch", (...args) => pool.fit(...args));
   python.runPython(`

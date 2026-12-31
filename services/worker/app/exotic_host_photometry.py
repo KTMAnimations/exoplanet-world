@@ -1,5 +1,6 @@
 """optional host batches of wasm photometry kernel"""
 import ast
+from functools import cached_property
 import importlib.util
 import json
 from pathlib import Path
@@ -63,12 +64,38 @@ class HostPhotometry:
         self.data_ref = None
         self.results = {}
 
+    @cached_property
+    def _frame_grid(self):
+        #retain serial fallback on constrained hosts
+        kernel = cached_aperture_kernel(self.original, caller_code=self.caller_code, batch_grid=True)
+        return getattr(kernel, "_frame_grid", None)
+
+    @staticmethod
+    def _eligible(data):
+        return (host_measure is not None and data.ndim == 2 and data.dtype.kind == 'f' and data.dtype.itemsize == 8
+                and data.flags.c_contiguous and 256 * 1024 <= data.size <= 16 * 1024**2)
+
+    def _frame_batch(self, data, caller, index, psf, aperture, count):
+        if caller.f_code is not self.caller_code or type(data) is not np.ndarray or not self._eligible(data):
+            return False
+        local = caller.f_locals
+        if (local.get('psf_data') is not psf or local.get('aper_data') is not aperture
+                or local.get('i') is not index or 'exotic_infoDict' not in local
+                or len(local['exotic_infoDict']['comp_stars']) != count):
+            return False
+        from .exotic_background_grid import FrameGrid
+        targets = FrameGrid.outputs(index, psf, aperture, count)
+        if targets is None or any(not np.isnan(x) and not np.isfinite([x, y]).all() for x, y, _ in targets):
+            return False
+        self.data_ref = weakref.ref(data)
+        self.results = {}
+        return self.batch(data, local, targets)
+
     def __call__(self, data, starIndex, xc, yc, r=5, dr=5):
         caller = sys._getframe(1)
         if caller.f_code is not self.caller_code:
             return self.original(data, starIndex, xc, yc, r, dr)
-        if (host_measure is None or data.ndim != 2 or data.dtype.kind != 'f' or data.dtype.itemsize != 8
-                or not data.flags.c_contiguous or not 256 * 1024 <= data.size <= 16 * 1024**2):
+        if not self._eligible(data):
             return self.cached(data, starIndex, xc, yc, r, dr)
         if self.data_ref is None or self.data_ref() is not data:
             self.data_ref = weakref.ref(data)
@@ -77,7 +104,7 @@ class HostPhotometry:
         found = self.results.get(key(starIndex, xc, yc, r, dr))
         return found if found is not None else self.cached(data, starIndex, xc, yc, r, dr)
 
-    def batch(self, data, local):
+    def batch(self, data, local, targets=None):
         errors = np.geterr()
         if any(mode not in {'ignore', 'warn', 'raise'} for mode in errors.values()):
             return
@@ -116,6 +143,13 @@ class HostPhotometry:
         if values.size != len(positions) * len(pairs) * 2:
             return
         values = values.reshape(len(positions), len(pairs), 2)
+        if targets is not None:
+            measured = np.full((len(targets), 20, 19, 2), np.nan)
+            measured[[index for index, _, _ in positions]] = values.reshape(-1, 20, 19, 2)
+            for (_, _, destinations), rows in zip(targets, measured):
+                for out, channel in zip(destinations, rows.transpose(2, 0, 1)):
+                    out[local['i']] = channel
+            return True
         self.results = {key(index, xc, yc, r, dr): tuple(values[star, trial])
                         for star, (index, xc, yc) in enumerate(positions)
                         for trial, (r, dr) in enumerate(pairs)}

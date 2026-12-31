@@ -6,6 +6,7 @@ from unittest.mock import patch
 import numpy as np
 
 from app import exotic_host_photometry as host
+from app.exotic_aperture_cache import measure_frame
 from test_exotic_centroids import image_helpers
 
 
@@ -131,3 +132,80 @@ def test_actual_grid_and_parameter_bits_are_sent_without_rounding_or_json_number
     coordinates, pairs = calls[0]
     assert coordinates.tobytes() == np.asarray([(0, *centers[0]), (1, *centers[1])], dtype=float).tobytes()
     assert pairs.tobytes() == np.asarray([(r, dr) for r in apers for dr in annuli]).tobytes()
+
+
+def _frame(kernel, pixels, psf_data, aper_data, i=1):
+    apers = np.linspace(1.5, 6, 20)
+    annuli = np.linspace(6, 15, 19)
+    exotic_infoDict = {'comp_stars': list(psf_data)[1:]}
+    return measure_frame(kernel, pixels, i, psf_data, aper_data, len(exotic_infoDict['comp_stars']))
+
+
+def _inputs(centers):
+    psf = {name: np.full((2, 7), np.nan) for name in ('target', 'comp1', 'comp2')}
+    psf['target'][1, :2], psf['comp2'][1, :2] = centers
+    outputs = {name + suffix: np.full((2, 20, 19), -1.) for name in psf for suffix in ('', '_bg')}
+    return psf, outputs
+
+
+def _compare(outputs, expected):
+    rows = expected.reshape(20, 19, 2, 2)
+    for k, suffix in enumerate(('', '_bg')):
+        assert outputs['target' + suffix][1].tobytes() == rows[:, :, 0, k].tobytes()
+        assert outputs['comp2' + suffix][1].tobytes() == rows[:, :, 1, k].tobytes()
+        assert outputs['comp1' + suffix][1].tobytes() == np.full((20, 19), np.nan).tobytes()
+    assert all(np.all(v[0] == -1) for v in outputs.values())
+
+
+def test_host_grid_places_results_directly_and_preserves_missing_star():
+    original, _, pixels, centers = setup()
+    adapter = host.HostPhotometry(original, _frame.__code__)
+    measure, events = host.worker_kernel()
+    psf, outputs = _inputs(centers)
+    order = []
+
+    def batch(data, coordinates, pairs, spec):
+        order.append(coordinates[:, 0].tolist())
+        values = measure(data, coordinates, pairs)
+        assert not events.emitted
+        return values.tobytes()
+
+    with patch.object(host, 'host_measure', batch):
+        for frame in (pixels, (pixels + 40).astype('>f8')):
+            assert _frame(adapter, frame, psf, outputs)
+            _compare(outputs, grid(original, frame, centers))
+            assert not adapter.results
+            assert '_frame_grid' not in vars(adapter)
+    assert order == [[0, 2], [0, 2]]
+
+
+def test_unavailable_host_or_failed_batch_uses_serial_grid_without_retrying_transport():
+    original, _, pixels, centers = setup()
+    adapter = host.HostPhotometry(original, _frame.__code__)
+    expected = grid(original, pixels, centers)
+    for failed in (None, b'invalid', b''):
+        psf, outputs = _inputs(centers)
+        with patch.object(host, 'host_measure', return_value=failed) as batch:
+            assert _frame(adapter, pixels.copy(), psf, outputs)
+            batch.assert_called_once()
+        _compare(outputs, expected)
+    assert '_frame_grid' in vars(adapter)
+    psf, outputs = _inputs(centers)
+    with patch.object(host, 'host_measure', None):
+        assert _frame(adapter, pixels, psf, outputs)
+    _compare(outputs, expected)
+
+
+def test_malformed_grid_never_submits_or_partially_writes_a_frame():
+    original, _, pixels, centers = setup()
+    adapter = host.HostPhotometry(original, _frame.__code__)
+    with patch.object(host, 'host_measure') as batch:
+        psf, outputs = _inputs(centers)
+        outputs['comp2'] = outputs['target']
+        assert not _frame(adapter, pixels, psf, outputs)
+        assert all(np.all(v == -1) for v in outputs.values())
+        psf, outputs = _inputs(centers)
+        outputs['comp2_bg'].flags.writeable = False
+        assert not _frame(adapter, pixels, psf, outputs)
+        assert all(np.all(v == -1) for v in outputs.values())
+        batch.assert_not_called()

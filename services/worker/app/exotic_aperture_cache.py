@@ -112,7 +112,15 @@ def _measure_grid(kernel, data, caller, *, frame=None, position=None):
 
 
 def measure_frame(kernel, data, index, psf, aperture, count):
-    return _measure_grid(kernel, data, sys._getframe(1), frame=(index, psf, aperture, count))
+    caller = sys._getframe(1)
+    batch = getattr(kernel, "_frame_batch", None)
+    if batch is not None:
+        try:
+            if batch(data, caller, index, psf, aperture, count):
+                return True
+        except (MemoryError, OverflowError, ValueError, TypeError, IndexError, KeyError, FloatingPointError):
+            pass  #try the serial frame grid
+    return _measure_grid(kernel, data, caller, frame=(index, psf, aperture, count))
 
 
 def measure_star(kernel, data, xc, yc):

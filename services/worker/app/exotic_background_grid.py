@@ -177,24 +177,35 @@ class FrameGrid:
             return None
         return fluxes, modes
 
-    def fill(self, data, index, psf, aperture, count, factory):
+    @staticmethod
+    def outputs(index, psf, aperture, count):
         if (type(index) is not int or index < 0 or type(psf) is not dict or type(aperture) is not dict
                 or type(count) is not int or not 0 <= count <= 12):
-            return False
-        #stage all stars before writing
-        pending = []
+            return None
+        targets = []
         for i in range(count + 1):
             key = f"comp{i}" if i else "target"
             positions = psf.get(key)
             if (type(positions) is not np.ndarray or positions.shape[1:] != (7,)
                     or positions.dtype != np.float64 or index >= len(positions)):
-                return False
+                return None
             destinations = aperture.get(key), aperture.get(key + "_bg")
             if any(type(a) is not np.ndarray or a.shape != (len(positions), 20, 19)
                    or a.dtype != np.float64 or not a.flags.owndata or not a.flags.writeable
                    or not a.flags.c_contiguous for a in destinations):
-                return False
-            xc, yc = positions[index, :2]
+                return None
+            targets.append((*positions[index, :2], destinations))
+        if len({id(out) for _, _, pair in targets for out in pair}) != 2 * len(targets):
+            return None
+        return targets
+
+    def fill(self, data, index, psf, aperture, count, factory):
+        targets = self.outputs(index, psf, aperture, count)
+        if targets is None:
+            return False
+        #stage all stars before writing
+        pending = []
+        for xc, yc, destinations in targets:
             if np.isnan(xc):
                 pending.extend((out, np.nan) for out in destinations)
                 continue
@@ -202,8 +213,6 @@ class FrameGrid:
             if values is None:
                 return False
             pending.extend(zip(destinations, values))
-        if len({id(out) for out, _ in pending}) != len(pending):
-            return False
         for out, values in pending:
             out[index] = values
         return True
