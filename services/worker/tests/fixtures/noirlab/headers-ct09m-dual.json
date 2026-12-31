@@ -1,0 +1,41 @@
+[
+{
+"TELESCOP": "CTIO 0.9 meter telescope",
+"INSTRUME": "cfccd",
+"DTTELESC": "ct09m",
+"DATE-OBS": "2018-10-15T03:29:35.953",
+"DTINSTRU": "ccd_imager",
+"OBJECT": "fixture"
+},
+{
+"NAXIS1": 1124,
+"NAXIS2": 1024,
+"CCDSUM": "1 1",
+"DATE-OBS": "2018-10-15T03:29:35.953",
+"NAMPSYX": "1 2",
+"AMPLIST": "21 22",
+"GTRON21": 12.0,
+"GTRON22": 12.0,
+"GTGAIN21": 3.0,
+"GTGAIN22": 3.0,
+"BSEC21": "[523:562,1:1024]",
+"TSEC21": "[1:512,1:1024]",
+"ABSEC21": "[653:692,1:1024]",
+"ADSEC21": "[383:1024,513:1536]",
+"BSEC22": "[563:602,1:1024]",
+"TSEC22": "[613:1124,1:1024]",
+"ABSEC22": "[1:40,1:1024]",
+"ADSEC22": "[1025:1666,513:1536]",
+"ROISEC00": "[383:1536,513:1536]",
+"DETECTOR": "Tek2K_3",
+"EXPTIME": 15.0,
+"TELESCOP": "CTIO 0.9 meter telescope",
+"FILTER1": "dia",
+"FILTER2": "ov",
+"FNAME2": "OldV",
+"FILTERS": "dia ov",
+"INSTRUME": "cfccd",
+"XPIXSIZE": 0.401,
+"YPIXSIZE": 0.401
+}
+]

@@ -1,7 +1,7 @@
 """conservative fits autofill with provenance"""
 import math
 import re
-from .catalog_targets import planet_host
+from .catalog_targets import planet_catalog_key, planet_host
 from .image_scale import image_scale
 
 NASA_PARAMETERS = "https://science.nasa.gov/citizen-science/exoplanet-watch/how-to-contribute/how-to-submit-your-data/"
@@ -57,7 +57,12 @@ def settings_from_header(header):
         name = re.sub(r" (?:field cent(?:er|re)|fld\d+)$", "", name, flags=re.I)
         name = re.sub(r"(?<=\d)([b-z])$", r" \1", name)
         label = f"FITS {key}: {value}" if key is not None else "No FITS OBJECT"
-        if planet_host(name):
+        #field labels can end in filters
+        host = planet_host(name)
+        filter_suffix = str(header.get("FILTER2", "")).strip().lower()
+        field_filter = (pointed and host and name.endswith(" " + filter_suffix)
+                        and planet_catalog_key(host) != planet_catalog_key(pointed))
+        if host and not field_filter:
             assign("planet_name", name, "header", f"FITS {key}")
         elif pointed:
             assign("planet_name", pointed, "missing", f"{label}; the telescope pointed at {pointed}; select the planet")

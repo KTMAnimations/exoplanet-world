@@ -88,6 +88,15 @@ class BandTests(unittest.TestCase):
         for label in ("b", "y", "v", "Ha", "u sloan", "", "I bessell"):
             self.assertIsNone(meta.band(y4k(label)), label)
 
+    def test_legacy_tek_filter_positions_require_recorded_names(self):
+        for position, name, expected in (("v", "Vtek#1", "V"), ("i", "I-KC#31 :8075/1500 3x3", "I"),
+                                         ("z", "SLOAN z 4x4", "SZ"), ("v", "", None), ("z", "", None),
+                                         ("i", "HST I 4x4", None), ("r", "Vtek#1", None)):
+            header = ct09m(FILTER2=position, FNAME2=name, FILTERS=f"dia {position}")
+            self.assertEqual(meta.band(header), expected)
+            self.assertEqual(meta.band({**header, "FILTER1": "cb"}, "flat"), expected)
+            self.assertIsNone(meta.band({**header, "FILTER1": "cb"}))
+
     def test_soi_uses_exactly_one_filter_wheel(self):
         self.assertEqual(meta.band(soi("s0000 Open", "s0005 I Bessell")), "I")
         self.assertEqual(meta.band(soi("s0012 g SDSS", "s0000 Open")), "SG")
@@ -105,6 +114,32 @@ class BandTests(unittest.TestCase):
 
 
 class LayoutTests(unittest.TestCase):
+    def test_tek_index_matches_are_rechecked_against_every_amplifier(self):
+        for layout, field in (("ct09m-window11", "TSEC11"), ("ct09m-window21", "CCDSEC"),
+                              ("ct09m-dual", "ROISEC00"), ("ct09m-quad-1x1", "BSEC12"),
+                              ("ct09m-quad-2x2", "TSEC22"), ("ct09m-upper", "DTCALDAT")):
+            with self.subTest(layout=layout):
+                headers = fixture(f"headers-{layout}.json")
+                self.assertEqual(meta.layout_for(headers), layout)
+                row = {k: headers[1].get(k) for k in ("NAXIS1", "NAXIS2", "CCDSUM", "AMPLIST", "TRIMSEC", "BIASSEC")}
+                row.update(telescope="ct09m", instrument="ccd_imager")
+                self.assertEqual(meta.row_layout(row), layout)
+                self.assertIsNone(meta.row_layout({**row, "AMPLIST": "12"}))
+                self.assertIsNone(meta.row_layout({**row, field: "[1:2,1:2]"}))
+                del headers[1][field]
+                self.assertIsNone(meta.layout_for(headers))
+                headers[1][field] = "[1:2,1:2]"
+                self.assertIsNone(meta.layout_for(headers))
+
+    def test_soi_567_requires_matching_edges_and_amplifier_order(self):
+        headers = fixture("headers-soi-567.json")
+        self.assertEqual(meta.layout_for(headers), "soi-567")
+        for key, value in (("NAXIS1", 568), ("EXTNAME", "im1"), ("DATASEC", "[29:540,1:2048]"),
+                           ("BIASSEC", "[1:28,1:2048]"), ("DETSEC", "[1:1024,1:4096]")):
+            changed = copy.deepcopy(headers)
+            changed[2][key] = value
+            self.assertIsNone(meta.layout_for(changed), key)
+
     def test_recorded_headers_match_one_verified_layout_each(self):
         for name, layout in (("headers-ct09m.json", "ct09m-roi1024"), ("headers-y4kcam-2x2.json", "y4kcam-2x2"),
                              ("headers-y4kcam-1x1.json", "y4kcam-1x1"), ("headers-soi-563.json", "soi-563"),

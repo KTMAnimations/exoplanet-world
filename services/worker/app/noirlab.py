@@ -21,8 +21,9 @@ import requests
 from astropy.io import fits
 
 from .executions import check_cancelled
-from .noirlab_metadata import (ACKNOWLEDGEMENT, BANDS, FILTER_ERROR, GEOMETRY_ERROR, LAYOUTS, PROFILES, SITES,
-                               airmass, band, filter_label, layout_for, profile_for, row_layout, text)
+from .noirlab_metadata import (ACKNOWLEDGEMENT, BANDS, CT09M_LEGACY_FILTERS, FILTER_ERROR, GEOMETRY_ERROR,
+                               LAYOUTS, PROFILES, SITES, airmass, band, filter_label, layout_for, profile_for,
+                               row_layout, text)
 
 SOURCE = "https://astroarchive.noirlab.edu"
 API = SOURCE + "/api"
@@ -89,6 +90,11 @@ def filename(md5):
 
 def run_id(md5s):
     return hashlib.sha256("\n".join(sorted(md5s)).encode()).hexdigest()
+
+
+def _covers_sequence(layout, sequence):
+    #partial detectors require verified sky coverage
+    return LAYOUTS.get(layout, {}).get("verified_sequence", sequence) == sequence
 
 
 def read_response(response, limit, cancelled=None, *, seconds=180):
@@ -352,6 +358,8 @@ def started(row):
     value = text(row.get("DATE-OBS"))
     if value and "T" not in value and text(row.get("TIME-OBS")):
         value = f"{value}T{text(row['TIME-OBS'])}"
+    #older tek files omit seconds padding
+    value = re.sub(r"(?<=T\d\d:\d\d:)(\d)(?=\.\d+$)", r"0\1", value)
     try:
         return stamp(value)
     except ValueError:
@@ -391,6 +399,7 @@ def frame(row, today=None):
 def entry(item):
     return {"id": item["md5"], "role": item["role"], "filename": filename(item["md5"]), "url": retrieve_url(item["md5"]),
             "observed_at": iso(item["observed"]), "exposure": item["exposure"],
+            **({"filter_id": item["label"]} if item["band"] and item["label"] in CT09M_LEGACY_FILTERS else {}),
             "filter": BANDS[item["band"]] if item["band"] else item["label"], "bytes_expected": item["bytes"]}
 
 
@@ -398,7 +407,7 @@ def layout_pixels(layout):
     if layout:
         rows, columns = LAYOUTS[layout]["shape"]
         return rows * columns
-    return 2028 * 2048  #both soi layouts give same mosaic
+    return 2028 * 2048  #soi layouts share mosaic dimensions
 
 
 def calibration_for(run, rows=None, *, today=None, source=None):
@@ -423,6 +432,17 @@ def _choose_calibration(run, frames):
         "dark": sorted((item for item in same if item["role"] == "dark"), key=lambda item: (abs(item["observed"] - middle), item["md5"])),
     }
     flats = [item for item in same if item["role"] == "flat" and item["exposure"] > 0 and item["band"] == run["band"]]
+    if run.get("archive_filter") in CT09M_LEGACY_FILTERS:
+        flats = [item for item in flats if item["label"] == run["archive_filter"]]
+    if run.get("layout") == "ct09m-dual":
+        #open aperture dome flats can saturate
+        wheel = run["archive_filter"].lower()
+        if wheel.startswith("dia "):
+            balanced = "cb " + wheel[4:]
+            flats = [item for item in flats if item["label"].lower() in (wheel, balanced)]
+            preferred = [item for item in flats if item["label"].lower() == balanced]
+            if len(preferred) >= limit:
+                flats = preferred
     sizes = Counter(round(item["exposure"], 2) for item in flats)
     groups["flat"] = sorted(flats, key=lambda item: (-sizes[round(item["exposure"], 2)], abs(item["observed"] - middle), item["md5"]))
     if run.get("layout") == "y4kcam-2x2" and len(flats) > limit:
@@ -518,6 +538,8 @@ def _group_frames(frames, host=None, *, header=None, selected=None):
         sequence = run_id(item["md5"] for item in files)
         if selected is not None and sequence != selected:
             continue
+        if not _covers_sequence(layout, sequence):
+            layout = None
         files.sort(key=lambda item: (item["observed"], item["md5"]))
         pointing = pointing_of(files)
         if host is not None and (pointing is None or separation(pointing, (host["ra"], host["dec"])) > HOST_RADIUS):
@@ -723,7 +745,8 @@ def _merged_header(headers, layout, frame_entry, role, code, source_sha, host=No
         for card in header.cards:
             key = card.keyword
             if (not key or key == "COMMENT" or STRUCTURAL.fullmatch(key) or WCS.fullmatch(key)
-                    or SECTIONS.fullmatch(key) or key in SITE_KEYS):
+                    or SECTIONS.fullmatch(key) or key in SITE_KEYS
+                    or ("sections" in LAYOUTS[layout] and re.fullmatch(r"A[BD]SEC\d\d", key))):
                 continue
             if key == "HISTORY":
                 output.add_history(str(card.value))
@@ -824,6 +847,7 @@ def _transcode_verified(data, frame_entry, target, layout, host, *, inspect, til
             if (abs(observed - stamp(frame_entry["observed_at"])) >= 1 or abs(exposure - frame_entry["exposure"]) > .011
                     or (role == "science" and target is not None and text(merged.get("OBJECT")) != text(target))
                     or (role in {"science", "flat"} and (code is None or code != expected_code))
+                    or ("filter_id" in frame_entry and frame_entry["filter_id"] != filter_label(merged))
                     or (role == "bias") != (exposure == 0)):
                 raise ValueError("A NOIRLab image does not match the selected sequence.")
             if role == "flat" and "dome_setup" in frame_entry:
@@ -933,6 +957,8 @@ def check_manifest(manifest):
         raise ValueError(MISSING_CALIBRATION)
     if len({item["id"] for item in files}) != len(files) or manifest.get("layout") not in LAYOUTS:
         raise ValueError("The NOIRLab frame list does not match the selected sequence.")
+    if not _covers_sequence(manifest["layout"], selection):
+        raise ValueError(GEOMETRY_ERROR)
     for item in files:
         if (item.get("role") not in FOLDERS or not re.fullmatch(r"[a-f0-9]{32}", str(item.get("id")))
                 or item.get("filename") != filename(item["id"]) or not NAME.fullmatch(item["filename"])

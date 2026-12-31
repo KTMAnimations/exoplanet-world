@@ -153,6 +153,30 @@ class RecentTests(unittest.TestCase):
         self.assertTrue(all(run["screened"] and run["layout"] == "soi-563" for run in runs))
         self.assertEqual(sum(call[0] == "header" for call in self.client.calls), 2)
 
+    def test_readout_update_refreshes_only_blocked_nights_once_within_budget(self):
+        self.client.found["wasp19"] = position_rows(self.client.nights[("ct09m", "ccd_imager", "2018-01-06")])
+        self.client.found["wasp4"] = position_rows(self.client.nights[("soar", "soi", "2008-08-22")])
+        self.drain()
+        state = json.loads(self.path.read_text())
+        del state["geometry_revision"]
+        run = state["nights"]["soar/soi/2008-08-22"]["runs"][0]
+        run.update(layout=None, import_error=noirlab.GEOMETRY_ERROR)
+        self.path.write_text(json.dumps(state))
+        self.client.calls.clear()
+        self.index = self.make()
+        with patch.object(noirlab_recent, "DAILY_REQUESTS", len(state["requests"])):
+            self.assertFalse(self.index.step(NOW + 1))
+            self.assertIn(run, self.listing(NOW + 1)["runs"])
+        self.assertEqual(self.drain(NOW + 2), 2)
+        self.assertEqual([call[0] for call in self.client.calls], ["night", "header"])
+        self.assertTrue(all(r["import_error"] is None for r in self.listing()["runs"]))
+        saved = json.loads(self.path.read_text())
+        self.assertEqual(saved["hosts"], state["hosts"])
+        self.assertEqual(len(saved["requests"]), len(state["requests"]) + 2)
+        saved["nights"]["soar/soi/2008-08-22"]["runs"][0].update(run)
+        self.path.write_text(json.dumps(saved))
+        self.assertFalse(self.make().step(NOW + 3))
+
     def test_requests_are_reserved_before_sending_and_capped_per_day(self):
         with patch.object(noirlab_recent, "DAILY_REQUESTS", 2):
             self.assertTrue(self.index.step(NOW))

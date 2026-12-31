@@ -176,6 +176,11 @@ class NoirlabSettingsTests(unittest.TestCase):
         self.assertEqual(sources["planet_name"]["detail"], "FITS OBJECT: pointing; the telescope pointed at WASP-29; select the planet")
         settings, sources, _ = settings_from_header(self.header("ct09m-roi1024", OBJECT="wasp19b", NLHOST="WASP-19"))
         self.assertEqual((settings["planet_name"], sources["planet_name"]["kind"]), ("wasp19 b", "header"))
+        for suffix in ("b", "r"):
+            header = self.header("ct09m-roi1024", NLLAYOUT="ct09m-quad-1x1", NAXIS1=2046, NAXIS2=2046,
+                                 OBJECT="NGC2215" + suffix, FILTER2=suffix, NLHOST="TOI-2538")
+            settings, sources, _ = settings_from_header(header)
+            self.assertEqual((settings["planet_name"], sources["planet_name"]["kind"]), ("TOI-2538", "missing"))
         settings, _, _ = settings_from_header(self.header("ct09m-roi1024", OBJECT="pointing"))
         self.assertEqual(settings["planet_name"], "pointing")  #imported before hosts were recorded
         header = self.header("ct09m-roi1024", OBJECT="pointing", NLHOST="WASP-29")

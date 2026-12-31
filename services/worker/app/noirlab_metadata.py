@@ -50,11 +50,58 @@ GEOMETRY_ERROR = "This NOIRLab image geometry is not verified yet."
 
 #ctio 0.9 m filter wheel layout
 CT09M_BANDS = {"b": ("B", "BTek2"), "nv": ("V", "VTek2"), "ov": ("V", "OldV"), "r": ("R", "RTek2"), "i": ("I", "I-KC31")}
+#older wheels reused filter positions
+CT09M_NAMES = {
+    ("v", 'Vtek2 :5475/1000 3"x3"'): "V", ("v", 'Vtek2 :5475/1000 3"x3'): "V",
+    ("v", 'Vtek3 : 5588/1127 3"x3"'): "V", ("v", "Vtek#1"): "V",
+    ("i", 'I-KC#31:8075/1500 3"x3"'): "I", ("i", 'I-KC#31:8075/1500 3"x3'): "I",
+    ("i", "I-KC#31 :8075/1500 3x3"): "I", ("i", "I-KC#31:8075/1500"): "I",
+    ("r", "R tek #2 3x3"): "R", ("z", "SLOAN z 4x4"): "SZ",
+}
+CT09M_LEGACY_FILTERS = frozenset(name for _, name in CT09M_NAMES)
 #y4kcam filterid labels are case sensitive
 Y4KCAM_BANDS = {"B": "B", "V": "V", "R": "R", "I": "I", "I bessell Soar": "I",
                 "g sloan": "SG", "sdss-g": "SG", "r sloan": "SR", "sdss-r": "SR",
                 "i sloan": "SI", "sdss-i": "SI", "sloan z": "SZ", "sdss-z": "SZ"}
 SOI_BANDS = {**{f"{b} Bessell": b for b in "BVRI"}, **{f"{b} SDSS": "S" + b.upper() for b in "griz"}}
+
+
+def _tek_window(amp, ccdsec):
+    trim, bias = "[31:1054,1:1024]", "[1065:1118,1:1024]"
+    return {
+        "profile": "ct09m", "ccdsum": "1 1", "shape": (1024, 1024), "hdus": 2,
+        "headers": {1: {"NAXIS1": 1118, "NAXIS2": 1024, "CCDSUM": "1 1", "AMPLIST": amp,
+                        "TRIMSEC": trim, "BIASSEC": bias}},
+        "sections": {"DETECTOR": "Tek2K_3", "NAMPSYX": "1 1", "CCDSEC": ccdsec, "DATASEC": "[1:1054,1:1024]",
+                     "TSEC" + amp: trim, "BSEC" + amp: bias},
+        "pieces": [(1, (0, 1024, 30, 1054), (0, 0), (0, 1024, 1064, 1118))],
+        "note": "single amplifier window trimmed to the recorded 1024 by 1024 region.",
+    }
+
+
+def _tek_split(width, height, binning, amps, columns, rows, note, *, roi=None, edge=0):
+    """verify amplifier sections before trimming pixels"""
+    sections = {"DETECTOR": "Tek2K_3", "NAMPSYX": f"{len(rows)} 2"}
+    if roi:
+        sections["ROISEC00"] = roi
+    pieces = []
+    dy = 0
+    for number, y0, y1, start, stop in rows:
+        dx = 0
+        for side, (x0, x1, b0, b1) in enumerate(columns, 1):
+            amp = f"{number}{side}"
+            sections["TSEC" + amp] = f"[{x0 + 1}:{x1},{y0 + 1}:{y1}]"
+            sections["BSEC" + amp] = f"[{b0 + 1}:{b1},{y0 + 1}:{y1}]"
+            left, right = (x0 + edge, x1) if side == 1 else (x0, x1 - edge)
+            pieces.append((1, (start, stop, left, right), (dy, dx), (start, stop, b0, b1)))
+            dx += right - left
+        dy += stop - start
+    return {
+        "profile": "ct09m", "ccdsum": binning, "shape": (dy, dx), "hdus": 2,
+        "headers": {1: {"NAXIS1": width, "NAXIS2": height, "CCDSUM": binning, "AMPLIST": amps,
+                        "TRIMSEC": None, "BIASSEC": None}},
+        "sections": sections, "pieces": pieces, "note": note,
+    }
 
 
 #verified readout layouts per amplifier piece
@@ -70,6 +117,34 @@ SOI_NOTE = ("two CCDs read by four amplifiers, each trimmed to its light-sensiti
             "FITS DATASEC is offset) and from row 21 (row 1 reads zero and the bias level climbs over the next rows) "
             "and placed by DETSEC; the gap of about 7.8 arcsec between the CCDs is not represented, so the two halves abut.")
 LAYOUTS = {
+    "ct09m-window11": _tek_window("11", "[502:1555,512:1535]"),
+    "ct09m-window21": _tek_window("21", "[503:1556,513:1536]"),
+    "ct09m-dual": _tek_split(
+        1124, 1024, "1 1", "21 22", ((0, 512, 522, 562), (612, 1124, 562, 602)), ((2, 0, 1024, 0, 1023),),
+        "two amplifiers with central overscan and the charge accumulation in row 1024 removed.",
+        roi="[383:1536,513:1536]"),
+    "ct09m-quad-2x2": _tek_split(
+        1172, 1022, "2 2", "11 21 12 22", ((10, 522, 532, 586), (650, 1162, 586, 640)),
+        ((1, 0, 511, 0, 511), (2, 511, 1022, 511, 1022)),
+        "four binned amplifiers trimmed to TSEC, excluding the partial columns at the central overscan."),
+    "ct09m-quad-1x1": _tek_split(
+        2168, 2048, "1 1", "11 12 21 22", ((10, 1034, 1044, 1084), (1134, 2158, 1084, 1124)),
+        ((1, 0, 1024, 0, 1023), (2, 1024, 2048, 1025, 2048)),
+        "four amplifiers with central overscan, half-response rows 1024 and 1025 and high-response outer columns removed.",
+        roi="[1:2048,1:2048]", edge=1),
+    "ct09m-upper": {
+        #verified target coverage for this sequence only
+        "verified_sequence": "25b0eb6e91ad2a6b4317327845e9378183d6162e2beb61dccc03b9d32af1b1bb",
+        "profile": "ct09m", "ccdsum": "1 1", "shape": (1023, 2046), "hdus": 2, "used_amps": "21 22",
+        "headers": {1: {"NAXIS1": 2196, "NAXIS2": 2046, "CCDSUM": "1 1", "AMPLIST": "11 21 12 22",
+                        "TRIMSEC": None, "BIASSEC": None}},
+        "sections": {"DETECTOR": "Tek2K_3", "NAMPSYX": "2 2", "DTCALDAT": "2014-02-12",
+                     "TSEC21": "[11:1034,1024:2046]", "BSEC21": "[1045:1098,1024:2046]",
+                     "TSEC22": "[1163:2186,1024:2046]", "BSEC22": "[1099:1152,1024:2046]"},
+        "pieces": [(1, (1023, 2046, 11, 1034), (0, 0), (1023, 2046, 1044, 1098)),
+                   (1, (1023, 2046, 1162, 2185), (0, 1023), (1023, 2046, 1098, 1152))],
+        "note": "upper amplifiers 21 and 22 only. Lower amplifiers failed flat checks. Overscan and outer columns removed.",
+    },
     "ct09m-roi1024": {
         "profile": "ct09m", "ccdsum": "1 1", "shape": (1023, 1024), "hdus": 2,
         "headers": {1: {"NAXIS1": 1074, "NAXIS2": 1024, "CCDSUM": "1 1", "AMPLIST": "21",
@@ -105,6 +180,20 @@ LAYOUTS = {
                    (3, (20, 2048, 28, 540), (0, 1024), (20, 2048, 545, 562)),
                    (4, (20, 2048, 23, 535), (0, 1536), (20, 2048, 0, 18))],
         "note": SOI_NOTE},
+    "soi-567": {
+        "profile": "soar", "ccdsum": "2 2", "shape": (2028, 2048), "hdus": 5,
+        "headers": {index: {"EXTNAME": f"im{index}", "NAXIS1": 567, "NAXIS2": 2048, "CCDSUM": "2 2",
+                            "DETSEC": f"[{1024 * (index - 1) + 1}:{1024 * index},1:4096]",
+                            "CCDSEC": "[1:1024,1:4096]" if index % 2 else "[1025:2048,1:4096]",
+                            "DATASEC": "[29:540,1:2048]" if index % 2 else "[28:539,1:2048]",
+                            "TRIMSEC": "[29:540,1:2048]" if index % 2 else "[28:539,1:2048]",
+                            "BIASSEC": "[541:567,1:2048]" if index % 2 else "[1:27,1:2048]"}
+                    for index in (1, 2, 3, 4)},
+        "pieces": [(index, (20, 2048, 28, 540) if index % 2 else (20, 2048, 27, 539),
+                    (0, 512 * (index - 1)), (20, 2048, 546, 567) if index % 2 else (20, 2048, 0, 21))
+                   for index in (1, 2, 3, 4)],
+        "note": "four amplifiers trimmed to DATASEC from row 21 and placed by DETSEC. The two CCDs abut without the sky gap.",
+    },
     "soi-568": {
         "profile": "soar", "ccdsum": "2 2", "shape": (2028, 2048), "hdus": 5,
         "headers": {index: {"EXTNAME": name, "NAXIS1": 568, "NAXIS2": 2048, "CCDSUM": "2 2", "DATASEC": data,
@@ -113,6 +202,8 @@ LAYOUTS = {
                    for index in (1, 2, 3, 4)],
         "note": SOI_NOTE},
 }
+SOI_LAYOUTS = frozenset(key for key, layout in LAYOUTS.items() if layout["profile"] == "soar")
+TEK_LAYOUTS = frozenset(key for key, layout in LAYOUTS.items() if layout["profile"] == "ct09m")
 
 
 def text(value):
@@ -124,6 +215,7 @@ def layout_for(headers):
     profile = profile_for({**headers[0], **(headers[1] if len(headers) > 1 else {})})
     for key, layout in LAYOUTS.items():
         if (profile is not None and layout["profile"] == profile["id"] and len(headers) == layout["hdus"]
+                and all(text(headers[1].get(k)) == text(v) for k, v in layout.get("sections", {}).items())
                 and all(text(headers[index].get(name)) == text(value)
                         for index, expected in layout["headers"].items() for name, value in expected.items())):
             if layout["profile"] == "ct1m" and not text(headers[1].get("CLIENTRC", "osu4k_4amp.icf")).endswith("osu4k_4amp.icf"):
@@ -139,8 +231,9 @@ def row_layout(row):
         return None
     if profile["id"] == "soar":
         return ""  #soi geometry is not archive indexed
-    candidates = [key for key, layout in LAYOUTS.items() if layout["profile"] == profile["id"] and all(
-        text(row.get(name)) == text(value) for name, value in layout["headers"][1].items())]
+    candidates = [key for key, layout in LAYOUTS.items() if layout["profile"] == profile["id"]
+                  and all(text(row.get(k)) == text(v) for k, v in layout["headers"][1].items())
+                  and all(text(row[k]) == text(v) for k, v in layout.get("sections", {}).items() if k in row)]
     return candidates[0] if len(candidates) == 1 else None
 
 
@@ -168,7 +261,7 @@ def band(header, role="science"):
             return None
         code, name = CT09M_BANDS.get(second.lower(), (None, None))
         recorded = text(header.get("FNAME2"))
-        return code if code and recorded in ("", name) else None
+        return code if code and recorded in ("", name) else CT09M_NAMES.get((second.lower(), recorded))
     if profile["id"] == "ct1m":
         return Y4KCAM_BANDS.get(text(header.get("FILTERID")))
     wheels = [text(header.get(key)) for key in ("FILTER1", "FILTER2")]
@@ -181,6 +274,9 @@ def band(header, role="science"):
 def filter_label(header):
     """archive filter wording for display"""
     wheels = [text(header.get(key)) for key in ("FILTER1", "FILTER2")]
+    recorded = text(header.get("FNAME2"))
+    if (wheels[1].lower(), recorded) in CT09M_NAMES:
+        return recorded
     if all(re.fullmatch(r"s\d{4} .+", wheel) for wheel in wheels):  #soi names the wheel in use
         return " + ".join(wheel for wheel in wheels if not re.fullmatch(r"s\d{4} Open", wheel)) or "Open"
     for key in ("FILTERID", "FILTERS", "FILTER2", "FILTER1", "ifilter"):
@@ -214,7 +310,8 @@ def number(header, key, low, high):
 #header keys kept with observing setup
 KEYS = ("TELESCOP", "INSTRUME", "DTTELESC", "DTINSTRU", "DTCALDAT", "DTPROPID", "DETECTOR", "DATE-OBS", "EXPTIME",
         "OBJECT", "FILTER", "FILTERS", "FILTER1", "FILTER2", "FNAME1", "FNAME2", "FILTERID", "CCDSUM", "NAXIS1", "NAXIS2",
-        "AIRMASS", "NLLAYOUT", "NLBAND", "NLROLE", "NLMD5", "SITELAT", "SITELONG", "SITEELEV")
+        "AIRMASS", "NLLAYOUT", "NLBAND", "NLROLE", "NLMD5", "SITELAT", "SITELONG", "SITEELEV",
+        "GTGAIN11", "GTGAIN12", "GTGAIN21", "GTGAIN22", "GTRON11", "GTRON12", "GTRON21", "GTRON22")
 
 
 def validate_header(header, role="science"):
@@ -297,9 +394,18 @@ def acknowledgement():
     return ACKNOWLEDGEMENT
 
 
+def _common_setting(header, amps, prefix):
+    #omit varying or missing amplifier values
+    try:
+        values = {number(header, prefix + amp, .01, 100) for amp in amps}
+    except ValueError:
+        return None
+    return values.pop() if len(values) == 1 else None
+
+
 def equipment_from_metadata(setup):
     header = dict(setup.get("noirlab", {}))
-    profile, _ = validate_header(header, "science")
+    profile, layout = validate_header(header, "science")
     place = SITES[profile["site"]]
     for key, expected in (("latitude", place["latitude"]), ("longitude", place["longitude"]), ("elevation", place["elevation"])):
         if abs(number(setup, key, -500, 10000) - expected) > .001:
@@ -309,6 +415,10 @@ def equipment_from_metadata(setup):
     name = f"{profile['telescope']} {profile['camera']} {BANDS[code]}"
     focal = round(206.264806247 * profile["pixel_um"] / profile["pixel_scale"])
     gain, noise = profile.get("gain"), profile.get("read_noise")
+    if "sections" in layout:
+        amps = layout.get("used_amps", layout["headers"][1]["AMPLIST"]).split()
+        gain = _common_setting(header, amps, "GTGAIN")
+        noise = _common_setting(header, amps, "GTRON")
     width, height = profile["detector"]
     return {"instrument": "noirlab", "site_name": place["name"], "equipment_name": name,
             "latitude": str(setup["latitude"]), "longitude": str(setup["longitude"]), "altitude": str(setup["elevation"]),

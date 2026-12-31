@@ -10,6 +10,7 @@ export type RawArchiveRun = Omit<ArchiveRun, "query" | "provider"> & {
   provider: RawArchiveProvider;
   query: RawArchiveQuery;
   host_status?: "confirmed" | "candidate";
+  archive_filter?: string;
   programme?: string;
   span_minutes?: number;
   airmass_min?: number | null;
@@ -64,7 +65,7 @@ export function rawArchiveProvider(value: unknown): RawArchiveProvider {
   throw new Response("Choose ESO or NOIRLab.", { status: 422 });
 }
 
-export function rawArchiveQuery(provider: RawArchiveProvider, value: unknown): RawArchiveQuery {
+export function rawArchiveQuery(provider: RawArchiveProvider, value: unknown, mode: "search" | "selection" = "search"): RawArchiveQuery {
   const input = value as Partial<RawArchiveQuery> | null;
   const profile = RAW_ARCHIVES[provider];
   const target = typeof input?.target === "string" ? input.target.trim() : "";
@@ -73,7 +74,11 @@ export function rawArchiveQuery(provider: RawArchiveProvider, value: unknown): R
   const keys = Object.keys(input ?? {}).sort().join();
   if (keys !== (profile.telescopes ? "instrument,night,target,telescope" : "instrument,night,target"))
     throw new Response(`Choose a ${profile.label} sequence from the results.`, { status: 422 });
-  if (!/^[A-Za-z0-9][A-Za-z0-9 ._+'()\-]{1,79}$/.test(target))
+  //archive labels include observation and filter numbers
+  const pattern = provider === "noirlab" && mode === "selection"
+    ? /^[A-Za-z0-9][A-Za-z0-9 ._+'()#,=\-]{1,79}$/
+    : /^[A-Za-z0-9][A-Za-z0-9 ._+'()\-]{1,79}$/;
+  if (!pattern.test(target))
     throw new Response("Enter a planet or host star.", { status: 422 });
   if (!/^\d{4}-\d{2}-\d{2}$/.test(night) || night < "1990-01-01" || night > "2100-12-31"
     || Number.isNaN(Date.parse(night)) || new Date(night).toISOString().slice(0, 10) !== night)

@@ -108,6 +108,36 @@ function routes(provider, { active = false, importError = null, history = [], wo
     flag: body => handlers.PUT(new Request(url, { method: "PUT", body: JSON.stringify(body) })).then(plain) };
 }
 
+test("selected NOIRLab labels preserve sequence numbers and filter settings through import and flagging", async () => {
+  for (const [target, host] of [["K2-33 #4 g-SDSS", "K2-33"], ["GJ 367 filter1 = dia, filter2 = v", "GJ 367"],
+    ["HATS563-025 filter1 = dia, filter2 = r", "HATS-74 A"]]) {
+    const query = { ...noirSearch, target };
+    const route = routes("noirlab", { changes: { query, target, host } });
+    const body = { runId: route.run.id, query };
+    assert.throws(() => rawArchiveQuery("noirlab", query), Response);
+    assert.throws(() => rawArchiveQuery("eso", { ...esoSearch, target }, "selection"), Response);
+    assert.equal((await route.post({ ...body, runId: "invalid" })).status, 422);
+    assert.equal((await route.post(body)).status, 202);
+    assert.equal((await route.post({ ...body, auto: true })).status, 202);
+    assert.equal((await route.flag({ ...body, bad: true })).status, 200);
+    assert.deepEqual(route.calls.filter(c => c.browse).map(c => c.browse.selected), Array(3).fill(route.run.id));
+    assert.deepEqual(route.calls.filter(c => c.worker).map(c => c.worker.archiveQuery), [query, query]);
+    assert.equal(route.calls.find(c => c.preflight).preflight.target, host);
+  }
+  for (const target of ["invalid/name", "control\ncharacter", "X".repeat(81)]) {
+    assert.throws(() => rawArchiveQuery("noirlab", { ...noirSearch, target }, "selection"), Response);
+  }
+});
+
+test("NOIRLab field filters use the catalog host without replacing named planets", async () => {
+  for (const [target, filter, expected] of [["NGC2215b", "dia b", "TOI-2538"], ["NGC2215r", "dia b", "NGC2215r"],
+    ["WASP-19 b", "dia b", "WASP-19 b"]]) {
+    const route = routes("noirlab", { changes: { target, host: "TOI-2538", archive_filter: filter } });
+    assert.equal((await route.post({ runId: route.run.id, query: { ...noirSearch, target }, auto: true })).status, 202);
+    assert.equal(route.calls.find(c => c.preflight).preflight.target, expected);
+  }
+});
+
 test("warming public targets starts only after a successful Auto import", async () => {
   for (const provider of ["eso", "noirlab"]) {
     for (const [options, auto] of [[{}, true], [{ workerFailure: true }, true], [{}, false], [{ active: true }, true]]) {

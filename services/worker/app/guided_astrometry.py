@@ -9,6 +9,8 @@ from astropy.wcs import WCS
 from astropy.wcs.utils import fit_wcs_from_points, proj_plane_pixel_scales
 import numpy as np
 
+from .noirlab_metadata import LAYOUTS, SOI_LAYOUTS, TEK_LAYOUTS
+
 
 class NoGuidedSolution(ValueError):
     pass
@@ -235,6 +237,39 @@ def _soi_candidates(bright, detect, coordinates, initial, width, height, event, 
     return _soi_cross_pass(attempts, initial, width, height)
 
 
+def _match_noirlab(points, detect, sky, initial, width, height, event, progress, refined, *,
+                   soi, paired, center, half_diagonal):
+    """keep wide and focused field matches separate"""
+    from itertools import tee
+
+    def match(stars, centroids):
+        if not soi:
+            return match_field(points, stars, initial, width, height, event, progress)
+        attempts = []
+        try:
+            if paired:
+                return _soi_pair(points, stars, initial, width, height, event, progress, attempts=attempts)
+            return _soi_field(points, stars, initial, width, height, event, progress)
+        except NoGuidedSolution:
+            return _soi_candidates(points, detect, stars, initial, width, height, event, progress, centroids,
+                                   attempts=attempts)
+
+    limit = 200 if soi else 100
+    if len(sky) <= limit:
+        return match(sky, refined)
+    wide, focused = tee(refined)
+    try:
+        return match(sky[:limit], wide)
+    except NoGuidedSolution:
+        if event.is_set():
+            raise InterruptedError
+        #off-frame stars can exhaust the shortlist
+        near = center.separation(sky).deg <= half_diagonal * (1.4 if soi else 1.05)
+        if near[:limit].all() or np.count_nonzero(near) < 12:
+            raise
+        return match(sky[near][:limit], focused)
+
+
 def _no_triangle_consensus(data, model, threshold, minimum):
     """Can every three-point similarity be ruled out?"""
     if (threshold != 2 or minimum != 10 or data.ndim != 3 or data.shape[1:] != (3, 2)
@@ -422,7 +457,9 @@ def solve(data, header, planet_name, event=None, *, hints=None, catalog=None, pr
     ioo = ioo_challenge is not None
     if ioo and not ioo_conflict(header, data.shape, ioo_challenge):
         raise NoGuidedSolution('No conflicting Liverpool IO:O solution to verify.')
-    soi = header.get("NLLAYOUT") in ("soi-563", "soi-568") and (width, height) == (2048, 2028)
+    layout = header.get("NLLAYOUT")
+    soi = layout in SOI_LAYOUTS and (width, height) == (2048, 2028)
+    tek = layout in TEK_LAYOUTS and data.shape == LAYOUTS[layout]["shape"]
     if soi_target is not None and (not soi or ioo):
         raise NoGuidedSolution("This image does not have two SOI detectors.")
     rise = ((width, height) == (513, 513) and header.get("TELESCOP") == "Liverpool Telescope"
@@ -464,7 +501,8 @@ def solve(data, header, planet_name, event=None, *, hints=None, catalog=None, pr
     if not position:
         raise NoGuidedSolution('No verified sky-position hint is available.')
     center = SkyCoord(position['ra'], position['dec'], unit='deg')
-    radius = np.hypot(width, height)*scale/7200*1.4
+    half_diagonal = np.hypot(width, height)*scale/7200
+    radius = half_diagonal * 1.4
     if radius > 2:
         raise NoGuidedSolution('This field requires the installed wide-field solver.')
     initial = WCS(naxis=2)
@@ -483,7 +521,7 @@ def solve(data, header, planet_name, event=None, *, hints=None, catalog=None, pr
         rows = query_gaia(center, float(radius), event)
     rows = [row for row in rows if number(row.get('ra')) is not None and number(row.get('dec')) is not None]
     rows.sort(key=lambda row: number(row.get('phot_g_mean_mag'), 99))
-    rows = rows[:2000 if ioo else 200 if soi else 100]
+    rows = rows[:2000 if ioo or soi or tek else 100]
     if len(rows) < 12:
         raise NoGuidedSolution('Too few catalog stars for independently verified astrometry.')
     sky = SkyCoord([float(row['ra']) for row in rows]*u.deg, [float(row['dec']) for row in rows]*u.deg,
@@ -518,17 +556,16 @@ def solve(data, header, planet_name, event=None, *, hints=None, catalog=None, pr
     if event.is_set():
         raise InterruptedError
     progress(f"Matching {len(points)} image stars to {len(rows)} catalog stars…")
-    attempts = []
     try:
         if ioo:
             verified = _ioo_field(points, sky, WCS(header).celestial, ioo_challenge, initial, width, height, progress)
             if not verified:
                 raise NoGuidedSolution('No independently verified Liverpool IO:O correction.')
             wcs, metrics = verified
-        elif sparse or soi_target is not None:
-            wcs, metrics = _soi_pair(points, sky, initial, width, height, event, progress, attempts=attempts)
-        elif soi:
-            wcs, metrics = _soi_field(points, sky, initial, width, height, event, progress)
+        elif soi or tek:
+            wcs, metrics = _match_noirlab(points, detect, sky, initial, width, height, event, progress, refined,
+                                          soi=soi, paired=sparse or soi_target is not None, center=center,
+                                          half_diagonal=half_diagonal)
         else:
             wcs, metrics = match_field(points, sky, initial, width, height, event, progress)
     except NoGuidedSolution:
@@ -541,9 +578,6 @@ def solve(data, header, planet_name, event=None, *, hints=None, catalog=None, pr
                     continue
             else:
                 raise
-        elif soi:
-            wcs, metrics = _soi_candidates(points, detect, sky, initial, width, height, event, progress, refined,
-                                           attempts=attempts)
         else:
             raise
     progress(f"Verified solution: {metrics['matched_stars']} stars; validation RMS {metrics['validation_rms_pixels']:.3f} pixels.")

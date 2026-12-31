@@ -27,6 +27,7 @@ from .color_camera import read_identification_image
 from .reference_context import reference_context
 from .image_orientation import image_chart_geometry
 from .catalog_targets import planet_host
+from .noirlab_metadata import SOI_LAYOUTS, TEK_LAYOUTS
 from . import astap, local_astrometry
 
 NOVA = "https://nova.astrometry.net"
@@ -603,8 +604,8 @@ class PlateSolver:
                    "width": data.shape[1], "height": data.shape[0], "markers": [],
                    "upload_sha256": hashlib.sha256(content).hexdigest(), "started_at": time.time()}
         payload["solve_settings"] = solve_settings
-        if header.get("NLLAYOUT") in ("soi-563", "soi-568"):
-            payload["soi_layout"] = header["NLLAYOUT"]
+        if header.get("NLLAYOUT") in SOI_LAYOUTS | TEK_LAYOUTS:
+            payload["noirlab_layout"] = header["NLLAYOUT"]
         #separate from settings sent to nova
         payload["header_wcs"] = header_wcs_hints(header)
         payload["initial_solve_settings"] = solve_settings.copy()
@@ -691,8 +692,8 @@ class PlateSolver:
                 try:
                     update(state="solving", message="Matching reference stars…")
                     with fits.open(io.BytesIO(content)) as image:
-                        if payload.get("soi_layout"):
-                            image[0].header["NLLAYOUT"] = payload["soi_layout"]
+                        if layout := payload.get("noirlab_layout") or payload.get("soi_layout"):
+                            image[0].header["NLLAYOUT"] = layout
                         guided_header, metrics = guided_solve(image[0].data, image[0].header, payload["planet_name"], event, hints=hints)
                     buffer = io.BytesIO()
                     fits.PrimaryHDU(header=guided_header).writeto(buffer)

@@ -55,6 +55,16 @@ function sameQuery(a: RawArchiveQuery, b: RawArchiveQuery) {
   return a.target === b.target && a.night === b.night && a.instrument === b.instrument && a.telescope === b.telescope;
 }
 
+function catalogRun(run: RawArchiveListing["runs"][number]) {
+  if (run.provider !== "noirlab" || !run.host) return run;
+  //filter letters can resemble planet designations
+  const field = /^NGC\d+([a-z]+)$/i.exec(run.target);
+  const annotated = / (?:filter1\s*=\s*dia,\s*filter2\s*=\s*[a-z]+|#\d+ [griz][_-]SDSS)$/i.test(run.target);
+  if (annotated || (field && run.archive_filter?.toLowerCase() === `dia ${field[1].toLowerCase()}`))
+    return { ...run, target: run.host };
+  return run;
+}
+
 function indexedSelection(provider: RawArchiveProvider, id: string, search: RawArchiveQuery) {
   const saved = snapshots.get(provider);
   if (!saved || saved.listing.truncated || Date.now() - saved.savedAt >= indexLifetime) return;
@@ -98,7 +108,7 @@ export function rawArchiveRoutes(provider: RawArchiveProvider) {
         void _files; void _names;
         const owned = historyFor(run, history);
         const receipts = new Set(owned.map(item => item.receiptId).filter(Boolean));
-        return { ...visible, timing: liverpoolTiming(run), badData: isBadArchiveDataset(run, bad),
+        return { ...visible, timing: liverpoolTiming(catalogRun(run)), badData: isBadArchiveDataset(run, bad),
           history: owned.map(item => ({ ...item, submitted: Boolean(item.receiptId) })),
           //live aavso list wins, else last check
           submissions: live ? live.filter(item => receipts.has(item.id)) : known.get(archiveDatasetKey(run)) ?? [] };
@@ -116,9 +126,9 @@ export function rawArchiveRoutes(provider: RawArchiveProvider) {
       assertSameOrigin(request);
       const user = await timing.measure("access", requireUser());
       const body = await jsonBody(request, 1024);
-      const search = rawArchiveQuery(provider, body?.query);
       if (typeof body?.runId !== "string" || !/^[a-f0-9]{64}$/.test(body.runId))
         throw new Response(`Choose a ${label} sequence from the results.`, { status: 422 });
+      const search = rawArchiveQuery(provider, body.query, "selection");
       //ten unopened imports per account
       const active = await query("SELECT id FROM jobs WHERE user_id = $1 AND state IN ('queued', 'running', 'uploading') AND progress < 19 LIMIT 10", [user.id]);
       if (active.rows.length >= 10) throw new Response("Ten of your observations are still opening. Wait for one to finish, or remove one from Observations.", { status: 409 });
@@ -135,7 +145,7 @@ export function rawArchiveRoutes(provider: RawArchiveProvider) {
         ]).then(([bad, imports]) => {
           //overlap only known eligible public runs
           const early = !listed && indexed && !isBadArchiveDataset(indexed, bad) && (!imports || !historyFor(indexed, imports).length)
-            ? timing.measure("preflight", autoImportCheck(indexed)).then(value => ({ value }), error => ({ error })) : null;
+            ? timing.measure("preflight", autoImportCheck(catalogRun(indexed))).then(value => ({ value }), error => ({ error })) : null;
           return { bad, imports, early };
         }),
       ]);
@@ -150,7 +160,7 @@ export function rawArchiveRoutes(provider: RawArchiveProvider) {
         const checked = early && indexed && run.provider === provider && run.query && sameQuery(indexed.query, run.query) && indexed.target === run.target
           && indexed.host === run.host && indexed.start === run.start && indexed.end === run.end ? await early : null;
         if (checked && "error" in checked) throw checked.error;
-        const deferred = checked ? checked.value : await timing.measure("preflight", autoImportCheck(run));
+        const deferred = checked ? checked.value : await timing.measure("preflight", autoImportCheck(catalogRun(run)));
         if (deferred) return deferred;
       }
       const id = randomUUID();
@@ -186,10 +196,12 @@ export function rawArchiveRoutes(provider: RawArchiveProvider) {
       assertSameOrigin(request);
       const user = await requireUser();
       const body = await jsonBody(request, 1024);
-      const search = rawArchiveQuery(provider, body?.query);
       if (typeof body?.runId !== "string" || !/^[a-f0-9]{64}$/.test(body.runId) || typeof body?.bad !== "boolean")
         throw new Response(`Choose a ${label} dataset to flag.`, { status: 422 });
-      const listing = await browseRawArchive(provider, search);
+      const search = rawArchiveQuery(provider, body.query, "selection");
+      //resolve annotated labels by sequence
+      const selected = provider === "noirlab" && /[#,=]/.test(search.target) ? body.runId : undefined;
+      const listing = await browseRawArchive(provider, search, selected);
       const run = listing.runs.find(item => item.id === body.runId);
       if (!run) throw new Response(`This ${label} sequence changed. Search again.`, { status: 409 });
       await flagArchiveDataset(user.id, run, body.bad);

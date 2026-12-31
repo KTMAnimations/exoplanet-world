@@ -12,6 +12,7 @@ from .lco_host_catalog import catalog
 from .noirlab_metadata import GEOMETRY_ERROR, layout_for
 
 VERSION = 1
+GEOMETRY_REVISION = 1
 #one request per ten seconds
 DAILY_REQUESTS = 3000
 RECHECK = 30 * 86400
@@ -43,7 +44,8 @@ class RecentTargets:
         self.thread = None
         self.loaded = False
         self.refreshed = 0
-        self.state = {"version": VERSION, "hosts": {}, "nights": {}, "requests": [], "error": None, "retry_after": 0}
+        self.state = {"version": VERSION, "geometry_revision": GEOMETRY_REVISION,
+                      "hosts": {}, "nights": {}, "requests": [], "error": None, "retry_after": 0}
 
     def _path(self):
         return self.path or Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", "runtime/work")) / "noirlab-index.json"
@@ -59,6 +61,12 @@ class RecentTargets:
             if (state.get("version") != VERSION or not isinstance(state.get("hosts"), dict)
                     or not isinstance(state.get("nights"), dict) or not isinstance(state.get("requests"), list)):
                 raise ValueError("NOIRLab index needs maintenance; saved progress was preserved.")
+            if state.get("geometry_revision", 0) < GEOMETRY_REVISION:
+                #recheck affected nights within budget
+                for night in state["nights"].values():
+                    if any(run.get("import_error") == GEOMETRY_ERROR for run in night["runs"]):
+                        night["checked"] = 0
+                state["geometry_revision"] = GEOMETRY_REVISION
             self.state = state
         self.loaded = True
 

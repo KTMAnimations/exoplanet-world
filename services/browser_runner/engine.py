@@ -376,13 +376,14 @@ def _soi_guides(root, saved, reference, data, header, wcs, planet, *, guides=Non
     from app.comparison_stars import measure_star, saturation_limit
     from app.execution_workspace import checked_wcs, write_json
     from app.guided_astrometry import soi_pair_geometry, solve as guided_solve
+    from app.noirlab_metadata import SOI_LAYOUTS
 
     if (not saved or saved.get("solver") != "gaia-pattern" or saved.get("requested_solver", "auto") != "auto"
             or saved.get("state") != "succeeded" or saved.get("planet_name") != planet
             or saved.get("reference_file") != reference["reference_file"]
             or saved.get("frame_review_revision") != reference["revision"]
             or not re.fullmatch(r"science/noirlab-[a-f0-9]{32}\.fits\.fz", reference["reference_file"])
-            or data.shape != (2028, 2048) or header.get("NLLAYOUT") not in ("soi-563", "soi-568")
+            or data.shape != (2028, 2048) or header.get("NLLAYOUT") not in SOI_LAYOUTS
             or str(header.get("INSTRUME")).strip().lower() != "soi" or not header.get("DATE-OBS")
             or wcs.wcs.name not in ("SOI-LEFT", "SOI-RIGHT")):
         return None

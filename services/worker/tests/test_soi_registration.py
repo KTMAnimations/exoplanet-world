@@ -336,7 +336,7 @@ def test_verified_short_shifts_skip_additional_measurements():
     with patch.object(soi_registration, "_faint_peak", side_effect=AssertionError), \
             patch.object(soi_registration, "_readout_row", side_effect=AssertionError), \
             patch.object(soi_registration, "_small_affine", side_effect=AssertionError):
-        for layout in ("soi-563", "soi-568"):
+        for layout in ("soi-563", "soi-567", "soi-568"):
             header = {**_header(), "NLLAYOUT": layout}
             for angle in (None, 94., 171., "invalid"):
                 assert mosaic_registration(first, last, header, {**header, "ROTATOR": angle}, [305, 1810], [])

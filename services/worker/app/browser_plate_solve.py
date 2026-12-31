@@ -193,7 +193,7 @@ def _soi_context(path, request, width, height):
     if request.solver != "auto" or (width, height) != (2048, 2028):
         return None
     from .noirlab import MANIFEST, NAME, check_manifest
-    from .noirlab_metadata import PROFILES
+    from .noirlab_metadata import PROFILES, SOI_LAYOUTS
     name = request.reference_file.removeprefix("science/")
     if not request.reference_file.startswith("science/") or not NAME.fullmatch(name):
         return None
@@ -203,7 +203,7 @@ def _soi_context(path, request, width, height):
         if source.is_symlink() or source.parent.is_symlink() or not source.is_file() or source.stat().st_size > 16 * 1024**2:
             return None
         manifest = json.loads(source.read_text())
-        if manifest["layout"] not in ("soi-563", "soi-568"):
+        if manifest["layout"] not in SOI_LAYOUTS:
             return None
         for frame in check_manifest(manifest):
             if frame["role"] == "science" and frame["filename"] == name:

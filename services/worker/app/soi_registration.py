@@ -5,6 +5,11 @@ from weakref import ref
 
 import numpy as np
 
+if __package__:
+    from .noirlab_metadata import SOI_LAYOUTS
+else:
+    from noirlab_metadata import SOI_LAYOUTS
+
 
 METHOD = "soi-detectors-v5"
 SHAPE = (2028, 2048)
@@ -14,7 +19,7 @@ _ordinary_soi = ContextVar("ordinary_soi", default=False)
 
 
 def eligible(header):
-    return (header.get("NLLAYOUT") in ("soi-563", "soi-568") and header.get("NLROLE") == "science"
+    return (header.get("NLLAYOUT") in SOI_LAYOUTS and header.get("NLROLE") == "science"
             and header.get("TELESCOP") in ("SOAR 4.1m", "SOAR telescope")
             and str(header.get("INSTRUME", "")).strip().upper() == "SOI"
             and header.get("CCDSUM") == "2 2" and header.get("PIXSCALE") == .154)
@@ -550,7 +555,7 @@ def _broad_turn(source, current, target):
 
 
 def mosaic_registration(source, current, first_header, header, target, comparisons, *, legacy=False):
-    if (source.shape != SHAPE or current.shape != SHAPE or header.get("NLLAYOUT") not in ("soi-563", "soi-568")
+    if (source.shape != SHAPE or current.shape != SHAPE or header.get("NLLAYOUT") not in SOI_LAYOUTS
             or first_header.get("NLLAYOUT") != header["NLLAYOUT"]):
         return None
     try:

@@ -294,6 +294,50 @@ def test_sparse_soi_uses_unfiltered_centroids_and_rejects_wrong_fields():
         solve(image, header, "", event, hints=hints, catalog=catalog)
 
 
+def test_crowded_soi_retains_both_detectors_and_checks_all_target_neighbors():
+    image, initial, sky = _sparse_pair()
+    header = {"NLLAYOUT": "soi-567", "PIXSCALE": .154}
+    initial.wcs.crpix = [300., 1700.]
+    center = initial.pixel_to_world(900, 1014)
+    hints = dict(center_ra=center.ra.deg, center_dec=center.dec.deg)
+    nearby = [dict(ra=star.ra.deg, dec=star.dec.deg, phot_g_mean_mag=12 + i / 4) for i, star in enumerate(sky)]
+    rng = np.random.default_rng(280)
+    distant = [dict(ra=center.ra.deg + rng.uniform(-.04, .04), dec=center.dec.deg + rng.uniform(.1, .13),
+                    phot_g_mean_mag=10.) for _ in range(200)]
+    target = (sky[9].ra.deg, sky[9].dec.deg)
+    with patch("app.comparison_stars.query_gaia", return_value=distant + nearby) as query:
+        result, metrics = solve(image, header, "", hints=hints, soi_target=target)
+    query.assert_called_once()
+    assert result["WCSNAME"] == "SOI-RIGHT"
+    assert metrics["matched_stars"] >= 14 and metrics["validation_max_pixels"] <= 1.
+    np.testing.assert_allclose(WCS(result).all_world2pix([target], 0)[0], [1091, 340], atol=1.)
+    with pytest.raises(NoGuidedSolution, match="unique Gaia counterpart"):
+        solve(image, header, "", hints=hints, soi_target=target, catalog=distant + nearby + [nearby[9]])
+
+
+def test_tek_window_recovers_stars_beyond_the_brightest_catalog_entries():
+    data, _, hints, _, points, _ = field()
+    image = np.random.default_rng(82).normal(100., 2., (1024, 1024))
+    image[262:762, 187:837] = data
+    expected = points + [187., 262.]
+    initial = WCS(naxis=2)
+    initial.wcs.crpix = [512.5, 512.5]
+    initial.wcs.crval = [hints["center_ra"], hints["center_dec"]]
+    initial.wcs.cdelt = [-.401 / 3600, .401 / 3600]
+    initial.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    stars = initial.pixel_to_world(*expected.T)
+    catalog = [dict(ra=star.ra.deg, dec=star.dec.deg, phot_g_mean_mag=12 + i / 10) for i, star in enumerate(stars)]
+    rng = np.random.default_rng(446)
+    distant = [dict(ra=82.1 + rng.uniform(-.04, .04), dec=24.3 + rng.uniform(.087, .104),
+                    phot_g_mean_mag=9.) for _ in range(100)]
+    header = {"NLLAYOUT": "ct09m-window11", "PIXSCALE": .401}
+    with patch("app.comparison_stars.query_gaia", return_value=distant + catalog) as query:
+        result, metrics = solve(image, header, "", hints=hints)
+    query.assert_called_once()
+    assert metrics["matched_stars"] >= 25 and metrics["validation_rms_pixels"] < .03
+    np.testing.assert_allclose(np.column_stack(WCS(result).world_to_pixel(stars)), expected, atol=.04)
+
+
 def test_binned_rise_resolves_faint_defocused_stars_without_trusting_headers():
     rng = np.random.default_rng(571)
     reference = WCS(naxis=2)

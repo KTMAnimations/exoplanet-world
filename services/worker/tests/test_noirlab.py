@@ -18,7 +18,7 @@ import numpy as np
 import requests
 from astropy.io import fits
 
-from app import noirlab, noirlab_transfers
+from app import noirlab, noirlab_metadata, noirlab_transfers
 from app.executions import ReductionCancelled
 from app.lco_downloads import DownloadCache
 from app.noirlab_metadata import ACKNOWLEDGEMENT, FILTER_ERROR, GEOMETRY_ERROR, LAYOUTS
@@ -26,14 +26,23 @@ from app.noirlab_metadata import ACKNOWLEDGEMENT, FILTER_ERROR, GEOMETRY_ERROR, 
 FIXTURES = Path(__file__).parent / "fixtures" / "noirlab"
 TODAY = date(2026, 12, 18)
 MARK = 999  #synthetic padding never enters transcoded image
-HEADERS = {"ct09m-roi1024": "headers-ct09m.json", "y4kcam-2x2": "headers-y4kcam-2x2.json",
-           "y4kcam-1x1": "headers-y4kcam-1x1.json", "soi-563": "headers-soi-563.json", "soi-568": "headers-soi-568.json"}
+HEADERS = {layout: f"headers-{layout}.json" for layout in LAYOUTS}
+HEADERS["ct09m-roi1024"] = "headers-ct09m.json"
 #measured light regions kept independent of layout
 REGIONS = {
     "ct09m-roi1024": [(1, slice(0, 1023), slice(0, 1024))],
+    "ct09m-window11": [(1, slice(0, 1024), slice(30, 1054))],
+    "ct09m-window21": [(1, slice(0, 1024), slice(30, 1054))],
+    "ct09m-dual": [(1, slice(0, 1023), columns) for columns in (slice(0, 512), slice(612, 1124))],
+    "ct09m-upper": [(1, slice(1023, 2046), columns) for columns in (slice(11, 1034), slice(1162, 2185))],
+    "ct09m-quad-2x2": [(1, rows, columns) for rows in (slice(0, 511), slice(511, 1022))
+                       for columns in (slice(10, 522), slice(650, 1162))],
+    "ct09m-quad-1x1": [(1, rows, columns) for rows in (slice(0, 1023), slice(1025, 2048))
+                       for columns in (slice(11, 1034), slice(1134, 2157))],
     "y4kcam-2x2": [(1, rows, columns) for rows in (slice(0, 1016), slice(1056, 2072)) for columns in (slice(3, 1017), slice(1055, 2069))],
     "y4kcam-1x1": [(1, rows, columns) for rows in (slice(0, 2032), slice(2072, 4104)) for columns in (slice(3, 2032), slice(2072, 4101))],
     "soi-563": [(index, slice(20, 2048), slice(28, 540) if index % 2 else slice(23, 535)) for index in (1, 2, 3, 4)],
+    "soi-567": [(index, slice(20, 2048), slice(28, 540) if index % 2 else slice(27, 539)) for index in (1, 2, 3, 4)],
     "soi-568": [(index, slice(20, 2048), slice(28, 540)) for index in (1, 2, 3, 4)],
 }
 SKIP = re.compile(r"(SIMPLE|BITPIX|NAXIS\d*|EXTEND|XTENSION|PCOUNT|GCOUNT|BZERO|BSCALE|BLANK|CHECKSUM|DATASUM|"
@@ -61,7 +70,7 @@ def fits_header(values):
 def expected_image(layout, arrays):
     """transcoded image built from measured regions"""
     pieces = [arrays[index][rows, columns] for index, rows, columns in REGIONS[layout]]
-    if layout.startswith("y4kcam"):
+    if layout.startswith(("y4kcam", "ct09m-quad")):
         return np.vstack([np.hstack(pieces[:2]), np.hstack(pieces[2:])])
     return np.hstack(pieces)
 
@@ -469,6 +478,21 @@ class CalibrationTests(unittest.TestCase):
         self.assertTrue(chosen["flat"])
         self.assertTrue(all(item["band"] == "R" and "flat" in item["object"].lower() for item in chosen["flat"]))
 
+    def test_dual_tek_prefers_balanced_flats_from_the_same_filter_wheel(self):
+        run = {**self.run, "layout": "ct09m-dual", "archive_filter": "dia ov", "band": "V"}
+        base = {**self.rows[0], "NAXIS1": 1124, "NAXIS2": 1024, "AMPLIST": "21 22", "TRIMSEC": None,
+                "BIASSEC": None, "obs_type": "dflat", "OBJECT": "dflatV", "EXPTIME": 120,
+                "FILTER2": "ov", "FNAME2": "OldV", "DATE-OBS": run["start"]}
+        bias = {**base, "obs_type": "zero", "md5sum": "b" * 32, "EXPTIME": 0}
+        open_flats = [{**base, "md5sum": f"{i:032x}", "FILTER1": "dia", "FILTERS": "dia ov"} for i in range(7)]
+        balanced = [{**base, "md5sum": f"{i+7:032x}", "FILTER1": "cb", "FILTERS": "cb ov",
+                     "DATE-OBS": "2018-01-07T09:00:00.000"} for i in range(7)]
+        other = {**balanced[0], "md5sum": "c" * 32, "FILTER2": "nv", "FNAME2": "VTek2", "FILTERS": "cb nv"}
+        selected = noirlab.calibration_for(run, [bias, other, *open_flats, *balanced], today=TODAY)
+        self.assertEqual({item["md5"] for item in selected["flat"]}, {row["md5sum"] for row in balanced})
+        with self.assertRaisesRegex(ValueError, "bias or flat frames are missing"):
+            noirlab.calibration_for(run, [bias, other], today=TODAY)
+
     def test_sky_flat_rows_that_are_not_flats_are_ignored(self):
         flats = [row for row in self.rows if row["obs_type"] == "sflat"]
         galaxy = {**flats[0], "md5sum": "c" * 32, "OBJECT": "ngc1365"}
@@ -799,6 +823,60 @@ class TranscodeTests(unittest.TestCase):
         _, header = noirlab.transcode(data, file_entry(merged, "bias"), layout="ct09m-roi1024", host="WASP-19")
         self.assertNotIn("NLHOST", header)
 
+    def test_tek_windows_and_split_readouts_preserve_pixels_and_settings(self):
+        for layout, band, scale, gain, noise in (
+                ("ct09m-dual", "Johnson V", .401, "3", "12"),
+                ("ct09m-window11", "Johnson V", .401, "1.5", "3.5"),
+                ("ct09m-window21", "Johnson V", .401, "3.1", "4.7"),
+                ("ct09m-upper", "Cousins R", .401, "", "4.1"),
+                ("ct09m-quad-1x1", "Johnson B", .401, "3", "12"),
+                ("ct09m-quad-2x2", "Cousins I", .802, "", "")):
+            with self.subTest(layout=layout):
+                header, _ = self.check(layout, band=band, **{"DATE-OBS": "2013-01-05T01:12:3.856"})
+                self.assertEqual(header["DATE-OBS"], "2013-01-05T01:12:03.856")
+                self.assertEqual(header["PIXSCALE"], scale)
+                self.assertFalse(any(re.fullmatch(r"(?:A?[BD]|[ACT])SEC\d\d", key) for key in header))
+                setup = {**noirlab_metadata.metadata(header), **noirlab_metadata.site(header)}
+                equipment = noirlab_metadata.equipment_from_metadata(setup)
+                self.assertEqual((equipment["gain"], equipment["readout_noise"]), (gain, noise))
+                self.check(layout, "flat", band=band)
+                self.check(layout, "bias")
+
+    def test_upper_detector_requires_the_verified_sequence_even_on_restore(self):
+        headers = fixture(HEADERS["ct09m-upper"])
+        base = {**headers[0], **headers[1], "telescope": "ct09m", "instrument": "ccd_imager",
+                "caldat": "2014-02-12", "release_date": "2015-02-13", "proc_type": "raw", "obs_type": "object"}
+        rows = [{**base, "md5sum": f"{i:032x}"} for i in range(10)]
+        rows += [{**base, "md5sum": "b" * 32, "obs_type": "bias", "EXPTIME": 0},
+                 {**base, "md5sum": "f" * 32, "obs_type": "dome flat", "FILTER1": "cb"}]
+        run = noirlab.group_runs(rows)[0]
+        self.assertEqual(run["import_error"], GEOMETRY_ERROR)
+        with patch.dict(LAYOUTS["ct09m-upper"], verified_sequence=run["id"]):
+            manifest = noirlab.select(run["id"], run["query"], source=FakeClient(nights={("ct09m", "ccd_imager", "2014-02-12"): rows}))
+            self.assertEqual(manifest["layout"], "ct09m-upper")
+            self.assertEqual(len(noirlab.check_manifest(manifest)), 12)
+            rows[0]["md5sum"] = "a" * 32
+            self.assertEqual(noirlab.group_runs(rows)[0]["import_error"], GEOMETRY_ERROR)
+        with self.assertRaisesRegex(ValueError, "geometry"):
+            noirlab.check_manifest(manifest)
+
+    def test_legacy_filter_identity_survives_selection_and_download(self):
+        headers = fixture(HEADERS["ct09m-window21"])
+        base = {**headers[0], **headers[1], "telescope": "ct09m", "instrument": "ccd_imager",
+                "caldat": "2004-10-30", "release_date": "2006-10-31", "proc_type": "raw", "obs_type": "object"}
+        rows = [{**base, "md5sum": f"{i:032x}"} for i in range(10)]
+        rows += [{**base, "md5sum": "b" * 32, "obs_type": "bias", "EXPTIME": 0},
+                 {**base, "md5sum": "f" * 32, "obs_type": "dome flat", "FILTER1": "cb", "FNAME2": "Vtek#1"}]
+        run = noirlab.group_runs(rows)[0]
+        self.assertEqual(run["import_error"], noirlab.MISSING_CALIBRATION)
+        rows.append({**rows[-1], "md5sum": "c" * 32, "FNAME2": base["FNAME2"]})
+        run = noirlab.group_runs(rows)[0]
+        self.assertIsNone(run["import_error"])
+        self.assertEqual(run["calibration"]["flat"], 1)
+        data, _, _ = synthetic(run["layout"], changes={"FNAME2": "Vtek#1"})
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            noirlab.transcode(data, run["files"][0], layout=run["layout"])
+
     def test_y4kcam_assembles_four_amplifiers_for_both_binnings(self):
         header, merged = self.check("y4kcam-2x2", band="Cousins I")
         self.assertEqual(header["FILTER"], "Cousins I")
@@ -816,6 +894,9 @@ class TranscodeTests(unittest.TestCase):
         self.assertNotIn("CCDNAME", header)  #differs between the two ccds
         self.assertEqual((header["SITELAT"], header["SITEELEV"]), (-30.2379, 2713))
         self.check("soi-563", "bias")
+        self.check("soi-567", band="Sloan g")
+        self.check("soi-567", "flat", band="Sloan g")
+        self.check("soi-567", "bias")
         self.check("soi-568", "flat", band="Cousins I")
 
     def test_frames_that_do_not_match_the_selection_are_refused(self):

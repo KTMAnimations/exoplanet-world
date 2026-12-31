@@ -1,0 +1,41 @@
+[
+{
+"OBJECT": "fixture"
+},
+{
+"NAXIS1": 1172,
+"NAXIS2": 1022,
+"DETECTOR": "Tek2K_3",
+"CCDSUM": "2 2",
+"DATE-OBS": "2013-01-05T01:17:33.526",
+"TELESCOP": "CTIO 0.9 meter telescope",
+"NAMPSYX": "2 2",
+"AMPLIST": "11 21 12 22",
+"TSEC11": "[11:522,1:511]",
+"BSEC11": "[533:586,1:511]",
+"BSEC12": "[587:640,1:511]",
+"TSEC12": "[651:1162,1:511]",
+"TSEC21": "[11:522,512:1022]",
+"BSEC21": "[533:586,512:1022]",
+"BSEC22": "[587:640,512:1022]",
+"TSEC22": "[651:1162,512:1022]",
+"GTRON22": 3.3,
+"GTRON21": 3.7,
+"GTRON12": 3.8,
+"GTRON11": 3.5,
+"GTGAIN22": 1.5,
+"GTGAIN21": 1.6,
+"GTGAIN12": 1.5,
+"GTGAIN11": 1.5,
+"EXPTIME": 42.0,
+"INSTRUME": "cfccd",
+"FILTER1": "dia",
+"FILTER2": "i",
+"FNAME2": "I-KC#31:8075/1500",
+"FILTERS": "dia i",
+"XPIXSIZE": 0.7920001,
+"YPIXSIZE": 0.7920001,
+"DTTELESC": "ct09m",
+"DTINSTRU": "ccd_imager"
+}
+]
