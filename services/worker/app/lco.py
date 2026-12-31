@@ -347,12 +347,17 @@ class Archive:
     def take_verified_links(self, manifest):
         """one handoff per identical complete sequence"""
         with self.lock:
-            batch = self._verified_batch_locked(manifest, take=True)
-            return batch.fresh_links() if batch else None
+            batch = self._verified_batch_locked(manifest)
+            if not batch:
+                return None
+            links = batch.fresh_links()
+            #consume links without losing measurements
+            batch.links = {}
+            return links or None
 
-    def _verified_batch_locked(self, manifest, *, take=False):
+    def _verified_batch_locked(self, manifest):
         key = json.dumps(manifest["query"], sort_keys=True)
-        batch = self._links.pop(key, None) if take else self._links.get(key)
+        batch = self._links.get(key)
         cached = self.cache.get(key)
         if not batch or not cached or time.monotonic() - cached[0] >= LISTING_TTL:
             return None
@@ -376,24 +381,37 @@ class Archive:
             if manifest["id"] in batch.estimates:
                 return batch.estimates[manifest["id"]]
             links = batch.fresh_links()
-            if not links:
-                return None
         #only probe under disk pressure
         try:
             require_space(root, pending + initial_import_bytes(manifest, (4 * MAX_PIXELS, 4096, 4096)))
             return None
         except StorageFullError:
             require_space(root, pending + initial_import_bytes(manifest))
+        if not links:
+            #refresh only previously verified exact listings
+            try:
+                self.listing(**manifest["query"], refresh=True, resolve_aliases=False)
+            except (requests.RequestException, OSError, ValueError):
+                return None
+            with self.lock:
+                batch = self._verified_batch_locked(manifest)
+                if not batch:
+                    return None
+                links = batch.fresh_links()
+                if not links:
+                    return None
         if not PROBE_LOCK.acquire(blocking=False):
-            return None
+            #defer instead of assuming zero bytes
+            raise StorageFullError("Storage is low. Try again when space is available.")
         try:
             first = manifest["files"][0]
             url = links[first["id"]]["url"]
             if safe_download(url, first["filename"]):
                 size = _measure_first_image(url, first)
                 with self.lock:
-                    if size and self._verified_batch_locked(manifest) is batch and batch.fresh_links():
-                        batch.estimates[manifest["id"]] = size
+                    current = self._verified_batch_locked(manifest)
+                    if size and current:
+                        current.estimates[manifest["id"]] = size
                         return size
         except (requests.RequestException, OSError, ValueError, KeyError, TypeError, OverflowError,
                 EOFError, IndexError, AttributeError, fits.verify.VerifyError):

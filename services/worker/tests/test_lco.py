@@ -66,8 +66,9 @@ class LcoCapacityTests(unittest.TestCase):
 
     def test_first_image_uses_fresh_links_without_overlapping_probes_or_consuming_links(self):
         from app.lco import PROBE_LOCK
-        with PROBE_LOCK:
-            self.assertIsNone(self.archive.first_image(self.run, self.root, 0))
+        from app.storage import StorageFullError
+        with PROBE_LOCK, self.assertRaises(StorageFullError):
+            self.archive.first_image(self.run, self.root, 0)
         changed = {**self.run, "files": self.run["files"][1:]}
         self.assertIsNone(self.archive.first_image(changed, self.root, 0))
         with patch("app.storage.shutil.disk_usage") as usage:
@@ -80,9 +81,45 @@ class LcoCapacityTests(unittest.TestCase):
         self.get.assert_called_once_with(self.raw[0]["url"], headers={"Range": "bytes=0-32767", "Accept-Encoding": "identity"},
                                          stream=True, timeout=(2, 2), allow_redirects=False)
         self.assertEqual(len(self.archive.take_verified_links(self.run)), 6)
-        self.assertIsNone(self.archive.first_image(self.run, self.root, 0))
+        self.assertIsNone(self.archive.take_verified_links(self.run))
+        self.assertEqual(self.archive.first_image(self.run, self.root, 0), (13314240, 14, 12))
         self.get.assert_called_once()
         self.assertNotIn("X-Amz", json.dumps(self.run))
+
+    def test_stale_unmeasured_batch_refreshes_only_under_pressure(self):
+        fresh = self.raw[0]["url"].split("?")[0] + "?renewed"
+        self.raw[0] = {**self.raw[0], "url": fresh}
+        with patch("app.lco.time") as clock, patch.object(self.archive, "listing", wraps=self.archive.listing) as listing:
+            clock.monotonic.return_value = time.monotonic() + 60
+            with patch("app.storage.shutil.disk_usage") as usage:
+                usage.return_value.free = 20 * 1024**3
+                self.assertIsNone(self.archive.first_image(self.run, self.root, 0))
+                listing.assert_not_called()
+                self.get.assert_not_called()
+            self.assertEqual(self.archive.first_image(self.run, self.root, 0), (13314240, 14, 12))
+            listing.assert_called_once()
+            self.assertEqual(self.get.call_args.args[0], fresh)
+            self.assertEqual(self.archive.take_verified_links(self.run)[1]["url"], fresh)
+            self.assertIsNone(self.archive.take_verified_links(self.run))
+
+    def test_refresh_cannot_measure_a_changed_sequence(self):
+        self.raw.pop()
+        with patch("app.lco.time") as clock:
+            clock.monotonic.return_value = time.monotonic() + 60
+            self.assertIsNone(self.archive.first_image(self.run, self.root, 0))
+            self.get.assert_not_called()
+            self.assertIsNone(self.archive.take_verified_links(self.run))
+
+    def test_handoff_during_probe_preserves_only_the_size(self):
+        def handoff(_):
+            self.assertEqual(len(self.archive.take_verified_links(self.run)), 6)
+            return [self.body]
+
+        self.response.iter_content.side_effect = handoff
+        for _ in range(2):
+            self.assertEqual(self.archive.first_image(self.run, self.root, 0), (13314240, 14, 12))
+            self.assertIsNone(self.archive.take_verified_links(self.run))
+        self.get.assert_called_once()
 
     def test_unknown_range_or_conflicting_science_header_falls_back(self):
         for status, extra in ((200, {}), (302, {}), (403, {}), (206, {"Content-Length": "7"}),
@@ -123,6 +160,9 @@ class LcoCapacityTests(unittest.TestCase):
 
     def test_capacity_retry_stays_blocked_after_link_expiry(self):
         self.check_capacity_refusal(retry=True)
+
+    def test_busy_probe_defers_creation_until_a_measured_retry(self):
+        self.check_capacity_refusal(busy=True)
 
     def test_queued_import_holds_space_before_first_frame(self):
         from fastapi.testclient import TestClient
@@ -185,7 +225,7 @@ class LcoCapacityTests(unittest.TestCase):
         self.assertIsNone(self.archive.first_image(self.run, self.root, 0))
         self.assertEqual(self.get.call_count, 2)
 
-    def check_capacity_refusal(self, retry=False):
+    def check_capacity_refusal(self, retry=False, busy=False):
         from fastapi.testclient import TestClient
         with patch.dict("os.environ", {"EXOPLANET_WORLD_WORKER_TOKEN": "test-capacity",
                                        "EXOPLANET_WORLD_WORK_ROOT": str(self.root / "work"),
@@ -199,6 +239,16 @@ class LcoCapacityTests(unittest.TestCase):
                     patch("app.storage.shutil.disk_usage") as usage:
                 client = TestClient(main.app)
                 usage.return_value.free = int(1.55 * 1024**3)
+                if busy:
+                    from app.lco import PROBE_LOCK
+                    with PROBE_LOCK:
+                        response = client.post("/jobs", headers=headers, json=request)
+                    self.assertEqual(response.status_code, 503)
+                    self.assertEqual(response.headers.get("X-Archive-Retry"), "capacity")
+                    self.get.assert_not_called()
+                    self.assertIsNone(main.store.get("night-1"))
+                    self.assertFalse((main.store.path.parent / "night-1").exists())
+                    submit.assert_not_called()
                 response = client.post("/jobs", headers=headers, json=request)
                 self.assertEqual(response.status_code, 503)
                 self.assertEqual(response.headers.get("X-Archive-Retry"), "capacity")
