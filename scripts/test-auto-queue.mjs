@@ -1766,3 +1766,15 @@ test("retry a previously blocked automatic reference only once with matching acc
   for (const change of [{ reviewedBy: "person" }, { error: "Stopped." }, { state: "cancelled" }])
     assert.equal(reconcileAuto([blocked], () => ({ ...facts, account: { ...account, ...change } }))[0].state, "review");
 });
+
+test("previously excluded transit centers can check field alignment once", () => {
+  const old = item("astrometry", { state: "review", recovery: "coverage", reviewReason: "Mid-transit not in these frames" });
+  const account = { state: "ready", sourceName: "LCO-TOI-3884.zip", telescope: "LCO ELP 0m4a" };
+  const facts = { account, stored: true };
+  const [retry] = reconcileAuto([old], () => facts);
+  assert.equal(retry.state, "waiting");
+  assert.equal(retry.alignmentChecked, true);
+  assert.equal(reconcileAuto([{ ...retry, ...old }], () => facts)[0].state, "review");
+  const manual = { ...account, reviewedBy: "person" };
+  assert.equal(reconcileAuto([old], () => ({ ...facts, account: manual }))[0].state, "review");
+});

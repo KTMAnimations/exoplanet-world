@@ -13,6 +13,7 @@ export type TargetCheckResult = {
   //lco mask at target across sampled frames
   frames?: TargetFrameFlag[];
   sequence_checked?: boolean;
+  aligned?: string[];
 };
 export type TargetFrameFlag = { file: string; saturated: boolean; masked: boolean };
 
@@ -23,6 +24,7 @@ export type TargetCheckNotice = {
   //count of frames with unmeasurable target
   unmeasurable?: { flagged: number; sampled: number; saturated: boolean };
   sequence?: TargetFrameFlag[];
+  aligned?: string[];
 };
 
 export function targetCheckIdentity(jobId: string, reference: string, revision: string, target: Pixel | null) {
@@ -44,12 +46,13 @@ export function targetMaskSelection(files: string[], flags?: TargetFrameFlag[]) 
 }
 
 //warn when masks hide target in half
-export function nightTargetNotice(answer: { identity: string; state: TargetCheckResult["state"]; message: string; frames: TargetFrameFlag[]; complete?: boolean }, excluded: string[]): TargetCheckNotice {
+export function nightTargetNotice(answer: { identity: string; state: TargetCheckResult["state"]; message: string; frames: TargetFrameFlag[]; complete?: boolean; aligned?: string[] }, excluded: string[]): TargetCheckNotice {
   const { identity, state, message } = answer;
   if (answer.complete) return { identity, state, message, sequence: answer.frames };
   const kept = answer.frames.filter(frame => !excluded.includes(frame.file));
   const flagged = kept.filter(frame => frame.saturated || frame.masked).length, saturated = kept.filter(frame => frame.saturated).length;
-  if (state === "not_applicable" || kept.length < 4 || flagged * 2 < kept.length) return { identity, state, message };
+  if (state === "not_applicable" || kept.length < 4 || flagged * 2 < kept.length)
+    return { identity, state, message, ...(answer.aligned && state === "clear" ? { aligned: answer.aligned } : {}) };
   return { identity, state: "warning", message: `${saturated * 2 >= flagged ? "LCO flags the target as saturated" : "LCO flags invalid pixels at the target"} in ${flagged} of ${kept.length} frames sampled across the night. EXOTIC cannot measure the target in those frames, so the light curve will have few points.`,
     unmeasurable: { flagged, sampled: kept.length, saturated: saturated * 2 >= flagged } };
 }

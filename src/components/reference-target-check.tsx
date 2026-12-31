@@ -14,13 +14,15 @@ const QUIET_RETRY = 15_000;       //retry spacing after decision shown
 
 const NONE: string[] = [];
 
-export function ReferenceTargetCheck({ jobId, reference, revision, target, excluded = NONE, paused, disabled, onCheck, verifySequence = false }: {
+export function ReferenceTargetCheck({ jobId, reference, revision, target, excluded = NONE, paused, disabled, onCheck, verifySequence = false, alignmentFiles = NONE }: {
   jobId: string; reference: string; revision: string; target: Pixel | null; excluded?: string[]; paused: boolean; disabled: boolean;
   onCheck: (notice: TargetCheckNotice) => void;
   verifySequence?: boolean;
+  alignmentFiles?: string[];
 }) {
   const fetch = useObservationFetch();
   const identity = targetCheckIdentity(jobId, reference, revision, target);
+  const alignmentKey = JSON.stringify(alignmentFiles);
   const [attempt, setAttempt] = useState(0);
   const [notice, setNotice] = useState<TargetCheckNotice | null>(null);
   //keep answer so warning follows exclusions
@@ -46,8 +48,9 @@ export function ReferenceTargetCheck({ jobId, reference, revision, target, exclu
       try {
         const response = await fetch(`/api/jobs/${jobId}/selection/target-check`, { method: "POST",
           headers: { "Content-Type": "application/json" }, cache: "no-store",
-          body: JSON.stringify({ reference_file: reference, revision, target, calibrated: false, ...(verifySequence ? { verify_sequence: true } : {}) }),
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(verifySequence ? 8 * 60_000 : REQUEST_TIMEOUT)]) });
+          body: JSON.stringify({ reference_file: reference, revision, target, calibrated: false, ...(verifySequence ? { verify_sequence: true } : {}),
+            ...(alignmentFiles.length ? { check_alignment: alignmentFiles } : {}) }),
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(verifySequence || alignmentFiles.length ? 8 * 60_000 : REQUEST_TIMEOUT)]) });
         //wait quietly while worker finishes another aid
         if (response.status === 409 && (await response.clone().json().catch(() => null))?.retry === true) {
           if (Date.now() - started >= DECISION_AFTER) report({ name: "TimeoutError" });
@@ -71,7 +74,9 @@ export function ReferenceTargetCheck({ jobId, reference, revision, target, exclu
             : "Target cannot be measured in this reference frame. The reduction may fail."
           : result.message || (result.state === "clear" ? "Target check passed." : "Target check does not apply to this image.");
         const complete = verifySequence && result.sequence_checked === true;
-        const answered = { identity, state: result.state, message, complete, frames: targetFrameFlags(result.frames, complete) };
+        const aligned = Array.isArray(result.aligned) && alignmentFiles.length
+          ? alignmentFiles.filter(path => result.aligned!.includes(path)) : undefined;
+        const answered = { identity, state: result.state, message, complete, aligned, frames: targetFrameFlags(result.frames, complete) };
         setAnswer(answered);
         publish(nightTargetNotice(answered, excluded));
       } catch (reason) {
@@ -87,7 +92,7 @@ export function ReferenceTargetCheck({ jobId, reference, revision, target, exclu
     return () => { controller.abort(); cancel(); };
     //identity includes target coordinates
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fetch, identity, paused, disabled, attempt, onCheck, verifySequence]);
+  }, [fetch, identity, paused, disabled, attempt, onCheck, verifySequence, alignmentKey]);
 
   const excludedKey = excluded.join("\n");
   useEffect(() => {

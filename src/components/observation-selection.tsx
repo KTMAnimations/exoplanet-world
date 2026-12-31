@@ -46,7 +46,7 @@ import { reviewerOf } from "@/lib/reviewed-by";
 import settingStyles from "./observation-settings.module.css";
 import { ExclusionSaver, readExclusionDraft, writeExclusionDraft } from "@/lib/frame-exclusion-draft";
 import { assignComparisonLabels, comparisonKey, loadReviewDraft, draftFromSelection, restoreReviewSession, saveReviewSession, reviewDraftKey } from "@/lib/observation-review-draft";
-import { canShowReductionImages, frameReviewIndices, frameWarnings, recoverCloudFrames } from "@/lib/frame-review";
+import { alignedTransitCoverage, canShowReductionImages, failedLcoAstrometry, frameReviewIndices, frameWarnings, recoverCloudFrames } from "@/lib/frame-review";
 import { CandidateParameters } from "@/components/candidate-parameters";
 import { candidateParametersRequired, isCandidate, validatePlanetParameters } from "@/lib/planet-parameters";
 import { EclipsingBinaryNote } from "@/components/result-caution";
@@ -157,6 +157,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const [selectedReference, setSelectedReference] = useState<string | null>(null);
   const [realigned, setRealigned] = useState(false);
   const [maskApplied, setMaskApplied] = useState(false);
+  const [alignment, setAlignment] = useState<{ identity: string; files: Set<string> } | null>(null);
   const exclusionSaver = useRef<ExclusionSaver | null>(null);
   const [exclusionSaving, setExclusionSaving] = useState(false);
   const [exclusionError, setExclusionError] = useState<string | null>(null);
@@ -867,10 +868,19 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     const full = exoticMidpoint(planetTimingTimes, searchEphemeris);
     return new Set(full?.inside ? recoverCloudFrames(reviewedFrames, excluded, reference, transitWarnings, full.nearest, searchEphemeris.duration) : []);
   }, [recovering, recovery, reference, frameChecksIncomplete, pairedTransit, searchEphemeris, planetTimingTimes, reviewedFrames, excluded, transitWarnings]);
+  const alignmentFiles = useMemo(() => {
+    if (!recovering || recovery !== "coverage" || alignment || frameChecksIncomplete || !reference || pairedTransit
+        || !searchEphemeris?.duration || transitTiming?.inside || chosenMidTransit || ownParameters) return [];
+    const paths = reviewedFrames.filter(item => excludedSet.has(item.path) && failedLcoAstrometry(item, reference, transitWarnings[item.path])
+      && item.observed_at && reference.observed_at && item.observed_at > reference.observed_at).map(item => item.path);
+    return paths.length <= 320 ? paths : [];
+  }, [recovering, recovery, alignment, frameChecksIncomplete, reference, pairedTransit, searchEphemeris, transitTiming, chosenMidTransit,
+    ownParameters, reviewedFrames, excludedSet, transitWarnings]);
   const retainedWarnings = useMemo(() => reviewedFrames.flatMap((item, frameIndex) => {
-    const warnings = excludedSet.has(item.path) || restoredClouds.has(item.path) ? [] : frameWarnings(item, reference, transitWarnings[item.path]);
+    const matched = reference && alignment?.files.has(item.path) && failedLcoAstrometry(item, reference, transitWarnings[item.path]);
+    const warnings = excludedSet.has(item.path) || restoredClouds.has(item.path) || matched ? [] : frameWarnings(item, reference, transitWarnings[item.path]);
     return warnings.length ? [{ index: frameIndex, path: item.path, warnings }] : [];
-  }), [reviewedFrames, excludedSet, reference, transitWarnings, restoredClouds]);
+  }), [reviewedFrames, excludedSet, reference, transitWarnings, restoredClouds, alignment]);
   const frameOptions = useMemo(() => navigationIndices.map(i => <option key={i} value={i}>{i + 1} · {review!.frames[i].name}</option>), [navigationIndices, review]);
   const autoLoading = auto && (!review || !settings) ? <AutoReview onStatus={onAuto} decision={loadError ? { kind: "blocked", message: loadError }
     : { kind: "wait", message: loadingMessage || "Opening images", patience: 20 * 60_000, giveUp: "The observation's images did not open." }} /> : null;
@@ -1111,14 +1121,15 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
             setError(next.length === comparisons.length ? "No additional suggestions fit. EXOTIC accepts up to ten distinct comparison stars." : "");
           }} /></div>;
   const targetCheckProbe = referencePath && <ReferenceTargetCheck jobId={job.id} reference={referencePath} revision={review.revision} target={target} excluded={excluded}
-    paused={exclusionSaving} disabled={disabled} onCheck={receiveTargetCheck} verifySequence={verifyMasks} />;
+    paused={exclusionSaving} disabled={disabled} onCheck={receiveTargetCheck} verifySequence={verifyMasks} alignmentFiles={alignmentFiles} />;
 
   //auto takes default steps until input needed
   const autoPublished = forecastTransit && (forecastTransit.period !== undefined ? Boolean(pairedTransit) : forecastOffset !== null && Math.abs(forecastOffset) >= 5) ? forecastTransit : null;
   const alternateReference = realign && reference && step === "frames" && !frameChecksIncomplete
     ? preferredCentralReference(reviewedFrames, [...excluded, reference.path, ...retainedWarnings.map(item => item.path)]) : null;
   const masks = verifyMasks ? targetMaskSelection(retained.map(frame => frame.path), currentTargetCheck?.sequence) : null;
-  type AutoStepName = "siblings" | "exclude" | "exclude-masked" | "restore-coverage" | "realign" | "stars" | "frames" | "reference" | "published" | "warning" | "confirm" | "start";
+  const matchedFiles = new Set(alignmentFiles.filter(path => currentTargetCheck?.aligned?.includes(path)));
+  type AutoStepName = "siblings" | "exclude" | "exclude-masked" | "restore-coverage" | "restore-aligned" | "realign" | "stars" | "frames" | "reference" | "published" | "warning" | "confirm" | "start";
   const autoDecision = ((): AutoDecision<AutoStepName> | null => {
     if (!auto) return null;
     const wait = (message: string, patience?: number, giveUp?: string): AutoDecision<AutoStepName> => ({ kind: "wait", message, patience, giveUp });
@@ -1278,7 +1289,15 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     const running = referenceActivity ?? diagnosticActivity;
     if (running) return wait(running.message, 30 * 60_000);
     if (checkingTarget) return wait("Checking the target star", 10 * 60_000, "The target check did not finish.");
+    if (alignment && (alignment.identity !== checkIdentity || currentTargetCheck?.state !== "clear"))
+      return stop("Left for you to review. Recheck the target position after alignment.");
     if (publishedKey && publishedTransit?.key !== publishedKey) return wait("Checking published transit times", 2 * 60_000, "Could not check published transit times.");
+    if (matchedFiles.size && transitWarning && !autoPublished && currentTargetCheck?.state === "clear" && searchEphemeris?.duration) {
+      const full = exoticMidpoint(planetTimingTimes, searchEphemeris);
+      if (full?.inside && alignedTransitCoverage(timedFrames, excludedSet, matchedFiles, full.nearest, searchEphemeris.duration))
+        return { kind: "act", step: "restore-aligned", key: "restore-aligned", message: "Restoring aligned frames",
+          note: `Verified the target and field stars in ${matchedFiles.size} frames with failed astrometry` };
+    }
     if (autoPublished && settings.mid_transit !== autoPublished.midpoint) {
       return { kind: "act", step: "published", key: `published:${autoPublished.midpoint}`, message: "Using the published transit time", note: "Search started at the published transit time" };
     }
@@ -1304,6 +1323,11 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       returnToFrames();
     }
     else if (name === "restore-coverage") changeExclusions(excluded.filter(path => !restoredClouds.has(path)));
+    else if (name === "restore-aligned") {
+      setAlignment({ identity: checkIdentity, files: matchedFiles });
+      changeExclusions(excluded.filter(path => !matchedFiles.has(path)));
+      returnToFrames();
+    }
     else if (name === "realign") {
       if (!alternateReference) return;
       selectReference(alternateReference, null);

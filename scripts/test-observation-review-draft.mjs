@@ -2140,3 +2140,43 @@ test('automatic LCO recovery requires full evidence and clean coverage around th
     ui.cleanup();
   }
 });
+
+test('only matched LCO images that restore transit coverage can rejoin a fit', async () => {
+  const name = 'K2-31 b', center = Date.parse('2026-12-22T10:00:00Z'), mid = center / 86400000 + 2440587.5;
+  const frames = Array.from({ length: 61 }, (_, i) => ({ ...selectionReview.frames[0], path: i ? 's' + i : 'a',
+    observed_at: new Date(center + (i - 30) * 300000).toISOString(),
+    ...(i >= 16 ? { warning: "LCO's astrometry failed for this frame." } : {}),
+    ...(i === 31 ? { screening: { star_warning: 'Cloud' } } : {}), ...(i === 33 ? { calibration_error: 'Invalid' } : {}) }));
+  const excluded = frames.slice(16).map(f => f.path);
+  const options = { auto: true, headless: true, execution: 'browser', jobSourceName: 'LCO-night.zip', autoTargetCheck: false,
+    review: { ...selectionReview, frames, excluded_frames: excluded }, recovery: 'coverage',
+    planetResponse: () => Response.json({ planets: [{ name }] }),
+    timingResponse: () => Response.json({ planet: name, candidates: [{ name, status: 'overlap', windows: [[mid - .063, mid + .063]] }],
+      ephemerides: { [name]: { period: 1.09, tranmid: mid - 109, duration: 3 } } }) };
+  for (const complete of [true, false]) {
+    const ui = selectionHarness(undefined, options);
+    await ui.settle();
+    await ui.tick(1000);
+    const driver = () => ui.node('AutoReview').props;
+    const check = ui.node('ReferenceTargetCheck').props;
+    assert.equal(check.alignmentFiles.length, 43);
+    assert.ok(!check.alignmentFiles.includes('s31') && !check.alignmentFiles.includes('s33'));
+    ui.node('ReferenceAids').props.onSolution({ state: 'succeeded', solver: 'astap', planet_name: name, reference_file: 'a',
+      frame_review_revision: 'rev', width: 10, height: 10, calibrated: false, catalog_state: 'available', markers: [] });
+    check.onCheck({ identity: targetCheckIdentity(check.jobId, check.reference, check.revision, check.target),
+      state: 'clear', message: 'Checked', aligned: complete ? excluded : excluded.slice(0, 18) });
+    await ui.settle();
+    await ui.tick(500);
+    const decision = driver().decision;
+    if (complete) {
+      assert.equal(decision.step, 'restore-aligned', JSON.stringify(decision));
+      driver().onStep('restore-aligned');
+      await ui.settle(); await ui.tick(1000);
+      if (driver().decision.step === 'siblings') { driver().onStep('siblings'); await ui.settle(); }
+      assert.equal(driver().decision.step, 'stars', JSON.stringify(driver().decision));
+      driver().onStep('stars'); await ui.settle();
+      assert.deepEqual(plain(ui.node('ReferenceTargetCheck').props.excluded), ['s31', 's33']);
+    } else assert.equal(decision.bad, 'Mid-transit not in these frames', JSON.stringify(decision));
+    ui.cleanup();
+  }
+});

@@ -2003,3 +2003,17 @@ test('full target checks preserve long sequences and reject incomplete or duplic
   assert.equal(targetMaskSelection(files, [...sequence, sequence[0]]), null);
   cleanup();
 });
+
+test('alignment answers are limited to the requested files and selection', async () => {
+  const h = targetCheckHarness(async (url, init) => {
+    assert.deepEqual(JSON.parse(init.body).check_alignment, ['a', 'b']);
+    return Response.json({ state: 'clear', scope: 'reference', blocking: false, reference_file: 'frame.fits.fz',
+      revision: 'a'.repeat(64), target: [1112, 1209], aligned: ['b', 'other'],
+      measurement: { method: 'EXOTIC fit_centroid', runtime: 'wasm', available: true, parameters: [] } });
+  });
+  h.component({ ...h.props, alignmentFiles: ['a', 'b'] });
+  const cleanup = h.effects[0](); h.timers.shift()();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual([...h.notifications.at(-1).aligned], ['b']);
+  cleanup();
+});

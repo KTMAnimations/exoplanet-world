@@ -34,6 +34,7 @@ export type AutoQueueItem = {
   //one fresh automatic selection
   recovery?: "reference" | "coverage" | "mask";
   referenceRechecked?: boolean;
+  alignmentChecked?: boolean;
   //times assignment was released and reopened here
   reclaims?: number;
   //recover missing browser archive originals
@@ -712,7 +713,8 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
       const available = local || account && (account.inputs?.expired === false || account.inputs?.restore === "archive")
         && (!account.execution || autoReclaims(item) < AUTO_RECLAIMS && takeBack(account, device, now));
       //account failure may arrive later
-      const eligible = item.execution === "browser" && (!item.recovery || blockedReference) && provider === "lco" && account && !account.submission && !job.submission
+      const checkAlignment = item.recovery === "coverage" && !item.alignmentChecked && reason === "Mid-transit not in these frames";
+      const eligible = item.execution === "browser" && (!item.recovery || blockedReference || checkAlignment) && provider === "lco" && account && !account.submission && !job.submission
         && account.telescope?.startsWith("LCO ") && account.reviewedBy !== "person" && job.reviewedBy !== "person"
         && (!account.execution || account.execution.runtime === "browser") && available;
       const lost = eligible && reason === "Target lost" && account.reviewedBy === "auto"
@@ -726,7 +728,7 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
       changed = true;
       if (lost || coverage || mask) return [{ ...item, state: "waiting", note: undefined, bad: undefined, reviewReason: undefined, stops: undefined,
         retriedAt: undefined, recovery: lost ? "reference" : mask ? "mask" : "coverage",
-        ...(lost ? { lcoMaskRecovery: "pending" as const, referenceRechecked: true } : {}) }];
+        ...(lost ? { lcoMaskRecovery: "pending" as const, referenceRechecked: true } : coverage ? { alignmentChecked: true } : {}) }];
       return [{ ...item, state: "review", reviewReason: reason, note: item.note || reason, bad: undefined, checkAt: undefined }];
     }
     //older held stops wait now

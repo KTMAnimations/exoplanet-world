@@ -51,6 +51,28 @@ export function recoverCloudFrames(frames: ObservationFrame[], excluded: string[
   return !originalCenter && before >= 3 && after >= 3 && center >= 3 ? restored : [];
 }
 
+//only revisit isolated astrometry warnings
+export function failedLcoAstrometry(frame: ObservationFrame, reference: ObservationFrame, transit?: string) {
+  return !transit && !frame.error && !frame.uploaded_warning && !frame.calibration_error && !frame.screening?.sequence_warning
+    && !frame.screening?.star_warning && !frame.screening?.unavailable && frame.width === reference.width && frame.height === reference.height
+    && frame.warning === "LCO's astrometry failed for this frame.";
+}
+
+export function alignedTransitCoverage(timed: { path: string; time: string }[], excluded: Set<string>, matched: Set<string>,
+  midpoint: number, durationHours: number) {
+  if (!matched.size || !(durationHours > 0) || !Number.isFinite(midpoint)) return false;
+  const counts = [0, 0, 0, 0];
+  for (const frame of timed) {
+    if (excluded.has(frame.path) && !matched.has(frame.path)) continue;
+    const offset = (Date.parse(frame.time) / 86400000 + 2440587.5 - midpoint) * 24 / durationHours;
+    if (!Number.isFinite(offset)) return false;
+    if (offset < -.5) counts[0]++;
+    else if (offset > .5) counts[3]++;
+    else if (Math.abs(offset) <= .25) counts[offset < 0 ? 1 : 2]++;
+  }
+  return counts.every(count => count >= 3);
+}
+
 export function skyBackgroundNote(screening: ObservationFrame["screening"]): string | null {
   const difference = screening?.background_difference_adu;
   if (!screening?.sequence_warning || typeof difference !== "number" || !Number.isFinite(difference)) return null;

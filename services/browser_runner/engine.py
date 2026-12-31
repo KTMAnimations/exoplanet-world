@@ -816,6 +816,91 @@ def snapshot(root, destination):
                     archive.write(path, path.relative_to(root).as_posix())
 
 
+def lco_peak(hdus, pixel):
+    x, y = np.rint(pixel).astype(int)
+    if min(x, y, hdus["SCI"].shape[1]-1-x, hdus["SCI"].shape[0]-1-y) < 65:
+        return None
+    region = hdus["SCI"].section[y-65:y+66, x-65:x+66].astype(float)
+    #require several bright adjacent pixels
+    if not np.isfinite(region).all():
+        return None
+    sky = np.median(region)
+    noise = max(1., 1.4826*np.median(np.abs(region-sky)))
+    pairs = region[:-1, :-1] + region[1:, :-1] + region[:-1, 1:] + region[1:, 1:]
+    j, i = np.unravel_index(pairs.argmax(), pairs.shape)
+    if min(i, j) < 6 or max(i, j) > 123 or pairs[j, i] < 4*sky + 40*noise:
+        return None
+    u, v = x+i-65, y+j-65
+    if hdus["BPM"].section[v-2:v+3, u-2:u+3].any():
+        return None
+    core = np.maximum(region[j-5:j+6, i-5:i+6]-sky-2*noise, 0.)
+    if core.max() <= 0 or core.sum() < 8*core.max():
+        return None
+    dy, dx = (np.indices(core.shape)*core).sum(axis=(1, 2))/core.sum()-5
+    return np.array([u+dx, v+dy])
+
+
+def aligned_lco_frames(dataset, files, reference, target):
+    from astropy.io import fits
+    from app.lco_pixels import is_banzai
+    import sep
+    if not files or len(files) > 320:
+        return []
+    with fits.open(dataset / reference, memmap=False) as hdus:
+        hdr = hdus["SCI"].header
+        keys = ("TELESCOP", "INSTRUME", "FILTER", "EXPTIME", "NAXIS1", "NAXIS2")
+        if (not is_banzai(hdr) or str(hdr.get("WCSERR")) not in ("0", "0.0")
+                or any(hdr.get(k) in (None, "") for k in keys) or hdr["NAXIS1"]*hdr["NAXIS2"] > 6500000):
+            return []
+        origin = lco_peak(hdus, target)
+        if origin is None or np.linalg.norm(origin-target) > 4:
+            return []
+        pixels = np.array(hdus["SCI"].data, dtype=np.float32, order="C", copy=True)
+        mask = (hdus["BPM"].data != 0) | ~np.isfinite(pixels)
+        sky = sep.Background(pixels, mask=mask)
+        sky.subfrom(pixels)
+        catalog = sep.extract(pixels, 8., err=max(1., sky.globalrms), minarea=6, mask=mask)
+        del pixels, mask, sky
+        anchors = []
+        for row in catalog[np.argsort(-catalog["flux"])[:60]]:
+            point = np.array([row["x"], row["y"]])
+            if (row["flag"] or row["b"] < .8 or row["a"] > 5 or row["a"] > 1.8*row["b"]
+                    or any(np.linalg.norm(point-p) < 150 for p in [origin, *anchors])):
+                continue
+            peak = lco_peak(hdus, point)
+            if peak is not None and np.linalg.norm(peak-point) < 2:
+                anchors.append(peak)
+            if len(anchors) == 6:
+                break
+    if len(anchors) < 4:
+        return []
+    accepted = []
+    for name in files:
+        if Path(name).is_absolute() or ".." in Path(name).parts or name == reference:
+            continue
+        try:
+            with fits.open(dataset / name, memmap=False) as hdus:
+                header = hdus["SCI"].header
+                if (not is_banzai(header) or str(header.get("WCSERR")) != "4"
+                        or any(header.get(k) != hdr[k] for k in keys)):
+                    continue
+                pairs = [(p, q-p) for p in anchors if (q := lco_peak(hdus, p)) is not None]
+                if len(pairs) < 4:
+                    continue
+                positions, offsets = map(np.asarray, zip(*pairs))
+                shift = np.median(offsets, axis=0)
+                matched = positions[np.linalg.norm(offsets-shift, axis=1) < 1.5]
+                if (len(matched) < 4 or np.linalg.svd(matched-matched.mean(axis=0), compute_uv=False).min() < 80):
+                    continue
+                #test target independently of field motion
+                measured = lco_peak(hdus, origin)
+                if measured is not None and np.linalg.norm(measured-origin-shift) < 1.5:
+                    accepted.append(name)
+        except (OSError, ValueError, TypeError, IndexError, KeyError, np.linalg.LinAlgError):
+            continue
+    return accepted
+
+
 def dispatch(request):
     root = root_for(request["jobId"])
     command = request["command"]
@@ -882,8 +967,13 @@ def dispatch(request):
         reference = reference_context(root / "dataset", request.get("reference_file"), request.get("revision"))
         payload = {**request, "revision": reference["revision"]}
         verify = payload.pop("verify_sequence", False) is True
+        candidates = payload.pop("check_alignment", [])
         parsed = TargetCheckRequest.model_validate(payload)
         result = check_reference_target(root / "dataset", parsed.reference_file, parsed.target, parsed.revision)
+        if candidates and result["state"] == "clear" and isinstance(candidates, list) and len(candidates) <= 320:
+            requested = {name for name in candidates if isinstance(name, str)}
+            files = [name for name in reference["files"] if name in requested]
+            result["aligned"] = aligned_lco_frames(root / "dataset", files, parsed.reference_file, parsed.target)
         if verify and result["state"] != "not_applicable" and len(reference["files"]) <= 1000:
             #reuse samples and check remaining masks
             flags = result["frames"]
