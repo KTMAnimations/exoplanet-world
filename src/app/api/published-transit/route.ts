@@ -25,7 +25,8 @@ export async function GET(request: Request) {
     const paired = transit?.missed ? { midpoint: transit.mid, uncertainty: transit.uncertainty, inside: transit.inside, searched: transit.searched,
       period: transit.published.period, periodUncertainty: transit.published.periodError, reference: transit.published.reference,
       url: transit.published.url ?? null, periodReference: ephemeris!.periodReference ?? null, tranmidReference: ephemeris!.tranmidReference ?? null } : null;
-    return NextResponse.json({ events, source: table.source, paired }, { headers: { "Cache-Control": "private, no-store" } });
+    const verifiedEphemeris = ephemeris?.published === undefined ? ephemeris : null;
+    return NextResponse.json({ events, source: table.source, paired, verifiedEphemeris }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status });
     return NextResponse.json({ error: "Could not read published transit times." }, { status: 502 });

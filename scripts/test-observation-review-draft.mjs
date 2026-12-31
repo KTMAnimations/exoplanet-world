@@ -135,7 +135,7 @@ class ReviewControl {
 }
 
 //real review effects with image tools stubbed
-function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(selectionDraft)]]), { review = selectionReview, frameResponse, planetResponse, timingResponse, jobTarget, jobSourceName, reviewedBy, execution = "server", autoTargetCheck = true, auto = false, headless = false, recoverLiverpool = false, recheckFrames = false, parallelSolve = false } = {}) {
+function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(selectionDraft)]]), { review = selectionReview, frameResponse, planetResponse, timingResponse, publishedResponse, jobTarget, jobSourceName, reviewedBy, execution = "server", autoTargetCheck = true, auto = false, headless = false, recoverLiverpool = false, recheckFrames = false, parallelSolve = false } = {}) {
   const slots = [], effects = [], requests = [], starts = [], confirmations = [], timers = new Map();
   let now = 0, nextTimer = 0;
   let cursor = 0, dirty = true, tree, acceptReferenceChange = false;
@@ -210,7 +210,7 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
         ? planetResponse(new URL(url, 'https://example.test').searchParams.get('name'), options)
         : Response.json({ planets: [] });
       if (url === '/api/planet-transit-window') return timingResponse ? timingResponse(JSON.parse(options.body),options) : Response.json({planet:null,reason:'Timing is incomplete.',candidates:[]});
-      if (url.startsWith('/api/published-transit?')) return Response.json({ events: [] });
+      if (url.startsWith('/api/published-transit?')) return publishedResponse ? publishedResponse() : Response.json({ events: [] });
       if (url.endsWith('/review')) return Response.json(review);
       if (url.includes('/review/preparation')) return Response.json(review.frame_preparation);
       const index = Number(url.match(/frames\/(\d+)/)[1]);
@@ -720,6 +720,74 @@ test('a restored NOIRLab Auto review waits for screening and keeps saved exclusi
     assert.equal(untouched.draft().step, 'stars');
     untouched.cleanup();
   }
+});
+
+test('Auto skips star selection only for verified archive timing misses', async () => {
+  const name = 'K2-31 b', start = Date.parse('2023-09-23T01:00:00Z');
+  const frames = Array.from({ length: 12 }, (_, i) => ({ ...selectionReview.frames[0], path: 's' + i,
+    observed_at: new Date(start + i * 300000).toISOString() }));
+  const first = start / 86400000 + 2440587.5, last = first + 55 / 1440;
+  const period = 3, cycles = 100, periodUncertainty = 1e-8, tranmidUncertainty = 1e-5;
+  const edge = last + 80 / 1440 + 35 * (tranmidUncertainty + cycles * periodUncertainty);
+  const prep = { revision: 'rev', state: 'succeeded', completed: frames.length, total: frames.length, frames: {} };
+  const noEvents = verifiedEphemeris => Response.json({ events: [], paired: null, verifiedEphemeris });
+  const check = async ({ midpoint = last + .3, timing = {}, candidate = {}, publication = noEvents, options = {},
+    flagged = false, excluded_frames = [], preparation = prep, companion = false, late = false } = {}) => {
+    const extra = late ? [-1, 0, 1].map(i => ({ ...frames[0], path: 'late' + i,
+      observed_at: new Date((midpoint - 2440587.5) * 86400000 + i * 300000).toISOString() })) : [];
+    const all = [...frames, ...extra];
+    const excluded = [...excluded_frames, ...extra.map(frame => frame.path)];
+    const review = { ...selectionReview, frame_preparation: late ? { ...prep, completed: all.length, total: all.length } : preparation,
+      excluded_frames: excluded, frames: flagged ? [{ ...all[0], screening: { star_warning: 'Stars 99% fainter' } }, ...all.slice(1)] : all };
+    const ephemeris = { period, tranmid: midpoint - period * cycles, duration: 2, periodUncertainty, tranmidUncertainty, ...timing };
+    const draft = { ...selectionDraft, reference: 's0', step: flagged ? 'stars' : 'frames' };
+    const ui = selectionHarness(new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(draft)]]), {
+      auto: true, headless: true, execution: 'browser', jobSourceName: 'NOIRLab-night.zip', recheckFrames: true, review,
+      planetResponse: () => Response.json({ planets: [{ name }] }), publishedResponse: () => publication(ephemeris),
+      timingResponse: () => Response.json({ planet: name, candidates: [{ name, status: 'outside', windows: [], ...candidate },
+        ...(companion ? [{ name: 'K2-31 c', status: 'uncertain', windows: null }] : [])], ephemerides: { [name]: ephemeris } }), ...options });
+    const driver = () => ui.node('AutoReview').props;
+    await ui.settle();
+    await ui.tick(1000);
+    for (const step of ['frames', 'siblings']) {
+      if (driver().decision.step === step) {
+        driver().onStep(step);
+        await ui.settle();
+      }
+    }
+    const { decision } = driver();
+    assert.deepEqual(ui.draft().targetInputs, selectionDraft.targetInputs);
+    assert.deepEqual(ui.draft().comparisons, selectionDraft.comparisons);
+    assert.deepEqual(JSON.parse(ui.values.get('observation-session:job')).excluded, excluded);
+    assert.deepEqual(ui.starts, []);
+    ui.cleanup();
+    return decision;
+  };
+  for (const input of [{}, { flagged: true }, { midpoint: edge + 1 / 86400 },
+    { options: { jobSourceName: 'LCO-night.zip' } }, { midpoint: first - .2 },
+    { late: true, candidate: { status: 'overlap', windows: [[last + .2, last + .4]] } }]) {
+    const result = await check(input);
+    assert.equal(result.bad, 'No transit in these frames', JSON.stringify([input, result]));
+  }
+  for (const input of [{ midpoint: edge - 1 / 86400 }, { midpoint: last + 30 / 1440 }, { midpoint: first - 30 / 1440 },
+    { midpoint: last - 15 / 1440 }, { candidate: { status: 'uncertain', windows: null } }, { companion: true },
+    { timing: { published: null } }, { timing: { periodUncertainty: 0 } }, { timing: { duration: null } },
+    { late: true, candidate: { status: 'overlap', windows: [[last, last + .4]] } }, { preparation: { ...prep, completed: 11 } },
+    { options: { headless: false } }, { options: { reviewedBy: 'person' } }, { options: { jobSourceName: 'uploaded.zip' } },
+    { publication: () => new Response(null, { status: 503 }) }, { publication: () => Response.json({ events: [] }) },
+    { publication: () => noEvents(null) }, { publication: () => noEvents(undefined) },
+    ...['period', 'tranmid', 'duration', 'periodUncertainty', 'tranmidUncertainty'].map(key =>
+      ({ publication: ephemeris => noEvents({ ...ephemeris, [key]: ephemeris[key] + 1e-6 }) })),
+    { publication: () => Response.json({ events: [{ midpoint: last, uncertainty: .0001 }], source: 'forecast', paired: null }) }]) {
+    const result = await check(input);
+    assert.equal(result.step, 'stars', JSON.stringify([input, result]));
+  }
+  const guarded = await check({ flagged: true, candidate: { status: 'uncertain', windows: null } });
+  assert.equal(guarded.bad, undefined);
+  assert.match(guarded.message, /reference frame is flagged/);
+  const offline = await check({ flagged: true, publication: () => noEvents(null) });
+  assert.equal(offline.bad, undefined);
+  assert.match(offline.message, /reference frame is flagged/);
 });
 
 test('Auto skips confirmed empty transit windows for archive observations only', async () => {

@@ -684,19 +684,27 @@ test('the published-transit endpoint reports a transit EXOTIC would search away 
   assert.equal((await get('L 98-59 b', first, last)).status, 401); assert.equal(reads, 0);
   allowed = true;
   assert.equal((await get('L 98-59 b', last, first)).status, 422); assert.equal(reads, 0);
-  const { events, paired } = await (await get('L 98-59 b', first, last)).json();
+  const { events, paired, verifiedEphemeris } = await (await get('L 98-59 b', first, last)).json();
   assert.deepEqual(events, []);
+  assert.equal(verifiedEphemeris, null);
   assert.equal(paired.midpoint.toFixed(3), '2460700.397'); assert.equal(paired.searched.toFixed(5), '2460699.40515'); assert.equal(paired.inside, true);
   assert.deepEqual([paired.period, paired.periodUncertainty, paired.reference, paired.periodReference, paired.tranmidReference, paired.url],
     [2.25311419, 1.8e-7, 'Schwarz et al. 2026', 'Weisserman et al. 2026', 'Schwarz et al. 2026', 'https://ui.adsabs.harvard.edu/abs/Schwarzetal2026/abstract']);
-  //single publication or outage gives nothing
-  assert.equal((await (await get('WASP-12 b', first, last)).json()).paired, null);
+  const missing = await (await get('WASP-12 b', first, last)).json();
+  assert.equal(missing.paired, null); assert.equal(missing.verifiedEphemeris, null);
+  rows.shift();
+  const single = await (await get('L 98-59 b', first, last)).json();
+  assert.deepEqual(single.events, []); assert.equal(single.paired, null);
+  assert.deepEqual(single.verifiedEphemeris, exoticEphemeris(rows, 'L 98-59 b'));
   offline = true;
   const outage = await get('L 98-59 b', first, last);
-  assert.equal(outage.status, 200); assert.equal((await outage.json()).paired, null);
+  const fallback = await outage.json();
+  assert.equal(outage.status, 200); assert.deepEqual(fallback.events, []);
+  assert.equal(fallback.paired, null); assert.equal(fallback.verifiedEphemeris, null);
   //forecast used as published without nasa rows
   const before = reads, forecast = await (await get('TRAPPIST-1 f', 2457634.4, 2457634.7)).json();
   assert.deepEqual(forecast.events, [{ midpoint: 2457634.577744, uncertainty: 0.00043249 }]); assert.equal(forecast.paired, null); assert.equal(reads, before);
+  assert.equal(forecast.verifiedEphemeris, null);
 });
 
 test('a transit between disconnected visits must miss every exposure despite timing uncertainty', async () => {

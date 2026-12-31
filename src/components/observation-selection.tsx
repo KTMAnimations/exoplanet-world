@@ -15,7 +15,8 @@ import { ArrowLeft, ArrowRight, FlaskConical, LoaderCircle, Radio, Trash2 } from
 import type { JobRecord } from "@/lib/jobs";
 import type { FramePreparation, ObservationReview, ObservationSettings, Pixel, ReductionSelection } from "@/lib/reduction-selection";
 import type { FramePreview } from "@/lib/frames";
-import { exoticMidpoint, predictionOffsetMinutes, sequenceTooShort, siblingSummary, siblingTransits, siblingWarning, transitBetweenVisits, transitLostToGap, type TransitWindowMatch } from "@/lib/transit-window";
+import { CLOCK_ALLOWANCE_DAYS, exoticMidpoint, predictionOffsetMinutes, sequenceTooShort, siblingSummary, siblingTransits, siblingWarning,
+  transitBetweenVisits, transitLostToGap, type ExoticEphemeris, type TransitCandidate, type TransitWindowMatch } from "@/lib/transit-window";
 import { isArchiveSource } from "@/lib/archive-providers";
 import { mayPrefillPlanet, recommendPlanet, restoredPlanetChoice, type PlanetChoice, type PlanetRecommendation } from "@/lib/planet-recommendation";
 import type { PlanetIdentity } from "@/lib/planet-identity";
@@ -67,6 +68,25 @@ type Props = {
   recheckFrames?: boolean;
   onAuto?: (status: AutoReviewStatus) => void;
 };
+
+//bound every retained exposure including outliers
+function missesArchiveTransit(first: number, last: number, ephemeris: ExoticEphemeris, candidate: TransitCandidate, screened: boolean) {
+  const { period, tranmid, duration, periodUncertainty, tranmidUncertainty } = ephemeris;
+  const { status, windows } = candidate;
+  if (ephemeris.published !== undefined || !duration || !periodUncertainty || !tranmidUncertainty
+      || !(tranmid > 2400000 && tranmid < 2500000 && duration > 0 && duration / 24 < period / 2
+        && periodUncertainty > 0 && tranmidUncertainty > 0)
+      || !Array.isArray(windows)) return false;
+  if (status === "outside") {
+    if (windows.length) return false;
+  } else if (status !== "overlap" || !screened || !windows.length || !windows.every(range => Array.isArray(range)
+      && range.length === 2 && range.every(Number.isFinite) && range[0] < range[1] && (range[1] < first || range[0] > last))) return false;
+  const cycle = Math.floor((first - tranmid) / period);
+  const previous = tranmid + cycle * period;
+  const margin = duration / 48 + CLOCK_ALLOWANCE_DAYS
+    + 35 * (tranmidUncertainty + Math.max(Math.abs(cycle), Math.abs(cycle + 1)) * periodUncertainty);
+  return first - previous > margin && previous + period - last > margin;
+}
 
 function preferredCentralReference(frames: ObservationReview["frames"], excluded: string[]) {
   const skipped = new Set(excluded);
@@ -207,14 +227,14 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   type PairedTransit = { midpoint: number; uncertainty: number | null; inside: boolean; searched: number; period: number; periodUncertainty: number | null;
     reference: string | null; url: string | null; periodReference: string | null; tranmidReference: string | null };
   type PublishedChoice = { midpoint: number; uncertainty: number; source: string; label: string; period?: number; periodUncertainty?: number };
-  const [publishedTransit, setPublishedTransit] = useState<{ key: string; event: PublishedChoice | null; paired: PairedTransit | null } | null>(null);
+  const [publishedTransit, setPublishedTransit] = useState<{ key: string; event: PublishedChoice | null; paired: PairedTransit | null; verifiedEphemeris?: ExoticEphemeris | null } | null>(null);
   const publishedKey = planetName && !isCandidate(planetName) && spanStart !== undefined && spanEnd !== undefined ? `${planetName}\n${spanStart}\n${spanEnd}` : "";
   useEffect(() => {
     if (!publishedKey || spanStart === undefined || spanEnd === undefined) return;
     const abort = new AbortController();
     void globalThis.fetch(`/api/published-transit?${new URLSearchParams({ planet: planetName, start: String(spanStart), end: String(spanEnd) })}`, { cache: "no-store", signal: AbortSignal.any([abort.signal, AbortSignal.timeout(60_000)]) })
       .then(response => response.ok ? response.json() : null)
-      .then((data: { events?: { midpoint: number; uncertainty: number }[]; source?: string; paired?: PairedTransit | null } | null) => {
+      .then((data: { events?: { midpoint: number; uncertainty: number }[]; source?: string; paired?: PairedTransit | null; verifiedEphemeris?: ExoticEphemeris | null } | null) => {
         if (abort.signal.aborted) return;
         const paired = data?.paired ?? null;
         //worker needs time inside frames with uncertainties
@@ -225,7 +245,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           ? { ...data.events[0], source: data.source, label: `Published TTV forecast, ${data.source}` }
           : own ? { midpoint: own.midpoint, uncertainty: own.uncertainty!, period: own.period, periodUncertainty: own.periodUncertainty!,
             source: own.url ?? "https://exoplanetarchive.ipac.caltech.edu/", label: own.url && archive.length + own.url.length < 198 ? `${archive}, ${own.url}` : archive } : null;
-        setPublishedTransit({ key: publishedKey, event: found, paired });
+        setPublishedTransit({ key: publishedKey, event: found, paired,
+          verifiedEphemeris: Array.isArray(data?.events) && !data.events.length && data.paired === null ? data.verifiedEphemeris : null });
         //drop saved time when it stops matching
         setSettings(current => current?.planet_name.trim() === planetName && current.mid_transit !== undefined && current.mid_transit !== found?.midpoint
           ? { ...current, mid_transit: undefined, mid_transit_uncertainty: undefined, mid_transit_source: undefined, mid_transit_period: undefined, mid_transit_period_uncertainty: undefined } : current);
@@ -1114,9 +1135,10 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     }
     //close too short sequences before frame checks
     if (tooShort && transitUnusable) return unusable(transitUnusable.bad, transitUnusable.note);
-    if (headless && isArchiveSource(job.sourceName) && keptTimes.length === retained.length
-        && !ownParameters && !chosenMidTransit && !pairedTransit && siblingTiming?.revision === review.revision) {
-      const candidate = siblingTiming.match.candidates.find(candidate => planetCatalogKey(candidate.name) === planetCatalogKey(planetName));
+    const archiveTiming = headless && isArchiveSource(job.sourceName) && keptTimes.length === retained.length
+      && !ownParameters && !chosenMidTransit && !pairedTransit && siblingTiming?.revision === review.revision ? siblingTiming : null;
+    if (archiveTiming) {
+      const candidate = archiveTiming.match.candidates.find(candidate => planetCatalogKey(candidate.name) === planetCatalogKey(planetName));
       if (publishedKey && publishedTransit?.key === publishedKey && !forecastTransit
           && transitBetweenVisits(keptTimes, catalogEphemeris, candidate)) {
         return unusable("Too little transit coverage", "The predicted transit falls entirely between observing blocks.");
@@ -1146,8 +1168,28 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         }
       }
       const flagged = retainedWarnings.map(item => item.path);
+      const savedReference = recheckNoirlab && reference && flagged.includes(reference.path) && (targetInputs.some(Boolean) || comparisons.length);
+      //stop only after exclusions settle
+      const checked = framePreparation?.state === "succeeded" && framePreparation.revision === review.revision
+        && framePreparation.completed === review.frames.length && framePreparation.total === review.frames.length
+        && !frameReviewError && reference;
+      const singlePlanet = currentPlanetLookup?.state === "resolved" && currentPlanetLookup.choices?.length === 1
+        && currentPlanetLookup.choices[0] === planetName && planetChoice?.source !== "manual";
+      if (checked && singlePlanet && (!flagged.length || savedReference) && job.reviewedBy !== "person"
+          && archiveTiming?.planet === planetName && autoSiblings === siblingKey && archiveTiming.match.candidates.length === 1
+          && archiveTiming.match.candidates[0].name === planetName && publishedKey && !forecastTransit
+          && transitUnusable && transitTiming && !transitTiming.inside && !transitTiming.partial
+          && spanStart !== undefined && spanEnd !== undefined && catalogEphemeris
+          && missesArchiveTransit(spanStart, spanEnd, catalogEphemeris, archiveTiming.match.candidates[0], excluded.length > 0)) {
+        const verified = publishedTransit?.key === publishedKey && publishedTransit.verifiedEphemeris;
+        if (verified && verified.published === undefined && verified.period === catalogEphemeris.period && verified.tranmid === catalogEphemeris.tranmid
+            && verified.duration === catalogEphemeris.duration && verified.periodUncertainty === catalogEphemeris.periodUncertainty
+            && verified.tranmidUncertainty === catalogEphemeris.tranmidUncertainty) return unusable(transitUnusable.bad, transitUnusable.note);
+        if (savedReference && publishedTransit?.key !== publishedKey)
+          return wait("Checking published transit times", 2 * 60_000, "Could not check published transit times.");
+      }
       if (flagged.length) {
-        if (recheckNoirlab && reference && flagged.includes(reference.path) && (targetInputs.some(Boolean) || comparisons.length))
+        if (savedReference)
           return stop("The saved reference frame is flagged. Review it before changing the selected stars.");
         const kept = retained.length - flagged.length;
         if (kept < Math.max(1, review.minimum_fit_frames ?? 1)) return stop(`${flagged.length} of ${retained.length} frames are flagged. Excluding them leaves ${kept}, too few for EXOTIC.`);
