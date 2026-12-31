@@ -2,6 +2,7 @@
 from collections import Counter, OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
+from copy import copy
 from datetime import date, datetime, timezone
 from functools import partial
 import hashlib
@@ -129,20 +130,46 @@ class Client:
         self.searches = OrderedDict()
         self.lock = Lock()
         self.on_request = None
+        self.selection_deadline = None
+
+    def for_selection(self):
+        #share caches without changing background requests
+        selected = copy(self)
+        if self.on_request is None:
+            selected.selection_deadline = time.monotonic() + 80
+        return selected
+
+    def _request(self, session, method, url, **arguments):
+        #retry stalled metadata before web timeout
+        limits = (20, 20, 60) if self.selection_deadline is not None else (60,)
+        for attempt, read in enumerate(limits, 1):
+            connect = 10
+            if self.selection_deadline is not None:
+                remaining = self.selection_deadline - time.monotonic()
+                if remaining <= 1:
+                    raise ArchiveReadTimeout("NOIRLab is responding too slowly. Try again later.")
+                connect = min(connect, remaining / 3)
+                read = min(remaining - connect, read)
+            try:
+                return session.request(method, url, stream=True, timeout=(connect, read), allow_redirects=False, **arguments)
+            except requests.ReadTimeout:
+                if attempt == len(limits):
+                    raise
 
     def _call(self, method, url, *, session=None, **arguments):
         if self.on_request:
             self.on_request()
         try:
             with (self.session_factory() if session is None else nullcontext(session)) as session:
-                with session.request(method, url, stream=True, timeout=(10, 60), allow_redirects=False, **arguments) as response:
+                with self._request(session, method, url, **arguments) as response:
                     if response.status_code == 429 or response.status_code >= 500:
                         raise ArchiveUnavailable("NOIRLab's archive is unavailable. Try again later.")
                     if response.status_code == 400:
                         raise ValueError("NOIRLab rejected the archive search.")
                     if response.status_code in (403, 404):
                         raise ValueError("NOIRLab has no public record of this file.")
-                    data = read_response(response, 96 * 1024**2)
+                    seconds = self.selection_deadline - time.monotonic() if self.selection_deadline is not None else 180
+                    data = read_response(response, 96 * 1024**2, seconds=seconds)
             return json.loads(data)
         except requests.ReadTimeout as error:
             raise ArchiveReadTimeout("NOIRLab is responding too slowly. Try again later.") from error
@@ -644,6 +671,8 @@ def select(run_id_value, search, *, source=None, today=None):
     if not re.fullmatch(r"[a-f0-9]{64}", str(run_id_value)):
         raise ValueError("Choose a NOIRLab sequence from the results.")
     search = query(**search)
+    if isinstance(source, Client):
+        source = source.for_selection()
     rows = source.night_rows(search["telescope"], search["instrument"], search["night"])
     with source.header_reader() as (header, calibration_headers):
         return _select_frames(_night_frames(rows, today), run_id_value, search, header, calibration_headers)

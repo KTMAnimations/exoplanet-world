@@ -244,6 +244,63 @@ class SearchTests(unittest.TestCase):
                 noirlab.Client().night_rows("ct09m", "ccd_imager", "2018-01-06")
             self.assertIs(type(result.exception), expected)
 
+    def test_selection_retries_only_stalled_metadata_and_keeps_the_pinned_files(self):
+        rows = fixture("night-soi-2008-08-22.json")
+        headers = fixture("headers-soi-563.json")
+        run = next(r for r in noirlab.group_runs(rows[1:], today=TODAY) if r["frames"] >= 10)
+        expected = noirlab.select(run["id"], run["query"], today=TODAY, source=FakeClient(
+            {("soar", "soi", "2008-08-22"): rows[1:]}, {r["md5sum"]: headers for r in rows[1:]}))
+        stalled = next(f["id"] for f in expected["files"] if f["role"] == "flat")
+        client = noirlab.Client()
+        calls = []
+
+        def respond(method, url, **options):
+            key = url.split("/")[-2] if method == "GET" else "night"
+            calls.append(key)
+            if key in ("night", stalled) and calls.count(key) == 1:
+                raise requests.ReadTimeout()
+            return Response(200, json.dumps(rows if method == "POST" else headers).encode())
+
+        with patch.object(requests.Session, "request", side_effect=respond):
+            for _ in range(2):
+                self.assertEqual(noirlab.select(run["id"], run["query"], source=client, today=TODAY), expected)
+            self.assertEqual(calls.count("night"), 2)
+            self.assertEqual(calls.count(stalled), 2)
+            self.assertEqual(len(calls), 4 + sum(expected["calibration"].values()))
+            self.assertIsNone(client.selection_deadline)
+
+    def test_selection_deadline_includes_all_header_attempts(self):
+        client = noirlab.Client()
+        with patch.object(noirlab.time, "monotonic", return_value=100.) as now, \
+                patch.object(requests.Session, "request", side_effect=requests.ReadTimeout()) as request:
+            selected = client.for_selection()
+            with self.assertRaises(noirlab.ArchiveReadTimeout):
+                selected.header("a" * 32)
+            self.assertEqual(request.call_count, 3)
+            now.return_value = 177.
+            with self.assertRaises(noirlab.ArchiveReadTimeout):
+                selected.header("b" * 32)
+            self.assertLessEqual(sum(request.call_args.kwargs["timeout"]), 3)
+            now.return_value = 180.
+            with self.assertRaises(noirlab.ArchiveReadTimeout):
+                selected.header("c" * 32)
+            self.assertEqual(request.call_count, 6)
+            self.assertFalse(client.headers)
+
+    def test_selection_respects_budget_and_server_outages(self):
+        client = noirlab.Client()
+        for status in (400, 403, 429, 503):
+            with patch.object(requests.Session, "request", return_value=Response(status)) as request, self.assertRaises(ValueError):
+                client.for_selection().header("f" * 32)
+            request.assert_called_once()
+        for budget in (False, True):
+            client.on_request = (lambda: None) if budget else None
+            with patch.object(requests.Session, "request", side_effect=requests.ReadTimeout()) as request, \
+                    self.assertRaises(noirlab.ArchiveReadTimeout):
+                (client.for_selection() if budget else client).header("d" * 32)
+            request.assert_called_once()
+            self.assertEqual(request.call_args.kwargs["timeout"], (10, 60))
+
     def test_header_requests_json_once_per_file(self):
         urls = []
 

@@ -40,6 +40,8 @@ SOI exposures sometimes keep the same target label after a slew. For groups of a
 
 Biases and flats must match the same night and readout. For dual-amplifier Tek2K windows the importer prefers a complete set of colour-balanced flats from the same filter wheel position. For single-amplifier Tek2K windows, calibration masks zero-response pixels even when subtracting the average bias leaves a small positive rounding error.
 
+Selecting a run checks its night and detector headers against the archive. If a response stalls before its headers arrive, the worker can retry that lookup twice within an 80-second window shared by the selection. Background searches and rate limits keep their normal backoff.
+
 The worker can import two NOIRLab observations at once, sharing up to four simultaneous frame requests. Other archives use separate import slots. Each account can have one active or queued download across all archives. Verified frames are saved as they finish so a retry can reuse them, even if an earlier frame timed out. The published observation keeps the original frame order.
 
 With enough memory, the next transfer can start while the worker converts a frame. At most two frames are converted at once. The worker checks science pixels during lossless verification or while reading a saved frame on retry. Inspection reuses warnings and up to 100,000 header cards per import for unchanged files. Replaced files go through the full integrity and image checks.
