@@ -77,6 +77,23 @@ export class DiskStore {
     }
   }
 
+  atomicFrameUpdate(append) {
+    this.begin();
+    try {
+      this.db.exec("SAVEPOINT frame_update");
+      if (append() !== true) throw new Error("Could not finish the frame checkpoint.");
+      this.db.exec("RELEASE frame_update");
+    } catch (error) {
+      try { this.db.exec("ROLLBACK TO frame_update; RELEASE frame_update"); }
+      catch {
+        //sqlite can automatically roll back
+        this.failed = true;
+        try { this.rollback(); } catch { this.transaction = false; }
+      }
+      throw error;
+    }
+  }
+
   checkpoint() {
     if (this.transaction) {
       if (this.failed) {

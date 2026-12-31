@@ -4,6 +4,8 @@ import gzip
 import json
 from pathlib import Path
 import re
+import stat
+import sys
 import uuid
 import zlib
 from tempfile import TemporaryDirectory
@@ -115,6 +117,78 @@ def warm_archive_frame(root, runtime, path, checksum, source, *, playback=True, 
         return destination.is_file()
 
 
+def _checkpoint_version(path):
+    try:
+        info = path.lstat()
+        if stat.S_ISREG(info.st_mode) and info.st_ino:
+            return (info.st_ino, info.st_size, info.st_mtime_ns)
+    except (OSError, MemoryError, OverflowError):
+        pass
+    return None
+
+
+class _DiskCheckpoint:
+    """append rows within a browser filesystem savepoint"""
+    def __init__(self, atomic):
+        self.atomic = atomic
+        self.version = None
+        self.capacity = 0
+
+    def write(self, path, control, rows, additions):
+        prefix = control[:-1] + b',"frames":{'
+        frames, samples = rows["frames"], rows["_measurements"]
+        if len(prefix) > 1024 or len(frames) > 16 * 1024**2:
+            self.version = None
+            return False
+        #json whitespace keeps both offsets stable
+        prefix = prefix.ljust(1024)
+        if (self.version and additions and len(frames) <= self.capacity
+                and _checkpoint_version(path) == self.version):
+            changes = ((0, prefix),
+                       (len(prefix) + len(frames) - len(additions["frames"]), additions["frames"] + b'}'),
+                       (self.version[1] - 2, additions["_measurements"] + b'}}'))
+
+            def append():
+                with path.open("r+b", buffering=0) as stream:
+                    for position, data in changes:
+                        stream.seek(position)
+                        if stream.write(data) != len(data):
+                            raise OSError("Could not save the frame checks")
+                return True
+
+            if self.atomic(str(path), self.version[0], append):
+                self.version = _checkpoint_version(path)
+                return True
+
+        #grow occasionally through atomic file replacement
+        padding = 128 * 1024
+        capacity = len(frames) + padding
+        temporary = path.with_suffix(".tmp")
+        try:
+            snapshot = b"".join((prefix, frames, b'}', b' ' * padding, b',"_measurements":{', samples, b'}}'))
+        except MemoryError:
+            self.version = None
+            return False
+        if temporary.write_bytes(snapshot) != len(snapshot):
+            raise OSError("Could not save the frame checks")
+        temporary.replace(path)
+        self.capacity = capacity
+        self.version = _checkpoint_version(path)
+        return True
+
+
+def _disk_checkpoint(total):
+    if sys.platform == "emscripten" and total >= 256:
+        try:
+            from pyodide_js import FS
+            atomic = getattr(FS, "updateFrameCheckpoint", None)
+            if callable(atomic):
+                return _DiskCheckpoint(atomic)
+        except (ImportError, AttributeError):
+            pass
+    return None
+
+
 class Preparation:
     def __init__(self, root, revision, runtime=None):
         self.root = root
@@ -159,6 +233,7 @@ class Preparation:
         self.token = str(uuid.uuid4())
         self.source_hashes = {}
         self.encoded = None
+        self.disk_checkpoint = _disk_checkpoint(self.payload["total"])
 
     def status(self):
         status = FramePreparation.public(self.payload)
@@ -253,12 +328,16 @@ class Preparation:
 
         #completed rows stay immutable until screening
         fields = ("frames", "_measurements")
+        additions = {}
         if self.encoded is None:
             self.encoded = {key: bytearray(encode(payload[key])[1:-1]) for key in fields}
         else:
             for key in fields:
-                self.encoded[key].extend(b"," + encode({name: payload[key][name]})[1:-1])
+                additions[key] = b"," + encode({name: payload[key][name]})[1:-1]
+                self.encoded[key].extend(additions[key])
         control = encode({k: v for k, v in payload.items() if k not in fields})
+        if self.disk_checkpoint and self.disk_checkpoint.write(path, control, self.encoded, additions):
+            return
         temporary = path.with_suffix(".tmp")
         temporary.write_bytes(b"".join((control[:-1], b',"frames":{', self.encoded["frames"],
                                         b'},"_measurements":{', self.encoded["_measurements"], b'}}')))

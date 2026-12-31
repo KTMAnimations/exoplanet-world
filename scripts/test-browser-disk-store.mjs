@@ -160,6 +160,59 @@ test('truncation discards old tail bytes and sparse extension reads as zeros', (
   } finally { store.close(); }
 });
 
+test('frame updates roll back together and keep previous in-flight work', () => {
+  const { store, id } = fixture();
+  const original = randomBytes(DISK_BLOCK_BYTES + 91);
+  const changed = Uint8Array.of(7, 8, 9);
+  const snapshot = () => {
+    const bytes = new Uint8Array(store.entry(id).size);
+    store.read(id, bytes, 0, bytes.length, 0);
+    return hash(bytes);
+  };
+  try {
+    store.write(id, original, 0, original.length, 0);
+    store.checkpoint();
+    store.update(id, { timestamp: 12345 });
+    const append = () => {
+      store.write(id, changed, 0, changed.length, 0);
+      store.write(id, changed, 0, changed.length, original.length);
+    };
+    assert.throws(() => store.atomicFrameUpdate(() => { append(); throw Error('interrupted'); }), /interrupted/);
+    assert.equal(snapshot(), hash(original));
+    assert.equal(store.entry(id).timestamp, 12345);
+    assert.throws(() => store.atomicFrameUpdate(append), /checkpoint/);
+    assert.equal(snapshot(), hash(original));
+    store.atomicFrameUpdate(() => { append(); return true; });
+    assert.notEqual(snapshot(), hash(original));
+    store.rollback();
+    assert.equal(snapshot(), hash(original));
+  } finally { store.close(); }
+});
+
+test('full disk during a frame update preserves the previous durable bytes', () => {
+  const { store, id, path } = fixture();
+  const original = randomBytes(DISK_BLOCK_BYTES);
+  try {
+    store.write(id, original, 0, original.length, 0);
+    store.checkpoint();
+    const limit = store.db.selectValue('PRAGMA page_count');
+    store.db.exec('PRAGMA max_page_count=' + limit);
+    assert.throws(() => store.atomicFrameUpdate(() => {
+      store.write(id, Uint8Array.of(1, 2), 0, 2, 0);
+      store.write(id, original, 0, original.length, original.length);
+      return true;
+    }), /full/i);
+    assert.equal(store.failed, true);
+  } finally { store.close(); }
+  const reopened = new DiskStore(new sqlite.oo1.DB(path, 'w'));
+  try {
+    const restored = new Uint8Array(original.length);
+    assert.equal(reopened.entry(id).size, original.length);
+    reopened.read(id, restored, 0, restored.length, 0);
+    assert.equal(hash(restored), hash(original));
+  } finally { reopened.close(); }
+});
+
 test('committed data survives reopening and interrupted changes roll back atomically', () => {
   const { store, id, path } = fixture();
   const original = randomBytes(DISK_BLOCK_BYTES + 93);

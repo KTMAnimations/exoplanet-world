@@ -100,12 +100,42 @@ for index in range({args.mib // 16}):
         assert hashlib.file_digest(file, 'sha256').hexdigest() == expected
     if index % 8 == 0: print('Verified MiB:', (index + 1) * 16, flush=True)
 with open('/disk/saved.txt', 'w') as file: file.write('committed')
+with open('/disk/frame-preparation.json', 'wb') as file: file.write(json.dumps(dict(saved=1)).encode())
 json.dumps(dict(frames={args.mib // 16}, bytes={args.mib // 16} * 16 * 1024**2))
 '''))
             assert actual['pythonBytes'] < 160 * 1024**2, actual
             assert actual['sqliteBytes'] < 64 * 1024**2, actual
             print('PASS: real disk writes/reads and bounded memory:', actual, flush=True)
-            await page.evaluate('body=>diskRPC(body)', dict(code="with open('/disk/saved.txt','w') as file: file.write('uncommitted')\nTrue"))
+            await page.evaluate('body=>diskRPC(body)', dict(code='''
+from pathlib import Path
+from pyodide_js import FS
+file = Path('/disk/frame-preparation.json')
+inode = file.stat().st_ino
+def append():
+    with file.open("r+b") as output:
+        output.seek(-2, 2)
+        output.write(b"2")
+    return True
+def interrupted():
+    append()
+    raise OSError("interrupted snapshot")
+assert not FS.updateFrameCheckpoint(str(file), inode + 1, append)
+assert not FS.updateFrameCheckpoint('/disk/saved.txt', inode, append)
+with file.open("rb") as reader:
+    assert not FS.updateFrameCheckpoint(str(file), inode, append)
+    assert json.loads(reader.read()) == dict(saved=1)
+try:
+    FS.updateFrameCheckpoint(str(file), inode, interrupted)
+except Exception as error:
+    assert "interrupted snapshot" in str(error)
+else:
+    raise AssertionError("Expected rollback after interrupted snapshot")
+assert json.loads(file.read_text()) == dict(saved=1)
+assert FS.updateFrameCheckpoint(str(file), inode, append)
+assert json.loads(file.read_text()) == dict(saved=2)
+Path('/disk/saved.txt').write_text('uncommitted')
+True
+'''))
             await page.evaluate('diskWorker.terminate();openDisk()')
             #terminate frees opfs handles
             for attempt in range(20):
@@ -119,6 +149,8 @@ json.dumps(dict(frames={args.mib // 16}, bytes={args.mib // 16} * 16 * 1024**2))
                     await page.evaluate('diskWorker.terminate();openDisk()')
             restored = await page.evaluate('body=>diskRPC(body)', dict(code="open('/disk/saved.txt').read()"))
             assert restored['result'] == 'committed', restored
+            checkpoint = await page.evaluate('body=>diskRPC(body)', dict(code="open('/disk/frame-preparation.json').read()"))
+            assert json.loads(checkpoint['result']) == dict(saved=1), checkpoint
             checked = await page.evaluate('body=>diskRPC(body)', dict(code=f'''
 import hashlib
 with open('/disk/frame-{args.mib // 16 - 1:04d}.fits','rb') as file:

@@ -171,6 +171,115 @@ class BrowserParallelPreparationTests(unittest.TestCase):
         resumed.commit(resumed.measure(0, playback=False))
         self.assertEqual(json.loads(path.read_text()), resumed.payload)
 
+    def test_partial_disk_snapshots_resume_replaced_old_and_incompatible_files(self):
+        from app.browser_frame_preparation import _DiskCheckpoint
+        from app.frame_preparation import FramePreparation
+        from zipfile import ZipFile
+        root = self.root / "checkpoint"
+        fixtures.BrowserFramePreviewTests.preparation_dataset(root, 65)
+        revision = review_revision(json.loads((root / "observation-review.json").read_text()))
+        path = root / "frame-preparation.json"
+        updates = []
+
+        def atomic(name, inode, append):
+            self.assertEqual(Path(name), path.resolve())
+            self.assertEqual(inode, path.stat().st_ino)
+            self.assertTrue(append())
+            updates.append(inode)
+            return True
+
+        def commit(index, warning=None):
+            context.commit({"token": context.token, "revision": revision, "index": index,
+                            "info": {"view": "uploaded", "warning": warning},
+                            "measurement": {"unavailable": "fixture"}}, incremental=True)
+            self.assertEqual(json.loads(path.read_text()), context.payload)
+
+        context = Preparation(root, revision)
+        commit(10)
+        #legacy checkpoint starts a fresh layout
+        context = Preparation(root, revision)
+        context.disk_checkpoint = _DiskCheckpoint(atomic)
+        commit(2)
+        self.assertEqual(updates, [])
+        commit(30, 'Quoted "message" \n Ω')
+        self.assertEqual(len(updates), 1)
+        snapshot = self.root / "partial.zip"
+        engine.snapshot(root, snapshot)
+        with ZipFile(snapshot) as archive:
+            self.assertEqual(archive.read(path.name), path.read_bytes())
+        FramePreparation.write(path, context.payload)
+        commit(1)
+        self.assertEqual(len(updates), 1)
+        commit(4, "x" * 150000)
+        self.assertEqual(len(updates), 1)
+        #busy readers keep their original snapshot
+        with path.open("rb") as old, patch.object(context.disk_checkpoint, "atomic", return_value=False) as refused:
+            before = path.read_bytes()
+            commit(20)
+            refused.assert_called_once()
+            self.assertEqual(old.read(), before)
+        resumed = Preparation(root, revision)
+        self.assertEqual(resumed.plan()["remaining"], [i for i in range(65) if i not in (10, 2, 30, 1, 4, 20)])
+        for index in resumed.plan()["remaining"]:
+            commit(index)
+        self.assertEqual(context.payload["state"], "succeeded")
+        self.assertEqual(path.read_bytes(), json.dumps(context.payload, allow_nan=False, separators=(",", ":")).encode())
+        FramePreparation.write(path, {**context.payload, "version": -1, "state": "preparing"})
+        context = Preparation(root, revision)
+        self.assertEqual(context.plan()["remaining"], list(range(65)))
+        context.disk_checkpoint = _DiskCheckpoint(atomic)
+        commit(4)
+        self.assertEqual(context.payload["completed"], 1)
+
+    def test_disk_checkpoints_require_a_supported_browser_and_long_sequence(self):
+        from app.browser_frame_preparation import _disk_checkpoint
+        from types import SimpleNamespace
+        fs = SimpleNamespace()
+        with patch("sys.platform", "emscripten"), patch.dict("sys.modules", {"pyodide_js": SimpleNamespace(FS=fs)}):
+            self.assertIsNone(_disk_checkpoint(512))
+            fs.updateFrameCheckpoint = lambda *args: False
+            self.assertIsNone(_disk_checkpoint(255))
+            disk = _disk_checkpoint(256)
+            control = json.dumps({"state": "preparing", "message": "x" * 1024}).encode()
+            self.assertFalse(disk.write(self.root / "unused", control, {"frames": b"", "_measurements": b""}, {}))
+        self.assertIsNone(_disk_checkpoint(512))
+
+    def test_short_disk_write_retries_from_last_committed_snapshot(self):
+        from app.browser_frame_preparation import _DiskCheckpoint
+        from contextlib import contextmanager
+        from types import SimpleNamespace
+        root = self.root / "short"
+        fixtures.BrowserFramePreviewTests.preparation_dataset(root, 65)
+        revision = review_revision(json.loads((root / "observation-review.json").read_text()))
+        path = root / "frame-preparation.json"
+        context = Preparation(root, revision)
+        original = Path.open
+
+        @contextmanager
+        def short_write():
+            with original(path, "r+b", buffering=0) as stream:
+                yield SimpleNamespace(seek=stream.seek, write=lambda chunk: stream.write(chunk[:-1]))
+
+        def atomic(name, inode, append):
+            before = path.read_bytes()
+            try:
+                with patch.object(Path, "open", return_value=short_write()):
+                    return append()
+            except OSError:
+                path.write_bytes(before)
+                raise
+
+        context.disk_checkpoint = _DiskCheckpoint(atomic)
+        context.commit(context.measure(7, playback=False))
+        before = path.read_bytes()
+        request = context.measure(9, playback=False)
+        with self.assertRaisesRegex(OSError, "save the frame checks"):
+            context.commit(request)
+        self.assertEqual(path.read_bytes(), before)
+        self.assertEqual(context.payload, json.loads(before))
+        self.assertEqual(context.commit(request)["completed"], 2)
+        self.assertEqual(json.loads(path.read_text()), context.payload)
+
     def test_incremental_progress_is_opt_in_and_final_screening_is_complete(self):
         from app import browser_frame_preparation
         request = {"jobId": "job", "revision": self.revision, "token": self.context.token, "playback": False}

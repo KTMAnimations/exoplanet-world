@@ -30,7 +30,18 @@ export async function mountDisk(python, root, key, wasmURL, onError, preparedSql
     //unlinked open files belonged to interrupted process
     for (const entry of db.selectObjects('SELECT id FROM entries WHERE parent IS NULL AND id != 1')) store.remove(entry.id);
     store.checkpoint();
-    python.FS.mount(createDiskFilesystem(python.FS, store, onError), {}, root);
+    const filesystem = createDiskFilesystem(python.FS, store, onError);
+    python.FS.mount(filesystem, {}, root);
+    if (Object.isExtensible(python.FS) && typeof python.FS.lookupPath === 'function' && typeof python.FS.isFile === 'function') {
+      python.FS.updateFrameCheckpoint = (path, inode, append) => {
+        if (path !== `${root}/frame-preparation.json`) return false;
+        const node = python.FS.lookupPath(path).node;
+        if (node.id !== inode || filesystem.nodes.get(node.diskId) !== node
+            || node.diskOpens || !python.FS.isFile(node.mode)) return false;
+        store.atomicFrameUpdate(append);
+        return true;
+      };
+    }
   } catch (error) { if (store) store.close(); else db.close(); throw error; }
   store.memoryBytes = () => sqlite.wasm.heap8u().buffer.byteLength;
   return store;
