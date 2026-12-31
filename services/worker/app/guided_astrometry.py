@@ -235,6 +235,80 @@ def _soi_candidates(bright, detect, coordinates, initial, width, height, event, 
     return _soi_cross_pass(attempts, initial, width, height)
 
 
+def _no_triangle_consensus(data, model, threshold, minimum):
+    """Can every three-point similarity be ruled out?"""
+    if (threshold != 2 or minimum != 10 or data.ndim != 3 or data.shape[1:] != (3, 2)
+            or not 80 <= len(data) <= 5000 or data.dtype.kind not in "iu"):
+        return False
+    source, target = model.source, model.target
+    for points in (source, target):
+        if (type(points) is not np.ndarray or points.dtype != np.float64 or points.shape[1:] != (2,)
+                or not 12 <= len(points) <= 60 or not np.all(np.abs(points) <= 65536)):
+            return False
+    #closed form planar similarity per triangle
+    s, d = source[data[:, :, 0]], target[data[:, :, 1]]
+    cent_s, cent_d = s.mean(axis=1), d.mean(axis=1)
+    x, y = (s - cent_s[:, None, :]).transpose(2, 0, 1)
+    u, v = (d - cent_d[:, None, :]).transpose(2, 0, 1)
+    norm = np.sum(x*x + y*y, axis=1)
+    if np.any(norm < 1):
+        return False
+    a = np.sum(x*u + y*v, axis=1) / norm
+    b = np.sum(x*v - y*u, axis=1) / norm
+    if not np.all(a*a + b*b <= 100**2):
+        return False
+    tx = cent_d[:, 0] - a*cent_s[:, 0] + b*cent_s[:, 1]
+    ty = cent_d[:, 1] - b*cent_s[:, 0] - a*cent_s[:, 1]
+    #bound residuals with oversized boxes
+    #include the seed among possible votes
+    sx, sy = s[:, 0, :].T
+    dx, dy = d[:, 0, :].T
+    bound = 2 * threshold
+    for start in range(0, len(data), 64):
+        part = slice(start, start + 64)
+        hits = abs(a[part, None]*sx - b[part, None]*sy + tx[part, None] - dx) < bound
+        hits &= abs(b[part, None]*sx + a[part, None]*sy + ty[part, None] - dy) < bound
+        #test remaining corners only for survivors
+        i, j = np.nonzero(hits)
+        if len(j) < minimum:
+            continue
+        i += start
+        for vertex in (1, 2):
+            xx, yy = s[j, vertex].T
+            keep = abs(a[i]*xx - b[i]*yy + tx[i] - d[j, vertex, 0]) < bound
+            keep &= abs(b[i]*xx + a[i]*yy + ty[i] - d[j, vertex, 1]) < bound
+            i, j = i[keep], j[keep]
+        if len(i) >= minimum and np.bincount(i - start).max() >= minimum:
+            return False
+    return True
+
+
+def _catalog_transform(points, catalog):
+    from types import FunctionType
+    import astroalign
+    import skimage
+    find = astroalign.find_transform
+    if (astroalign.__version__ != "2.6.2" or np.__version__ != "1.26.4" or skimage.__version__ not in ("0.23.2", "0.24.0")
+            or not isinstance(find, FunctionType) or find.__module__ != "astroalign"):
+        return find(points, catalog, max_control_points=60)
+    original = astroalign._ransac
+
+    def screen(data, model, thresh, min_matches):
+        try:
+            with np.errstate(all="raise"):
+                ruled_out = type(model) is astroalign._MatchTransform and _no_triangle_consensus(data, model, thresh, min_matches)
+        except (ArithmeticError, ValueError, IndexError, TypeError, MemoryError):
+            ruled_out = False
+        if ruled_out:
+            raise astroalign.MaxIterError("No catalog triangle has enough matching neighbors.")
+        return original(data, model, thresh, min_matches)
+
+    #isolate screening from photometric registration
+    scoped = FunctionType(find.__code__, {**find.__globals__, "_ransac": screen}, find.__name__, find.__defaults__, find.__closure__)
+    scoped.__kwdefaults__ = find.__kwdefaults__
+    return scoped(points, catalog, max_control_points=60)
+
+
 def match_field(points, coordinates, initial, width, height, event, progress=lambda message: None):
     import astroalign
     from scipy.spatial import cKDTree
@@ -254,7 +328,7 @@ def match_field(points, coordinates, initial, width, height, event, progress=lam
                 catalog[:, 0] = width-1-catalog[:, 0]
             np.random.seed(20261021)
             try:
-                _, (pixels, matches) = astroalign.find_transform(points, catalog, max_control_points=60)
+                _, (pixels, matches) = _catalog_transform(points, catalog)
                 distances, indices = cKDTree(catalog).query(matches)
                 if len(pixels) < 12 or len(set(indices)) != len(indices) or np.max(distances) > 1e-6:
                     continue

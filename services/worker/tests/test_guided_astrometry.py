@@ -6,7 +6,63 @@ import pytest
 from astropy.wcs import WCS
 
 from app.astrometry import project_chart
-from app.guided_astrometry import NoGuidedSolution, _soi_candidates, _soi_field, _soi_pair, solve
+from app.guided_astrometry import (NoGuidedSolution, _catalog_transform, _no_triangle_consensus, _soi_candidates,
+                                   _soi_field, _soi_pair, solve)
+
+
+def test_screen_checks_all_original_seeds_on_unrelated_fields():
+    import astroalign
+    rng = np.random.default_rng(821)
+    for scale, offset in ((1., 0.), (15., 40000.), (.1, -6000.)):
+        source, dest = rng.uniform(0., 1600., (2, 40, 2))
+        model = astroalign._MatchTransform(source, dest * scale + offset)
+        matches = rng.integers(0, 40, size=(200, 3, 2))
+        assert _no_triangle_consensus(matches, model, 2, 10)
+        for i in range(len(matches)):
+            estimate = model.fit(matches[i:i+1])
+            assert (model.get_error(matches, estimate) < 2).sum() < 10
+        assert not _no_triangle_consensus(matches, model, 3, 10)
+        assert not _no_triangle_consensus(matches[:50], model, 2, 10)
+        assert not _no_triangle_consensus(matches, model, 2, 5)
+        matches[0, :, 0] = 0
+        assert not _no_triangle_consensus(matches, model, 2, 10)
+
+
+def test_a_single_viable_seed_retains_the_full_fit_and_original_tolerance():
+    import astroalign
+    rng = np.random.default_rng(43793)
+    stars = rng.uniform(0., 2000., (60, 2))
+    for scale in (.04, .5, 1., 11.):
+        for angle in (0., 1.3, np.pi, 4.8):
+            a, b = scale * np.cos(angle), scale * np.sin(angle)
+            points = stars @ np.array([[a, b], [-b, a]]) + [24560., -12039.]
+            points[3:, 1] += 1.999999
+            model = astroalign._MatchTransform(stars, points)
+            pairs = rng.integers(0, 60, size=(200, 3, 2))
+            selected = rng.choice(200, 11, replace=False)
+            pairs[selected] = np.arange(33).reshape((11, 3, 1))
+            fit = model.fit(pairs[selected[:1]])
+            assert (model.get_error(pairs, fit) < 2.).sum() >= 11
+            assert not _no_triangle_consensus(pairs, model, 2, 10)
+
+
+def test_only_verified_unsupported_triangle_sets_skip_random_sampling():
+    import astroalign
+    rng = np.random.default_rng(51182)
+    source, unrelated = rng.uniform(0., 1600., (2, 50, 2))
+    original = astroalign._ransac
+    with patch.object(astroalign, "_ransac", wraps=original) as sample:
+        with pytest.raises(astroalign.MaxIterError):
+            _catalog_transform(source, unrelated)
+        sample.assert_not_called()
+        _, (detected, matched) = _catalog_transform(source, source + [4., -8.])
+        assert len(detected) == len(source)
+        np.testing.assert_array_equal(matched, detected + [4., -8.])
+        assert sample.call_count == 1
+        with patch.object(astroalign, "__version__", "future"):
+            _catalog_transform(source, source)
+        assert sample.call_count == 2
+    assert astroalign._ransac is original
 
 
 def field(mirrored=False):
