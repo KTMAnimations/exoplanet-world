@@ -330,6 +330,13 @@ function releaseWatch({ unlocked = true, registered = true, settingsError, remot
         return Response.json({
           id: run, mode: "archive", release_product: registered ? "image" : undefined,
           data_kind: "science", revision: 1, config: { program: 1420, product: "image", band: "F146" },
+          state: "waiting", progress: 100, watch: true, error: null,
+          last_archive_check: "2026-12-31T05:33:11Z", next_check: "2026-12-31T05:34:11Z",
+          counts: { exposures: 71, searched: 612, reviewed: 5 }, total_results: 30, warnings: ["Coverage limited."],
+          results: ["rising", "anomaly", "review"].map((disposition, i) => ({
+            id: result.slice(0, -1) + i, source_id: "star-" + i, kind: "microlensing",
+            disposition, snr: 24 - i, ra_deg: 2.35, review: { note: "private" },
+          })),
         });
       },
     },
@@ -372,6 +379,30 @@ test("the Roman overview only exposes state for the two registered products", as
   assert.deepEqual(web.calls, [{ account: owner, suffix: "", method: "GET" }]);
   assert.equal(web.lookups.length, 0);
   assert.equal((await releaseWatch({ registered: false }).get("summary=1")).status, 404);
+});
+
+test("watch previews keep the first two signals in worker order and omit private run details", async () => {
+  const web = releaseWatch();
+  for (const query of ["preview=1", "product=image&preview=0", "product=image&preview=1&offset=25",
+    "preview=1&product=image&revision=1", "preview=1&product=image&file=zip", "preview=1&product=image&owner=other"]) {
+    assert.equal((await web.get(query)).status, 400);
+  }
+  assert.equal(web.calls.length, 0);
+  const response = await web.get("product=image&preview=1");
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(await response.json(), {
+    state: "waiting", progress: 100, watch: true, revision: 1,
+    last_archive_check: "2026-12-31T05:33:11Z", next_check: "2026-12-31T05:34:11Z",
+    counts: { exposures: 71, searched: 612 }, total_results: 30, warnings: 1, has_error: false,
+    results: [
+      { id: result, source_id: "star-0", kind: "microlensing", disposition: "rising", snr: 24 },
+      { id: result.slice(0, -1) + "1", source_id: "star-1", kind: "microlensing", disposition: "anomaly", snr: 23 },
+    ],
+  });
+  assert.deepEqual(web.calls, [{ account: owner, method: "GET", suffix: "/" + run + "?limit=2&offset=0&filter=signals" }]);
+  assert.equal((await releaseWatch({ unlocked: false }).get("product=image&preview=1")).status, 403);
+  assert.equal((await releaseWatch({ registered: false }).get("product=image&preview=1")).status, 404);
 });
 
 test("only missing settings use the worker's private read-only registration", async () => {
@@ -444,6 +475,8 @@ test("a separate web host accepts only fresh signed counters and never relays ev
   const data = await (await web.get("product=catalog")).json();
   assert.equal(data.status_only, true);
   assert.equal(data.counts.exposures, 7);
+  assert.deepEqual(await (await web.get("product=catalog&preview=1")).json(), data);
+  assert.equal(Object.hasOwn(data, "results"), false);
   assert.equal((await web.get("product=image&file=zip")).status, 404);
   assert.equal((await releaseWatch({ unlocked: false, remote }).get("summary=1")).status, 403);
   now += 76_000;

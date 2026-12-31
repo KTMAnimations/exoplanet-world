@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { romanAccessExpires } from "@/lib/roman-access";
 import { currentReport } from "@/lib/roman-watch-report";
 import { romanWatchRegistration, romanWorker } from "@/lib/worker";
-import type { RomanRun, RomanRunDetail } from "@/lib/roman-types";
+import type { RomanRun, RomanRunDetail, RomanWatchPreview } from "@/lib/roman-types";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -60,6 +60,19 @@ async function summary(settings: Registration, signal: AbortSignal) {
   return Response.json({ image, catalog }, { headers });
 }
 
+// The dashboard only needs the first two signals in the worker's review order.
+// Keep the full roster, coverage diagnostics and run settings off the polling path.
+function preview(run: RomanRunDetail): RomanWatchPreview {
+  const { state, progress, watch, revision, last_archive_check, next_check, counts, total_results } = run;
+  return {
+    state, progress, watch, revision, last_archive_check, next_check, total_results,
+    counts: { exposures: counts.exposures, searched: counts.searched },
+    has_error: !!run.error, warnings: run.warnings.length,
+    results: run.results.slice(0, 2).map(({ id, source_id, kind, disposition, snr, period_days, duration_hours, event_count }) =>
+      ({ id, source_id, kind, disposition, snr, period_days, duration_hours, event_count })),
+  };
+}
+
 // This read-only view has its own service workspace. No lookup by personal
 // account, arbitrary run ID or caller-provided worker path is allowed.
 export async function GET(request: Request) {
@@ -73,6 +86,10 @@ export async function GET(request: Request) {
     return failure(400, "Invalid summary.");
   }
   const product = params.get("product");
+  const compact = params.has("preview");
+  if (compact && (params.size !== 2 || params.get("preview") !== "1" || !product)) {
+    return failure(400, "Invalid preview.");
+  }
   const result = params.get("result");
   const file = params.get("file");
   const offset = params.get("offset") ?? "0";
@@ -106,7 +123,7 @@ export async function GET(request: Request) {
     if (!uuid.test(run)) return failure(503, "Watch unavailable.");
     const get = (path: string) => romanWorker(settings.owner, "/" + run + path,
       { method: "GET", signal: request.signal });
-    const query = new URLSearchParams({ limit: file ? "1" : "25", offset, filter: "signals" });
+    const query = new URLSearchParams({ limit: file ? "1" : compact ? "2" : "25", offset, filter: "signals" });
     if (revision) query.set("revision", revision);
     const detail = await get("?" + query);
     if (!detail.ok) {
@@ -117,7 +134,7 @@ export async function GET(request: Request) {
     if (data.id !== run || data.release_product !== product || data.mode !== "archive" ||
       data.data_kind !== "science" || data.config.program !== 1420 ||
       data.config.product !== product || data.config.band !== "F146") return failure(404, "Unknown watch.");
-    if (!file) return Response.json(data, { headers });
+    if (!file) return Response.json(compact ? preview(data) : data, { headers });
     const suffix = result ? "/results/" + result + (file === "plot" ? "/plot/overview" : "/export")
       : "/export?revision=" + data.revision;
     const reply = await get(suffix);

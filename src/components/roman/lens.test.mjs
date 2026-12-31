@@ -1,24 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
-import vm from "node:vm";
-import ts from "typescript";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-
-const require = createRequire(import.meta.url);
-function component(file, dependencies = {}) {
-  const exports = {};
-  const code = ts.transpileModule(readFileSync(new URL(file, import.meta.url), "utf8"), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX, target: ts.ScriptTarget.ES2022 },
-  }).outputText;
-  vm.runInNewContext(code, {
-    exports,
-    require: name => name === "./roman.module.css" ? { default: {} } : dependencies[name] ?? require(name),
-  });
-  return exports;
-}
+import { component } from "./render-test.mjs";
 
 const shared = component("shared.tsx", { "@/lib/roman-client": {}, "@/lib/api-response": {} });
 const { LensDiagnostics } = component("diagnostics.tsx", { "./shared": shared });
