@@ -263,3 +263,45 @@ test("a mixed NOIRLab import finds an earlier single exposure in account history
   assert.equal(response.body.confirmationRequired, true);
   assert.equal(r.calls.some(call => call.worker), false);
 });
+
+test("NOIRLab prioritizes opening the list and pauses refreshes in hidden tabs", async () => {
+  const exports = {}, effects = [], requests = [], timers = new Set(), listeners = new Set();
+  const document = { hidden: false, addEventListener: (_, fn) => listeners.add(fn), removeEventListener: (_, fn) => listeners.delete(fn) };
+  const mocks = {
+    react: { useEffect: fn => effects.push(fn), useState: value => [value, () => {}], useRef: current => ({ current }), useMemo: fn => fn() },
+    "react/jsx-runtime": { jsx() {}, jsxs() {} },
+    "./archive-frame-filter": { frameBounds: () => ({ minimum: 0, maximum: 1000 }) },
+    "./auto-picks": { ARCHIVE_PAGE: 12, autoPickShown: limit => limit },
+    "@/lib/raw-archives": { RAW_ARCHIVES },
+    "@/components/archive-transit-timing": { useArchiveTransitTiming: () => ({}) },
+    "@/lib/api-response": { readApiResponse: async () => ({ runs: [] }) },
+  };
+  const source = readFileSync(new URL("../src/components/raw-archive-browser.tsx", import.meta.url), "utf8");
+  vm.runInNewContext(ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX },
+  }).outputText, {
+    exports, require: name => mocks[name] ?? {}, document, AbortSignal, AbortController,
+    setTimeout: fn => { timers.add(fn); return fn; }, clearTimeout: fn => timers.delete(fn),
+    fetch: async (url, init) => requests.push([url, init.priority]),
+  });
+  exports.RawArchiveBrowser({ provider: "noirlab", onImported: assert.fail });
+  const cleanup = effects.map(fn => fn());
+  await new Promise(setImmediate);
+  assert.deepEqual(requests, [["/api/noirlab", "high"]]);
+  const tick = async () => {
+    assert.equal(timers.size, 1);
+    const [fn] = timers;
+    timers.delete(fn);
+    fn();
+    await new Promise(setImmediate);
+  };
+  document.hidden = true;
+  await tick();
+  assert.equal(requests.length, 1);
+  document.hidden = false;
+  for (const resume of listeners) resume();
+  await tick();
+  assert.deepEqual(requests[1], ["/api/noirlab", "low"]);
+  for (const stop of cleanup) stop?.();
+  assert.equal(listeners.size + timers.size, 0);
+});

@@ -126,13 +126,15 @@ export function useAutoPicks(userId: string | undefined): AutoPicks {
   const { items, change } = useAutoImports(userId);
   const queue = useAutoQueue(userId).items;
   const version = useSyncExternalStore(subscribeStage, () => importedVersion, () => 0);
+  const queued = useMemo(() => new Set(queue.filter(item => item.state === "waiting" || item.state === "working").map(item => item.id)), [queue]);
+  const byKey = useMemo(() => new Map(items.map(item => [item.key, item])), [items]);
   return useMemo(() => ({
-    queued: ids => queue.some(item => (item.state === "waiting" || item.state === "working") && ids.includes(item.id)),
-    find: (provider, runId) => items.find(item => item.key === autoImportKey(provider, runId)),
+    queued: ids => ids.some(id => queued.has(id)),
+    find: (provider, runId) => byKey.get(autoImportKey(provider, runId)),
     job: (provider, runId) => version >= 0 && userId ? importedRuns.get(`${userId}:${autoImportKey(provider, runId)}`) : undefined,
     add: (provider, run) => change(list => addAutoImport(list, { provider, ...run })),
     remove: (provider, runId) => change(list => removeAutoImport(list, autoImportKey(provider, runId))),
-  }), [items, queue, change, version, userId]);
+  }), [byKey, queued, change, version, userId]);
 }
 
 //id this browser registers local runs under

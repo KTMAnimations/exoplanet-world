@@ -213,11 +213,11 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
   const queueing = useAutoMode().enabled;
   const { items: queueItems, change: changeQueue } = useAutoQueue(user?.id);
   const picks = useAutoPicks(user?.id);
-  const addToQueue = (id: string, name: string, execution: ReductionExecution) => {
+  const addToQueue = useCallback((id: string, name: string, execution: ReductionExecution) => {
     let added = false;
     changeQueue(list => { const next = enqueueAuto(list, { id, name, execution }); added = next !== list; return next; });
     return added;
-  };
+  }, [changeQueue]);
   //where queued observation runs
   const queueExecution = (job: JobRecord): ReductionExecution => browser.jobs.some(item => item.id === job.id && !item.serverMode) ? "browser"
     : (user && storedExecutionChoice(user.id, job.id)) || defaultAccountExecution(job);
@@ -476,8 +476,9 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     const timer = window.setInterval(() => requestSweep(userId), STORAGE_SWEEP_MS);
     return () => window.clearInterval(timer);
   }, [userId]);
+  const browsing = isNewObservationPath(pathname);
   const hasSubmittedJobs = jobs.some(job => job.submission?.state === "submitted");
-  const lastListing = useRef<{ text: string; at: number; jobs: JobRecord[] | null }>({ text: "", at: 0, jobs: null });
+  const lastListing = useRef<{ owner?: string; text: string; at: number; jobs: JobRecord[] | null }>({ text: "", at: 0, jobs: null });
   //keep checking while another tab owns it
   const hasLocalJobs = jobs.some(job => job.execution?.kind === "local" && (
     ["queued", "running", "uploading"].includes(job.state) || job.execution.phase === "syncing" ||
@@ -490,18 +491,18 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     let checking = false;
     const refresh = async () => {
       if (checking || !hasLocalJobs && window.document?.hidden) return;
-      //hidden tabs refresh six times less
-      if (window.document?.hidden && Date.now() - lastListing.current.at < 30_000) return;
+      //individual jobs still poll while browsing
+      if (lastListing.current.owner === userId && Date.now() - lastListing.current.at < (window.document?.hidden ? 30_000 : browsing ? 15_000 : 0)) return;
       checking = true;
       const snapshot = latestJobs.current;
       try {
-        const response = await fetch("/api/jobs", { cache: "no-store", signal: controller.signal });
+        const response = await fetch("/api/jobs", { cache: "no-store", priority: "low", signal: controller.signal });
         if (!response.ok) { await readApiResponse(response, "Could not check AAVSO submissions"); return; }
         const text = await response.text();
         if (controller.signal.aborted) return;
         //skip updates for unchanged list
         const applied = text === lastListing.current.text && snapshot === lastListing.current.jobs;
-        lastListing.current = { ...lastListing.current, text, at: Date.now() };
+        lastListing.current = { ...lastListing.current, owner: userId, text, at: Date.now() };
         if (applied) return;
         const payload = JSON.parse(text) as { jobs: JobRecord[]; updating?: boolean };
         setSiteUpdating(payload.updating === true);
@@ -520,10 +521,10 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       finally { checking = false; }
     };
     void refresh();
-    const interval = window.setInterval(() => void refresh(), hasLocalJobs || view === "observations" ? 5000 : 30_000);
+    const interval = window.setInterval(() => void refresh(), !browsing && (hasLocalJobs || view === "observations") ? 5000 : 30_000);
     window.addEventListener("focus", refresh);
     return () => { controller.abort(); window.clearInterval(interval); window.removeEventListener("focus", refresh); };
-  }, [loading, userId, hasSubmittedJobs, hasLocalJobs, view, loadGallery]);
+  }, [loading, userId, hasSubmittedJobs, hasLocalJobs, browsing, view, loadGallery]);
   useEffect(()=>()=>{
     submissionConnectionCheck.current?.abort();submissionConnectionCheck.current=null;
     pendingConnectedSubmission.current=null;
@@ -753,7 +754,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     } catch (error) { setToast(apiErrorMessage(error, "Could not sign out")); }
   };
 
-  const openImportedObservation = (job: JobRecord) => {
+  const openImportedObservation = useCallback((job: JobRecord) => {
     followJob(job.id, "input");
     //keep intended reduction host through reload
     const importedExecution = isNewObservationPath(window.location.pathname)
@@ -763,7 +764,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     setJobs(current => [job, ...current.filter(item => item.id !== job.id)]);
     if (queueing && addToQueue(job.id, job.target ?? job.sourceName, importedExecution)) { setToast("Added to the auto queue."); return; }
     if (isNewObservationPath(window.location.pathname)) replaceInPlace(`${observationPath(job.id)}?execution=${importedExecution}`);
-  };
+  }, [user, queueing, addToQueue, setToast, setExecutionChoices, setJobs]);
 
   const uploadObservation = async (file: File) => {
     track("upload");

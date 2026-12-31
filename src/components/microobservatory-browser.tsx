@@ -28,7 +28,7 @@ function timeRange(run: ArchiveRun) {
 }
 
 async function fetchListing(signal?: AbortSignal, search?: LcoQuery, checks = false, live = false) {
-  const response = await fetch(search ? `/api/lco?${new URLSearchParams({ ...search, ...(!search.request_id ? { grouping: "night" } : {}), ...(checks ? { checks: "1" } : {}), ...(live ? {live:"1"} : {}) })}` : checks ? "/api/microobservatory?checks=1" : "/api/microobservatory", { signal, cache: "no-store" });
+  const response = await fetch(search ? `/api/lco?${new URLSearchParams({ ...search, ...(!search.request_id ? { grouping: "night" } : {}), ...(checks ? { checks: "1" } : {}), ...(live ? {live:"1"} : {}) })}` : checks ? "/api/microobservatory?checks=1" : "/api/microobservatory", { signal, cache: "no-store", priority: checks ? "low" : "high" });
   return readApiResponse<ArchiveListing>(response, "Could not load the archive");
 }
 
@@ -89,7 +89,7 @@ export function MicroObservatoryBrowser({ onImported, queueing = false, picks, p
   const historyQuery = listing?.historyPending ? listing.query : undefined;
   const microHistoryPending = !isLco && Boolean(listing?.historyPending);
   useEffect(() => {
-    if (!historyQuery && !microHistoryPending) return;
+    if (!active || !historyQuery && !microHistoryPending) return;
     const controller = new AbortController();
     void fetchListing(controller.signal, historyQuery, true).then(checked => {
       if (controller.signal.aborted) return;
@@ -102,7 +102,7 @@ export function MicroObservatoryBrowser({ onImported, queueing = false, picks, p
         ? { ...current, historyPending: false, submissionCheckError: "Could not check your previous observations. Import will check again." } : current);
     });
     return () => controller.abort();
-  }, [microHistoryPending, historyQuery]);
+  }, [active, microHistoryPending, historyQuery]);
   const nights = useMemo(() => [...new Set(listing?.runs.map(run => run.night) ?? [])].sort().reverse(), [listing]);
   const [range, setRange] = useState(defaultFrameRange);
   const { minimum, maximum } = frameBounds(range);
@@ -122,7 +122,7 @@ export function MicroObservatoryBrowser({ onImported, queueing = false, picks, p
   const rowPicks = queueing ? picks : undefined;
   const shown = autoPickShown(count, !rowPicks ? -1 : isLco ? sessions.findIndex(group => (expanded.has(group.key) ? group.runs : [group.runs[0]]).some(takes)) : matches.findIndex(takes));
   const visibleRuns = isLco ? sessions.slice(0, shown).flatMap(group => expanded.has(group.key) ? group.runs : [group.runs[0]]) : matches.slice(0, shown);
-  const transitNotes = useArchiveTransitTiming(visibleRuns.filter(run => !run.timing || run.timing.label === "Transit timing unavailable"));
+  const transitNotes = useArchiveTransitTiming(!active ? [] : visibleRuns.filter(run => !run.timing || run.timing.label === "Transit timing unavailable"));
   const updateFlag = (runId: string, bad: boolean) => setListing(current => current && ({ ...current,
     runs: current.runs.map(run => run.id === runId ? { ...run, badData: bad } : run) }));
   const changePage = async (query: LcoQuery, live = false) => {

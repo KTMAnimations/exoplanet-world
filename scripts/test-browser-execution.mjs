@@ -1587,7 +1587,7 @@ test('import completion preserves Local or explicit Server through route navigat
     const saved = new Map(), choices = {}, routes = [];
     let jobs = [];
     const storage = { getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value) };
-    const context = { followJob: () => {}, queueing: false, execution: execution === 'browser' ? 'server' : 'browser', user: { id: 'owner' }, requestedExecution, DEFAULT_REDUCTION_EXECUTION,
+    const context = { useCallback: fn => fn, addToQueue: assert.fail, setToast: assert.fail, followJob: () => {}, queueing: false, execution: execution === 'browser' ? 'server' : 'browser', user: { id: 'owner' }, requestedExecution, DEFAULT_REDUCTION_EXECUTION,
       saveExecutionChoice: (owner, id, value) => saveExecutionChoice(owner, id, value, storage),
       setExecutionChoices: update => Object.assign(choices, update(choices)), setJobs: update => { jobs = update(jobs); },
       isNewObservationPath: path => path === '/observations/new/archive', observationPath: id => `/observations/${id}`,
@@ -1637,7 +1637,7 @@ test('with auto mode on, an archive import joins the queue and its review is not
   const run = accepts => {
     const routes = [], queued = [], toasts = [];
     let jobs = [];
-    const context = { followJob: () => {}, queueing: true, user: { id: 'owner' }, requestedExecution, DEFAULT_REDUCTION_EXECUTION,
+    const context = { useCallback: fn => fn, followJob: () => {}, queueing: true, user: { id: 'owner' }, requestedExecution, DEFAULT_REDUCTION_EXECUTION,
       addToQueue: (...item) => { queued.push(item); return accepts; }, setToast: text => toasts.push(text),
       saveExecutionChoice: () => {}, setExecutionChoices: () => {}, setJobs: update => { jobs = update(jobs); },
       isNewObservationPath: path => path === '/observations/new/archive', observationPath: id => `/observations/${id}`,

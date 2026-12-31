@@ -24,17 +24,15 @@ export class ListingPreloads {
   constructor(userId?: string) { this.userId = userId; }
 
   warmArchives() {
-    //independent requests, slow provider gates nothing
+    //only preload the initial provider
     void this.warm("/api/microobservatory");
-    void this.warm(firstLcoSessions);
-    void this.warm("/api/liverpool");
   }
 
-  async warm(url: string) {
+  async warm(url: string, priority: RequestPriority = "low") {
     if (!listingURLs.has(url) || (!this.userId && url !== galleryPreviewURL) || !allowListingPreload()) return;
     const existing = this.entries.get(url);
     if (existing && existing.until > Date.now()) { await existing.response; return; }
-    const response = fetch(url, { cache: "no-store", priority: "low", signal: AbortSignal.timeout(15_000) })
+    const response = fetch(url, { cache: "no-store", priority, signal: AbortSignal.timeout(15_000) })
       .then(async result => {
         if (!result.ok) return null;
         //finish body before speculative timeout
@@ -44,7 +42,7 @@ export class ListingPreloads {
     await response;
   }
 
-  async read(url: string, signal?: AbortSignal) {
+  async read(url: string, signal?: AbortSignal, priority: RequestPriority = "high") {
     const entry = this.entries.get(url);
     if (entry && entry.until > Date.now()) {
       const response = await entry.response;
@@ -53,6 +51,6 @@ export class ListingPreloads {
       if (this.entries.get(url) === entry) this.entries.delete(url);
       if (response) return response.clone();
     }
-    return fetch(url, { cache: "no-store", signal });
+    return fetch(url, { cache: "no-store", priority, signal });
   }
 }

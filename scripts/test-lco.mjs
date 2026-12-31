@@ -502,11 +502,12 @@ test('LCO workspace history remains available when AAVSO cannot confirm submissi
 
 test('compact archive history checks only owned import metadata and never scans FITS reviews', async () => {
   const calls=[],exports={};
+  let submitted=true;
   const dataset={...run,dataset_scope:'night',request_ids:['123','124']};
   const mocks={
     'node:fs/promises':new Proxy({},{get(){return()=>{throw Error('Frame review scan not allowed');};}}),
     'node:path':{},'@/lib/archive-flags':{archiveDatasetKey,archiveDatasetFlagKeys,importedArchiveDataset:async(owner,id)=>{calls.push({owner,id});return id==='owned'?dataset:null;}},
-    '@/lib/db':{query:async(sql,values)=>{assert.match(sql,/WHERE user_id = \$1/);assert.equal(values[0],'owner');return{rows:[{id:'owned',submitted:true,receipt_url:'https://apps.aavso.org/exosite/g/123/'},{id:'not-an-import',submitted:false}]};}},
+    '@/lib/db':{query:async(sql,values)=>{assert.match(sql,/WHERE user_id = \$1/);assert.equal(values[0],'owner');return{rows:[{id:'owned',submitted,receipt_url:'https://apps.aavso.org/exosite/g/123/'},{id:'not-an-import',submitted:false}]};}},
   };
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/lib/observation-history.ts',import.meta.url),'utf8'),{
     compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},
@@ -519,6 +520,13 @@ test('compact archive history checks only owned import metadata and never scans 
   assert.equal(result.get(archiveDatasetKey(dataset))[0].receiptId,'123');
   assert.equal(result.get(archiveDatasetKey({...run,dataset_scope:'124'}))[0].datasetKey,archiveDatasetKey(dataset),'Overlapping workspace imports must retain their original scope');
   assert.deepEqual(calls,[{owner:'owner',id:'owned'},{owner:'owner',id:'not-an-import'}]);
+  submitted=false;
+  const refreshed=await exports.archiveImportHistory('owner');
+  assert.equal(refreshed.get(archiveDatasetKey(dataset))[0].receiptId,undefined);
+  assert.deepEqual(calls.slice(2),[{owner:'owner',id:'not-an-import'}], 'only missing receipts need another read');
+  await exports.archiveImportHistory('second',[{id:'owned'}]);
+  assert.deepEqual(calls.at(-1),{owner:'second',id:'owned'});
+  assert.equal((await exports.archiveImportHistory('owner',[])).size,0);
 });
 
 test('editing the LCO target preserves dates and sends them with the next search', async () => {
@@ -691,7 +699,9 @@ test("dashboard listings hand off in-flight or ready reads once and retry failed
   assert.equal((await (await recovered).json()).fresh,true);
   one.warmArchives();
   one.warmArchives();
-  assert.deepEqual(requests.slice(8).map(item=>item.url),['/api/microobservatory',url,'/api/liverpool']);
+  assert.deepEqual(requests.slice(8).map(item=>item.url),['/api/microobservatory']);
+  void one.warm(url, 'high');
+  assert.equal(requests[9].options.priority, 'high');
   const controller = new AbortController();
   const firstRead = one.read(url, controller.signal);
   controller.abort();
@@ -699,8 +709,8 @@ test("dashboard listings hand off in-flight or ready reads once and retry failed
   requests[9].resolve(Response.json({provider:'lco'}));
   await assert.rejects(firstRead,{name:'AbortError'});
   assert.equal((await (await returned).json()).provider,'lco');
-  assert.equal(requests.length,11,'aborting a tab does not discard the in-flight handoff');
-  requests[8].resolve(Response.json({})); requests[10].resolve(Response.json({}));
+  assert.equal(requests.length,10,'aborting a tab does not discard the in-flight handoff');
+  requests[8].resolve(Response.json({}));
 });
 
 test("the LCO list ranks a night an earlier check found in AAVSO last, before it is cut to its limit", async () => {

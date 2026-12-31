@@ -39,7 +39,7 @@ export async function GET(request: Request) {
       });
       return NextResponse.json({ ...listing, historyPending: runs.length > 0, runs: runs.sort((a,b) => archivePriority(a) - archivePriority(b)) }, { headers });
     }
-    const [history, bad, submissions] = await Promise.all([observationHistory(user.id), badArchiveDatasets(user.id),
+    const [history, bad, submissions] = await Promise.all([observationHistory(user.id, true, listing.runs.filter(run => run.science_files?.length).map(run => run.telescope)), badArchiveDatasets(user.id),
       aavsoObservations(user.observerCode, 60_000).then(observations=>({observations,error:null})).catch(()=>({observations:[],error:"Could not check your AAVSO submissions."}))]);
     const imports = await archiveImportHistory(user.id, history);
     const checked = await Promise.all(listing.runs.map(async run => {

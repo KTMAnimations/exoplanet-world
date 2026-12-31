@@ -716,7 +716,10 @@ test('LCO results stay usable during history checks and late history cannot over
       return new Promise(resolve => { finishHistory = resolve; });
     },
   });
-  const render = () => { cursor = 0; return archiveNodes(exports.MicroObservatoryBrowser({ provider: 'lco', onImported() {} })); };
+  const render = (active = true) => { cursor = 0; return archiveNodes(exports.MicroObservatoryBrowser({ provider: 'lco', active, onImported() {} })); };
+  render(false);
+  effects.splice(0).forEach(callback => callback());
+  assert.equal(calls.length, 0, 'inactive providers defer frame checks');
   const nodes = render();
   effects.splice(0).forEach(callback => callback());
   assert.equal(nodes.find(node => node.props['aria-label']?.startsWith('Import ')).props.disabled, false);

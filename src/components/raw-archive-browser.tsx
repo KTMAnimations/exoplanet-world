@@ -6,7 +6,7 @@ import { ArchiveSearchField } from "./archive-search-field";
 import { ArchiveFrameFilter, defaultFrameRange, frameBounds } from "./archive-frame-filter";
 import type { ListingPreloads } from "@/lib/listing-preloads";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowUpRight, Download, Flag, LoaderCircle } from "lucide-react";
 import { ApiResponseError, apiErrorMessage, readApiResponse } from "@/lib/api-response";
@@ -60,11 +60,15 @@ export function RawArchiveBrowser({ provider, onImported, queueing = false, pick
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     let retried = false;
-    async function refresh() {
+    let refreshing = false;
+    async function refresh(background = false) {
+      if (document.hidden || refreshing) return;
+      refreshing = true;
+      const priority = background ? "low" : "high";
       let refreshDelay = 30_000;
       try {
         const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(30_000)]);
-        const response = await (preloads ? preloads.read(endpoint, signal) : fetch(endpoint, { cache: "no-store", signal }));
+        const response = await (preloads ? preloads.read(endpoint, signal, priority) : fetch(endpoint, { cache: "no-store", signal, priority }));
         const result = await readApiResponse<RawArchiveListing>(response, `Could not load ${profile.label} observations.`);
         if (abort.signal.aborted) return;
         retried = false;
@@ -76,7 +80,7 @@ export function RawArchiveBrowser({ provider, onImported, queueing = false, pick
         setError(""); setCheckingSubmissions(Boolean(result.historyPending)); setSubmissionError("");
         if (!result.historyPending) { nextRefresh.current = Date.now() + 30_000; return; }
         try {
-          const check = await fetch(`${endpoint}?checks=1`, { cache: "no-store", signal: AbortSignal.any([abort.signal, AbortSignal.timeout(50_000)]) });
+          const check = await fetch(`${endpoint}?checks=1`, { cache: "no-store", priority: "low", signal: AbortSignal.any([abort.signal, AbortSignal.timeout(50_000)]) });
           const checked = await readApiResponse<{ runs: Pick<RawArchiveRun, "id" | "history" | "submissions">[]; submissionCheckError?: string | null }>(check, "Could not check AAVSO submissions.");
           if (!abort.signal.aborted) {
             const statuses = new Map(checked.runs.map(run => [run.id, run]));
@@ -99,13 +103,20 @@ export function RawArchiveBrowser({ provider, onImported, queueing = false, pick
           } else setError(apiErrorMessage(error, `Could not refresh ${profile.label} observations. Try again.`));
         }
       } finally {
-        if (!abort.signal.aborted) timer = setTimeout(() => void refresh(), refreshDelay);
+        refreshing = false;
+        if (!abort.signal.aborted) timer = setTimeout(() => void refresh(true), refreshDelay);
       }
     }
-    const remaining = nextRefresh.current - Date.now();
-    if (remaining > 0) timer = setTimeout(() => void refresh(), remaining);
-    else void refresh();
-    return () => { abort.abort(); clearTimeout(timer); };
+    const resume = () => {
+      if (document.hidden || refreshing) return;
+      clearTimeout(timer);
+      const remaining = nextRefresh.current - Date.now();
+      if (remaining > 0) timer = setTimeout(() => void refresh(true), remaining);
+      else void refresh();
+    };
+    resume();
+    document.addEventListener("visibilitychange", resume);
+    return () => { document.removeEventListener("visibilitychange", resume); abort.abort(); clearTimeout(timer); };
   }, [busy, active, preloads, endpoint, profile.label]);
   async function importRun(run: RawArchiveRun, confirmImport = false) {
     if (busy) return;
@@ -153,15 +164,15 @@ export function RawArchiveBrowser({ provider, onImported, queueing = false, pick
   const { minimum, maximum } = frameBounds(range);
   const hostFilter = target.trim().toLowerCase();
   //hide nights with no usable transit
-  const runs = (listing?.runs ?? []).filter(run => run.frames >= minimum && run.frames <= maximum
+  const runs = useMemo(() => (listing?.runs ?? []).filter(run => run.frames >= minimum && run.frames <= maximum
     && (!instrument || run.camera === instrument) && (!systems || run.host_status === systems)
     && `${run.host ?? ""} ${run.target}`.toLowerCase().includes(hostFilter) && !archiveNoTransit(run))
-    .sort((a, b) => compareRawArchiveRuns(a, b, sort));
+    .sort((a, b) => compareRawArchiveRuns(a, b, sort)), [listing, minimum, maximum, instrument, systems, hostFilter, sort]);
   //add to queue works down whole list
   const takes = (run: RawArchiveRun) => autoPickAddable(picks, provider, run, run.history, Boolean(run.submissions?.length));
   const addable = runs.filter(takes).slice(0, ARCHIVE_PAGE);
   const shown = autoPickShown(limit, rowPicks ? runs.findIndex(takes) : -1);
-  const transitNotes = useArchiveTransitTiming(runs.slice(0, shown).filter(run => !run.timing || run.timing.label === "Transit timing unavailable"));
+  const transitNotes = useArchiveTransitTiming(!active ? [] : runs.slice(0, shown).filter(run => !run.timing || run.timing.label === "Transit timing unavailable"));
   const action = (run: RawArchiveRun) => autoPickAction(rowPicks, provider, run.id, run.history, Boolean(run.submissions?.length));
   return <section className={`archive-browser archive-browser--${provider}`} aria-label={`${profile.name} data browser`} aria-busy={Boolean(busy)}>
     <header className="archive-browser__head"><h2>Choose a {profile.name} observation</h2></header>

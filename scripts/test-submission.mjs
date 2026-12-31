@@ -1668,6 +1668,22 @@ test('a completed account result takes priority over a stale unsynced browser re
   assert.equal(workbench.props.browserView,false);
 });
 
+test('browsing archives keeps active job checks and slows full account refreshes', async () => {
+  const user = { id: 'owner' }, intervals = new Map();
+  const job = { id: 'active', state: 'running', execution: { kind: 'local', runtime: 'browser' }, progress: 40 };
+  const d = dashboard({ loading: false, pathname: '/observations/new/archive', user, jobs: [job] }, async url => {
+    if (url === '/api/auth/session') return Response.json({ user });
+    if (url.startsWith('/api/jobs?') || url === '/api/jobs') return Response.json({ jobs: [job] });
+    return Response.json({ job });
+  }, { setInterval: (callback, delay) => { intervals.set(delay, callback); return delay; } });
+  d.render();
+  d.flushEffects();
+  await new Promise(setImmediate);
+  assert.ok(intervals.has(3500));
+  assert.ok(intervals.has(30000));
+  assert.ok(!intervals.has(5000));
+});
+
 test('a waiting local-only result discovers its uploaded server copy without acquiring the other tab lock', async () => {
   const local = { id: '11111111-1111-4111-8111-111111111111', state: 'succeeded', synced: false, artifacts: [], createdAt: '2026-10-21' };
   const server = { ...local, execution: { kind: 'local', runtime: 'browser', phase: 'complete' },
