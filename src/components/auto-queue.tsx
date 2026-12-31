@@ -375,8 +375,9 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
           const response = await fetch(`/api/jobs/${id}/inputs`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "restore" }) });
           const outcome = autoImportOutcome<JobRecord>(response.status, await response.json().catch(() => null));
           if (outcome.kind === "imported") onChanged(outcome.job);
+          const count = step.delivery ? "deliveryAttempts" : "attempts";
           change(list => updateAutoItem(list, id, outcome.kind === "failed" ? { state: "failed", note: outcome.message } : { state: "waiting", retriedAt: Date.now(),
-            ...(outcome.kind === "imported" ? { attempts: (list.find(item => item.id === id)?.attempts ?? 0) + 1 } : {}) }));
+            ...(outcome.kind === "imported" ? { [count]: (list.find(item => item.id === id)?.[count] ?? 0) + 1 } : {}) }));
         } catch {
           change(list => updateAutoItem(list, id, { state: "waiting", retriedAt: Date.now() }));
         } finally { retrying.current = false; }

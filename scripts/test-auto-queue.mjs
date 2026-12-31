@@ -318,6 +318,37 @@ test("frames that expired before an observation's turn are fetched again from th
   assert.deepEqual(parseAutoQueue(JSON.stringify([{ ...stopped, refetched: true }]))[0].state, "failed");
 });
 
+test("temporary space and archive failures never exhaust an expired download", () => {
+  const now = 1_900_000;
+  const failed = item("a", { state: "failed", attempts: AUTO_RETRIES, retriedAt: now,
+    note: "Source data expired and could not be fetched again. Tried 3 times." });
+  const job = { id: "a", sourceName: "NOIRLab-night.zip", state: "failed", progress: 3, inputs: { expired: true, restore: "archive" },
+    error: "This complete sequence needs about 2.3 GB free for import, review and reduction; 2.3 GB is available." };
+  const recover = (account, stored = false, entry = failed) => reconcileAuto([entry], () => ({ account, stored }), now)[0];
+  for (const [error, wait] of [[job.error, 300_000], ["Storage is low. Try again when space is available.", 300_000],
+    ["NOIRLab is responding too slowly.", 60_000]]) {
+    const account = { ...job, error };
+    const queued = recover(account);
+    assert.equal(queued.state, "waiting");
+    assert.equal(queued.note, undefined);
+    assert.equal(queued.deliveryAttempts, 1);
+    assert.equal(autoReady(queued, { account, stored:false }, null, now + wait - 1), false);
+    assert.equal(autoReady(queued, { account, stored:false }, null, now + wait), true);
+    for (const deliveryAttempts of [1, 3, 12]) {
+      assert.deepEqual(autoStep({ ...queued, deliveryAttempts }, undefined, account), { kind:"fetch", delivery:true });
+    }
+    assert.equal(autoStep(queued, undefined, { ...account, inputs: { expired:false }, state:"ready" }).kind, "open");
+    assert.equal(autoStep(queued, undefined, { ...account, error:"Wrong digest." }).state, "failed");
+  }
+  for (const change of [{ sourceName:"file.zip" }, { progress:19 }, { reviewedBy:"person" }, { inputs:{ expired:false } },
+    { inputs:{ expired:true, restore:"upload" } }, { execution:{ runtime:"browser" } }, { error:"Wrong digest." }]) {
+    assert.equal(recover({ ...job, ...change }).state, "failed");
+  }
+  assert.equal(recover(job, true).state, "failed");
+  assert.equal(recover(job, false, { ...failed, bad:"Target lost" }).state, "failed");
+  assert.equal(recover(job, false, { ...failed, note:"Stopped." }).state, "failed");
+});
+
 test("an archive import waits for the account's download, then opens in this browser", () => {
   const queued = item("a");
   assert.deepEqual(autoStep(queued, undefined, { state: "queued", progress: 4, message: "Downloading FITS 3 of 90" }), { kind: "wait", message: "Downloading FITS 3 of 90" });

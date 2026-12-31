@@ -454,6 +454,7 @@ export const autoSavePending = (job: JobFacts) => job.state === "succeeded" && j
 
 //account dropped unused frames
 const expired = (job: JobFacts | undefined) => Boolean(job?.inputs?.expired && ["ready", "failed"].includes(job.state) && !job.execution);
+const EXPIRED_RETRIES = `Source data expired and could not be fetched again. Tried ${AUTO_RETRIES + 1} times.`;
 
 const opening = (job: JobFacts) => ["queued", "running", "uploading"].includes(job.state) && (job.progress ?? 0) < 19;
 const reducing = (job: JobFacts) => ["queued", "running"].includes(job.state) && (job.progress ?? 0) >= 19;
@@ -462,13 +463,13 @@ const reducing = (job: JobFacts) => ["queued", "running"].includes(job.state) &&
 const ARCHIVE_OUTAGE = /^(?:(?:Liverpool|NOIRLab|ESO) could not deliver the next FITS frame\.|Liverpool's archive is out of temporary storage\.|NOIRLab's archive is unavailable\.|NOIRLab is responding too slowly\.|LCO’s archive is temporarily unavailable\.|MicroObservatory is unavailable\.)/;
 const deliveryDelayed = (job: JobFacts) => !job.execution && job.state === "failed" && (job.progress ?? 0) < 19
   && isArchiveSource(job.sourceName) && (ARCHIVE_OUTAGE.test(job.error ?? "") || SERVICE_OUTAGE.test(job.error ?? ""));
+const delayedRestore = (job: JobFacts) => expired(job) && job.inputs?.restore === "archive" && isArchiveSource(job.sourceName)
+  && (needsRoom(job) || deliveryDelayed(job));
 
 //start once files are local or downloaded
 export function autoReady(item: AutoQueueItem, facts: AutoFacts | undefined, device?: string | null, now = Date.now()): boolean {
   if (!facts || autoStopPaused(item, now)) return false;
   if (item.execution === "browser" && (facts.local || facts.stored)) return true;
-  //expired frames refetched on its turn
-  if (expired(facts.account)) return !item.retriedAt || now - item.retriedAt >= RETRY_PAUSE;
   //failed import retries after a pause
   if (facts.account?.state === "failed" && !facts.account.execution) {
     const room = needsRoom(facts.account);
@@ -480,6 +481,8 @@ export function autoReady(item: AutoQueueItem, facts: AutoFacts | undefined, dev
     if (reported > 0 && reported <= now && now - reported < RETRY_PAUSE) return false;
     return !item.retriedAt || now - item.retriedAt >= pause;
   }
+  //expired frames refetched on their turn
+  if (expired(facts.account)) return !item.retriedAt || now - item.retriedAt >= RETRY_PAUSE;
   //run left by a closed browser
   if (item.execution === "browser" && ["queued", "running"].includes(facts.account?.state ?? "")) {
     return takeBack(facts.account, device, now) && (!item.retriedAt || now - item.retriedAt >= RETRY_PAUSE);
@@ -540,6 +543,12 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
       changed = true;
       return [{ ...item, state: "waiting", note: undefined, openAttempts: 0 }];
     }
+    //resume restores blocked by delivery failures
+    if (item.state === "failed" && !item.bad && !known.local && !known.stored && job.reviewedBy !== "person"
+        && item.note === EXPIRED_RETRIES && item.attempts === AUTO_RETRIES && delayedRestore(job)) {
+      changed = true;
+      return [{ ...item, state: "waiting", note: undefined, deliveryAttempts: item.deliveryAttempts ?? 1 }];
+    }
     if (item.state === "failed" && !item.bad && !known.local && (needsRoom(job) || deliveryDelayed(job))
         && (item.attempts === AUTO_RETRIES || needsRoom(job) && item.attempts === 6)
         && item.note === `${job.error} Tried ${item.attempts + 1} times.`) {
@@ -573,7 +582,7 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
         && job.state === "failed" && !job.execution && !job.reviewedBy && (job.progress ?? 19) < 19
         && item.attempts === AUTO_RETRIES && (item.note === `${job.error} Tried ${AUTO_RETRIES + 1} times.`
           || expired(job) && job.inputs?.restore === "archive"
-          && item.note === `Source data expired and could not be fetched again. Tried ${AUTO_RETRIES + 1} times.`)
+          && item.note === EXPIRED_RETRIES)
         && (provider === "noirlab" && (job.error === "This NOIRLab image geometry is not verified yet."
           || job.error === "Saved NOIRLab frame is unreadable. Start a new import."
           || job.error === "Lossless compression check failed for a NOIRLab frame.")
@@ -691,7 +700,7 @@ export type AutoStep =
   | { kind: "review" }                    //run review steps
   | { kind: "restore"; count: "attempts" | "interruptions" } //restore failed browser run and rerun
   | { kind: "again"; delivery?: boolean } //ask account to retry failed run
-  | { kind: "fetch" }                     //redownload night from archive
+  | { kind: "fetch"; delivery?: boolean } //redownload night from archive
   | { kind: "reclaim"; attempt: string }  //release stale assignment then reopen
   | { kind: "recover-archive"; attempt: string }
   | { kind: "settle"; state: "done" | "review" | "failed" | "waiting"; note?: string; bad?: string; saving?: boolean };
@@ -699,7 +708,8 @@ export type AutoStep =
 //redownload expired archive frames a few times
 function expiredStep(item: AutoQueueItem, job: JobFacts): AutoStep {
   if (job.inputs?.restore !== "archive") return { kind: "settle", state: "failed", note: "Source data expired. Upload the file again." };
-  if ((item.attempts ?? 0) >= AUTO_RETRIES) return { kind: "settle", state: "failed", note: `Source data expired and could not be fetched again. Tried ${AUTO_RETRIES + 1} times.` };
+  if (delayedRestore(job)) return { kind: "fetch", delivery: true };
+  if ((item.attempts ?? 0) >= AUTO_RETRIES) return { kind: "settle", state: "failed", note: EXPIRED_RETRIES };
   return { kind: "fetch" };
 }
 
