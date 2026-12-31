@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { autoRetryLater, recheckImports, catalogRetryAt, AUTO_STALL_NOTE, withoutStallNote, autoOpeningMessage, autoQueueSummary, autoReviewStop, autoStopPaused, retryFailedAuto, retryFailedImports, AUTO_ELSEWHERE_NOTE, AUTO_RUNNING_SILENT_MS, AUTO_HELD_NOTE, AUTO_INTERRUPTIONS, AUTO_RECLAIMS, AUTO_RETRIES, autoFailure, badDataReason, AUTO_IMPORT_LIMIT, addAutoImport, autoImportKey, autoImportOutcome, parseAutoImports, removeAutoImport, settleAutoImport, AUTO_QUEUE_LIMIT, autoCandidate, autoQueueCounts, autoReady, autoStep, currentAutoItem, enqueueAuto, parseAutoQueue, reconcileAuto, retryStoppedAuto, updateAutoItem } from "../src/lib/auto-queue.ts";
+import { autoRetryLater, recheckImports, catalogRetryAt, AUTO_STALL_NOTE, withoutStallNote, autoOpeningMessage, autoQueueSummary, autoReviewStop, autoStopPaused, retryFailedAuto, retryFailedImports, AUTO_ELSEWHERE_NOTE, AUTO_RUNNING_SILENT_MS, AUTO_HELD_NOTE, AUTO_INTERRUPTIONS, AUTO_RECLAIMS, AUTO_RETRIES, autoFailure, badDataReason, bulkBadData, AUTO_IMPORT_LIMIT, addAutoImport, autoImportKey, autoImportOutcome, parseAutoImports, removeAutoImport, settleAutoImport, AUTO_QUEUE_LIMIT, autoCandidate, autoQueueCounts, autoReady, autoStep, currentAutoItem, enqueueAuto, parseAutoQueue, reconcileAuto, retryStoppedAuto, updateAutoItem } from "../src/lib/auto-queue.ts";
 
 const item = (id, changes = {}) => ({ id, name: `${id}.zip`, addedAt: 1, state: "waiting", execution: "browser", ...changes });
 
@@ -153,6 +153,58 @@ test("mixed detector gains need review without retrying the fit or marking frame
     assert.equal(currentAutoItem(queue).id, "next");
   }
   assert.equal(autoFailure({ error: "Could not fetch a GAIN header." }).kind, "retry");
+});
+
+test("legacy orbit failures get one automatic retry with the new solver", () => {
+  const now = Date.parse("2026-12-31T21:00:00Z");
+  const error = "Failed to find a solution in 10000 loops";
+  const failed = { state: "failed", progress: 75, error, reviewedBy: "auto", sourceName: "LCO-K2-22-night.zip",
+    updatedAt: "2026-12-31T17:15:25Z", execution: { runtime: "browser", deviceId: "here", attempt: "old" },
+    inputs: { expired: true, restore: "archive" } };
+  const previous = item("night", { state: "failed", attempts: 2, note: error + " Tried 3 times." });
+  const recover = (account, stored = false) => reconcileAuto([previous], () => ({ account, stored }), now, "here")[0];
+  assert.equal(recover({ ...failed, inputs: undefined }), previous);
+  for (const progress of [75, 76]) {
+    const account = { ...failed, progress };
+    const retry = recover(account);
+    assert.equal(retry.state, "waiting");
+    assert.equal(autoCandidate(account, false, "here", now), true);
+    assert.equal(autoCandidate({ ...account, execution: undefined, updatedAt: undefined }, true, "here", now, account), true);
+    assert.equal(autoCandidate(account, true, "here", now, null), false);
+    assert.equal(autoCandidate({ ...account, inputs: undefined }, false, "here", now), false);
+    assert.equal(bulkBadData(account, "Bad data"), null);
+    assert.equal(autoStep(retry, undefined, account, false, "here", now).kind, "reclaim");
+    assert.equal(autoStep(retry, undefined, { ...account, execution: null, state: "ready" }).kind, "fetch");
+    assert.equal(autoStep(retry, account, account, true).kind, "restore");
+    const stopped = autoStep({ ...retry, attempts: 1 }, account, account, true);
+    assert.equal(stopped.state, "review");
+    assert.equal(parseAutoQueue(JSON.stringify([{ ...retry, ...stopped }]))[0].state, "review");
+    assert.equal(autoStep(retry, account, { ...account, state: "succeeded" }, true).state, "done");
+    assert.equal(autoStep(retry, account, { ...account, reviewedBy: "person" }, true).state, "review");
+    assert.equal(bulkBadData(account), null);
+  }
+  for (const change of [{ reviewedBy: "person" }, { submission: {} }, { state: "cancelled" },
+    { sourceName: "user.zip" }, { updatedAt: "2026-12-31T19:00:00Z" }, { updatedAt: undefined },
+    { inputs: { restore: "upload", expired: true } }, { progress: 24 }]) {
+    assert.notEqual(recover({ ...failed, ...change }).state, "waiting");
+  }
+  assert.equal(autoFailure({ ...failed, progress: 24 }).kind, "retry");
+  assert.equal(autoCandidate({ ...failed, updatedAt: "2026-12-31T19:00:00Z" }, false, "here", now), false);
+  assert.equal(autoStep(item("other"), { ...failed, error: "NetworkError" }, failed, true).kind, "restore");
+});
+
+test("older exhausted gain and limb-darkening failures return to review", () => {
+  for (const [progress, error] of [[24, "QhullError: QH6154 Qhull precision error: Initial simplex is flat"],
+    [19, "Retained science frames have different GAIN; reduce each detector/filter group separately."]]) {
+    const account = { state: "failed", progress, error, reviewedBy: "auto", sourceName: "LCO-night.zip",
+      execution: { runtime: "browser", deviceId: "here", attempt: "old" } };
+    const previous = item("night", { state: "failed", attempts: 2, note: error + " Tried 3 times." });
+    const [review] = reconcileAuto([previous], () => ({ account, stored: true }));
+    assert.equal(review.state, "review");
+    assert.equal(parseAutoQueue(JSON.stringify([review]))[0].state, "review");
+    assert.equal(autoCandidate(account, false, "here"), false);
+    assert.equal(bulkBadData(account), null);
+  }
 });
 
 test("a flat limb-darkening grid needs review without repeating the run or blaming the frames", () => {

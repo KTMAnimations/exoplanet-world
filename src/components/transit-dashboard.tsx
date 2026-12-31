@@ -32,7 +32,7 @@ import Link from "next/link";
 import { NavigationProgress } from "@/components/navigation-progress";
 import { usePathname } from "next/navigation";
 import { navigateInPlace, pushInPlace, replaceInPlace } from "@/lib/in-place-navigation";
-import { apiErrorMessage, readApiPayload, readApiResponse } from "@/lib/api-response";
+import { apiErrorMessage, fitIssue, readApiPayload, readApiResponse } from "@/lib/api-response";
 import { AccountNameForm } from "@/components/account-name";
 import {
   ArrowRight,
@@ -1521,7 +1521,7 @@ function ObservationsIndex({ loading, user, jobs, browserJobIds = [], onDelete, 
     const expiry = inputExpiryLabel(job, expiryNow, browserJobIds.includes(job.id));
     const warmReview = () => { if (job.state === "ready" && allowListingPreload()) void import("./observation-selection").catch(() => {}); };
     const bad = badData(job);
-    const diagnostic = badDataReason(job);
+    const diagnostic = badDataReason(job) ?? (job.state === "failed" ? fitIssue(job)?.title ?? null : null);
     const review = queueState.get(job.id) === "review" || !bad && !retrying.has(job.id)
       && ["ready", "failed"].includes(job.state) && (diagnostic || queueBad.has(job.id));
     //current server step with frame bar

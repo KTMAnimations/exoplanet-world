@@ -665,6 +665,19 @@ test('mixed detector gains stop auto before star selection and respect exclusion
   }
 });
 
+test('manual gain review identifies included frame numbers without excluding them', async () => {
+  for (const excluded of [[], ['b']]) {
+    const review = { ...selectionReview, gain_groups: [{ a: 0, b: 1, c: 0 }], excluded_frames: excluded };
+    const ui = selectionHarness(undefined, { review });
+    try {
+      await ui.settle();
+      const notes = ui.nodes().filter(node => node.props.role === 'alert').map(node => [node.props.children].flat().join(''));
+      assert.equal(notes.some(note => note.includes('Detector gain differs from the first included frame on frame 2.')), !excluded.length);
+      assert.deepEqual(ui.starts, []);
+    } finally { ui.cleanup(); }
+  }
+});
+
 test('LCO missing target tries one clean reference after a completed catalog lookup', async () => {
   const options = { auto: true, headless: true, execution: 'browser', jobSourceName: 'LCO-night.zip',
     planetResponse: () => Response.json({ planets: [{ name: 'K2-31 b' }] }) };

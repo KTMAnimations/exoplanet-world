@@ -1,6 +1,6 @@
 import { candidateInformationMessage, candidateInformationPrefix } from "./planet-parameters.ts";
 import { archiveImportNeedsServer } from "./reduction-execution.ts";
-import { conciseErrorMessage, scienceRuntimeNeedsReload } from "./api-response.ts";
+import { conciseErrorMessage, fitIssue, scienceRuntimeNeedsReload } from "./api-response.ts";
 
 export function reductionFailure(job: { target?: string | null; message: string; error?: string | null; state?: string;
   sourceName?: string; sourceSize?: number; progress?: number; logTail?: string; execution?: { runtime?: string } | null }) {
@@ -15,6 +15,11 @@ export function reductionFailure(job: { target?: string | null; message: string;
     return { needsUpload: false, needsReload: false, needsArchive: true, needsParameters: false, title: "Archive import stopped", message: conciseErrorMessage(job.error ?? "The import did not finish. Retry the import.", "Could not import this observation"),
       action: "Retry import" };
   }
+  const issue = fitIssue(job);
+  if (issue) return { needsUpload: false, needsReload: false, needsArchive: false, needsParameters: issue.kind !== "gain", title: issue.title, message: issue.message, action: issue.action };
+  if (job.error?.includes("Could not align the star-selection frame with the earliest retained frame."))
+    return { needsUpload: false, needsReload: false, needsArchive: false, needsParameters: false,
+      title: "Reference alignment failed", message: job.error, action: "Review frames" };
   if (/Report lacks refit metadata|This importer requires comma-separated BJD_TDB normalized-flux EXOTIC reports/.test(job.error ?? "")) {
     return { needsUpload: true, needsReload: false, needsArchive: false, needsParameters: false,
       title: "Original report required", message: "Report lacks refit metadata. Use the original EXOTIC report.", action: "Use original report" };

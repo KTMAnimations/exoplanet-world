@@ -111,14 +111,15 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
     const account = jobs.find(job => job.id === jobId);
     return saved.length || account ? { local: saved.find(job => job.controlledHere), account, stored: saved.length > 0, unsaved: saved.some(autoSavePending) } : undefined;
   };
+  //retry pauses use this ticking clock
+  const [now, setNow] = useState(() => Date.now());
   //observations with data join queue oldest first
   const stored = new Set(browserJobs.filter(job => !job.serverMode).map(job => job.id));
   const candidates = enabled && loaded ? visible.filter(job => !items.some(item => item.id === job.id) && job.submission?.state !== "submitted"
-    && (stored.has(job.id) || jobs.some(account => account.id === job.id)) && autoCandidate(job, stored.has(job.id), device))
+    && (stored.has(job.id) || jobs.some(account => account.id === job.id))
+    && autoCandidate(job, stored.has(job.id), device, now, job.state === "failed" ? jobs.find(account => account.id === job.id) ?? null : job))
     .sort((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt) || left.id.localeCompare(right.id)) : [];
   const candidateKey = candidates.map(job => job.id).join();
-  //retry pauses use this ticking clock
-  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!pending) return;
     let cancel = () => {};

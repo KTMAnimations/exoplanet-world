@@ -1,5 +1,5 @@
 //queue orders work, each observation runs normally
-import { detectorGainReview, scienceRuntimeNeedsReload } from "./api-response.ts";
+import { detectorGainReview, fitIssue, limbReview, orbitReview, scienceRuntimeNeedsReload } from "./api-response.ts";
 import { archiveProviderOf, isArchiveSource, type ArchiveProvider } from "./archive-providers.ts";
 import type { AutoStage } from "./auto-mode";
 import type { JobRecord } from "./jobs.ts";
@@ -34,6 +34,7 @@ export type AutoQueueItem = {
   //one fresh automatic selection
   recovery?: "reference" | "coverage" | "mask";
   referenceRechecked?: boolean;
+  orbitRecovery?: boolean;
   alignmentChecked?: boolean;
   motionChecked?: boolean;
   //times assignment was released and reopened here
@@ -251,8 +252,7 @@ export function retryFailedImports(items: AutoImport[]): AutoImport[] {
 
 //stops only a person can clear
 const PERSON_STOPS = /^(Connect your AAVSO observer code\.|Choose the observation filter\.|Planet not identified\.|Insufficient candidate information: |NASA classifies this object as a false positive|Open this report to refit it\.|Left for you to review\.|Stopped\.|Open on another browser or device\.|The copy in this browser was lost )/;
-const LIMB_DARKENING_REVIEW = "Limb darkening could not be calculated. Review the stellar parameters.";
-const needsReview = (note: string) => note === detectorGainReview || note === LIMB_DARKENING_REVIEW || PERSON_STOPS.test(note);
+const needsReview = (note: string) => note === detectorGainReview || note === limbReview || note === orbitReview || PERSON_STOPS.test(note);
 const CANDIDATE_STOP = /^Insufficient candidate information: /;
 //stops meaning frames give no light curve
 const DATA_STOPS: [RegExp, string][] = [
@@ -377,11 +377,8 @@ const PERSON_FAILURES = /no transiting-planet parameter row|Insufficient candida
 //says if saturation warning was accepted
 export function autoFailure(job: Pick<JobFacts, "error" | "message" | "sourceName" | "progress">, note?: string): AutoFailure {
   const text = job.error ?? "";
-  if (/Retained science frames have different (?:CCD)?GAIN; reduce each detector\/filter group separately\./.test(text))
-    return { kind: "person", note: detectorGainReview };
-  //limb darkening uses a fixed grid
-  if (job.progress === 24 && /^QhullError: QH6154 Qhull precision error: Initial simplex is flat\b/.test(text))
-    return { kind: "person", note: LIMB_DARKENING_REVIEW };
+  const issue = fitIssue(job);
+  if (issue) return { kind: "person", note: issue.message };
   if (archiveProviderOf(job.sourceName) === "lco" && text.includes("Could not align the star-selection frame with the earliest retained frame."))
     return { kind: "data", reason: REFERENCE_ALIGNMENT };
   const data = DATA_FAILURES.find(([pattern]) => pattern.test(text));
@@ -408,6 +405,7 @@ const reviewReasons = new Set([
 
 export function bulkBadData(job: JobFacts, queued?: string) {
   if (!["ready", "failed", "cancelled"].includes(job.state) || job.submission) return null;
+  if (job.state === "failed" && fitIssue(job)) return null;
   const reason = badDataReason(job);
   if (reviewReasons.has(reason ?? "") || reviewReasons.has(queued ?? "")) return null;
   return reason ?? queued ?? null;
@@ -541,10 +539,21 @@ export function autoReady(item: AutoQueueItem, facts: AutoFacts | undefined, dev
     || takeBack(facts.account, device, now) && (!item.retriedAt || now - item.retriedAt >= RETRY_PAUSE));
 }
 
+//last failures verified on older workers
+const orbitRecoveryCutoff = Date.parse("2026-12-31T17:16:00Z");
+function legacyOrbit(job: JobFacts | undefined) {
+  return job?.state === "failed" && job.reviewedBy === "auto" && !job.submission
+    && job.execution?.runtime === "browser" && archiveProviderOf(job.sourceName) === "lco"
+    && fitIssue(job)?.kind === "orbit" && Date.parse(job.updatedAt ?? "") < orbitRecoveryCutoff;
+}
+
 //observation auto mode can take
-export function autoCandidate(job: JobFacts, stored: boolean, device?: string | null, now = Date.now()): boolean {
+export function autoCandidate(job: JobFacts, stored: boolean, device?: string | null, now = Date.now(), account: JobFacts | null = job): boolean {
   if (stored && autoSavePending(job)) return true;
   if (job.sourceName?.toLowerCase().endsWith(".txt")) return false;
+  const issue = job.state === "failed" && fitIssue(job);
+  if (issue) return issue.kind === "orbit" && !job.submission && job.reviewedBy !== "person"
+    && !!account && legacyOrbit(account) && (stored || account.inputs?.restore === "archive" && takeBack(account, device, now));
   //non data failures deserve another try
   if (job.state === "failed" && (stored || !job.execution)) return ["retry", "interrupted"].includes(autoFailure(job).kind);
   if (stored) return job.state === "ready" || opening(job);
@@ -639,6 +648,21 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
     }
     const browserFailure = item.execution === "browser" && item.state === "failed"
       && !["succeeded", "cancelled"].includes(known.account?.state ?? "");
+    //retry once with isolated orbit trials
+    const issue = job.state === "failed" && fitIssue(job);
+    if (issue && item.state === "failed" && !item.bad && !job.submission && job.reviewedBy !== "person"
+        && (item.note === job.error || item.note === `${job.error} Tried ${AUTO_RETRIES + 1} times.`)) {
+      const account = known.account;
+      if (issue.kind === "orbit" && browserFailure && !item.orbitRecovery && legacyOrbit(account)) {
+        //snapshots omit input availability
+        if (!known.local && !known.stored && !account?.inputs) return [item];
+        if (!known.local && !known.stored && (account?.inputs?.restore !== "archive"
+            || autoReclaims(item) >= AUTO_RECLAIMS || !takeBack(account, device, now))) return settle("review", issue.message);
+        changed = true;
+        return [{ ...item, state: "waiting", orbitRecovery: true, attempts: 0, retriedAt: undefined, note: undefined }];
+      }
+      return settle("review", issue.message);
+    }
     //unpublished flats may have matching alternatives
     if (item.state === "failed" && !item.flatRecovery && !known.local && !known.stored && provider === "noirlab"
         && !job.execution && !job.reviewedBy && !expired(job) && (job.progress ?? 19) < 19
@@ -811,10 +835,16 @@ export function autoOpeningMessage(progress: string | undefined) {
 
 export function autoStep(item: AutoQueueItem, local: JobFacts | undefined, account: JobFacts | undefined, stored = false, device?: string | null, now = Date.now()): AutoStep {
   const job = item.execution === "browser" ? local : account;
-  if (item.recovery && account?.state === "succeeded") return { kind: "settle", state: "done" };
-  if (item.recovery && (account?.state === "cancelled" || account?.submission || local?.submission
+  const recovering = item.recovery || item.orbitRecovery;
+  const issue = !local && account?.state === "failed" && fitIssue(account);
+  if (issue && !legacyOrbit(account)) return { kind: "settle", state: "review", note: issue.message };
+  if (recovering && account?.state === "succeeded") return { kind: "settle", state: "done" };
+  if (recovering && (account?.state === "cancelled" || account?.submission || local?.submission
       || account?.reviewedBy === "person" || local?.reviewedBy === "person"))
     return { kind: "settle", state: "review", note: "Left for you to review." };
+  if (item.execution === "browser" && local?.state === "failed" && !local.submission && local.reviewedBy !== "person"
+      && !local.sourceUnavailable && !item.attempts && fitIssue(local)?.kind === "orbit" && legacyOrbit(account))
+    return { kind: "restore", count: "attempts" };
   if (item.execution === "browser" && !local) {
     if (account?.state === "succeeded") return { kind: "settle", state: "done" };
     //stored files open from here

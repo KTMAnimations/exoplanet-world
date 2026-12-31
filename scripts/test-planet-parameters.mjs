@@ -144,3 +144,17 @@ test('a predicted transit outside the frames explains the cause and offers to re
   assert.match(failure.message, /^EXOTIC's predicted mid-transit is outside these frames/);
   assert.doesNotMatch(failure.message, /EXOTIC reduction failed|Buffer/);
 });
+
+test('failed fits point to the relevant review without suggesting unrelated uploads', () => {
+  for (const [progress, error, title, action] of [
+    [24, 'QhullError: QH6154 Qhull precision error: Initial simplex is flat', 'Limb darkening unavailable', 'Review fit parameters'],
+    [75, 'Failed to find a solution in 10000 loops', 'Orbit fit failed', 'Review fit parameters'],
+    [19, 'Retained science frames have different GAIN; reduce each detector/filter group separately.', 'Mixed detector gains', 'Review frames'],
+    [19, 'Could not align the star-selection frame with the earliest retained frame.', 'Reference alignment failed', 'Review frames'],
+  ]) {
+    const failure = reductionFailure({ state: 'failed', message: 'EXOTIC stopped', error, progress });
+    assert.equal(failure.title, title);
+    assert.equal(failure.action, action);
+    assert.equal(failure.needsUpload, false);
+  }
+});

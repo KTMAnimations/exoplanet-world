@@ -910,10 +910,12 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const viewportFrame = review.frames.find(item => !item.error && item.width > 0 && item.height > 0);
   const canSelect = step === "stars" && framesReviewed && isReference && !frame.error && !!displayedPreview && !disabled;
   //match the first retained science header
-  const mixedGain = auto && retained.length > 1 && review.gain_groups?.some(groups => {
-    const first = groups[retained[0].path];
-    return first !== undefined && retained.some(frame => groups[frame.path] !== undefined && groups[frame.path] !== first);
-  });
+  const gainConflicts = retained.length > 1 && review.gain_groups?.length
+    ? reviewedFrames.flatMap((frame, i) => !excludedSet.has(frame.path) && review.gain_groups?.some(groups => {
+      const first = groups[retained[0].path];
+      return first !== undefined && groups[frame.path] !== undefined && groups[frame.path] !== first;
+    }) ? [i + 1] : []) : [];
+  const mixedGain = auto && gainConflicts.length > 0;
   const frameReviewError = retained.some((item) => item.error)
     ? "Exclude frames with image or timing errors before continuing."
     : retained.some(item => item.calibration_error) ? "Calibration failed for a retained frame. Review its warning, exclude it or retry preparation before continuing."
@@ -1499,6 +1501,9 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         {referenceAids}
       </div>
       <FinderChart jobId={job.id} planetName={settings.planet_name.trim()} orientation={chartOrientation} field={chartField} nominal={nominalPointing} active={chartActive} />
+      {!auto && gainConflicts.length > 0 && <p role="alert" className="field-note field-note--error">
+        Detector gain differs from the first included frame on {gainConflicts.length === 1 ? "frame" : "frames"} {gainConflicts.slice(0, 10).join(", ")}{gainConflicts.length > 10 ? "…" : ""}. {detectorGainReview}
+      </p>}
       {step === "frames" ? <FrameReviewList frames={reviewedFrames} reference={reference} excluded={excluded} transits={transitWarnings} index={index} filter={frameFilter} disabled={disabled} checksPending={frameChecksIncomplete} checksCompleted={framePreparation?.completed}
         onFrame={moveToFrame} onFilter={(value) => { setPlaybackPauseKey(key => key + 1); setFrameFilter(value); }} onExclusions={changeExclusions} /> : <div className="review-stars">
         <fieldset disabled={disabled || !isReference || Boolean(reference?.error)} className="review-coordinate-fields" onFocus={() => setMode("target")}><legend>Target star</legend>{(["X", "Y"] as const).map((label, i) => <label key={label}>{label}<input type="number" min={0} max={(i === 0 ? reference?.width : reference?.height) ? (i === 0 ? reference?.width ?? 1 : reference?.height ?? 1) - 1 : 0} value={targetInputs[i]} onChange={(event) => { const next: [string, string] = [...targetInputs]; next[i] = event.target.value; setTargetInputs(next); setConfirmed(false); }} /></label>)}</fieldset>

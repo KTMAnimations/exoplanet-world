@@ -1,5 +1,19 @@
 const sentence = (text: string) => text.trim().replace(/[.!:]+$/, "");
 export const detectorGainReview = "Select frames with the same detector gain before retrying.";
+export const limbReview = "Limb darkening could not be calculated. Review the stellar parameters.";
+export const orbitReview = "The orbit fit did not converge. Review the orbital parameters and frame times.";
+
+//keep scientific failures separate from outages
+export function fitIssue(job: { error?: string | null; progress?: number }) {
+  const error = job.error ?? "";
+  if (/Retained science frames have different (?:CCD)?GAIN; reduce each detector\/filter group separately\./.test(error))
+    return { kind: "gain" as const, title: "Mixed detector gains", message: detectorGainReview, action: "Review frames" };
+  if (job.progress === 24 && /^QhullError: QH6154 Qhull precision error: Initial simplex is flat\b/.test(error))
+    return { kind: "limb" as const, title: "Limb darkening unavailable", message: limbReview, action: "Review fit parameters" };
+  if ((job.progress === 75 || job.progress === 76) && error === "Failed to find a solution in 10000 loops")
+    return { kind: "orbit" as const, title: "Orbit fit failed", message: orbitReview, action: "Review fit parameters" };
+  return null;
+}
 
 export function scienceRuntimeNeedsReload(message: string): boolean {
   return /Science download returned HTTP 404|Scientific files unavailable\. Reload this page\.|The browser science download failed its integrity check/.test(message);
