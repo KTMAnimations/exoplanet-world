@@ -417,8 +417,10 @@ export function parseAutoQueue(text: string | null): AutoQueueItem[] {
       && typeof item.addedAt === "number" && ["waiting", "working", "done", "review", "failed"].includes(item.state)
       && (item.candidate === undefined || typeof item.candidate === "string") && (item.checkAt === undefined || Number.isFinite(item.checkAt))
       && (item.execution === "browser" || item.execution === "server")).slice(0, 600)
-      //older stops run once more
-      .map(item => item.state === "review" && reviewReasons.has(item.reviewReason ?? "") ? item
+      //older tabs rewrite reviews as failures
+      .map(item => item.state === "failed" && !item.bad && reviewReasons.has(item.reviewReason ?? "")
+          ? { ...item, state: "review" as const }
+        : item.state === "review" && reviewReasons.has(item.reviewReason ?? "") ? item
         : item.state === "review" && item.note?.startsWith("NASA classifies this object as a false positive or false alarm.")
           ? { ...item, state: "failed" as const, bad: dataStop(item.note), checkAt: undefined }
         : item.state === "review" && item.catalogChecked && item.candidate && item.checkAt && item.note?.startsWith("Candidate catalog request timed out")

@@ -970,9 +970,16 @@ test("LCO target losses get one new reference even after the older mask retry", 
   const saved = parseAutoQueue(JSON.stringify([exhausted]));
   assert.deepEqual(saved, [JSON.parse(JSON.stringify(exhausted))]);
   assert.equal(reconcileAuto(saved, () => facts), saved);
+  const legacyTab = entries => parseAutoQueue(JSON.stringify(entries.map(entry => ({ ...entry, state: "failed" }))));
+  const [rewritten] = legacyTab(saved);
+  assert.equal(rewritten.state, "review");
+  assert.equal(reconcileAuto([rewritten], () => facts)[0].state, "review");
   const [early] = reconcileAuto([old], () => ({ local: account, stored: true, account: { ...account, state: "running" } }));
   assert.equal(early.state, "review");
   assert.equal(reconcileAuto([early], () => facts)[0].recovery, "reference");
+  assert.equal(reconcileAuto(legacyTab([early]), () => facts)[0].recovery, "reference");
+  assert.equal(legacyTab([{ ...early, reviewReason: "Unknown" }])[0].state, "failed");
+  assert.equal(legacyTab([{ ...early, bad: "Frame times unusable" }])[0].state, "failed");
   for (const override of [{ reviewedBy: "person" }, { execution: null }, { sourceName: "other.zip" }, { telescope: "Other" },
     { state: "cancelled" }, { error: "Another problem" }])
     assert.equal(reconcileAuto([old], () => ({ ...facts, account: { ...account, ...override } }))[0].state, "review");
