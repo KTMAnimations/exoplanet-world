@@ -160,6 +160,7 @@ def spread_frames(frames, limit=SPREAD_FRAMES):
 
 def diagnose(dataset, request, frames, event, progress):
     from .alignment_reference import ReferenceAlignment
+    from .alignment_sources import retain_diagnostics
     from . import ioo_registration, soi_registration
     from .liverpool_metadata import is_rise
     from .rise_registration import registration
@@ -204,7 +205,7 @@ def diagnose(dataset, request, frames, event, progress):
                         transform, recovery = reliable
                     else:
                         if alignment is None:
-                            alignment = ReferenceAlignment(reference)
+                            alignment = ReferenceAlignment(reference, retain_sources=retain_diagnostics(dataset))
                         match = alignment.find(data)
                         if soi:
                             match = soi_registration.checked_alignment(match, reference, data, reference_header, header)

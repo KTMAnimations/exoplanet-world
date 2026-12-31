@@ -1,4 +1,8 @@
 from collections import OrderedDict
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Event
+from types import SimpleNamespace
 import unittest
 import weakref
 import warnings
@@ -94,6 +98,100 @@ class ReferenceAlignmentTests(unittest.TestCase):
         actual = sources.prepared_sources(astroalign, self.image)
         self.assertFalse(actual.flags.writeable)
         self.assertEqual(actual.tobytes(), astroalign._find_sources(self.image)[:50].tobytes())
+
+    def diagnostic_pair(self):
+        image = self.image.copy()
+        yy, xx = np.indices(image.shape)
+        for x, y in ((31, 153), (89, 28), (158, 90), (169, 172), (41, 84), (108, 164), (115, 34), (76, 154)):
+            image += 420 * np.exp(-((xx-x)**2 + (yy-y)**2) / 4.5)
+        return image, shift(image, (.3, .7), order=1)
+
+    def test_diagnostic_rechecks_share_only_detections_until_registration(self):
+        self.enable_idle_detections()
+        image, target = self.diagnostic_pair()
+        expected = self.signature(lambda: astroalign.find_transform(image, target), 73)
+        self.assertIsInstance(expected[0][0], bytes)
+        for warm in (True, False):
+            with self.subTest(warm=warm), patch.object(astroalign, "_find_sources", wraps=astroalign._find_sources) as detect:
+                diagnostic = ReferenceAlignment(image, retain_sources=True)
+                registration = ReferenceAlignment(image)
+                if warm:
+                    sources.offer_frame("job", target)
+                    self.assertTrue(sources.finish_frame(True))
+                for _ in range(3):
+                    self.assertEqual(self.signature(lambda: diagnostic.find(target), 73), expected)
+                    self.assertEqual(len(sources._detections), 1)
+                self.assertEqual(self.signature(lambda: registration.find(target), 73), expected)
+                self.assertEqual(detect.call_count, 3)
+                self.assertFalse(sources._detections)
+
+    def test_only_calibrated_archives_with_headroom_keep_diagnostic_sources(self):
+        from app.comparison_diagnostics import diagnose
+        self.enable_idle_detections()
+        root = Path(self.enterContext(TemporaryDirectory()))
+        image, target = self.diagnostic_pair()
+        frames = [{"path": "reference"}, {"path": "other"}]
+        request = SimpleNamespace(reference_file="reference", target=[50, 50], comparisons=[[120, 120], [60, 130]])
+        for name in ("lco", "liverpool", "noirlab", "eso", "upload"):
+            dataset = root / name / "dataset"
+            dataset.mkdir(parents=True)
+            if name != "upload":
+                (dataset.parent / f"{name}-source.json").touch()
+                (dataset / f"{name}-provenance.json").touch()
+            with patch.object(sources, "_headroom", return_value=False):
+                self.assertFalse(sources.retain_diagnostics(dataset))
+            with self.subTest(name=name), patch("app.comparison_diagnostics.read_identification_image",
+                                                side_effect=[(image, {}), (target, {})]):
+                result = diagnose(dataset, request, frames, Event(), lambda *_: None)
+                self.assertEqual(result["alignment_failures"], 0)
+                self.assertEqual(bool(sources._detections), name in ("lco", "liverpool"))
+                if sources._detections:
+                    self.assertEqual(sources._owner[0], dataset.parent)
+                    self.assertTrue(sources.retain_diagnostics(dataset))
+                    self.assertEqual(len(sources._detections), 1)
+                sources.clear_sources()
+
+    def test_diagnostic_memo_is_bounded_without_retaining_the_pixels(self):
+        self.enable_idle_detections()
+        with patch.object(sources, "_MAX_FRAMES", 2):
+            for offset in range(3):
+                image = self.image + offset
+                pixels = weakref.ref(image)
+                points = sources.prepared_sources(astroalign, image, retain=True)
+                del image
+                self.assertIsNone(pixels())
+                self.assertFalse(points.flags.writeable)
+                self.assertIsNone(points.base)
+                self.assertLessEqual(points.nbytes, 50 * 2 * 8)
+            self.assertEqual(len(sources._detections), 2)
+            self.assertIs(sources.prepared_sources(astroalign, self.image), self.image)
+        with patch.object(sources, "_signature", side_effect=MemoryError):
+            self.assertIs(sources.prepared_sources(astroalign, self.image, retain=True), self.image)
+
+    def test_repeated_diagnostics_check_all_pixels_and_preserve_warnings(self):
+        self.enable_idle_detections()
+        image, target = self.diagnostic_pair()
+        changed = target.copy()
+        changed[1, 1] += 1
+        self.assertEqual(sources._index(changed), sources._index(target))
+        with patch.object(astroalign, "_find_sources", wraps=astroalign._find_sources) as detect:
+            sources.prepared_sources(astroalign, target, retain=True)
+            sources.prepared_sources(astroalign, changed, retain=True)
+            self.assertEqual(detect.call_count, 2)
+            self.assertIs(sources.prepared_sources(astroalign, target), target)
+            self.assertEqual(len(sources._detections), 1)
+        original = astroalign._find_sources
+
+        def noisy(pixels, *args, **kwargs):
+            if np.array_equal(pixels, target.astype(np.float32)) or np.array_equal(pixels, target):
+                warnings.warn("target warning", RuntimeWarning)
+            return original(pixels, *args, **kwargs)
+
+        with patch.object(astroalign, "_find_sources", noisy):
+            diagnostic = ReferenceAlignment(image, retain_sources=True)
+            result = self.signature(lambda: diagnostic.find(target), 12)
+            self.assertEqual(result, self.signature(lambda: astroalign.find_transform(image, target), 12))
+            self.assertEqual(result[1], [(RuntimeWarning, "target warning")])
 
     def test_cancelled_busy_and_oversized_frames_release_memory(self):
         self.enable_idle_detections()

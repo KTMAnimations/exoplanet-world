@@ -43,9 +43,10 @@ def _triangle_patterns(points):
 
 
 class ReferenceAlignment:
-    def __init__(self, image):
+    def __init__(self, image, *, retain_sources=False):
         import astroalign
         self.library = astroalign
+        self.retain_sources = retain_sources
         self.source = image
         self._find = None
         #source branch of find transform
@@ -112,5 +113,5 @@ class ReferenceAlignment:
         if (self._find is not None and self.library.find_transform is self._original_find
                 and self.library._generate_invariants is self._original_generate
                 and self._settings() == self._pattern_settings):
-            return self._find(self.source, prepared_sources(self.library, target))
+            return self._find(self.source, prepared_sources(self.library, target, retain=self.retain_sources))
         return self.library.find_transform(self.source, target)

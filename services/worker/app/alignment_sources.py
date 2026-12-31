@@ -1,4 +1,4 @@
-"""retain exact detections from idle download time"""
+"""share exact detections through browser registration"""
 from collections import OrderedDict
 import hashlib
 import sys
@@ -61,7 +61,7 @@ def offer_frame(owner, data):
 def finish_frame(idle):
     global _pending
     data, _pending = _pending, None
-    return bool(idle and data is not None and _warm_sources(data))
+    return bool(idle and data is not None and _warm_sources(data) is not None)
 
 
 def _index(data):
@@ -101,13 +101,30 @@ def _warm_sources(data):
         _detections[index] = settings, signature, points
         if len(_detections) > _MAX_FRAMES:
             _detections.popitem(last=False)
-        return True
+        return points
     except Exception:
         pass  #registration still performs ordinary detection
 
 
-def prepared_sources(library, data):
-    if _detections:
+def retain_diagnostics(dataset):
+    """share detections only within calibrated archives"""
+    global _owner
+    try:
+        if not _headroom():
+            return False
+        from .archive_providers import calibrated_dataset
+        if not calibrated_dataset(dataset):
+            return False
+        if not isinstance(_owner, tuple) or _owner[0] != dataset.parent:
+            clear_sources()
+            _owner = dataset.parent, None
+        return True
+    except Exception:
+        return False
+
+
+def prepared_sources(library, data, *, retain=False):
+    if _detections or retain:
         try:
             settings = _settings(library)
             with np.errstate(invalid="raise", over="raise"):
@@ -115,7 +132,11 @@ def prepared_sources(library, data):
                 entry = _detections.get(index)
                 if (entry is not None and entry[0] == settings
                         and entry[1] == _signature(np.asarray(data, dtype=np.float32))):
-                    return _detections.pop(index)[2]
+                    return entry[2] if retain else _detections.pop(index)[2]
+            if retain and index is not None and settings is not None:
+                points = _warm_sources(data)
+                if points is not None:
+                    return points
         except Exception:
             pass  #unrecognized input stays on astroalign
     return data
