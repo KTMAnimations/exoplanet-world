@@ -2,6 +2,11 @@
 from contextlib import contextmanager
 from functools import wraps
 
+try:
+    from .exotic_timing import cache_ephemeris
+except ImportError:
+    from exotic_timing import cache_ephemeris
+
 
 PREFIX = "EXOPLANET_WORLD_STAGE: "
 
@@ -70,6 +75,8 @@ def startup_progress(namespace):
                 if completed % 20 == 0 or completed == total:
                     report(27, f"Reading EXOTIC timestamps {completed} of {total}")
                 if completed == total:
+                    if release:
+                        release()
                     report(29, "Checking WCS and comparison stars")
             return result
         return run
@@ -77,7 +84,10 @@ def startup_progress(namespace):
     replace("get_ld_values", limb_darkening)
     replace("corruption_check", check_inputs)
     replace("img_time_bjd_tdb", timestamp)
+    release = cache_ephemeris(namespace)
     try:
         yield
     finally:
         namespace.update(originals)
+        if release:
+            release()
