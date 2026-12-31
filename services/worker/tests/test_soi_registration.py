@@ -334,9 +334,95 @@ def test_verified_short_shifts_skip_additional_measurements():
     first = _amplifiers(source, 1)
     last = _amplifiers(current, 2)
     with patch.object(soi_registration, "_faint_peak", side_effect=AssertionError), \
+            patch.object(soi_registration, "_readout_row", side_effect=AssertionError), \
             patch.object(soi_registration, "_small_affine", side_effect=AssertionError):
-        for angle in (None, 94., "invalid"):
-            assert mosaic_registration(first, last, _header(), {**_header(), "ROTATOR": angle}, [305, 1810], [])
+        for layout in ("soi-563", "soi-568"):
+            header = {**_header(), "NLLAYOUT": layout}
+            for angle in (None, 94., 171., "invalid"):
+                assert mosaic_registration(first, last, header, {**header, "ROTATOR": angle}, [305, 1810], [])
+
+
+def _clock_burst(image, y, *, width=32, mirrored=True):
+    for amplifier in range(4):
+        columns = np.arange(135, 135+width)
+        if mirrored and amplifier % 2:
+            columns = 511-columns
+        image[y, 512*amplifier+columns] += 40000
+
+
+def test_readout_evidence_requires_one_isolated_mirrored_burst():
+    rows = soi_registration._readout_row
+    image = np.zeros(soi_registration.SHAPE, dtype=np.float32)
+    assert rows(image) == -1
+    for width, mirrored in ((31, True), (33, True), (32, False)):
+        _clock_burst(image, 1000, width=width, mirrored=mirrored)
+        assert rows(image) is None
+        image[1000] = 0
+    _clock_burst(image, 1000)
+    assert rows(image) == 1000
+    _clock_burst(image, 1900)
+    assert rows(image) is None
+    image[1900] = 0
+    image[1001] = image[1000]
+    assert rows(image) is None
+    image[1001] = 0
+    image[999, 147] = np.nan
+    assert rows(image) is None
+    image[999] = 0
+    image[1000, :512] = 0
+    assert rows(image) is None
+
+
+def test_readout_correction_requires_independent_anchors_and_target():
+    source, current = _drifting_stars()
+    #simulate opposite serial readout shifts
+    shifted = source + np.where(source.real // 512 % 2, -1., 1.) * (source.imag > 1000)
+    solve = soi_registration._readout_shift
+    transform, details = solve(shifted[1:], current[1:], shifted[0], current[0], 1000, -1)
+    assert details["readout_rows"] == [1000, None]
+    assert details["held_out_rms_pixels"] < 1e-8
+    np.testing.assert_allclose(transform(soi_registration._xy(shifted)), soi_registration._xy(current), atol=1e-8)
+    reverse, _ = solve(current[1:], shifted[1:], current[0], shifted[0], -1, 1000)
+    np.testing.assert_allclose(reverse(soi_registration._xy(current)), soi_registration._xy(shifted), atol=1e-8)
+    assert solve(shifted[1:], current[1:], shifted[0], current[0]+.7, 1000, -1) is None
+    assert solve(shifted[1:12], current[1:12], shifted[0], current[0], 1000, -1) is None
+    assert solve(shifted[1:], current[1:], shifted[0], current[0], 1810, -1) is None
+    assert solve(source[1:], current[1:], source[0], current[0], 1000, -1) is None
+    assert solve(source[1:], current[1:], source[0], current[0], 2000, -1) is None
+    #ambiguous half step fits both models
+    halfway = (source + shifted) / 2
+    assert _rigid(halfway[1:], current[1:], source[0], current[0]) is not None
+    assert solve(halfway[1:], current[1:], shifted[0], current[0], 1000, -1) is None
+
+
+def test_held_rigid_error_matches_individual_refits():
+    source, current = _drifting_stars()
+    current += np.random.default_rng(14).normal(0, .2, len(current))
+    a, b = [points + (points.real >= 1024) * 52 for points in (source, current)]
+    expected = []
+    for i, point in enumerate(a):
+        x, y = np.delete(a, i), np.delete(b, i)
+        dot = np.vdot(x-x.mean(), y-y.mean())
+        expected.append(abs((point-x.mean()) * dot / abs(dot) + y.mean() - b[i]))
+    np.testing.assert_allclose(soi_registration._rigid_leave_one_out(source, current), expected, atol=1e-10)
+
+
+def test_verified_readout_shift_never_edits_detector_pixels():
+    source, current = _drifting_stars()
+    shifted = source + np.where(source.real // 512 % 2, -1., 1.) * (source.imag > 1000)
+    first = _amplifiers(shifted, 21)
+    last = _amplifiers(current, 22)
+    target = [306, 1810]
+    assert mosaic_registration(first, last, _header(), _header(), target, []) is None
+    _clock_burst(first, 1000)
+    original = first.copy(), last.copy()
+    assert mosaic_registration(first, last, _header(), _header(), target, []) is None
+    header = {**_header(), "NLLAYOUT": "soi-568"}
+    transform, evidence = mosaic_registration(first, last, header, header, target, [[115, 155]])
+    assert evidence["readout_rows"] == [1000, None]
+    np.testing.assert_allclose(transform(soi_registration._xy(shifted)), soi_registration._xy(current), atol=.05)
+    np.testing.assert_array_equal(first, original[0])
+    np.testing.assert_array_equal(last, original[1])
 
 
 def test_blurred_rotated_stars_recover_only_with_independent_native_positions():
@@ -456,6 +542,7 @@ def test_only_matching_targets_can_reuse_soi_diagnostics(tmp_path):
     assert subset_result(saved, {**original, "target": [305, 1800]}, []) is None
     assert subset_result(saved, {**original, "soi_tracking": "soi-detectors-v1"}, []) is None
     assert subset_result(saved, {**original, "soi_tracking": "soi-detectors-v3"}, []) is None
+    assert subset_result(saved, {**original, "soi_tracking": "soi-detectors-v4"}, []) is None
     assert subset_result(saved, {**original, "soi_tracking": "stale"}, []) is None
 
 

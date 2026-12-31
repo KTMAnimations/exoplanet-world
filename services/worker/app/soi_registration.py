@@ -6,7 +6,7 @@ from weakref import ref
 import numpy as np
 
 
-METHOD = "soi-detectors-v4"
+METHOD = "soi-detectors-v5"
 SHAPE = (2028, 2048)
 _CENTER = 1024 + 1014j
 _cached_reference = None
@@ -321,7 +321,85 @@ def _small_affine(source, current, target, measured):
                        "anchor_rms_pixels": float(np.sqrt(np.mean(errors**2))), "target_residual_pixels": float(error)}
 
 
-def _short_shift(source, current, target, *, faint=False, affine=False):
+def _readout_row(data):
+    """identify one mirrored burst across four amplifiers"""
+    samples = data[:, ::8].reshape(SHAPE[0], 4, 64)
+    bright = np.any(samples > 16000, axis=2)
+    rows = np.flatnonzero(np.count_nonzero(bright, axis=1) >= 3)
+    #distinguish absent and ambiguous bursts
+    if not len(rows):
+        return -1
+    if len(rows) != 1 or not 0 < rows[0] < 2027:
+        return None
+    y = int(rows[0])
+    stamp = np.array(data[y-1:y+2], dtype=float).reshape(3, 4, 512)
+    if not np.isfinite(stamp).all():
+        return None
+    stamp[:, 1::2] = stamp[:, 1::2, ::-1]
+    difference = stamp[1] - np.maximum(stamp[0], stamp[2])
+    strong = difference > 5000
+    columns = np.flatnonzero(strong.any(axis=0))
+    if (len(columns) == 32 and np.ptp(columns) == 31 and np.min(strong.sum(axis=1)) >= 20
+            and np.min(np.count_nonzero(difference > 30000, axis=1)) >= 7):
+        return y
+    return None
+
+
+def _readout_offset(points, row):
+    #opposite serial clocks after a burst
+    phase = np.where(np.floor(points.real / 512) % 2, 1., -1.)
+    return np.where((row > 0) & (points.imag > row), phase, 0.)
+
+
+def _rigid_leave_one_out(source, current):
+    #exclude each star from the fit
+    x, y = _mosaic(source, 52., 0.), _mosaic(current, 52., 0.)
+    u, v = x - x.mean(), y - y.mean()
+    factor = len(u) / (len(u) - 1)
+    dot = np.vdot(u, v) - factor * u.conj() * v
+    if not np.isfinite(dot).all() or np.any(abs(dot) == 0):
+        return None
+    return abs(dot / abs(dot) * u - v) * factor
+
+
+def _readout_shift(source, current, target, measured, first, last):
+    """verify a discrete readout slip on independent stars"""
+    if (len(source) < 12 or not _independent(source, current, target, measured)
+            or np.any(source.real // 512 != current.real // 512)
+            or abs(target.imag - first) < 12 or abs(measured.imag - last) < 12
+            or np.any(abs(source.imag - first) < 12) or np.any(abs(current.imag - last) < 12)):
+        return None
+    source_offsets = _readout_offset(source, first)
+    current_offsets = _readout_offset(current, last)
+    before, after = source + source_offsets, current + current_offsets
+    result = _rigid(before, after, target + _readout_offset(target, first),
+                    measured + _readout_offset(measured, last))
+    if result is None:
+        return None
+    fit, metrics = result
+    keep = np.linalg.norm(fit(_xy(before)) - _xy(after), axis=1) <= 1.
+    groups = np.unique((source_offsets - current_offsets)[keep], return_counts=True)[1]
+    if np.count_nonzero(groups >= 3) < 2 or keep.sum() < max(12, .75 * len(source)):
+        return None
+    ordinary = _rigid_leave_one_out(source[keep], current[keep])
+    corrected = _rigid_leave_one_out(before[keep], after[keep])
+    if (ordinary is None or corrected is None or not corrected.max() <= 1.
+            or not np.mean(corrected**2) <= min(.25, .8**2 * np.mean(ordinary**2))):
+        return None
+
+    def transform(positions):
+        points = np.atleast_2d(positions)
+        pixels = points[:, 0] + 1j * points[:, 1]
+        mapped = fit(_xy(pixels + _readout_offset(pixels, first)))
+        mapped[:, 0] -= _readout_offset(mapped[:, 0] + 1j * mapped[:, 1], last)
+        return mapped
+
+    rows = [y if y > 0 else None for y in (first, last)]
+    return transform, {**metrics, "readout_rows": rows,
+                       "held_out_rms_pixels": float(np.sqrt(np.mean(corrected**2)))}
+
+
+def _short_shift(source, current, target, *, faint=False, affine=False, attempts=None):
     locate = _faint_peak if faint else _centroid
     host = locate(source, target)
     if host is None or abs(host - target) > 3.:
@@ -338,6 +416,8 @@ def _short_shift(source, current, target, *, faint=False, affine=False):
     if len(pairs) < max(9, .5 * len(anchors)):
         return None
     before, after = np.asarray(pairs).T
+    if attempts is not None:
+        attempts.append((before, after, host, measured, faint))
     result = _rigid(before, after, host, measured)
     if result is None and affine:
         return _small_affine(before, after, host, measured)
@@ -483,9 +563,21 @@ def mosaic_registration(source, current, first_header, header, target, compariso
             angle = (float(header["ROTATOR"]) - float(first_header["ROTATOR"]) + 180) % 360 - 180
         except (KeyError, TypeError, ValueError, OverflowError):
             angle = np.nan
-        match = _short_shift(source, current, position, affine=abs(angle) <= 60) if verified else None
-        if match is None and verified and abs(angle) <= 60:
-            match = _short_shift(source, current, position, faint=True)
+        nearby = verified and abs(angle) <= 60
+        attempts = [] if nearby and header["NLLAYOUT"] == "soi-568" else None
+        match = _short_shift(source, current, position, affine=nearby, attempts=attempts) if verified else None
+        if match is None and nearby:
+            match = _short_shift(source, current, position, faint=True, attempts=attempts)
+        if match is None and attempts:
+            first = _reference(source, _readout_row)
+            last = _readout_row(current)
+            if first is not None and last is not None and first != last:
+                for before, after, host, measured, faint in attempts:
+                    match = _readout_shift(before, after, host, measured, first, last)
+                    if match is not None:
+                        if faint:
+                            match[1]["faint_detection"] = True
+                        break
         if match is None and abs(angle) > 60:
             for extract in ((_stars, _leveled) if verified else (_stars,)):
                 before, after = _reference(source, extract), extract(current)
