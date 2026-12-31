@@ -388,6 +388,29 @@ class BrowserPlateSolveTests(unittest.TestCase):
         self.assertNotIn("scale_lower", hints)
 
 
+    def test_deferred_guides_keep_scale_and_project_on_the_verified_solution(self):
+        from services.browser_runner import engine
+        with fits.open(io.BytesIO(solution_bytes())) as hdul:
+            header = hdul[0].header.copy()
+        pixels = np.ones((60, 80), dtype=np.float32)
+        request = {**self.context, "defer_header_guides": True}
+        reference = {"reference_file": request["reference_file"], "revision": request["revision"]}
+        with patch.object(engine, "_reference_image", return_value=(reference, pixels, header)), \
+             patch.object(engine, "chart", return_value={"ra": 15, "dec": 20}) as chart:
+            preview = engine.solve(self.root, request)
+            self.assertEqual((preview["solver"], preview["catalog_state"]), ("header", "pending"))
+            self.assertTrue(preview["reference_status_only"])
+            chart.assert_not_called()
+            manual = engine.solve(self.root, self.context)
+            self.assertEqual(manual["pixel_scale"], preview["pixel_scale"])
+            self.assertEqual(manual["wcs_sha256"], preview["wcs_sha256"])
+            chart.assert_called_once()
+            saved = {"solver": "astap", "wcs_sha256": "verified"}
+            with patch.object(engine, "reference_wcs", return_value=(WCS(header).celestial, saved)):
+                confirmed = engine.solve(self.root, request)
+            self.assertEqual((confirmed["solver"], confirmed["catalog_state"]), ("astap", "ready"))
+            self.assertEqual(chart.call_count, 2)
+
     def test_header_wcs_does_not_skip_independent_matching_but_saved_solution_is_reused(self):
         from services.browser_runner import engine
         header=fits.Header()

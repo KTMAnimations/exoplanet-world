@@ -2391,6 +2391,8 @@ export class BrowserWorkspace {
     const automaticSoi = context.solver === "auto" && request.force !== true
       && (request.automatic_soi === true || request.automatic_soi === "true") && job.sourceName?.startsWith("NOIRLab-")
       && job.telescope === "SOAR 4.1 m";
+    const automaticLco = context.solver === "auto" && request.force !== true && job.sourceName?.startsWith("LCO-")
+      && (request.automatic_lco === true || request.automatic_lco === "true");
     //keep auto verification on this device
     const localContext = automaticIoo ? { ...context, automatic_ioo: true }
       : automaticSoi ? { ...context, automatic_soi: true } : context;
@@ -2445,12 +2447,15 @@ export class BrowserWorkspace {
       const matchScale = request.pixel_scale ?? job.pixelScale ?? null;
       if (method === "POST") {
         const idleReview = request.background === true && request.review_idle === true && context.solver === "auto";
+        const nativeHeaderSolve = cached?.solver === "header" && (cached.astap_configured || cached.local_astrometry_configured);
         if (request.background === true && context.solver === "auto") {
           const idle = cached ?? { ...context, frame_review_revision: context.revision, state: "idle", configured: true };
           const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
           if (this.active || this.mounting || job.state !== "ready" || this.mounted !== job.id) return idle;
           const generation = this.operation;
-          if (coresPerObservation() >= 2 && (memory === undefined || memory >= 4) && cached?.exhausted_match_scale !== matchScale) {
+          //avoid repeating the foreground header search
+          const installed = automaticLco && idleReview && nativeHeaderSolve && cached?.state === "succeeded";
+          if (!installed && coresPerObservation() >= 2 && (memory === undefined || memory >= 4) && cached?.exhausted_match_scale !== matchScale) {
             this.plateProgress(plate!, "Matching reference stars on this device…");
             const input = await this.rpc<{ image: Uint8Array<ArrayBuffer>; header: string }>("solve-copy", job, context);
             signal.throwIfAborted();
@@ -2491,8 +2496,6 @@ export class BrowserWorkspace {
           const requestedScale = request.pixel_scale;
           const scale = typeof requestedScale === "number" && Number.isFinite(requestedScale) && requestedScale > 0 && requestedScale < 1000
             ? requestedScale : job.pixelScale && Number.isFinite(job.pixelScale) && job.pixelScale > 0 && job.pixelScale < 1000 ? job.pixelScale : null;
-          //prefer installed solver over browser search
-          const nativeHeaderSolve = cached?.solver === "header" && (cached.astap_configured || cached.local_astrometry_configured);
           const alreadyMatched = cached?.exhausted_match_scale === matchScale && request.force !== true;
           if (!idleReview && context.solver === "auto" && !nativeHeaderSolve && !alreadyMatched) {
             try {
@@ -2565,7 +2568,11 @@ export class BrowserWorkspace {
         //invalidate image only candidate results
         for (const analysisKey of this.cache.keys()) if (analysisKey.startsWith(`${job.id}/selection/suggestions`)) this.cache.delete(analysisKey);
         await this.checkpoint(job);
-      } else result = await this.rpc<Json>("solve", job, { ...localContext, status_only: quickStatus });
+      } else {
+        const defer = automaticLco && remote?.state === "idle" && remote.configured === true
+          && (remote.astap_configured === true || remote.local_astrometry_configured === true);
+        result = await this.rpc<Json>("solve", job, { ...localContext, status_only: quickStatus, ...(defer ? { defer_header_guides: true } : {}) });
+      }
       if (typeof result.pixel_scale === "number" && Number.isFinite(result.pixel_scale) && result.pixel_scale > 0 && result.pixel_scale < 1000 && job.pixelScaleSource !== "manual") {
         this.changed(job, { pixelScale: result.pixel_scale, pixelScaleSource: "solved" }); await this.save(job);
       }

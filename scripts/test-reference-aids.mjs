@@ -607,6 +607,30 @@ test('entering Select stars restores status then starts Automatic once without f
   harness.cleanup();
 });
 
+test('automatic LCO review promotes failed installed matching to the normal foreground solver', async () => {
+  const reference = { ...aidReference, reference_file: 'science/coj1m003-fa19-20240202-0001-e91.fits.fz' };
+  const props = { ...aidProps, reference, auto: true, preparingDuringReview: true, suggestDuringReview: true };
+  const posts = [], gets = [];
+  let state = 'succeeded', solver = 'header';
+  const h = hookHarness('../src/components/reference-aids.tsx', props, async (url, options) => {
+    if (options.method === 'POST') {
+      const body = JSON.parse(options.body);
+      posts.push(body);
+      state = body.review_idle ? 'failed' : 'succeeded';
+      solver = body.review_idle ? 'astap' : 'gaia-pattern';
+    } else gets.push(url);
+    return Response.json({ ...solution(state), ...reference, solver, chart_projection_version: 4 });
+  }, { '@/lib/execution-context': { ExecutionContext: { value: 'browser' } } });
+  await h.settle();
+  assert.ok(gets.length && gets.every(url => url.includes('automatic_lco=true')));
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].automatic_lco, true);
+  assert.equal(posts[0].review_idle, true);
+  await h.settle({ ...props, preparingDuringReview: false, suggestDuringReview: false });
+  assert.deepEqual(posts.map(body => Boolean(body.background)), [true, false]);
+  h.cleanup();
+});
+
 test('header-coordinate previews start a verified solve once and never claim a completed solve', async () => {
   const requests=[];
   const h=hookHarness('../src/components/reference-aids.tsx',{...aidProps,autoStart:false},async(_url,options)=>{

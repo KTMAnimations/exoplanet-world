@@ -479,8 +479,10 @@ def solve(root, request):
     if not geometry["chart_orientation"] or geometry["chart_nominal"]:
         return {**result, "state": "idle", "message": "Plate solve this frame to align its catalog guides."}
     result.update(geometry)
-    if request.get("status_only"):
+    if request.get("status_only") or (not saved and request.get("defer_header_guides") is True):
         #review needs wcs identity without lookup
+        if not saved and request.get("defer_header_guides") is True:
+            result["pixel_scale"] = float(np.mean(proj_plane_pixel_scales(wcs))) * 3600
         return {**result, "state": "succeeded", "solver": saved["solver"] if saved else "header",
                 "message": "Plate solved." if saved else "FITS header coordinates available.",
                 "reference_status_only": True, "catalog_state": "pending",

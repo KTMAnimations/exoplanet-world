@@ -2478,6 +2478,50 @@ test('Liverpool Auto checks cached ASTAP guides locally and keeps manual guides 
   h.workspace.dispose();
 });
 
+test('idle automatic LCO header previews defer chart lookup and retain browser recovery after failed assistance', async () => {
+  const url = '/api/jobs/job/selection/solve';
+  const ref = { reference_file: 'science/coj1m003-fa19-20240202-0001-e91.fits.fz', revision: 'rev', planet_name: 'WASP-1 b' };
+  for (const [sourceName, automatic, native, direct] of [
+    ['LCO-WASP-1.zip', true, true, true], ['observation.zip', true, true, false],
+    ['LCO-WASP-1.zip', false, true, false], ['LCO-WASP-1.zip', true, false, false],
+  ]) {
+    const h = browserAdapter({ networkOverride: async (path, init) => path.includes('/solve?')
+      ? Response.json({ state: init.method === 'GET' ? 'idle' : 'failed', configured: true, astap_configured: native }) : undefined });
+    h.job.sourceName = sourceName;
+    const rpc = h.workspace.rpc.bind(h.workspace);
+    let deferred = false, matched = 0;
+    h.workspace.rpc = (cmd, job, body) => {
+      if (cmd === 'solve') {
+        deferred = body.defer_header_guides === true;
+        return Promise.resolve({ state: 'succeeded', solver: 'header', reference_status_only: deferred });
+      }
+      if (cmd === 'solve-copy') return Promise.resolve({ image: new Uint8Array(2880), header: 'header' });
+      if (cmd === 'solve-local') {
+        matched++;
+        return Promise.resolve({ state: 'succeeded', solver: 'gaia-pattern' });
+      }
+      return rpc(cmd, job, body);
+    };
+    let local = 0;
+    h.workspace.matchInWorker = async () => { local++; return { state: 'idle' }; };
+    const request = { ...ref, automatic_lco: automatic };
+    await h.workspace.fetch(url + '?' + new URLSearchParams(request));
+    assert.equal(deferred, direct);
+    const post = extra => h.workspace.fetch(url, { method: 'POST', body: JSON.stringify({ ...request, ...extra }) });
+    const early = await (await post({ background: true, review_idle: true })).json();
+    assert.equal(local, direct ? 0 : 1);
+    const uploads = () => h.networkCalls.filter(call => call.url.includes('/solve?') && call.init.method === 'POST');
+    assert.equal(uploads().length, native ? 1 : 0);
+    if (direct) {
+      assert.equal(early.state, 'failed');
+      assert.equal((await (await post({})).json()).solver, 'gaia-pattern');
+      assert.equal(matched, 1);
+      assert.equal(uploads().length, 1);
+    }
+    h.workspace.dispose();
+  }
+});
+
 test('header-only previews use an available installed solver without waiting for browser matching', async () => {
   for (const [solver,native,localMatches] of [['header',true,0],['header',false,1],['gaia-pattern',true,1]]) {
     const h=browserAdapter({networkOverride:async(url,init)=>url.includes('/solve?')&&init.method==='GET'
