@@ -34,6 +34,11 @@ const nextConfig: NextConfig = {
         source: `/browser/${asset}`,
         headers: [{ key: "Cache-Control", value: "no-store" }],
       })),
+      //keep pinned workers across releases
+      ...["worker.js", "runtime.json", "disk.mjs", "disk.wasm", "workspace.js", "workspace.css"].map((asset) => ({
+        source: `/browser/${asset.replace(".", "-:digest([a-f0-9]{16}).")}`,
+        headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
+      })),
       {
         source: "/:path*",
         headers: [
