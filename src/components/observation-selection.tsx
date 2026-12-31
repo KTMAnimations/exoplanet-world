@@ -7,7 +7,7 @@ import { ActivityElapsed } from "@/components/activity-elapsed";
 
 import { ComparisonDiagnostics } from "@/components/comparison-diagnostics";
 import { ReferenceTargetCheck } from "@/components/reference-target-check";
-import { targetCheckIdentity, unmeasurableTarget, type TargetCheckNotice } from "@/lib/target-check";
+import { targetCheckIdentity, targetMaskSelection, unmeasurableTarget, type TargetCheckNotice } from "@/lib/target-check";
 
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -66,7 +66,7 @@ type Props = {
   headless?: boolean;
   recoverLiverpool?: boolean;
   recheckFrames?: boolean;
-  recovery?: "reference" | "coverage";
+  recovery?: "reference" | "coverage" | "mask";
   onAuto?: (status: AutoReviewStatus) => void;
 };
 
@@ -156,6 +156,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const pendingPlaybackSave = useRef<(() => void) | null>(null);
   const [selectedReference, setSelectedReference] = useState<string | null>(null);
   const [realigned, setRealigned] = useState(false);
+  const [maskApplied, setMaskApplied] = useState(false);
   const exclusionSaver = useRef<ExclusionSaver | null>(null);
   const [exclusionSaving, setExclusionSaving] = useState(false);
   const [exclusionError, setExclusionError] = useState<string | null>(null);
@@ -856,8 +857,10 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const frameChecksIncomplete = Boolean(review?.frame_preparation && framePreparation?.state !== "succeeded");
   const reference = retained.find(item => item.path === referencePath);
   const recovering = auto && headless && execution === "browser" && recovery && job.sourceName?.startsWith("LCO-")
-    && job.reviewedBy !== "person" && planetChoice?.source !== "manual" && !ownParameters && !chosenMidTransit;
-  const realign = recovering && recovery !== "coverage" && !realigned;
+    && job.reviewedBy !== "person" && (recovery === "reference" || !manualParameters && (!chosenMidTransit || settings?.mid_transit_source)
+      && (planetChoice?.source !== "manual" || recovery === "mask"));
+  const realign = recovering && recovery === "reference" && !realigned;
+  const verifyMasks = Boolean(recovering && recovery === "mask");
   const restoredClouds = useMemo(() => {
     if (!recovering || recovery !== "coverage" || !reference || frameChecksIncomplete || pairedTransit || !searchEphemeris?.duration)
       return new Set<string>();
@@ -1108,13 +1111,14 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
             setError(next.length === comparisons.length ? "No additional suggestions fit. EXOTIC accepts up to ten distinct comparison stars." : "");
           }} /></div>;
   const targetCheckProbe = referencePath && <ReferenceTargetCheck jobId={job.id} reference={referencePath} revision={review.revision} target={target} excluded={excluded}
-    paused={exclusionSaving} disabled={disabled} onCheck={receiveTargetCheck} />;
+    paused={exclusionSaving} disabled={disabled} onCheck={receiveTargetCheck} verifySequence={verifyMasks} />;
 
   //auto takes default steps until input needed
   const autoPublished = forecastTransit && (forecastTransit.period !== undefined ? Boolean(pairedTransit) : forecastOffset !== null && Math.abs(forecastOffset) >= 5) ? forecastTransit : null;
   const alternateReference = realign && reference && step === "frames" && !frameChecksIncomplete
     ? preferredCentralReference(reviewedFrames, [...excluded, reference.path, ...retainedWarnings.map(item => item.path)]) : null;
-  type AutoStepName = "siblings" | "exclude" | "restore-coverage" | "realign" | "stars" | "frames" | "reference" | "published" | "warning" | "confirm" | "start";
+  const masks = verifyMasks ? targetMaskSelection(retained.map(frame => frame.path), currentTargetCheck?.sequence) : null;
+  type AutoStepName = "siblings" | "exclude" | "exclude-masked" | "restore-coverage" | "realign" | "stars" | "frames" | "reference" | "published" | "warning" | "confirm" | "start";
   const autoDecision = ((): AutoDecision<AutoStepName> | null => {
     if (!auto) return null;
     const wait = (message: string, patience?: number, giveUp?: string): AutoDecision<AutoStepName> => ({ kind: "wait", message, patience, giveUp });
@@ -1149,7 +1153,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     if (!isCandidate(planetName) && planetTimingTimes.length && siblingsChecked !== siblingKey) {
       return wait("Checking for other planets’ transits", 3 * 60_000, "Could not check for other planets’ transits in these frames.");
     }
-    if (headless && recovery && !recovering && !realigned && !autoStarts && !settings.mid_transit_source)
+    if (headless && recovery && !recovering && !realigned && !autoStarts)
       return stop("Left for you to review. Check the saved selection before retrying.");
     const restoreCount = excluded.filter(path => restoredClouds.has(path)).length;
     if (step === "stars" && (realign || restoreCount || recovering && frameChecksIncomplete))
@@ -1246,6 +1250,26 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       return wait("Retrying target catalog lookup", 2 * 60_000, "Target catalog unavailable. Try again shortly.");
     }
     if (!target) return wait("Locating the target star", 90_000, "The target star was not located on the solved image. Select it yourself.");
+    if (verifyMasks) {
+      if (checkingTarget) return wait("Checking target pixels across the night", 10 * 60_000, "The target check did not finish.");
+      if (!masks) return unusable("Target not measurable", "Could not verify the target pixels in every retained frame.");
+      if (masks.saturated && targetMaskSelection(review.frames.map(frame => frame.path), currentTargetCheck?.sequence)?.saturated)
+        return unusable("Target saturated throughout", `The target is saturated in all ${review.frames.length} frames.`);
+      if (masks.rejected.size) {
+        if (maskApplied) return unusable("Target not measurable", "Target masks changed with the new reference. Check the target position.");
+        const clean = timedFrames.filter(frame => !excludedSet.has(frame.path) && !masks.rejected.has(frame.path)).map(frame => frame.time);
+        const midpoint = exoticMidpoint(clean, searchEphemeris);
+        const half = (searchEphemeris?.duration ?? 0) / 48;
+        const offsets = clean.map(time => Date.parse(time) / 86400000 + 2440587.5 - (midpoint?.nearest ?? 0));
+        if (clean.length < Math.max(5, review.minimum_fit_frames ?? 0) || clean.length !== retained.length - masks.rejected.size
+            || !midpoint?.inside || !offsets.some(t => t < 0 && t >= -half) || !offsets.some(t => t > 0 && t <= half))
+          return unusable("Target not measurable", `${clean.length} frames have clear target pixels. Check the transit coverage before fitting.`);
+        if (referenceActivity || diagnosticActivity) return wait("Waiting for star checks", 30 * 60_000);
+        return { kind: "act", step: "exclude-masked", key: "exclude-masked", message: "Keeping clear target pixels",
+          note: `Excluded ${masks.rejected.size} frames with invalid target pixels` };
+      }
+      if (currentTargetCheck?.state !== "clear") return unusable("Target not measurable", "Check the target position on the reference frame.");
+    }
     if (!settings.filter_name.trim()) return stop("Choose the observation filter.");
     if (!comparisons.length && referenceActivity?.comparison === "empty") return unusable("No comparison stars", referenceActivity.message);
     if (!comparisons.length && referenceActivity?.comparison === "failed") return stop(`Comparison-star check failed. ${referenceActivity.message}`);
@@ -1270,6 +1294,15 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   //each step matches a button press
   const takeAutoStep = (name: AutoStepName) => {
     if (name === "siblings") setAutoSiblings(`${review.revision}\n${planetName}`);
+    else if (name === "exclude-masked") {
+      if (!masks) return;
+      const next = [...excluded, ...masks.rejected];
+      const preferred = referencePath && masks.rejected.has(referencePath) ? preferredCentralReference(reviewedFrames, next) : null;
+      changeExclusions(next, preferred);
+      if (preferred) selectReference(preferred, null);
+      setMaskApplied(true);
+      returnToFrames();
+    }
     else if (name === "restore-coverage") changeExclusions(excluded.filter(path => !restoredClouds.has(path)));
     else if (name === "realign") {
       if (!alternateReference) return;

@@ -12,6 +12,7 @@ export type TargetCheckResult = {
   measurement?: { method: "EXOTIC fit_centroid"; available: boolean; runtime: "wasm"; parameters: (number | null)[] };
   //lco mask at target across sampled frames
   frames?: TargetFrameFlag[];
+  sequence_checked?: boolean;
 };
 export type TargetFrameFlag = { file: string; saturated: boolean; masked: boolean };
 
@@ -21,20 +22,31 @@ export type TargetCheckNotice = {
   message: string;
   //count of frames with unmeasurable target
   unmeasurable?: { flagged: number; sampled: number; saturated: boolean };
+  sequence?: TargetFrameFlag[];
 };
 
 export function targetCheckIdentity(jobId: string, reference: string, revision: string, target: Pixel | null) {
   return JSON.stringify([jobId, reference, revision, target]);
 }
 
-export function targetFrameFlags(value: unknown): TargetFrameFlag[] {
+export function targetFrameFlags(value: unknown, complete = false): TargetFrameFlag[] {
   return Array.isArray(value) ? value.filter((frame): frame is TargetFrameFlag => !!frame && typeof frame.file === "string"
-    && typeof frame.saturated === "boolean" && typeof frame.masked === "boolean").slice(0, 64) : [];
+    && typeof frame.saturated === "boolean" && typeof frame.masked === "boolean").slice(0, complete ? 1000 : 64) : [];
+}
+
+//require evidence for every retained frame
+export function targetMaskSelection(files: string[], flags?: TargetFrameFlag[]) {
+  if (!flags?.length || !files.length || new Set(files).size !== files.length) return null;
+  const byFile = new Map(flags.map(frame => [frame.file, frame]));
+  if (byFile.size !== flags.length || files.some(file => !byFile.has(file))) return null;
+  const rejected = new Set(files.filter(file => byFile.get(file)!.masked || byFile.get(file)!.saturated));
+  return { rejected, saturated: files.every(file => byFile.get(file)!.saturated) };
 }
 
 //warn when masks hide target in half
-export function nightTargetNotice(answer: { identity: string; state: TargetCheckResult["state"]; message: string; frames: TargetFrameFlag[] }, excluded: string[]): TargetCheckNotice {
+export function nightTargetNotice(answer: { identity: string; state: TargetCheckResult["state"]; message: string; frames: TargetFrameFlag[]; complete?: boolean }, excluded: string[]): TargetCheckNotice {
   const { identity, state, message } = answer;
+  if (answer.complete) return { identity, state, message, sequence: answer.frames };
   const kept = answer.frames.filter(frame => !excluded.includes(frame.file));
   const flagged = kept.filter(frame => frame.saturated || frame.masked).length, saturated = kept.filter(frame => frame.saturated).length;
   if (state === "not_applicable" || kept.length < 4 || flagged * 2 < kept.length) return { identity, state, message };

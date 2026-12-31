@@ -1729,3 +1729,33 @@ test("individual refusals do not hold the next archive pick for an hour", async 
   assert.equal(twice[1].checkAt, 90012);
   assert.equal(twice[1].refusals, 2);
 });
+
+test("sampled saturation gets a single full check and never overrides a manual review", () => {
+  const account = { state: "ready", sourceName: "LCO-HAT-P-32 b-2022-12-15.zip", telescope: "LCO ELP 0m4a" };
+  const old = item("partial", { state: "failed", bad: "Target saturated" });
+  const facts = { account, stored: true };
+  const [next] = reconcileAuto([old], () => facts);
+  assert.equal(next.state, "waiting");
+  assert.equal(next.recovery, "mask");
+  for (const update of [{ account: { ...account, reviewedBy: "person" } }, { stored: false }, { local: { ...account, reviewedBy: "person" } }])
+    assert.equal(reconcileAuto([old], () => ({ ...facts, ...update }))[0].state, "review");
+  const [stopped] = reconcileAuto([{ ...old, recovery: "mask" }], () => facts);
+  assert.equal(stopped.state, "review");
+  assert.equal(reconcileAuto([stopped], () => facts)[0].state, "review");
+  const confirmed = { ...old, bad: "Target saturated throughout", recovery: "mask" };
+  assert.equal(reconcileAuto([confirmed], () => facts)[0].bad, confirmed.bad);
+});
+
+test("retry a previously blocked automatic reference only once with matching account evidence", () => {
+  const account = { state: "failed", sourceName: "LCO-WASP-118b-2021-10-02.zip", telescope: "LCO TFN 0m4b",
+    error: "EXOTIC lost the target star in 14 of 60 frames.", reviewedBy: "auto", execution: { runtime: "browser" } };
+  const blocked = item("blocked", { state: "review", recovery: "reference", lcoMaskRecovery: "tried",
+    note: "Left for you to review. Check the saved selection before retrying." });
+  const facts = { account, stored: true, local: { ...account, state: "ready", error: null } };
+  const [next] = reconcileAuto([blocked], () => facts);
+  assert.equal(next.state, "waiting");
+  assert.equal(next.referenceRechecked, true);
+  assert.equal(reconcileAuto([{ ...blocked, referenceRechecked: true }], () => facts)[0].state, "review");
+  for (const change of [{ reviewedBy: "person" }, { error: "Stopped." }, { state: "cancelled" }])
+    assert.equal(reconcileAuto([blocked], () => ({ ...facts, account: { ...account, ...change } }))[0].state, "review");
+});

@@ -32,7 +32,8 @@ export type AutoQueueItem = {
   //retain ambiguous stops for review
   reviewReason?: string;
   //one fresh automatic selection
-  recovery?: "reference" | "coverage";
+  recovery?: "reference" | "coverage" | "mask";
+  referenceRechecked?: boolean;
   //times assignment was released and reopened here
   reclaims?: number;
   //recover missing browser archive originals
@@ -387,7 +388,7 @@ export function badDataReason(job: { state: string; error?: string | null; messa
 
 //processing failures cannot establish bad inputs
 const reviewReasons = new Set([
-  "Target lost", "Target not measurable", "Target star not found", "Star field not recognised",
+  "Target lost", "Target not measurable", "Target saturated", "Target star not found", "Star field not recognised",
   "No comparison stars", "No usable reference frame", "Too few usable measurements", "Too few usable frames",
   "No transit in these frames", "Mid-transit not in these frames", "Too little transit coverage", "Too short for a transit",
 ]);
@@ -395,7 +396,6 @@ const reviewReasons = new Set([
 export function bulkBadData(job: JobFacts, queued?: string) {
   if (!["ready", "failed", "cancelled"].includes(job.state) || job.submission) return null;
   const reason = badDataReason(job);
-  if (reason === "Target not measurable" && queued === "Target saturated") return queued;
   if (reviewReasons.has(reason ?? "") || reviewReasons.has(queued ?? "")) return null;
   return reason ?? queued ?? null;
 }
@@ -701,24 +701,30 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
         ...(paired ? { stops: undefined, retriedAt: undefined } : {}),
         memoryRetry: item.memoryRetry || memoryStop }];
     }
-    const reason = item.state === "failed" ? item.bad : item.state === "review" ? item.reviewReason : undefined;
+    const blockedReference = item.state === "review" && item.recovery === "reference" && !item.referenceRechecked
+      && item.note === "Left for you to review. Check the saved selection before retrying.";
+    const reason = blockedReference ? "Target lost" : item.state === "failed" ? item.bad : item.state === "review" ? item.reviewReason : undefined;
     if (reason && reviewReasons.has(reason)) {
       const account = known.account;
       const local = known.local || known.stored;
       const available = local || account && (account.inputs?.expired === false || account.inputs?.restore === "archive")
         && (!account.execution || autoReclaims(item) < AUTO_RECLAIMS && takeBack(account, device, now));
       //account failure may arrive later
-      const eligible = item.execution === "browser" && !item.recovery && provider === "lco" && account && !account.submission && !job.submission
+      const eligible = item.execution === "browser" && (!item.recovery || blockedReference) && provider === "lco" && account && !account.submission && !job.submission
         && account.telescope?.startsWith("LCO ") && account.reviewedBy !== "person" && job.reviewedBy !== "person"
         && (!account.execution || account.execution.runtime === "browser") && available;
       const lost = eligible && reason === "Target lost" && account.reviewedBy === "auto"
-        && account.execution?.runtime === "browser" && badDataReason(account) === reason && badDataReason(job) === reason;
+        && account.execution?.runtime === "browser" && badDataReason(account) === reason
+        && (badDataReason(job) === reason || blockedReference && job.state === "ready");
+      const mask = eligible && job.state === "ready" && account.state === "ready"
+        && (reason === "Target saturated" || reason === "Target not measurable");
       const coverage = eligible && job.state === "ready" && account.state === "ready"
         && ["Mid-transit not in these frames", "No transit in these frames", "Too little transit coverage", "Too few usable frames"].includes(reason);
-      if (!lost && !coverage && item.state === "review") return [item];
+      if (!lost && !coverage && !mask && item.state === "review") return [item];
       changed = true;
-      if (lost || coverage) return [{ ...item, state: "waiting", note: undefined, bad: undefined, reviewReason: undefined, stops: undefined,
-        retriedAt: undefined, recovery: lost ? "reference" : "coverage", ...(lost ? { lcoMaskRecovery: "pending" as const } : {}) }];
+      if (lost || coverage || mask) return [{ ...item, state: "waiting", note: undefined, bad: undefined, reviewReason: undefined, stops: undefined,
+        retriedAt: undefined, recovery: lost ? "reference" : mask ? "mask" : "coverage",
+        ...(lost ? { lcoMaskRecovery: "pending" as const, referenceRechecked: true } : {}) }];
       return [{ ...item, state: "review", reviewReason: reason, note: item.note || reason, bad: undefined, checkAt: undefined }];
     }
     //older held stops wait now

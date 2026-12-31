@@ -877,11 +877,25 @@ def dispatch(request):
         return prepare_frames(root, incremental=True)
     if command == "target-check":
         from app.models import TargetCheckRequest
-        from app.target_check import check_reference_target
+        from app.target_check import check_reference_target, sampled_target_frames, SAMPLED_FRAMES
         from app.reference_context import reference_context
         reference = reference_context(root / "dataset", request.get("reference_file"), request.get("revision"))
-        parsed = TargetCheckRequest.model_validate({**request, "revision": reference["revision"]})
-        return check_reference_target(root / "dataset", parsed.reference_file, parsed.target, parsed.revision)
+        payload = {**request, "revision": reference["revision"]}
+        verify = payload.pop("verify_sequence", False) is True
+        parsed = TargetCheckRequest.model_validate(payload)
+        result = check_reference_target(root / "dataset", parsed.reference_file, parsed.target, parsed.revision)
+        if verify and result["state"] != "not_applicable" and len(reference["files"]) <= 1000:
+            #reuse samples and check remaining masks
+            flags = result["frames"]
+            flags.append({"file": parsed.reference_file, "saturated": bool(result["saturated_pixels"]),
+                          "masked": bool(result["masked_pixels"] or result["nonfinite_pixels"])})
+            checked = {frame["file"] for frame in flags}
+            remaining = [name for name in reference["files"] if name not in checked]
+            for start in range(0, len(remaining), SAMPLED_FRAMES):
+                batch = remaining[start:start + SAMPLED_FRAMES]
+                flags.extend(sampled_target_frames(root / "dataset", batch, parsed.reference_file, parsed.target))
+            result["sequence_checked"] = True
+        return result
     if command in {"frame", "calibrate"}:
         return frame(root, request, command == "calibrate" or request.get("view") == "calibrated", strict_calibration=command == "calibrate")
     if command == "chart":

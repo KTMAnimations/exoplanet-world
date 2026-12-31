@@ -2099,3 +2099,44 @@ test('a full key-value store gives up other observations\' drafts, never this on
   assert.equal(freeDraftStorage(mine), 0);
   assert.throws(() => setStoredItem('exoplanet-browser-device:x', 'y'.repeat(500), mine), /full/);
 });
+
+test('automatic LCO recovery requires full evidence and clean coverage around the transit', async () => {
+  const name = 'K2-31 b', center = Date.parse('2026-12-22T10:00:00Z'), mid = center / 86400000 + 2440587.5;
+  const frames = Array.from({ length: 31 }, (_, i) => ({ ...selectionReview.frames[0], path: i ? 's' + i : 'a',
+    observed_at: new Date(center + (i - 15) * 300000).toISOString() }));
+  const options = { auto: true, headless: true, execution: 'browser', jobSourceName: 'LCO-night.zip', autoTargetCheck: false,
+    review: { ...selectionReview, frames }, recovery: 'mask', planetResponse: () => Response.json({ planets: [{ name }] }),
+    timingResponse: () => Response.json({ planet: name, candidates: [{ name, status: 'overlap', windows: [[mid - .078, mid + .078]] }],
+      ephemerides: { [name]: { period: 1.09, tranmid: mid - 109, duration: 3 } } }) };
+  for (const mode of ['mixed', 'all', 'missing', 'gap']) {
+    const ui = selectionHarness(undefined, options);
+    await ui.settle();
+    await ui.tick(1000);
+    const driver = () => ui.node('AutoReview').props;
+    const check = ui.node('ReferenceTargetCheck').props;
+    assert.equal(check.verifySequence, true);
+    ui.node('ReferenceAids').props.onSolution({ state: 'succeeded', solver: 'astap', planet_name: name, reference_file: 'a',
+      frame_review_revision: 'rev', width: 10, height: 10, calibrated: false, catalog_state: 'available', markers: [] });
+    const sequence = frames.map(({ path }) => ({ file: path, masked: true, saturated: true }));
+    if (mode === 'missing') sequence.pop();
+    if (mode === 'mixed' || mode === 'gap') for (let i = 1; i < (mode === 'gap' ? 12 : frames.length); i += 2)
+      sequence[i] = { file: frames[i].path, masked: false, saturated: false };
+    check.onCheck({ identity: targetCheckIdentity(check.jobId, check.reference, check.revision, check.target),
+      state: 'warning', message: 'Target saturated', sequence });
+    await ui.settle();
+    const decision = driver().decision;
+    if (mode === 'mixed') {
+      assert.equal(decision.step, 'exclude-masked', JSON.stringify(decision));
+      driver().onStep('exclude-masked');
+      await ui.settle();
+      await ui.tick(1000);
+      if (driver().decision.step === 'siblings') { driver().onStep('siblings'); await ui.settle(); }
+      assert.equal(driver().decision.step, 'stars', JSON.stringify(driver().decision));
+      driver().onStep('stars');
+      await ui.settle();
+      assert.equal(ui.node('ReferenceAids').props.reference.reference_file, 's15');
+    } else assert.equal(decision.bad, mode === 'all' ? 'Target saturated throughout' : 'Target not measurable', JSON.stringify(decision));
+    assert.deepEqual(ui.starts, []);
+    ui.cleanup();
+  }
+});

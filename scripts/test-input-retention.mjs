@@ -80,9 +80,9 @@ test('auto mode groups only saved reports as completed and keeps bad data separa
 test('bulk and per-row delete exclude ambiguous old queue labels and direct tracking failures', () => {
   const labels = ['Too short for a transit', 'Mid-transit not in these frames', 'No transit in these frames',
     'Too little transit coverage', 'Too few usable frames', 'Too few usable measurements', 'Star field not recognised',
-    'No comparison stars', 'Target star not found', 'Target not measurable', 'No usable reference frame', 'Target lost'];
+    'No comparison stars', 'Target star not found', 'Target saturated', 'Target not measurable', 'No usable reference frame', 'Target lost'];
   const bad = new Map(labels.map((reason, i) => [String(i), reason]));
-  bad.set('saturated', 'Target saturated');
+  bad.set('saturated', 'Target saturated throughout');
   const jobs = [...bad.keys(), 'direct'].map(id => ({ id, state: id === 'direct' ? 'failed' : 'ready', target: id,
     error: id === 'direct' ? 'EXOTIC lost the target star in 8 of 60 frames.' : null, sourceName: 'frames.zip', createdAt: '2026-12-17' }));
   const view = nodes(observationsIndex(bad)({ user: { id: 'owner' }, jobs, onDelete() {}, onDeleteAll() {} }));
@@ -97,7 +97,7 @@ test('one button above the list deletes every bad-data row after a second press'
     { id: 'none', state: 'failed', target: 'HAT-P-12', sourceName: 'Liverpool-HAT-P-12-2012-06-01.zip', createdAt: '2026-12-16', inputs: null },
     //finished reduction never counts as bad data
     { id: 'done', state: 'succeeded', target: 'HAT-P-1 b', sourceName: 'frames.zip', createdAt: '2026-12-15', inputs: null }];
-  const bad = new Map([['short', 'Target saturated'], ['none', 'Frame times unusable'], ['done', 'No transit in these frames']]);
+  const bad = new Map([['short', 'Target saturated throughout'], ['none', 'Frame times unusable'], ['done', 'No transit in these frames']]);
   //button remembers if confirming
   let confirming;
   const hooks = { useState: initial => initial === false ? [confirming ?? false, value => { confirming = value; }] : [typeof initial === 'function' ? initial() : initial, () => {}] };

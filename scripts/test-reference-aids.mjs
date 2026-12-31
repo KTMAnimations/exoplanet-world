@@ -1980,3 +1980,26 @@ test('a displayed solved reference stays interactive while its raw image or cali
   vm.runInNewContext(code, saving);
   assert.match(saving.result.message, /Saving frame exclusions/);
 });
+
+test('full target checks preserve long sequences and reject incomplete or duplicate evidence', async () => {
+  const frames = Array.from({ length: 210 }, (_, index) => ({ file: String(index), saturated: index < 130, masked: index < 130 }));
+  const h = targetCheckHarness(async (url, init) => {
+    assert.equal(JSON.parse(init.body).verify_sequence, true);
+    return Response.json({ state: 'warning', reason: 'saturated', scope: 'reference', blocking: false, reference_file: 'frame.fits.fz',
+      revision: 'a'.repeat(64), target: [1112, 1209], sequence_checked: true, frames,
+      measurement: { method: 'EXOTIC fit_centroid', runtime: 'wasm', available: false, parameters: [] } });
+  });
+  h.component({ ...h.props, verifySequence: true });
+  const cleanup = h.effects[0](); h.timers.shift()();
+  await new Promise(resolve => setImmediate(resolve));
+  const { targetMaskSelection } = h.lib;
+  const sequence = h.notifications.at(-1).sequence;
+  const files = frames.map(frame => frame.file);
+  const mixed = targetMaskSelection(files, sequence);
+  assert.equal(mixed.saturated, false);
+  assert.equal(mixed.rejected.size, 130);
+  assert.equal(targetMaskSelection(files.slice(0, 130), sequence).saturated, true);
+  assert.equal(targetMaskSelection(files, sequence.slice(0, -1)), null);
+  assert.equal(targetMaskSelection(files, [...sequence, sequence[0]]), null);
+  cleanup();
+});

@@ -14,9 +14,10 @@ const QUIET_RETRY = 15_000;       //retry spacing after decision shown
 
 const NONE: string[] = [];
 
-export function ReferenceTargetCheck({ jobId, reference, revision, target, excluded = NONE, paused, disabled, onCheck }: {
+export function ReferenceTargetCheck({ jobId, reference, revision, target, excluded = NONE, paused, disabled, onCheck, verifySequence = false }: {
   jobId: string; reference: string; revision: string; target: Pixel | null; excluded?: string[]; paused: boolean; disabled: boolean;
   onCheck: (notice: TargetCheckNotice) => void;
+  verifySequence?: boolean;
 }) {
   const fetch = useObservationFetch();
   const identity = targetCheckIdentity(jobId, reference, revision, target);
@@ -45,8 +46,8 @@ export function ReferenceTargetCheck({ jobId, reference, revision, target, exclu
       try {
         const response = await fetch(`/api/jobs/${jobId}/selection/target-check`, { method: "POST",
           headers: { "Content-Type": "application/json" }, cache: "no-store",
-          body: JSON.stringify({ reference_file: reference, revision, target, calibrated: false }),
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(REQUEST_TIMEOUT)]) });
+          body: JSON.stringify({ reference_file: reference, revision, target, calibrated: false, ...(verifySequence ? { verify_sequence: true } : {}) }),
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(verifySequence ? 8 * 60_000 : REQUEST_TIMEOUT)]) });
         //wait quietly while worker finishes another aid
         if (response.status === 409 && (await response.clone().json().catch(() => null))?.retry === true) {
           if (Date.now() - started >= DECISION_AFTER) report({ name: "TimeoutError" });
@@ -69,7 +70,8 @@ export function ReferenceTargetCheck({ jobId, reference, revision, target, exclu
           ? result.reason === "saturated" ? "Target is saturated in this reference frame. The reduction may fail."
             : "Target cannot be measured in this reference frame. The reduction may fail."
           : result.message || (result.state === "clear" ? "Target check passed." : "Target check does not apply to this image.");
-        const answered = { identity, state: result.state, message, frames: targetFrameFlags(result.frames) };
+        const complete = verifySequence && result.sequence_checked === true;
+        const answered = { identity, state: result.state, message, complete, frames: targetFrameFlags(result.frames, complete) };
         setAnswer(answered);
         publish(nightTargetNotice(answered, excluded));
       } catch (reason) {
@@ -85,7 +87,7 @@ export function ReferenceTargetCheck({ jobId, reference, revision, target, exclu
     return () => { controller.abort(); cancel(); };
     //identity includes target coordinates
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fetch, identity, paused, disabled, attempt, onCheck]);
+  }, [fetch, identity, paused, disabled, attempt, onCheck, verifySequence]);
 
   const excludedKey = excluded.join("\n");
   useEffect(() => {
