@@ -65,7 +65,8 @@ def import_progress(report, cancelled):
 
 
 @contextmanager
-def completed_downloads(count, fetch, session_factory, cancelled, pool=None, *, pipeline=False, check_first=False):
+def completed_downloads(count, fetch, session_factory, cancelled, pool=None, *,
+                        pipeline=False, check_first=False, extra_buffers=0):
     """Yield indexed results as their sessions become available."""
     stopped = _Cancellation(cancelled if cancelled is not None else Event())
     pending = {}
@@ -98,6 +99,10 @@ def completed_downloads(count, fetch, session_factory, cancelled, pool=None, *, 
             if pipeline and overlap:
                 #reserve the spare buffer for conversion
                 slots += 1
+                if extra_buffers and slots == 5:
+                    #one gibibyte per additional buffer
+                    capacity = (lco_resources.available_memory() or 0) // lco_resources.GIB
+                    slots += min(extra_buffers, max(0, capacity - slots))
             slots = min(count - int(check_first), slots)
             if not slots:
                 return

@@ -755,6 +755,93 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(peak[0], 2)
         self.assertEqual([f["id"] for f in self.published()["files"]], [f["id"] for f in self.manifest["files"]])
 
+    def test_two_conversions_overlap_five_transfers_with_five_sessions(self):
+        first = self.manifest["files"][0]
+        ready, release, lock = Event(), Event(), Lock()
+        opened, closed, active, held = [], [], set(), set()
+        converting = 0
+
+        def signal():
+            if converting == 2 and len(active) == 5:
+                ready.set()
+
+        class Tracked(Session):
+            def __enter__(self):
+                opened.append(self)
+                return self
+
+            def __exit__(self, *_):
+                assert self not in active
+                closed.append(self)
+
+            def get(self, url, **options):
+                with lock:
+                    assert self not in active
+                    active.add(self)
+                    if url != first["url"]:
+                        assert first["filename"] in next(iter(FakeCache.stores.values()))
+                        if len(held) < 2:
+                            held.add(url)
+                    block = url != first["url"] and url not in held
+                    signal()
+                try:
+                    if block and not release.wait(5):
+                        raise AssertionError("Transfer did not resume")
+                    return super().get(url, **options)
+                finally:
+                    with lock:
+                        active.remove(self)
+
+        def convert(data, frame, **options):
+            nonlocal converting
+            with lock:
+                converting += 1
+                self.assertLessEqual(converting, 2)
+                signal()
+            try:
+                if frame["url"] in held and not release.wait(5):
+                    raise AssertionError("Conversion did not resume")
+                return fake_transcode(data, frame, **options)
+            finally:
+                with lock:
+                    converting -= 1
+
+        with patch.object(eso.requests, "Session", Tracked), patch.object(eso, "transcode", convert), \
+                patch("app.archive_downloads.download_workers", return_value=4), \
+                patch("app.lco_resources.available_memory", return_value=7 * 1024**3), ThreadPoolExecutor(1) as pool:
+            result = pool.submit(self.run_import)
+            try:
+                self.assertTrue(ready.wait(3))
+                self.assertFalse((self.root / "dataset").exists())
+            finally:
+                release.set()
+            result.result(timeout=3)
+        self.assertEqual(len(opened), 5)
+        self.assertCountEqual(closed, opened)
+        self.assertCountEqual(Session.calls, [f["url"] for f in self.manifest["files"]])
+        self.assertEqual([f["id"] for f in self.published()["files"]], [f["id"] for f in self.manifest["files"]])
+
+    def test_cancelled_before_conversion_releases_the_http_session(self):
+        cancelled, closed = Event(), Event()
+        read = eso.read_response
+
+        class Tracked(Session):
+            def __exit__(self, *_):
+                closed.set()
+
+        def cancel_after_transfer(*args):
+            data = read(*args)
+            cancelled.set()
+            return data
+
+        with patch.object(eso.requests, "Session", Tracked), patch.object(eso, "read_response", cancel_after_transfer), \
+                patch.object(eso, "transcode") as convert, self.assertRaises(ReductionCancelled):
+            eso.import_archive(self.root, lambda *_: None, cancelled)
+        self.assertTrue(closed.is_set())
+        self.assertEqual(len(Session.calls), 1)
+        convert.assert_not_called()
+        self.assertFalse((self.root / "dataset").exists())
+
     def test_another_observer_finishes_while_a_frame_is_stalled(self):
         stalled, resume, lock = Event(), Event(), Lock()
         first = self.manifest["files"][1]["url"]

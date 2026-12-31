@@ -179,6 +179,25 @@ class DownloadTests(unittest.TestCase):
             self.assertEqual(len(opened), slots)
             self.assertCountEqual(opened, closed)
 
+    def test_extra_conversion_buffers_require_memory_after_first_frame(self):
+        gib = archive_downloads.lco_resources.GIB
+        for memory, expected in ((None, 1), (3*gib, 3), (4*gib, 4), (5*gib, 5), (6*gib-1, 5),
+                                 (6*gib, 6), (7*gib, 7), (20*gib, 7)):
+            opened = []
+
+            def session():
+                opened.append(object())
+                return nullcontext(opened[-1])
+
+            with self.subTest(memory=memory), patch("app.lco_resources.available_memory", return_value=memory) as available, \
+                    completed_downloads(20, lambda i, *_: i, session, Event(),
+                                        check_first=True, pipeline=True, extra_buffers=2) as images:
+                self.assertEqual(next(images), (0, 0))
+                available.assert_not_called()
+                self.assertEqual(len(opened), 1)
+                self.assertCountEqual(images, [(i, i) for i in range(1, 20)])
+                self.assertEqual(len(opened), expected)
+
     def test_admitted_downloads_bound_sessions_and_held_frames_behind_a_slow_second_file(self):
         import weakref
         for overlap in (False, True):

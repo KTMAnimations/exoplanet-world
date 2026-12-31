@@ -1,7 +1,7 @@
 """public speculoos frames from eso archive"""
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from datetime import date, datetime, timedelta, timezone
 import csv
 import hashlib
@@ -62,8 +62,10 @@ _turns = Condition()
 _active_imports: set[Path] = set()
 #shared by all concurrent eso imports
 TRANSFER_LIMIT = 5
+CONVERSION_LIMIT = 2
 DOWNLOADS = BoundedSemaphore(TRANSFER_LIMIT)
-_frame_pool = ThreadPoolExecutor(max_workers=TRANSFER_LIMIT, thread_name_prefix="eso-frame")
+CONVERSIONS = BoundedSemaphore(CONVERSION_LIMIT)
+_frame_pool = ThreadPoolExecutor(max_workers=TRANSFER_LIMIT + CONVERSION_LIMIT, thread_name_prefix="eso-frame")
 GZIP = shutil.which("gzip", path="/usr/bin:/bin")
 
 
@@ -641,9 +643,34 @@ def read_response(response, limit, cancelled=None, *, deadline=300):
     return b"".join(content)
 
 
-def _acquire(semaphore, cancelled):
+@contextmanager
+def _slot(semaphore, cancelled):
     while not semaphore.acquire(timeout=.25):
         check_cancelled(cancelled)
+    try:
+        check_cancelled(cancelled)
+        yield
+    finally:
+        semaphore.release()
+
+
+@contextmanager
+def _transfer_sessions():
+    idle, lock = [], Lock()
+    with ExitStack() as opened:
+        @contextmanager
+        def borrow(stopped):
+            with _slot(DOWNLOADS, stopped):
+                #reuse connections within this import
+                with lock:
+                    session = idle.pop() if idle else opened.enter_context(requests.Session())
+                try:
+                    yield session
+                finally:
+                    with lock:
+                        idle.append(session)
+
+        yield borrow
 
 
 @contextmanager
@@ -695,7 +722,7 @@ def _import_archive(root, progress, cancelled):
                 count = len(provenance)
                 progress(3 + 12 * count // len(files), f"{action} ESO FITS {count} of {len(files)}")
 
-        def fetch(index, session, stopped):
+        def fetch(index, _, stopped):
             check_cancelled(stopped)
             frame = files[index]
             saved = cache.read_verified(frame, MAX_FILE)
@@ -705,14 +732,12 @@ def _import_archive(root, progress, cancelled):
             #one dropped connection must not end import
             while True:
                 try:
-                    _acquire(DOWNLOADS, stopped)
-                    try:
-                        with session.get(frame["url"], stream=True, timeout=(10, 60), allow_redirects=False) as response:
-                            data = read_response(response, MAX_FILE, stopped)
-                    finally:
-                        DOWNLOADS.release()
-                    stored, header, warning = transcode(data, frame, host=host, programme=programme, inspect=True,
-                                                        tile_rows=manifest.get("rice_tile_rows"))
+                    with transfer(stopped) as session, session.get(
+                            frame["url"], stream=True, timeout=(10, 60), allow_redirects=False) as response:
+                        data = read_response(response, MAX_FILE, stopped)
+                    with _slot(CONVERSIONS, stopped):
+                        stored, header, warning = transcode(data, frame, host=host, programme=programme, inspect=True,
+                                                            tile_rows=manifest.get("rice_tile_rows"))
                     return stored, None, header["SRCSHA"], header, warning
                 except requests.RequestException as error:
                     status = getattr(getattr(error, "response", None), "status_code", None)
@@ -730,8 +755,9 @@ def _import_archive(root, progress, cancelled):
                 attempt += 1
 
         report("Downloading")
-        with completed_downloads(len(files), fetch, requests.Session, cancelled, _frame_pool,
-                                 check_first=True, pipeline=True) as downloads:
+        with _transfer_sessions() as transfer, completed_downloads(
+                len(files), fetch, nullcontext, cancelled, _frame_pool,
+                check_first=True, pipeline=True, extra_buffers=CONVERSION_LIMIT) as downloads:
             for index, (data, saved_digest, source_digest, header, warning) in downloads:
                 check_cancelled(cancelled)
                 frame = files[index]
