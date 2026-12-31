@@ -586,6 +586,58 @@ class CalibrationTests(unittest.TestCase):
             self.assertEqual(len(calls), len(ids))
             self.assertEqual(slots.acquire(blocking=False), bool(available))
 
+    def test_slow_header_allows_refill_until_failure_or_completion(self):
+        ids = [f"{index:032x}" for index in range(7)]
+        for failure in (False, True):
+            slots = threading.BoundedSemaphore(2)
+            blocked, finished, resume = threading.Event(), threading.Event(), threading.Event()
+            calls, closed = [], []
+
+            class Session:
+                def __enter__(self): return self
+                def __exit__(self, *_): closed.append(self)
+
+                def request(self, method, url, **kwargs):
+                    md5 = url.split("/")[-2]
+                    calls.append((self, md5))
+                    if md5 == ids[2]:
+                        blocked.set()
+                        if not resume.wait(5):
+                            raise AssertionError("Slow request never released")
+                    elif md5 == ids[3] and not blocked.wait(5):
+                        raise AssertionError("No request overlapped")
+                    if failure and md5 == ids[3]:
+                        finished.set()
+                        return Response(503)
+                    if md5 == ids[-1]:
+                        finished.set()
+                    return Response(200, json.dumps([{"id": md5}]).encode())
+
+            client = noirlab.Client(Session)
+            with self.subTest(failure=failure), patch.object(noirlab, "TRANSFERS", slots), \
+                    client.header_reader() as (_, read), ThreadPoolExecutor(1) as pool:
+                pending = pool.submit(read, ids)
+                try:
+                    self.assertTrue(finished.wait(3))
+                    self.assertTrue(slots.acquire(timeout=1))
+                    self.assertFalse(slots.acquire(blocking=False))
+                    slots.release()
+                finally:
+                    resume.set()
+                if failure:
+                    with self.assertRaises(noirlab.ArchiveUnavailable):
+                        pending.result()
+                    self.assertNotIn(ids[3], client.headers)
+                else:
+                    result = pending.result()
+                    self.assertEqual(list(result), ids)
+                    self.assertEqual([row[0]["id"] for row in result.values()], ids)
+            self.assertCountEqual([key for _, key in calls], ids[:4] if failure else ids)
+            self.assertCountEqual(set(session for session, _ in calls), closed)
+            self.assertEqual(len(closed), 2)
+            self.assertTrue(slots.acquire(blocking=False))
+            self.assertTrue(slots.acquire(blocking=False))
+
     def test_header_pair_outage_releases_slots_and_caches_only_good_headers(self):
         slots = threading.BoundedSemaphore(2)
         ids = [f"{index:032x}" for index in range(4)]

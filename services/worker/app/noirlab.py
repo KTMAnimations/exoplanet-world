@@ -1,6 +1,6 @@
 """public raw noirlab imaging with pinned frames"""
 from collections import Counter, OrderedDict
-from concurrent.futures import ThreadPoolExecutor, wait
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, nullcontext
 from datetime import date, datetime, timezone
 from functools import partial
@@ -233,24 +233,51 @@ class Client:
         found = {}
         #keep budgeted index requests sequential
         if self.on_request is None and len(missing) >= 2:
-            with self.session_factory() as other, ThreadPoolExecutor(1, thread_name_prefix="noirlab-header") as pool:
-                for first, second in zip(missing[::2], missing[1::2]):
-                    #only overlap within spare transfer slots
-                    if not TRANSFERS.acquire(blocking=False):
-                        break
-                    if not TRANSFERS.acquire(blocking=False):
-                        TRANSFERS.release()
-                        break
-                    pending = None
-                    try:
-                        pending = pool.submit(self.header, second, session=other)
-                        found[first] = read(first)
-                        found[second] = pending.result()
-                    finally:
-                        if pending is not None and not pending.done():
-                            wait([pending])
-                        TRANSFERS.release(2)
+            found = self._parallel_headers(read, missing)
         return {md5: found[md5] if md5 in found else read(md5) for md5 in md5s}
+
+    def _parallel_headers(self, read, missing):
+        remaining = iter(missing[2:])
+        lock, slots, failed = Lock(), 0, False
+
+        def collect(reader):
+            nonlocal slots, failed
+            headers = {}
+            try:
+                while True:
+                    with lock:
+                        key = None if failed else next(remaining, None)
+                    if key is None:
+                        return headers
+                    headers[key] = reader(key)
+            except BaseException:
+                with lock:
+                    failed = True
+                raise
+            finally:
+                #release idle connections before slow peers
+                with lock:
+                    slots -= 1
+                    TRANSFERS.release()
+
+        try:
+            for _ in range(2):
+                if not TRANSFERS.acquire(blocking=False):
+                    return {}
+                slots += 1
+            with self.session_factory() as other, ThreadPoolExecutor(1, thread_name_prefix="noirlab-header") as pool:
+                alternate = partial(self.header, session=other)
+                #check first pair before requesting more
+                pending = pool.submit(alternate, missing[1])
+                found = {missing[0]: read(missing[0]), missing[1]: pending.result()}
+                if len(missing) > 2:
+                    pending = pool.submit(collect, alternate)
+                    found.update(collect(read))
+                    found.update(pending.result())
+                return found
+        finally:
+            if slots:
+                TRANSFERS.release(slots)
 
 
 client = Client()
