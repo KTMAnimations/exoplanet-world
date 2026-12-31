@@ -340,6 +340,20 @@ def _image_header(path: Path, *, primary_receipt=None) -> fits.Header:
     raise ValueError("Only two-dimensional FITS images are supported. Color data requires a separate demosaicing workflow.")
 
 
+def _gain_groups(headers: dict[str, fits.Header]) -> list[dict[str, int]]:
+    """label numeric gains without rereading images"""
+    groups = []
+    for key in ("GAIN", "CCDGAIN"):
+        labels, membership = {}, {}
+        for path, header in headers.items():
+            value = header.get(key)
+            if type(value) is int or (type(value) is float and np.isfinite(value)):
+                membership[path] = labels.setdefault(value, len(labels))
+        if len(labels) > 1:
+            groups.append(membership)
+    return groups
+
+
 def calibration_mismatch(header: fits.Header, science: fits.Header, kind: str) -> str | None:
     """known header conflicts for preview and exotic"""
     if (header.get("NAXIS1"), header.get("NAXIS2")) != (science.get("NAXIS1"), science.get("NAXIS2")):
@@ -603,8 +617,10 @@ def prepare_observation(
         except ValueError as error:
             submission_setup = {"status": "manual", "message": str(error)}
     (output.parent / "observing-setup.json").write_text(json.dumps(setup, indent=2), encoding="utf-8")
+    gain_groups = _gain_groups(headers)
     (output.parent / "observation-review.json").write_text(
         json.dumps({"frames": frames, "frame_checks_version": FRAME_CHECKS_VERSION, "color_review_version": 1,
+                    **({"gain_groups": gain_groups} if gain_groups else {}),
                     **({"submission_setup": submission_setup} if submission_setup else {}),
                     "settings": settings, "settings_sources": settings_sources, "settings_version": SETTINGS_VERSION, "telescope": telescope,
                     "target_metadata": target_metadata(headers.values()),

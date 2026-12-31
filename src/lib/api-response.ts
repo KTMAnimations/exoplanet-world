@@ -1,4 +1,5 @@
 const sentence = (text: string) => text.trim().replace(/[.!:]+$/, "");
+export const detectorGainReview = "Select frames with the same detector gain before retrying.";
 
 export function scienceRuntimeNeedsReload(message: string): boolean {
   return /Science download returned HTTP 404|Scientific files unavailable\. Reload this page\.|The browser science download failed its integrity check/.test(message);

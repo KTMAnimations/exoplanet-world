@@ -1,5 +1,5 @@
 //queue orders work, each observation runs normally
-import { scienceRuntimeNeedsReload } from "./api-response.ts";
+import { detectorGainReview, scienceRuntimeNeedsReload } from "./api-response.ts";
 import { archiveProviderOf, isArchiveSource, type ArchiveProvider } from "./archive-providers.ts";
 import type { AutoStage } from "./auto-mode";
 import type { JobRecord } from "./jobs.ts";
@@ -252,7 +252,7 @@ export function retryFailedImports(items: AutoImport[]): AutoImport[] {
 //stops only a person can clear
 const PERSON_STOPS = /^(Connect your AAVSO observer code\.|Choose the observation filter\.|Planet not identified\.|Insufficient candidate information: |NASA classifies this object as a false positive|Open this report to refit it\.|Left for you to review\.|Stopped\.|Open on another browser or device\.|The copy in this browser was lost )/;
 const LIMB_DARKENING_REVIEW = "Limb darkening could not be calculated. Review the stellar parameters.";
-const needsReview = (note: string) => note === LIMB_DARKENING_REVIEW || PERSON_STOPS.test(note);
+const needsReview = (note: string) => note === detectorGainReview || note === LIMB_DARKENING_REVIEW || PERSON_STOPS.test(note);
 const CANDIDATE_STOP = /^Insufficient candidate information: /;
 //stops meaning frames give no light curve
 const DATA_STOPS: [RegExp, string][] = [
@@ -377,6 +377,8 @@ const PERSON_FAILURES = /no transiting-planet parameter row|Insufficient candida
 //says if saturation warning was accepted
 export function autoFailure(job: Pick<JobFacts, "error" | "message" | "sourceName" | "progress">, note?: string): AutoFailure {
   const text = job.error ?? "";
+  if (/Retained science frames have different (?:CCD)?GAIN; reduce each detector\/filter group separately\./.test(text))
+    return { kind: "person", note: detectorGainReview };
   //limb darkening uses a fixed grid
   if (job.progress === 24 && /^QhullError: QH6154 Qhull precision error: Initial simplex is flat\b/.test(text))
     return { kind: "person", note: LIMB_DARKENING_REVIEW };

@@ -636,6 +636,35 @@ test('Liverpool retries a timed out first reference once only during unattended 
   }
 });
 
+test('mixed detector gains stop auto before star selection and respect exclusions', async () => {
+  for (const step of ['frames', 'stars']) {
+    for (const [groups, excluded, mixed] of [
+      [[{ a: 0, b: 1, c: 0 }], [], true],
+      [[{ a: 0, b: 1, c: 0 }], ['b'], false],
+      [[{ b: 0, c: 1 }], [], false],
+      [[{ b: 0, c: 1 }], ['a'], true],
+      [undefined, [], false],
+    ]) {
+      const review = { ...selectionReview, gain_groups: groups, excluded_frames: excluded };
+      const draft = { ...selectionDraft, step, reference: excluded.includes('a') ? 'b' : 'a', index: excluded.includes('a') ? 1 : 0 };
+      const ui = selectionHarness(new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(draft)]]), { review,
+        auto: true, headless: true, execution: 'browser', jobSourceName: 'LCO-night.zip',
+        planetResponse: () => Response.json({ planets: [{ name: 'K2-31 b' }] }) });
+      try {
+        await ui.settle();
+        await ui.tick(250);
+        const decision = ui.node('AutoReview').props.decision;
+        assert.equal(decision.message === 'Select frames with the same detector gain before retrying.', mixed, JSON.stringify(decision));
+        if (mixed) {
+          assert.equal(decision.kind, 'blocked');
+          assert.equal(ui.node('ReferenceAids')?.props.autoStart ?? false, false);
+        }
+        assert.deepEqual(ui.starts, []);
+      } finally { ui.cleanup(); }
+    }
+  }
+});
+
 test('LCO missing target tries one clean reference after a completed catalog lookup', async () => {
   const options = { auto: true, headless: true, execution: 'browser', jobSourceName: 'LCO-night.zip',
     planetResponse: () => Response.json({ planets: [{ name: 'K2-31 b' }] }) };

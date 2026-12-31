@@ -46,6 +46,7 @@ export type ObservationReview = {
   minimum_fit_frames?: number;
   target_metadata?: import("./planet-recommendation").TargetMetadata[];
   noirlab_layout?: string;
+  gain_groups?: Record<string, number>[];
   submission_setup?: { status: "automatic" | "manual"; camera?: string; message?: string };
   excluded_frames?: string[];
   revision: string;

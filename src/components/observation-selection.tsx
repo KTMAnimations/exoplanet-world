@@ -41,7 +41,7 @@ import { FrameReviewList, type FrameReviewFilter } from "@/components/frame-revi
 import { FrameReviewConfirmation } from "@/components/frame-review-confirmation";
 import { FinderChart } from "@/components/finder-chart";
 import finderStyles from "@/components/finder-chart.module.css";
-import { apiErrorMessage, readApiResponse } from "@/lib/api-response";
+import { apiErrorMessage, detectorGainReview, readApiResponse } from "@/lib/api-response";
 import { reviewerOf } from "@/lib/reviewed-by";
 import settingStyles from "./observation-settings.module.css";
 import { ExclusionSaver, readExclusionDraft, writeExclusionDraft } from "@/lib/frame-exclusion-draft";
@@ -909,6 +909,11 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const viewerError = frame.error || frameError;
   const viewportFrame = review.frames.find(item => !item.error && item.width > 0 && item.height > 0);
   const canSelect = step === "stars" && framesReviewed && isReference && !frame.error && !!displayedPreview && !disabled;
+  //match the first retained science header
+  const mixedGain = auto && retained.length > 1 && review.gain_groups?.some(groups => {
+    const first = groups[retained[0].path];
+    return first !== undefined && retained.some(frame => groups[frame.path] !== undefined && groups[frame.path] !== first);
+  });
   const frameReviewError = retained.some((item) => item.error)
     ? "Exclude frames with image or timing errors before continuing."
     : retained.some(item => item.calibration_error) ? "Calibration failed for a retained frame. Review its warning, exclude it or retry preparation before continuing."
@@ -1097,8 +1102,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     preloadable={effectiveFrameView === "calibrated" ? framePreparation?.frames ?? {} : undefined} pauseKey={playbackPauseKey} loadFrame={loadPlaybackFrame} onAdvance={advancePlayback} onFrame={moveToFrame} onPlayingChange={setPlaybackActive} onPreloadSettled={setPlaybackPreloaded} /> : null;
 
   const referenceAids = aidReference && <div hidden={step !== "stars" || !isReference}><ReferenceAids key={`${job.id}:${referencePath}:${review.revision}`} jobId={job.id} reference={aidReference} planetName={settings.planet_name.trim()} auto={auto}
-          autoStart={startReferenceWork} preparingDuringReview={step === "frames"} compactPreview={compactReference}
-          suggestDuringReview={step === "frames" && !frameChecksPending && !frameReviewError && !exclusionSaving && !exclusionError
+          autoStart={startReferenceWork && !mixedGain} preparingDuringReview={step === "frames"} compactPreview={compactReference}
+          suggestDuringReview={step === "frames" && !mixedGain && !frameChecksPending && !frameReviewError && !exclusionSaving && !exclusionError
             && (execution !== "browser" || playbackPreloaded)} excludedFrames={excluded} pixelScale={settings.pixel_scale}
           preparedPreview={preparedReference && preparedReference.file === referencePath && preparedReference.frame_review_revision === review.revision ? preparedReference : null}
           onActivity={receiveReferenceActivity}
@@ -1250,6 +1255,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           note: `${flagged.length} flagged ${flagged.length === 1 ? "frame" : "frames"} excluded` };
       }
       if (frameReviewError) return stop(frameReviewError);
+      if (mixedGain) return stop(detectorGainReview);
       if (!reference) return stop("No frame can serve as the reference image.");
       if (realign) return alternateReference
         ? { kind: "act", step: "realign", key: "realign", message: "Trying a different reference frame", note: "Selected a new reference after losing the target" }
@@ -1257,6 +1263,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       return { kind: "act", step: "stars", key: `stars:${excluded.length}`, message: "Opening star selection" };
     }
     if (!framesReviewed) return { kind: "act", step: "frames", key: `frames:${excluded.length}`, message: "Rechecking frames" };
+    if (mixedGain) return stop(detectorGainReview);
     if (referenceIndex >= 0 && index !== referenceIndex) return { kind: "act", step: "reference", key: `reference:${referenceIndex}`, message: "Opening the reference frame" };
     if (frame.error || frameError) return stop(frame.error || frameError);
     if (preparation) return wait(preparation.message, 30 * 60_000);

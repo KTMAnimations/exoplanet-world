@@ -137,6 +137,24 @@ test("older missing-file failures recheck the local original once before recover
   }
 });
 
+test("mixed detector gains need review without retrying the fit or marking frames as bad", () => {
+  const current = item("night", { state: "working" });
+  const note = "Select frames with the same detector gain before retrying.";
+  assert.equal(autoReviewStop({ message: note }).state, "review");
+  for (const key of ["GAIN", "CCDGAIN"]) {
+    const error = `Retained science frames have different ${key}; reduce each detector/filter group separately.`;
+    const failed = { state: "failed", sourceName: "LCO-night.zip", progress: 19, error };
+    const step = autoStep(current, failed, undefined, true);
+    assert.deepEqual(step, { kind: "settle", state: "review", note });
+    assert.equal(autoCandidate(failed, true), false);
+    assert.equal(badDataReason(failed), null);
+    const queue = parseAutoQueue(JSON.stringify([{ ...current, ...step }, item("next")]));
+    assert.equal(queue[0].state, "review");
+    assert.equal(currentAutoItem(queue).id, "next");
+  }
+  assert.equal(autoFailure({ error: "Could not fetch a GAIN header." }).kind, "retry");
+});
+
 test("a flat limb-darkening grid needs review without repeating the run or blaming the frames", () => {
   const error = "QhullError: QH6154 Qhull precision error: Initial simplex is flat (facet 1 is coplanar with the interior point)";
   const job = { state: "failed", progress: 24, sourceName: "LCO-WD 1856+534 b-2024-08-06.zip", error };

@@ -46,6 +46,30 @@ class ObservationSelectionTests(unittest.TestCase):
                                        observer_code="TEST", build_initialization=False)
         return metadata, json.loads((self.root / "observation-review.json").read_text())
 
+    def test_gain_groups_only_flag_known_conflicts_without_changing_frame_identity(self):
+        from app.reference_context import review_revision
+        _, original = self.inspect()
+        self.assertNotIn("gain_groups", original)
+        self.archive = self.root / "mixed.zip"
+        with zipfile.ZipFile(self.archive, "w") as bundle:
+            for index, path in enumerate(self.originals):
+                image = self.root / f"{index}.fits"
+                with fits.open(image, mode="update") as hdus:
+                    hdus[0].header["GAIN"] = [1, 1.0, 2.5][index]
+                    if index:
+                        hdus[0].header["CCDGAIN"] = index
+                bundle.write(image, path)
+        _, review = self.inspect()
+        first, second, third = self.originals
+        gain, ccdgain = review["gain_groups"]
+        self.assertEqual(gain[first], gain[second])
+        self.assertNotEqual(gain[first], gain[third])
+        self.assertNotIn(first, ccdgain)
+        self.assertNotEqual(ccdgain[second], ccdgain[third])
+        self.assertEqual(review_revision(original), review_revision(review))
+        with self.assertRaisesRegex(ValueError, "different GAIN"):
+            self.run_configuration(self.selection())
+
     def test_zip_classifies_once_and_rechecks_replaced_headers(self):
         import os
         from app import inspector
