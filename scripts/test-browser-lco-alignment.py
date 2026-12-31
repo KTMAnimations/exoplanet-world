@@ -1,6 +1,8 @@
 """check independent field and target motion"""
 from pathlib import Path
+import json
 import sys
+from types import SimpleNamespace
 from tempfile import TemporaryDirectory
 import unittest
 
@@ -9,7 +11,7 @@ from astropy.io import fits
 
 services = Path(__file__).resolve().parents[1] / "services"
 sys.path[:0] = [str(services / name) for name in ("browser_runner", "worker")]
-from engine import aligned_lco_frames
+from engine import aligned_lco_frames, staged_lco_motion, use_lco_motion
 
 
 class LcoAlignment(unittest.TestCase):
@@ -39,9 +41,47 @@ class LcoAlignment(unittest.TestCase):
             files = [image("moved"), image("wrong", offset=5), image("missing", offset=None),
                      image("masked", saturated=True), image("sparse", field=anchors[:3]),
                      image("other-band", band="i"), image("other-error", error=1), "unavailable"]
-            self.assertEqual(aligned_lco_frames(dataset, files, reference, target), ["moved"])
+            shifts = {}
+            self.assertEqual(aligned_lco_frames(dataset, files, reference, target, shifts), ["moved"])
+            np.testing.assert_allclose(shifts["moved"], (7, -3), atol=.1)
             self.assertEqual(aligned_lco_frames(dataset, files, "moved", target), [])
             self.assertEqual(aligned_lco_frames(dataset, files, reference, (434, 435)), [])
+            (dataset / "science-input").mkdir()
+            (dataset / "dataset").mkdir()
+            (dataset / "observation-review.json").write_text(json.dumps({"frames": [{"path": reference}, {"path": "moved"}]}))
+            for name in (reference, "moved"):
+                (dataset / name).rename(dataset / "dataset" / name)
+            manifest = dataset / "science-input/lco-inputs.json"
+            manifest.write_text(json.dumps({"files": {"000000.fits": {"source": "dataset/start"},
+                                                     "000001.fits": {"source": "dataset/moved"}}}))
+            selection = SimpleNamespace(reference_frame=reference, target=target, excluded_frames=[])
+            verified = staged_lco_motion(dataset, selection)
+            self.assertEqual(verified, {"000001.fits": shifts["moved"]})
+            selection.reference_frame = "moved"
+            with self.assertRaises(ValueError):
+                staged_lco_motion(dataset, selection)
+
+    def test_reduction_adapter(self):
+        from app import exotic_fitting, exotic_process
+        old = exotic_fitting.register
+        alignment = exotic_process.accelerated_alignment
+        namespace = {"search_wcs": lambda name: "original"}
+        first = dict(ORIGIN="LCOGT", RLEVEL=91, WCSERR=0)
+        current = dict(first, WCSERR=4)
+        images = np.zeros((2, 32, 32))
+        with use_lco_motion({"000001.fits": (49.5, -20)}):
+            with exotic_process.accelerated_alignment(namespace):
+                self.assertIsNone(namespace["search_wcs"]("science-input/000001.fits"))
+                self.assertEqual(namespace["search_wcs"]("000002.fits"), "original")
+                def apply(name, header):
+                    return exotic_fitting.register(lambda *_: "original", images, name, first, header, 5, 6, [])
+                transform = apply("000001.fits", current)
+                np.testing.assert_allclose(transform([[300, 370], [800, 1000]]), [[349.5, 350], [849.5, 980]])
+                self.assertEqual(apply("000002.fits", current), "original")
+                self.assertEqual(apply("000001.fits", first), "original")
+            self.assertEqual(namespace["search_wcs"]("000001.fits"), "original")
+        self.assertIs(exotic_fitting.register, old)
+        self.assertIs(exotic_process.accelerated_alignment, alignment)
 
 
 if __name__ == "__main__":

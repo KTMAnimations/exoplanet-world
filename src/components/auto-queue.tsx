@@ -392,7 +392,7 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
     const restored = restoring.current;
     const recovered = current.iooRecovery === "pending" ? { iooRecovery: "review" as const }
       : current.microRecovery === "pending" ? { microRecovery: "review" as const }
-      : current.lcoMaskRecovery === "pending" ? { lcoMaskRecovery: "tried" as const, recovery: "reference" as const }
+      : current.lcoMaskRecovery === "pending" ? { lcoMaskRecovery: "tried" as const, recovery: current.recovery ?? "reference" as const }
       : current.rotationRecovery === "pending" ? { rotationRecovery: "tried" as const } : null;
     if (restored && controlledState && controlledState !== "failed") {
       restoring.current = null;
@@ -472,7 +472,7 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
     }
     //step compared by value through stepKey
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, userId, stepKey, itemState, itemNote, execution, controlledState, held, acquire, change, restoreTry, current.rotationRecovery, current.iooRecovery, current.microRecovery, current.lcoMaskRecovery, current.flatRecovery, current.saving]);
+  }, [id, userId, stepKey, itemState, itemNote, execution, controlledState, held, acquire, change, restoreTry, current.rotationRecovery, current.iooRecovery, current.microRecovery, current.lcoMaskRecovery, current.recovery, current.flatRecovery, current.saving]);
 
   const reviewJob = step.kind === "review" ? current.execution === "server" ? account : held ? controlled : undefined : undefined;
   const report = reviewJob?.sourceName.toLowerCase().endsWith(".txt");
@@ -496,14 +496,15 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
   //only one review copy takes steps
   if (!reviewJob || !headless || !lane?.reviewing || !lane.headless) return null;
   const receive = (status: AutoReviewStatus) => reportAutoReview(userId, id, status);
-  const start = async (selection: ReductionSelection) => {
+  const start = async (selection: ReductionSelection, verifyLcoMotion?: boolean) => {
     setStarting(true);
     track(current.execution === "browser" ? "run_local" : "run_server");
     followJob(id, "run");
     try {
       if (current.execution === "browser") {
         if (!held) throw new Error("Observation workspace closed.");
-        await readApiResponse(await held.fetch(`/api/jobs/${id}/run`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ selection }) }), "Could not start EXOTIC");
+        await readApiResponse(await held.fetch(`/api/jobs/${id}/run`, { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ selection, ...(verifyLcoMotion ? { verifyLcoMotion: true } : {}) }) }), "Could not start EXOTIC");
       } else await startServer(reviewJob, selection);
     } catch (error) { stopFollowing(id); track("start_error"); throw error; }
     finally { setStarting(false); }

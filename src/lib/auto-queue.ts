@@ -35,6 +35,7 @@ export type AutoQueueItem = {
   recovery?: "reference" | "coverage" | "mask";
   referenceRechecked?: boolean;
   alignmentChecked?: boolean;
+  motionChecked?: boolean;
   //times assignment was released and reopened here
   reclaims?: number;
   //recover missing browser archive originals
@@ -714,7 +715,8 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
         && (!account.execution || autoReclaims(item) < AUTO_RECLAIMS && takeBack(account, device, now));
       //account failure may arrive later
       const checkAlignment = item.recovery === "coverage" && !item.alignmentChecked && reason === "Mid-transit not in these frames";
-      const eligible = item.execution === "browser" && (!item.recovery || blockedReference || checkAlignment) && provider === "lco" && account && !account.submission && !job.submission
+      const checkMotion = item.recovery === "coverage" && item.alignmentChecked && !item.motionChecked && reason === "Target lost";
+      const eligible = item.execution === "browser" && (!item.recovery || blockedReference || checkAlignment || checkMotion) && provider === "lco" && account && !account.submission && !job.submission
         && account.telescope?.startsWith("LCO ") && account.reviewedBy !== "person" && job.reviewedBy !== "person"
         && (!account.execution || account.execution.runtime === "browser") && available;
       const lost = eligible && reason === "Target lost" && account.reviewedBy === "auto"
@@ -727,8 +729,9 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
       if (!lost && !coverage && !mask && item.state === "review") return [item];
       changed = true;
       if (lost || coverage || mask) return [{ ...item, state: "waiting", note: undefined, bad: undefined, reviewReason: undefined, stops: undefined,
-        retriedAt: undefined, recovery: lost ? "reference" : mask ? "mask" : "coverage",
-        ...(lost ? { lcoMaskRecovery: "pending" as const, referenceRechecked: true } : coverage ? { alignmentChecked: true } : {}) }];
+        retriedAt: undefined, recovery: lost && !checkMotion ? "reference" : mask ? "mask" : "coverage",
+        ...(lost ? { lcoMaskRecovery: "pending" as const, referenceRechecked: true } : {}),
+        ...(coverage || checkMotion ? { alignmentChecked: true, motionChecked: true } : {}) }];
       return [{ ...item, state: "review", reviewReason: reason, note: item.note || reason, bad: undefined, checkAt: undefined }];
     }
     //older held stops wait now

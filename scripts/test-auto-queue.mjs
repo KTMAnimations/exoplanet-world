@@ -1778,3 +1778,19 @@ test("previously excluded transit centers can check field alignment once", () =>
   const manual = { ...account, reviewedBy: "person" };
   assert.equal(reconcileAuto([old], () => ({ ...facts, account: manual }))[0].state, "review");
 });
+
+test("a lost target after restoring coverage gets one verified motion retry", () => {
+  const error = "EXOTIC lost the target star in 14 of 134 frames. Check the target position and image alignment.";
+  const account = { state: "failed", sourceName: "LCO-TOI-3884.zip", telescope: "LCO ELP 0m4a",
+    execution: { runtime: "browser" }, reviewedBy: "auto", error };
+  const old = item("motion", { state: "review", recovery: "coverage", alignmentChecked: true, reviewReason: "Target lost", note: error });
+  const facts = { account, stored: true };
+  const [retry] = reconcileAuto([old], () => facts);
+  assert.equal(retry.state, "waiting");
+  assert.equal(retry.recovery, "coverage");
+  assert.equal(retry.motionChecked, true);
+  assert.equal(autoStep(retry, account, account, true).kind, "restore");
+  assert.equal(reconcileAuto([{ ...retry, ...old }], () => facts)[0].state, "review");
+  for (const patch of [{ reviewedBy: "person" }, { error: "Stopped." }, { submission: {} }, { state: "cancelled" }])
+    assert.notEqual(reconcileAuto([old], () => ({ ...facts, account: { ...account, ...patch } }))[0].state, "waiting");
+});

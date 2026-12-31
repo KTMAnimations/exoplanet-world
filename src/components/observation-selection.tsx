@@ -59,7 +59,7 @@ type Props = {
   connected: boolean;
   disabled: boolean;
   onConnect: () => void;
-  onStart: (selection: ReductionSelection) => Promise<void>;
+  onStart: (selection: ReductionSelection, verifyLcoMotion?: boolean) => Promise<void>;
   //auto review takes each step itself
   auto?: boolean;
   //auto queue runs hidden review
@@ -1047,7 +1047,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     setError("");
     try {
       const runSettings = { ...settings }; delete runSettings.candidate_parameter_draft;
-      await onStart({ ...runSettings, reference_frame: reference.path, target, comparisons, excluded_frames: excluded, green_channel_confirmed: confirmed && retained.some((frame) => !!frame.bayer_pattern) });
+      await onStart({ ...runSettings, reference_frame: reference.path, target, comparisons, excluded_frames: excluded, green_channel_confirmed: confirmed && retained.some((frame) => !!frame.bayer_pattern) },
+        Boolean(recovering && alignment?.identity === checkIdentity && alignment.files.size));
       //record whether auto mode made choices
       void globalThis.fetch(`/api/jobs/${job.id}/reviewed-by`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ by: reviewerOf(auto) }) }).catch(() => {});
     } catch (reason) { setError(apiErrorMessage(reason, "Could not start EXOTIC")); }
@@ -1167,7 +1168,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     if (headless && recovery && !recovering && !realigned && !autoStarts)
       return stop("Left for you to review. Check the saved selection before retrying.");
     const restoreCount = excluded.filter(path => restoredClouds.has(path)).length;
-    if (step === "stars" && (realign || restoreCount || recovering && frameChecksIncomplete))
+    if (step === "stars" && (realign || restoreCount || recovering && (frameChecksIncomplete
+        || recovery === "coverage" && !alignment && reference && retainedWarnings.some(item => failedLcoAstrometry(reviewedFrames[item.index], reference, transitWarnings[item.path])))))
       return { kind: "act", step: "frames", key: "recheck", message: "Rechecking frames" };
     const waitForFrames = () => {
       if (framePreparation?.state === "failed") return stop(framePreparation.message || preparationError || "Frame checks failed.");

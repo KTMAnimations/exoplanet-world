@@ -1,5 +1,5 @@
 """json command boundary for one worker"""
-from contextlib import redirect_stdout, redirect_stderr
+from contextlib import contextmanager, redirect_stdout, redirect_stderr
 import hashlib
 import io
 import json
@@ -784,7 +784,8 @@ def reduce(root, request):
         os.chdir(root)
         from app.planet_parameters import catalog_mode
         sys.argv = ["exotic", "-pre" if refit else "-red", metadata.initialization_path, catalog_mode(metadata.initialization_path, refit=refit)]
-        with redirect_stdout(log), redirect_stderr(log), captured_logging(), browser_progress(root, log.trial_progress):
+        motion = staged_lco_motion(root, parsed.selection) if not refit and request.get("verifyLcoMotion") is True else {}
+        with redirect_stdout(log), redirect_stderr(log), captured_logging(), browser_progress(root, log.trial_progress), use_lco_motion(motion):
             result = reduction_main()
         if result:
             log.flush()
@@ -840,7 +841,7 @@ def lco_peak(hdus, pixel):
     return np.array([u+dx, v+dy])
 
 
-def aligned_lco_frames(dataset, files, reference, target):
+def aligned_lco_frames(dataset, files, reference, target, motion=None):
     from astropy.io import fits
     from app.lco_pixels import is_banzai
     import sep
@@ -896,12 +897,86 @@ def aligned_lco_frames(dataset, files, reference, target):
                 measured = lco_peak(hdus, origin)
                 if measured is not None and np.linalg.norm(measured-origin-shift) < 1.5:
                     accepted.append(name)
+                    if motion is not None:
+                        motion[name] = tuple(map(float, shift))
         except (OSError, ValueError, TypeError, IndexError, KeyError, np.linalg.LinAlgError):
             continue
     return accepted
 
 
+_lco_motion = None
+
+
+def staged_lco_motion(root, selection):
+    #match the reviewed selection exactly
+    from app.reference_context import review_revision
+    if not selection:
+        return {}
+    reference = selection.reference_frame
+    files = read_json(root / "science-input/lco-inputs.json", {}).get("files", {})
+    if files.get("000000.fits", {}).get("source") != "dataset/" + reference:
+        raise ValueError("The first image must match the verified reference. Review the selected frames.")
+    identity = (root, review_revision(read_json(root / "observation-review.json")), reference, tuple(selection.target))
+    if _lco_motion and _lco_motion[:4] == identity:
+        shifts = _lco_motion[4]
+    else:
+        #recheck after a browser worker restart
+        shifts = {}
+        sources = [item["source"].removeprefix("dataset/") for item in files.values()]
+        aligned_lco_frames(root / "dataset", sources, reference, selection.target, shifts)
+    matches = {}
+    for name, item in files.items():
+        source = item.get("source", "").removeprefix("dataset/")
+        if source in shifts and source not in selection.excluded_frames:
+            matches[name] = shifts[source]
+    if not matches:
+        raise ValueError("The recovered images no longer match the reference. Review the selected frames.")
+    print(f"Using independently verified field motion for {len(matches)} LCO images.")
+    return matches
+
+
+@contextmanager
+def use_lco_motion(motion):
+    if not motion:
+        yield
+        return
+    from app import exotic_process, exotic_fitting
+    from app.lco_pixels import is_banzai
+    from skimage.transform import SimilarityTransform
+    alignment, register = exotic_process.accelerated_alignment, exotic_fitting.register
+
+    @contextmanager
+    def verified_alignment(namespace):
+        with alignment(namespace):
+            search = namespace["search_wcs"]
+            #failed headers can still appear celestial
+            def search_wcs(file):
+                return None if Path(file).name in motion else search(file)
+            namespace["search_wcs"] = search_wcs
+            try:
+                yield
+            finally:
+                namespace["search_wcs"] = search
+
+    def verified_registration(ordinary, images, filename, first, current, x, y, comparisons):
+        shift = motion.get(Path(filename).name)
+        if (shift is not None and is_banzai(first) and is_banzai(current)
+                and str(first.get("WCSERR")) in ("0", "0.0") and str(current.get("WCSERR")) == "4"):
+            #seed centroids without resampling pixels
+            return SimilarityTransform(translation=shift)
+        return register(ordinary, images, filename, first, current, x, y, comparisons)
+
+    exotic_process.accelerated_alignment = verified_alignment
+    exotic_fitting.register = verified_registration
+    try:
+        yield
+    finally:
+        exotic_process.accelerated_alignment = alignment
+        exotic_fitting.register = register
+
+
 def dispatch(request):
+    global _lco_motion
     root = root_for(request["jobId"])
     command = request["command"]
     if command.startswith("preparation-"):
@@ -973,7 +1048,9 @@ def dispatch(request):
         if candidates and result["state"] == "clear" and isinstance(candidates, list) and len(candidates) <= 320:
             requested = {name for name in candidates if isinstance(name, str)}
             files = [name for name in reference["files"] if name in requested]
-            result["aligned"] = aligned_lco_frames(root / "dataset", files, parsed.reference_file, parsed.target)
+            shifts = {}
+            result["aligned"] = aligned_lco_frames(root / "dataset", files, parsed.reference_file, parsed.target, shifts)
+            _lco_motion = (root, parsed.revision, parsed.reference_file, tuple(parsed.target), shifts)
         if verify and result["state"] != "not_applicable" and len(reference["files"]) <= 1000:
             #reuse samples and check remaining masks
             flags = result["frames"]
