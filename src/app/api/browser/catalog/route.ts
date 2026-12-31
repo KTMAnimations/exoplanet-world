@@ -49,6 +49,9 @@ async function relay(request: Request) {
       body = Buffer.concat(chunks).toString("utf8");
       if (!validBrowserCatalogQuery(body)) return new Response("Invalid public catalogue query", { status: 400 });
       const field = await browserGaiaField(url, body);
+      if (params.get("warm") === "1") return new Response(null, {
+        status: field ? 204 : 400, headers: { "Cache-Control": "private, no-store" },
+      });
       if (field) return new Response(field, { headers: { "Content-Type": "application/octet-stream",
         "Content-Disposition": 'attachment; filename="public-science-data"', "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" } });
       if (url.hostname === "irsa.ipac.caltech.edu") return new Response("Invalid Gaia field", { status: 400 });

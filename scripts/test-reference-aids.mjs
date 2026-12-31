@@ -623,8 +623,10 @@ test('automatic LCO review promotes failed installed matching to the normal fore
   }, { '@/lib/execution-context': { ExecutionContext: { value: 'browser' } } });
   await h.settle();
   assert.ok(gets.length && gets.every(url => url.includes('automatic_lco=true')));
+  assert.ok(gets.every(url => url.includes('warm_comparisons=true')));
   assert.equal(posts.length, 1);
   assert.equal(posts[0].automatic_lco, true);
+  assert.equal(posts[0].warm_comparisons, true);
   assert.equal(posts[0].review_idle, true);
   await h.settle({ ...props, preparingDuringReview: false, suggestDuringReview: false });
   assert.deepEqual(posts.map(body => Boolean(body.background)), [true, false]);

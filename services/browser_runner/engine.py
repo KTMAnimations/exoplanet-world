@@ -479,6 +479,14 @@ def solve(root, request):
     if not geometry["chart_orientation"] or geometry["chart_nominal"]:
         return {**result, "state": "idle", "message": "Plate solve this frame to align its catalog guides."}
     result.update(geometry)
+    if (request.get("warm_comparisons") is True and saved and saved.get("state") == "succeeded"
+            and saved.get("solver") in ("astap", "gaia-pattern", "local-astrometry.net")
+            and request.get("solver", "auto") == "auto" and not request.get("force")):
+        try:
+            from app.comparison_stars import warm_comparison_field
+            warm_comparison_field(wcs, data.shape)
+        except Exception:
+            pass  #suggestions retain normal catalog lookup
     if request.get("status_only") or (not saved and request.get("defer_header_guides") is True):
         #review needs wcs identity without lookup
         if not saved and request.get("defer_header_guides") is True:

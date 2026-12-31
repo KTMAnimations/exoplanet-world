@@ -126,14 +126,24 @@ class GaiaUnavailable(ValueError):
     """all catalog mirrors failed"""
 
 
-def query_gaia(center: SkyCoord, radius: float, event: Event, *, deep=False) -> list[dict]:
-    if event.is_set():
-        raise InterruptedError
-    query = f"""SELECT TOP 2000 source_id,ra,dec,phot_g_mean_mag,bp_rp,ruwe,
+def _gaia_query(center, radius, *, deep=False):
+    return f"""SELECT TOP 2000 source_id,ra,dec,phot_g_mean_mag,bp_rp,ruwe,
         phot_g_mean_flux_over_error,phot_variable_flag,pmra,pmdec,ref_epoch
         FROM gaiadr3.gaia_source WHERE CONTAINS(POINT('ICRS',ra,dec),
         CIRCLE('ICRS',{center.ra.deg:.8f},{center.dec.deg:.8f},{radius:.8f}))=1
         AND phot_g_mean_mag<{21 if deep else 17} ORDER BY phot_g_mean_mag ASC"""
+
+
+def _gaia_form(endpoint, query):
+    #same release with different table naming
+    statement = query.replace("gaiadr3.gaia_source", "gaia_dr3_source") if endpoint == IRSA_GAIA else query
+    return {"REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": "csv", "MAXREC": "2000", "QUERY": statement}
+
+
+def query_gaia(center: SkyCoord, radius: float, event: Event, *, deep=False) -> list[dict]:
+    if event.is_set():
+        raise InterruptedError
+    query = _gaia_query(center, radius, deep=deep)
     with _gaia_lock:
         saved = _gaia_queries.pop(query, None)
         if saved and time.monotonic() - saved[0] < GAIA_CACHE_SECONDS:
@@ -146,11 +156,8 @@ def query_gaia(center: SkyCoord, radius: float, event: Event, *, deep=False) -> 
     for endpoint in gaia_endpoints():
         if event.is_set():
             raise InterruptedError
-        #same release with different table naming
-        statement = query.replace("gaiadr3.gaia_source", "gaia_dr3_source") if endpoint == IRSA_GAIA else query
         try:
-            result = download(endpoint, data={"REQUEST": "doQuery", "LANG": "ADQL", "FORMAT": "csv",
-                                             "MAXREC": "2000", "QUERY": statement}, event=event)
+            result = download(endpoint, data=_gaia_form(endpoint, query), event=event)
             rows = _gaia_rows(result, event)
             with _gaia_lock:
                 _gaia_failures.pop(endpoint, None)
@@ -405,6 +412,30 @@ def image_candidates(data, wcs, known, event):
     return result
 
 
+def _comparison_field(wcs, left, right, height):
+    center = wcs.pixel_to_world((left + right - 1) / 2, (height - 1) / 2).icrs
+    corners = wcs.pixel_to_world([left, right - 1, left, right - 1], [0, 0, height - 1, height - 1]).icrs
+    radius = float(center.separation(corners).deg.max()) * 1.1
+    if not math.isfinite(radius) or not 0 < radius <= 5:
+        raise ValueError("This field is too large for comparison-star suggestions. Select stars manually.")
+    return center, radius
+
+
+def warm_comparison_field(wcs, shape):
+    """start one exact browser query during review"""
+    warm = getattr(requests.sessions.Session.request, "warm_gaia", None)
+    if warm is None:
+        return
+    height, width = shape
+    query = _gaia_query(*_comparison_field(wcs, *solved_columns(wcs, width), height))
+    with _gaia_lock:
+        saved = _gaia_queries.get(query)
+        if saved and time.monotonic() - saved[0] < GAIA_CACHE_SECONDS:
+            return
+    endpoint = gaia_endpoints()[0]
+    warm(endpoint, _gaia_form(endpoint, query))
+
+
 def recommend(data, raw, header, wcs, target, filter_name, method, event, progress) -> dict:
     from .soi_registration import SHAPE, eligible, row_burst
     height, width = data.shape
@@ -412,11 +443,7 @@ def recommend(data, raw, header, wcs, target, filter_name, method, event, progre
     left, right = solved_columns(wcs, width)
     if not left <= target[0] < right:
         return {"stars": [], "warnings": [], "rejected": [], "message": "Target is outside the solved detector. Select comparison stars manually."}
-    center = wcs.pixel_to_world((left + right - 1) / 2, (height - 1) / 2).icrs
-    corners = wcs.pixel_to_world([left, right - 1, left, right - 1], [0, 0, height - 1, height - 1]).icrs
-    radius = float(center.separation(corners).deg.max()) * 1.1
-    if not math.isfinite(radius) or not 0 < radius <= 5:
-        raise ValueError("This field is too large for comparison-star suggestions. Select stars manually.")
+    center, radius = _comparison_field(wcs, left, right, height)
     target_sky = wcs.pixel_to_world(*target).icrs
     warnings, candidates, gaia = [], [], []
     band = band_for_filter(filter_name)

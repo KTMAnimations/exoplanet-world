@@ -133,6 +133,23 @@ def install_transport(origin):
             result._content_consumed = True
         return result
 
+    preloaded = None
+
+    def warm_gaia(endpoint, form):
+        nonlocal preloaded
+        encoded = urllib.parse.urlencode(form)
+        if preloaded and (preloaded[0] == encoded or preloaded[1].readyState != 4):
+            return
+        #foreground still reads the validated response
+        address = origin + "/api/browser/catalog?" + urllib.parse.urlencode({"url": endpoint, "warm": "1"})
+        xhr = js.XMLHttpRequest.new()
+        xhr.open("POST", address, True)
+        xhr.timeout = 25_000
+        xhr.setRequestHeader("Content-Type", "application/x-www-form-urlencoded")
+        xhr.send(encoded)
+        preloaded = encoded, xhr
+
+    request.warm_gaia = warm_gaia
     request.phoenix_batches = True
     requests.sessions.Session.request = request
     previous_open = urllib.request.urlopen

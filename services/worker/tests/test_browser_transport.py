@@ -34,6 +34,43 @@ def transport(replies):
     return calls, js
 
 
+def test_early_gaia_request_overlaps_review_and_uses_the_same_foreground_query():
+    from threading import Event
+    from astropy.wcs import WCS
+    from app import comparison_stars as stars
+    from urllib.parse import parse_qs, urlsplit
+    from unittest.mock import Mock
+    wcs = WCS(naxis=2)
+    wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    wcs.wcs.cdelt = [-.001, .001]
+    wcs.wcs.crval = [18., -21.]
+    wcs.wcs.crpix = [1200.5, 1200.5]
+    js = Mock()
+    with patch.dict('sys.modules', {'js': js}), patch.object(requests.sessions.Session, 'request'), \
+            patch('urllib.request.urlopen'), patch('astropy.utils.data._try_url_open'), \
+            patch.dict(stars._gaia_queries, clear=True), patch.dict(stars._gaia_failures, clear=True):
+        support.install_transport('https://example.test')
+        stars.warm_comparison_field(wcs, (2400, 2400))
+        stars.warm_comparison_field(wcs, (2400, 2400))
+        xhr = js.XMLHttpRequest.new.return_value
+        method, url, asynchronous = xhr.open.call_args.args
+        assert method == 'POST' and asynchronous and xhr.timeout == 25000
+        assert urlsplit(url).path == '/api/browser/catalog'
+        assert parse_qs(urlsplit(url).query) == {"url": [stars.GAIA[0]], "warm": ["1"]}
+        xhr.send.assert_called_once()
+        assert not stars._gaia_queries and not stars._gaia_failures
+        center, radius = stars._comparison_field(wcs, 0, 2400, 2400)
+        with patch.object(stars, "download", return_value=",".join(stars.GAIA_COLUMNS) + "\n") as read:
+            assert stars.query_gaia(center, radius, Event()) == []
+        assert read.call_args.args[0] == stars.GAIA[0]
+        assert parse_qs(xhr.send.call_args.args[0]) == {k: [v] for k, v in read.call_args.kwargs["data"].items()}
+        stars.warm_comparison_field(wcs, (2300, 2400))
+        xhr.send.assert_called_once()
+        xhr.readyState = 4
+        stars.warm_comparison_field(wcs, (2300, 2400))
+        assert xhr.send.call_count == 2
+
+
 @pytest.mark.parametrize('browser', [False, True])
 def test_kernel_stream_preserves_exact_bytes_and_headers_without_copying_the_entire_file(browser, monkeypatch):
     import json

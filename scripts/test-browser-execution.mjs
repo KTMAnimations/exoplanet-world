@@ -239,7 +239,7 @@ function catalogRelay(reply = () => new Response(gaiaCSV)) {
   return { calls, deadlines, advance: ms => { now += ms; }, account: (id, origin = true) => { user = id; sameOrigin = origin; },
     get: urls => route.GET(new Request("https://example.test/api/browser/catalog?" +
       new URLSearchParams(urls.map((url, i) => [i ? "phoenix" : "url", url])))),
-    post: (body = gaiaBody(), address = gaiaMirrors[0]) => route.POST(new Request("https://example.test/api/browser/catalog?url=" + encodeURIComponent(address),
+    post: (body = gaiaBody(), address = gaiaMirrors[0], warm = false) => route.POST(new Request("https://example.test/api/browser/catalog?url=" + encodeURIComponent(address) + (warm ? "&warm=1" : ""),
       { method: "POST", body, headers: { "Content-Type": "application/x-www-form-urlencoded" } })) };
 }
 
@@ -295,6 +295,34 @@ test("PHOENIX groups charge each file against account quotas and keep the listin
   assert.equal((await relay.get(urls)).status, 200);
   const mismatched = catalogRelay(() => new Response(listing(urls[0])));
   assert.equal((await mismatched.get(urls)).status, 502);
+});
+
+test("warming a solved Gaia field returns no extra bytes and shares only exact validated cones", async () => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const relay = catalogRelay(async () => { await gate; return new Response(gaiaCSV); });
+  const warm = (body = gaiaBody()) => relay.post(body, gaiaMirrors[0], true);
+  relay.account(null);
+  assert.equal((await warm()).status, 401);
+  relay.account("one", false);
+  assert.equal((await warm()).status, 403);
+  relay.account("one");
+  assert.equal((await warm(gaiaBody().replace("gaiadr3", "other"))).status, 400);
+  assert.equal(relay.calls.length, 0);
+  const early = warm();
+  const reading = relay.post();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(relay.calls.length, 1);
+  release();
+  const stored = await early;
+  assert.equal(stored.status, 204);
+  assert.equal(await stored.text(), "");
+  assert.equal(stored.headers.get("cache-control"), "private, no-store");
+  assert.equal(await (await reading).text(), gaiaCSV);
+  assert.equal(await (await relay.post()).text(), gaiaCSV);
+  assert.equal(relay.calls.length, 1);
+  await relay.post(gaiaBody(.2));
+  assert.equal(relay.calls.length, 2);
 });
 
 test("concurrent public Gaia cones share bytes after account and origin checks, including across RA zero", async () => {
@@ -2489,10 +2517,11 @@ test('idle automatic LCO header previews defer chart lookup and retain browser r
       ? Response.json({ state: init.method === 'GET' ? 'idle' : 'failed', configured: true, astap_configured: native }) : undefined });
     h.job.sourceName = sourceName;
     const rpc = h.workspace.rpc.bind(h.workspace);
-    let deferred = false, matched = 0;
+    let deferred = false, matched = 0, warm = false;
     h.workspace.rpc = (cmd, job, body) => {
       if (cmd === 'solve') {
         deferred = body.defer_header_guides === true;
+        warm = body.warm_comparisons === true;
         return Promise.resolve({ state: 'succeeded', solver: 'header', reference_status_only: deferred });
       }
       if (cmd === 'solve-copy') return Promise.resolve({ image: new Uint8Array(2880), header: 'header' });
@@ -2504,9 +2533,10 @@ test('idle automatic LCO header previews defer chart lookup and retain browser r
     };
     let local = 0;
     h.workspace.matchInWorker = async () => { local++; return { state: 'idle' }; };
-    const request = { ...ref, automatic_lco: automatic };
+    const request = { ...ref, automatic_lco: automatic, warm_comparisons: automatic };
     await h.workspace.fetch(url + '?' + new URLSearchParams(request));
     assert.equal(deferred, direct);
+    assert.equal(warm, automatic && sourceName.startsWith("LCO-"));
     const post = extra => h.workspace.fetch(url, { method: 'POST', body: JSON.stringify({ ...request, ...extra }) });
     const early = await (await post({ background: true, review_idle: true })).json();
     assert.equal(local, direct ? 0 : 1);

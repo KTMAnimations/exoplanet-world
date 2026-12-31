@@ -2394,8 +2394,10 @@ export class BrowserWorkspace {
     const automaticLco = context.solver === "auto" && request.force !== true && job.sourceName?.startsWith("LCO-")
       && (request.automatic_lco === true || request.automatic_lco === "true");
     //keep auto verification on this device
-    const localContext = automaticIoo ? { ...context, automatic_ioo: true }
-      : automaticSoi ? { ...context, automatic_soi: true } : context;
+    const warmComparisons = context.solver === "auto" && request.force !== true && isArchiveSource(job.sourceName)
+      && (request.warm_comparisons === true || request.warm_comparisons === "true");
+    const localContext = { ...context, ...(automaticIoo ? { automatic_ioo: true } : automaticSoi ? { automatic_soi: true } : {}),
+      ...(warmComparisons ? { warm_comparisons: true } : {}) };
     const key = `${job.id}/plate:${canonical({ ...context, solver: undefined })}`;
     const pendingPlate = this.localPlates.get(key);
     //status and stop bypass running computation

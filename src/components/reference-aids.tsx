@@ -48,6 +48,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, auto = f
   const automaticSoi = browser && auto && reference.width === 2048 && reference.height === 2028
     && reference.reference_file.startsWith("science/noirlab-");
   const automaticLco = browser && auto && /^science\/[A-Za-z0-9-]+-e91\.fits\.fz$/i.test(reference.reference_file);
+  const warmComparisons = browser && auto && !selectedComparisons?.length;
   const lightweightStatus = browser && preparingDuringReview && !suggestDuringReview;
   const [calibrated, setCalibrated] = useState<CalibratedPreview | null>(null);
   const [showCalibrated, setShowCalibrated] = useState(false);
@@ -159,7 +160,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, auto = f
         const search = new URLSearchParams({ reference_file: reference.reference_file, revision: reference.frame_review_revision, planet_name: planetName,
           ...(browser ? { calibrated: String(showCalibrated) } : {}), ...(lightweightStatus ? { background: "true" } : {}),
           ...(automaticIoo ? { automatic_ioo: "true" } : {}), ...(automaticSoi ? { automatic_soi: "true" } : {}),
-          ...(automaticLco ? { automatic_lco: "true" } : {}) });
+          ...(automaticLco ? { automatic_lco: "true" } : {}), ...(warmComparisons ? { warm_comparisons: "true" } : {}) });
         const response = await fetch(`/api/jobs/${jobId}/selection/solve?${search}`, { cache: "no-store", signal: AbortSignal.any([abort.signal, AbortSignal.timeout(browser ? 90_000 : 20_000)]) });
         const next = await readApiResponse<PlateSolution>(response, "Could not check plate-solving status");
         validateAidReference(next, { ...reference, planet_name: planetName });
@@ -203,7 +204,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, auto = f
     };
     void poll();
     return () => { abort.abort(); cancelPoll?.(); };
-  }, [fetch, jobId, reference, planetName, onSolution, onPreview, starting, stopping, retryVersion, calibrationAvailable, browser, showCalibrated, lightweightStatus, automaticIoo, automaticSoi, automaticLco, compactPreview]);
+  }, [fetch, jobId, reference, planetName, onSolution, onPreview, starting, stopping, retryVersion, calibrationAvailable, browser, showCalibrated, lightweightStatus, automaticIoo, automaticSoi, automaticLco, warmComparisons, compactPreview]);
 
   useEffect(() => {
     if (disabled || calibrating || starting || !onApplyTarget || solvedX === undefined || solvedY === undefined
@@ -258,6 +259,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, auto = f
         ...(automaticIoo && !force ? { automatic_ioo: true } : {}),
         ...(automaticSoi && !force ? { automatic_soi: true } : {}),
         ...(automaticLco && !force ? { automatic_lco: true } : {}),
+        ...(warmComparisons && !force ? { warm_comparisons: true } : {}),
         ...(browser && background ? { background: true } : {}),
         ...(browser && idleReview ? { review_idle: true } : {}),
         ...(browser && pixelScale && Number.isFinite(pixelScale) && pixelScale > 0 && pixelScale < 1000 ? { pixel_scale: pixelScale } : {}) }, controller?.signal);
@@ -270,7 +272,7 @@ export function ReferenceAids({ jobId, reference, planetName, disabled, auto = f
       //resume status checks after new request
       if (keepCurrent && generation === solveGeneration.current) setRetryVersion(value => value + 1);
     }
-  }, [solver, reference, showCalibrated, planetName, send, onSolution, browser, pixelScale, automaticIoo, automaticSoi, automaticLco]);
+  }, [solver, reference, showCalibrated, planetName, send, onSolution, browser, pixelScale, automaticIoo, automaticSoi, automaticLco, warmComparisons]);
   const needsSolve = currentSolution?.state === "idle" || currentSolution?.solver === "header" || currentSolution?.superseded === true
     || !!currentSolution && Boolean(currentSolution.calibrated) !== showCalibrated;
   const automaticIdentity = JSON.stringify([jobId, reference.reference_file, reference.frame_review_revision, planetName, showCalibrated, solver]);
