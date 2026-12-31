@@ -45,6 +45,100 @@ def image_data(frame, bad=True, **changes):
     return output.getvalue()
 
 
+class LcoCapacityTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.raw = [raw_frame(i) for i in range(1, 7)]
+        self.archive = Archive(api=lambda **_: {"results": self.raw}, remember=False)
+        self.search = query("HAT-P-32", "2020-11-13", "2020-11-13", camera="kb92", filter="V",
+                            site="elp", telescope_id="0m4a", grouping="night")
+        listing = self.archive.listing(**self.search)
+        self.run = self.archive.select(listing["runs"][0]["id"], self.search)
+        self.body = image_data(self.run["files"][0]).ljust(32768, b"\0")
+        self.headers = {"Content-Length": "32768", "Content-Range": "bytes 0-32767/13314240"}
+        self.response = MagicMock(status_code=206, history=[], headers=self.headers)
+        self.response.__enter__.return_value = self.response
+        self.response.iter_content.return_value = [self.body]
+        self.get = self.enterContext(patch("app.lco.requests.Session.get", return_value=self.response))
+        self.enterContext(patch("app.storage.shutil.disk_usage")).return_value.free = 2 * 1024**3
+        self.enterContext(patch.dict("os.environ", {"EXOPLANET_WORLD_MIN_FREE_BYTES": str(1024**3)}))
+
+    def test_first_image_uses_only_a_fresh_idle_link_without_consuming_it(self):
+        from app.lco import IMPORT_LOCK
+        with IMPORT_LOCK:
+            self.assertIsNone(self.archive.first_image(self.run, self.root, 0))
+        changed = {**self.run, "files": self.run["files"][1:]}
+        self.assertIsNone(self.archive.first_image(changed, self.root, 0))
+        with patch("app.storage.shutil.disk_usage") as usage:
+            usage.return_value.free = 20 * 1024**3
+            self.assertIsNone(self.archive.first_image(self.run, self.root, 0))
+        with patch("app.lco.time.monotonic", return_value=10**12):
+            self.assertIsNone(self.archive.first_image(self.run, self.root, 0))
+        self.get.assert_not_called()
+        self.assertEqual(self.archive.first_image(self.run, self.root, 0), (13314240, 14, 12))
+        self.get.assert_called_once_with(self.raw[0]["url"], headers={"Range": "bytes=0-32767", "Accept-Encoding": "identity"},
+                                         stream=True, timeout=(2, 2), allow_redirects=False)
+        self.assertEqual(len(self.archive.take_verified_links(self.run)), 6)
+        self.assertIsNone(self.archive.first_image(self.run, self.root, 0))
+        self.get.assert_called_once()
+        self.assertNotIn("X-Amz", json.dumps(self.run))
+
+    def test_unknown_range_or_conflicting_science_header_falls_back(self):
+        for status, extra in ((200, {}), (302, {}), (403, {}), (206, {"Content-Length": "7"}),
+                              (206, {"Content-Range": "bytes 1-32768/13314240"}),
+                              (206, {"Content-Range": "bytes 0-32767/13314241"}),
+                              (206, {"Content-Range": "bytes 0-32767/*"}),
+                              (206, {"Content-Encoding": "gzip"}), (206, {"Transfer-Encoding": "chunked"})):
+            self.response.status_code = status
+            self.response.headers = {**self.headers, **extra}
+            self.assertIsNone(self.archive.first_image(self.run, self.root, 0))
+        self.response.iter_content.assert_not_called()
+        self.response.headers = self.headers
+        stream = io.BytesIO(self.body)
+        primary, image = fits.Header.fromfile(stream), fits.Header.fromfile(stream)
+        for key, value in (("INSTRUME", "other"), ("EXTNAME", "BPM"), ("ZNAXIS1", 0), ("ZNAXIS2", 5000000),
+                           ("ZTILE2", 8), ("PCOUNT", 13314240), ("RLEVEL", 0), ("EXPTIME", 2.)):
+            modified = image.copy()
+            modified[key] = value
+            raw = (primary.tostring() + modified.tostring()).encode().ljust(32768, b"\0")
+            self.response.iter_content.return_value = [raw]
+            self.assertIsNone(self.archive.first_image(self.run, self.root, 0))
+        image.append(("ZNAXIS1", 15))
+        duplicate = (primary.tostring() + image.tostring()).encode().ljust(32768, b"\0")
+        for body in (self.body[:-1], self.body + b"x", duplicate, b"<html>".ljust(32768)):
+            self.response.iter_content.return_value = [body]
+            self.assertIsNone(self.archive.first_image(self.run, self.root, 0))
+        self.get.side_effect = requests.Timeout()
+        self.assertIsNone(self.archive.first_image(self.run, self.root, 0))
+        self.assertEqual(len(self.archive.take_verified_links(self.run)), 6)
+
+    def test_capacity_refusal_precedes_job_creation_and_retry_can_proceed(self):
+        from fastapi.testclient import TestClient
+        with patch.dict("os.environ", {"EXOPLANET_WORLD_WORKER_TOKEN": "test-capacity",
+                                       "EXOPLANET_WORLD_WORK_ROOT": str(self.root / "work"),
+                                       "EXOPLANET_WORLD_DATA_ROOT": str(self.root / "data")}):
+            from app import main
+            request = {"job_id": "night-1", "archive_path": "night-1/input.zip", "inspect_only": True,
+                       "lco_run": self.run["id"], "lco_query": self.search}
+            headers = {"Authorization": "Bearer test-capacity"}
+            with patch.object(main, "store", main.JobStore()), patch.object(main, "cleanup_storage"), \
+                    patch.object(main, "lco", self.archive), patch.object(main, "submit_job") as submit, \
+                    patch("app.storage.shutil.disk_usage") as usage:
+                client = TestClient(main.app)
+                usage.return_value.free = int(1.55 * 1024**3)
+                response = client.post("/jobs", headers=headers, json=request)
+                self.assertEqual(response.status_code, 503)
+                self.assertEqual(response.headers.get("X-Archive-Retry"), "capacity")
+                self.assertIsNone(main.store.get("night-1"))
+                self.assertFalse((main.store.path.parent / "night-1").exists())
+                submit.assert_not_called()
+                usage.return_value.free = 20 * 1024**3
+                self.assertTrue(client.post("/jobs", headers=headers, json=request).is_success)
+                submit.assert_called_once()
+                self.get.assert_called_once()
+                self.assertNotIn("X-Amz", (main.store.path.parent / "night-1" / MANIFEST).read_text())
+
+
 class LcoTests(unittest.TestCase):
     def setUp(self):
         #serial fallback covered here

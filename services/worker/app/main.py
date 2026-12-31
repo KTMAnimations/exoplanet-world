@@ -1432,6 +1432,9 @@ def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
             try:
                 #check before writing any import state
                 pending = pending_import_bytes(store.path.parent.resolve())
+                if request.lco_run:
+                    first = lco.first_image(manifest, store.path.parent, pending)
+                    pending = pending_import_bytes(store.path.parent.resolve())
                 require_space(store.path.parent, initial_import_bytes(manifest, first) + pending)
             except StorageFullError as exc:
                 raise HTTPException(status_code=503, detail=str(exc), headers={"X-Archive-Retry": "capacity"}) from exc

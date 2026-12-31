@@ -28,6 +28,7 @@ SOURCE = "https://archive.lco.global/"
 MANIFEST = "lco-source.json"
 MAX_PIXELS = 4096 * 4096
 MAX_FILE = 256 * 1024**2
+PROBE_BYTES = 32 * 1024
 PAGE_SIZE = 100
 MAX_PAGES = 10
 MAX_SEQUENCE_PAGES = 100
@@ -331,9 +332,12 @@ class Archive:
 
     def take_verified_links(self, manifest):
         """one handoff per identical complete sequence"""
+        return self._verified_links(manifest, take=True)
+
+    def _verified_links(self, manifest, *, take):
         key = json.dumps(manifest["query"], sort_keys=True)
         with self.lock:
-            batch = self._links.pop(key, None)
+            batch = self._links.pop(key, None) if take else self._links.get(key)
             cached = self.cache.get(key)
             if not batch or not cached or time.monotonic() - batch[0] >= 20:
                 return None
@@ -342,6 +346,37 @@ class Archive:
                         and run["files"] == manifest["files"] and run["night"] == manifest["query"]["start"]):
                     return batch[1]
         return None
+
+    def first_image(self, manifest, root, pending):
+        """Estimate first-frame storage without consuming the verified links."""
+        from .lco_resources import initial_import_bytes
+        from .storage import StorageFullError, require_space
+        if not manifest.get("files") or not manifest.get("query"):
+            return None
+        links = self._verified_links(manifest, take=False)
+        if not links:
+            return None
+        #only probe under disk pressure
+        try:
+            require_space(root, pending + initial_import_bytes(manifest, (4 * MAX_PIXELS, 4096, 4096)))
+            return None
+        except StorageFullError:
+            require_space(root, pending + initial_import_bytes(manifest))
+        if not IMPORT_LOCK.acquire(blocking=False):
+            return None
+        try:
+            first = manifest["files"][0]
+            url = links[first["id"]]["url"]
+            if safe_download(url, first["filename"]):
+                size = _measure_first_image(url, first)
+                if self._verified_links(manifest, take=False) is links:
+                    return size
+        except (requests.RequestException, OSError, ValueError, KeyError, TypeError, OverflowError,
+                EOFError, IndexError, AttributeError, fits.verify.VerifyError):
+            #fall back without logging signed links
+            return None
+        finally:
+            IMPORT_LOCK.release()
 
     def select(self, run_id: str, search: dict):
         clean = query(**search)
@@ -372,6 +407,56 @@ def safe_download(url: str, filename: str) -> bool:
             and re.fullmatch(r"/[A-Za-z0-9_./-]+", parsed.path) is not None and "/../" not in parsed.path)
 
 
+def _measure_first_image(url, expected):
+    span = f"0-{PROBE_BYTES - 1}"
+    headers = {"Range": "bytes=" + span, "Accept-Encoding": "identity"}
+    with requests.Session() as session:
+        session.trust_env = False
+        deadline = time.monotonic() + 3
+        with session.get(url, headers=headers, stream=True, timeout=(2, 2), allow_redirects=False) as response:
+            match = re.fullmatch(rf"bytes {span}/([1-9][0-9]{{4,8}})", response.headers.get("Content-Range", ""))
+            if (response.status_code != 206 or response.history or not match
+                    or response.headers.get("Content-Length") != str(PROBE_BYTES)
+                    or response.headers.get("Content-Encoding", "identity").lower() != "identity"
+                    or "Transfer-Encoding" in response.headers):
+                return None
+            total = int(match[1])
+            if not PROBE_BYTES < total <= MAX_FILE or total % 2880:
+                return None
+            raw = bytearray()
+            for chunk in response.iter_content(8192):
+                if time.monotonic() > deadline or len(raw) + len(chunk) > PROBE_BYTES:
+                    return None
+                raw.extend(chunk)
+            if len(raw) != PROBE_BYTES:
+                return None
+    #only trust complete unambiguous science headers
+    if not raw.startswith(b"SIMPLE  ="):
+        return None
+    stream = io.BytesIO(raw)
+    primary = fits.Header.fromfile(stream)
+    if not raw.startswith(b"XTENSION=", stream.tell()):
+        return None
+    image = fits.Header.fromfile(stream)
+    for header in (primary, image):
+        keys = [key for key in header if key not in ("", "COMMENT", "HISTORY")]
+        if len(keys) != len(set(keys)):
+            return None
+    width, height = image.get("ZNAXIS1"), image.get("ZNAXIS2")
+    if (primary.get("SIMPLE") is not True or primary.get("NAXIS") != 0 or primary.get("EXTEND") is not True
+            or image.get("XTENSION") != "BINTABLE" or image.get("EXTNAME") != "SCI" or image.get("BITPIX") != 8
+            or image.get("ZIMAGE") is not True or image.get("ZNAXIS") != 2 or image.get("NAXIS") != 2
+            or image.get("ZCMPTYPE") != "RICE_1" or image.get("ZBITPIX") != -32
+            or type(width) is not int or type(height) is not int or min(width, height) <= 0
+            or width * height > MAX_PIXELS or image.get("ZTILE1") != width or image.get("ZTILE2") != 1
+            or image.get("NAXIS2") != height or image.get("GCOUNT") != 1
+            or any(type(image.get(key)) is not int or image[key] <= 0 for key in ("NAXIS1", "PCOUNT"))
+            or stream.tell() + image["NAXIS1"] * height + image["PCOUNT"] >= total):
+        return None
+    _check_selection(image, expected)
+    return total, width, height
+
+
 def validate_image(data: bytes, expected: dict) -> tuple[int, int]:
     header = validated_header(data, expected)
     return header["NAXIS1"], header["NAXIS2"]
@@ -385,23 +470,27 @@ def validated_header(data: bytes, expected: dict) -> fits.Header:
         width, height = header.get("NAXIS1", 0), header.get("NAXIS2", 0)
         if header.get("NAXIS") != 2 or width <= 0 or height <= 0 or width * height > MAX_PIXELS:
             raise ValueError("This LCO camera exceeds the supported image size (16.8 million pixels).")
-        if (str(header.get("ORIGIN", "")).upper() != "LCOGT" or header.get("RLEVEL") != 91
-                or target_key(str(header.get("OBJECT", ""))) != target_key(expected["target"])
-                or str(header.get("SITEID", "")).lower() != expected["site"].lower()
-                or str(header.get("TELID", "")) != expected["telescope_id"]
-                or str(header.get("INSTRUME", "")) != expected["camera"]
-                or str(header.get("FILTER", "")) != expected["filter"]
-                or not math.isclose(float(header.get("EXPTIME", -1)), expected["exposure"], abs_tol=.01)
-                or abs((stamp(str(header.get("DATE-OBS", ""))) - stamp(expected["observed_at"])).total_seconds()) > 1):
-            raise ValueError("A downloaded LCO image does not match the selected sequence.")
-        if not all(str(header.get(key, "")).strip() not in {"", "UNKNOWN", "N/A", "None"} for key in ("L1IDBIAS", "L1IDFLAT")):
-            raise ValueError("LCO’s bias/flat calibration provenance is missing. Choose another sequence.")
-        from .lco_filters import is_qhy_camera
-        if (is_qhy_camera(header)
-                and stamp(str(header["DATE-OBS"])).date() < date(2024, 7, 19)
-                and header.get("REQTIME") is not None and float(header["REQTIME"]) < .099):
-            raise ValueError("QHY600 exposures below 0.1 s have known timing/exposure metadata errors. Choose another sequence.")
+        _check_selection(header, expected)
         return header
+
+
+def _check_selection(header, expected):
+    if (str(header.get("ORIGIN", "")).upper() != "LCOGT" or header.get("RLEVEL") != 91
+            or target_key(str(header.get("OBJECT", ""))) != target_key(expected["target"])
+            or str(header.get("SITEID", "")).lower() != expected["site"].lower()
+            or str(header.get("TELID", "")) != expected["telescope_id"]
+            or str(header.get("INSTRUME", "")) != expected["camera"]
+            or str(header.get("FILTER", "")) != expected["filter"]
+            or not math.isclose(float(header.get("EXPTIME", -1)), expected["exposure"], abs_tol=.01)
+            or abs((stamp(str(header.get("DATE-OBS", ""))) - stamp(expected["observed_at"])).total_seconds()) > 1):
+        raise ValueError("A downloaded LCO image does not match the selected sequence.")
+    if not all(str(header.get(key, "")).strip() not in {"", "UNKNOWN", "N/A", "None"} for key in ("L1IDBIAS", "L1IDFLAT")):
+        raise ValueError("LCO’s bias/flat calibration provenance is missing. Choose another sequence.")
+    from .lco_filters import is_qhy_camera
+    if (is_qhy_camera(header)
+            and stamp(str(header["DATE-OBS"])).date() < date(2024, 7, 19)
+            and header.get("REQTIME") is not None and float(header["REQTIME"]) < .099):
+        raise ValueError("QHY600 exposures below 0.1 s have known timing/exposure metadata errors. Choose another sequence.")
 
 
 def download_image(session, url, root, cancelled, progress, index, total):
