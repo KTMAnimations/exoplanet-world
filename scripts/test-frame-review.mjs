@@ -9,6 +9,32 @@ import * as finderCharts from "../src/lib/finder-chart.ts";
 import { catalogHost } from "../src/lib/reference-aids.ts";
 import { apiErrorMessage, readApiResponse } from "../src/lib/api-response.ts";
 
+test("only fresh automatic SOI 567 reviews prefer a clear central frame", () => {
+  const source = readFileSync(new URL("../src/components/observation-selection.tsx", import.meta.url), "utf8");
+  const helper = source.slice(source.indexOf("function preferredCentralReference("), source.indexOf("function riseReferenceAfterTwilight("));
+  const selection = source.slice(source.indexOf("  const centralSoi ="), source.indexOf("  const referenceIndex ="));
+  const code = ts.transpileModule(helper + selection + "\nglobalThis.result = referencePath;",
+    { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText;
+  const frames = Array.from({ length: 8 }, (_, i) => ({ path: String(i), width: 2048, height: 2028 }));
+  const review = { frames, noirlab_layout: "soi-567" };
+  const job = { sourceName: "NOIRLab-sequence.zip" };
+  const choose = (changes = {}) => {
+    const context = { auto: true, job, review, reviewedFrames: frames, excluded: [], selectedReference: null,
+      useMemo: fn => fn(), ...changes };
+    vm.runInNewContext(code, context);
+    return context.result;
+  };
+  assert.equal(choose(), "3");
+  assert.equal(choose({ excluded: ["3"] }), "4");
+  assert.equal(choose({ reviewedFrames: frames.map((frame, i) => i === 3 ? { ...frame, warning: "Cloud" } : frame) }), "4");
+  assert.equal(choose({ selectedReference: "6" }), "6");
+  assert.equal(choose({ auto: false }), "0");
+  assert.equal(choose({ job: { ...job, reviewedBy: "person" } }), "0");
+  assert.equal(choose({ job: { sourceName: "upload.zip" } }), "0");
+  assert.equal(choose({ review: { ...review, noirlab_layout: "soi-568" } }), "0");
+  assert.equal(choose({ job: { sourceName: "MicroObservatory-sequence.zip" }, auto: false }), "3");
+});
+
 test("cloud recovery needs measurable stars, missing center and both baselines", () => {
   const time = Date.parse("2026-12-29T08:00:00Z"), mid = time / 86400000 + 2440587.5;
   const cloud = { star_warning: "Stars 80% fainter than this night's clearest frames; cloud is likely.",

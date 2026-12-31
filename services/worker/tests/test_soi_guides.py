@@ -92,6 +92,27 @@ def test_auto_verifies_other_chip_and_keeps_manual_solution(tmp_path, field, eng
         assert query.call_count == 2
 
 
+def test_auto_uses_verified_gaia_position_only_for_matching_soi_target(tmp_path, field, engine):
+    ref, image, header, request, _, catalog = field
+    header = header.copy()
+    header["NLLAYOUT"] = "soi-567"
+    target = catalog[11]
+    chart = {**target, "dec": target["dec"] + .154 * 6 / 3600, "photometry": [{**catalog[12], "label": "123"}]}
+    auto = {**request, "automatic_soi": True}
+    with patch.object(engine, "_reference_image", return_value=(ref, image, header)), \
+            patch.object(engine, "chart", return_value=chart), \
+            patch("app.comparison_stars.query_gaia", return_value=catalog), \
+            patch("app.archive_host_positions.position", return_value=(target["ra"], target["dec"])):
+        result = engine.solve_local(tmp_path, auto)
+        assert result["state"] == "succeeded"
+        assert 2008 < result["target_position"]["position_epoch"] < 2009
+        assert [marker["kind"] for marker in result["markers"]] == ["catalog-target", "catalog-comparison"]
+        np.testing.assert_allclose(result["markers"][0]["pixel"], [1665, 789], atol=.1)
+        np.testing.assert_allclose(result["markers"][1]["pixel"], [1487, 1856], atol=.1)
+        for options in (request, {**auto, "planet_name": "WASP-22 b"}, {**auto, "solver": "astap"}):
+            np.testing.assert_allclose(engine.solve(tmp_path, options)["markers"][0]["pixel"], [1665, 795], atol=.1)
+
+
 def test_corrected_comparisons_require_current_target_and_digest(tmp_path, field, engine):
     ref, data, header, request, saved, catalog = field
     with patch.object(engine, "_reference_image", return_value=(ref, data, header)), \

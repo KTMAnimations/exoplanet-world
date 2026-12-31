@@ -34,7 +34,11 @@ Ranking: predicted transit coverage (`archiveTiming`), then conditions (`rawArch
 
 The 2014-02-12 HATS-74 A flats show a dark lower-right quadrant and an abnormal lower-left readout. Only amplifiers 21 and 22 are used, including for calibration. The target stayed inside that region in all 74 exposures when matched to Gaia. The crop is restricted to the verified set of archive files by its sequence digest. A different field or a changed exposure list needs a new check.
 
-The index is `$WORK_ROOT/noirlab-index.json`. It searches positions from `archive_host_positions.py`, skips hosts north of +40°, uses at most 3,000 archive requests a day and rechecks each host and night every 30 days. A geometry revision rechecks nights with blocked layouts within that budget. Biases and flats must match the same night and readout. For dual-amplifier Tek2K windows the importer prefers a complete set of colour-balanced flats from the same filter wheel position.
+The index is `$WORK_ROOT/noirlab-index.json`. It searches positions from `archive_host_positions.py`, skips hosts north of +40°, uses at most 3,000 archive requests a day and rechecks each host and night every 30 days. The index rechecks blocked layouts first and reuses verified SOI headers when the sequence is unchanged. A single read timeout defers the affected night or header. Consecutive timeouts and archive outages pause the index for an hour.
+
+SOI exposures sometimes keep the same target label after a slew. For groups of at least ten frames the importer excludes known pointings more than 0.2° from the median only when a majority of measured pointings agree. It blocks ambiguous fields. Combined sequences still require at least ten retained exposures.
+
+Biases and flats must match the same night and readout. For dual-amplifier Tek2K windows the importer prefers a complete set of colour-balanced flats from the same filter wheel position. For single-amplifier Tek2K windows, calibration masks zero-response pixels even when subtracting the average bias leaves a small positive rounding error.
 
 The worker can import two NOIRLab observations at once, sharing up to four simultaneous frame requests. Other archives use separate import slots. Each account can have one active or queued download across all archives. Verified frames are saved as they finish so a retry can reuse them, even if an earlier frame timed out. The published observation keeps the original frame order.
 

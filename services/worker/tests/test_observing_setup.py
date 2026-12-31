@@ -30,6 +30,21 @@ class ObservingSetupTests(unittest.TestCase):
         self.assertNotIn("CCDXPIXE", exported["lco"])
         self.assertEqual(lco_metadata(fits.Header({"TELESCOP": "Cecilia"})), {})
 
+    def test_cached_review_reads_verified_noirlab_layout_without_changing_frames(self):
+        from app.inspector import refresh_review_settings
+        with tempfile.TemporaryDirectory() as directory:
+            dataset = Path(directory) / "dataset"
+            setup = dataset.parent / "observing-setup.json"
+            review = {"settings_version": SETTINGS_VERSION, "target_metadata": [], "frames": []}
+            for instrument, layout in (("soi", "soi-567"), ("soi", "other"), ("other", "soi-567")):
+                header = {"DTTELESC": "soar", "DTINSTRU": instrument, "NLLAYOUT": layout}
+                setup.write_text(json.dumps({"instrument": "noirlab", "noirlab": header}))
+                refreshed = refresh_review_settings(dataset, review)
+                expected = "soi-567" if instrument == "soi" and layout == "soi-567" else None
+                self.assertEqual(refreshed.get("noirlab_layout"), expected)
+                self.assertIs(refreshed["frames"], review["frames"])
+                self.assertNotIn("noirlab_layout", review)
+
     def test_narrowband_autofill_requires_documented_site_camera_and_filter_together(self):
         h = header()
         settings, sources, _ = settings_from_header(h)

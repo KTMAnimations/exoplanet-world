@@ -62,6 +62,7 @@ DOWNLOAD_ATTEMPTS, DOWNLOAD_WAITS = 4, (2, 5, 15)
 SEARCH_SECONDS = 600             #reuse a search ten minutes
 SEARCH_ROWS = 60_000             #rows kept across saved searches
 MISSING_CALIBRATION = "NOIRLab bias or flat frames are missing for this night."
+TOO_FEW = "Fewer than 10 frames in this sequence."
 FLAT_EXPOSURE = "A NOIRLab flat frame is saturated or underexposed. Choose another night."
 #object frames mislabelled as calibrations
 CALIBRATION_LABEL = re.compile(r"(?:^|[^a-z])(?:d|dome|sky|tw|twilight)?[_\s-]?(?:flat|bias|zero|dark)", re.I)
@@ -70,6 +71,10 @@ NOT_PUBLIC = "This NOIRLab file is not public yet."
 
 class ArchiveUnavailable(ValueError):
     """temporary failure pauses indexing keeps saved rows"""
+
+
+class ArchiveReadTimeout(ArchiveUnavailable):
+    """one request stalled awaiting data"""
 
 
 class DamagedImage(ValueError):
@@ -139,6 +144,8 @@ class Client:
                         raise ValueError("NOIRLab has no public record of this file.")
                     data = read_response(response, 96 * 1024**2)
             return json.loads(data)
+        except requests.ReadTimeout as error:
+            raise ArchiveReadTimeout("NOIRLab is responding too slowly. Try again later.") from error
         except requests.RequestException as error:
             raise ArchiveUnavailable("NOIRLab's archive is unavailable. Try again later.") from error
         except (UnicodeError, json.JSONDecodeError) as error:
@@ -316,7 +323,15 @@ def separation(a, b):
 
 def pointing_of(files):
     positions = [item["position"] for item in files if item["position"]]
-    return (median(p[0] for p in positions), median(p[1] for p in positions)) if positions else None
+    if not positions:
+        return None
+    ra, dec = zip(*positions)
+    if max(ra) - min(ra) > 180:
+        #keep pointings across zero together
+        anchor = math.degrees(math.atan2(sum(math.sin(math.radians(v)) for v in ra),
+                                         sum(math.cos(math.radians(v)) for v in ra)))
+        ra = [anchor + (angle - anchor + 180) % 360 - 180 for angle in ra]
+    return median(ra) % 360, median(dec)
 
 
 def host_at(pointing):
@@ -465,11 +480,16 @@ def _combined_id(parts):
     return run_id(f"{seconds:.2f}:{sequence}" for seconds, sequence in parts)
 
 
+def _short_component(run):
+    #keep valid frames from interleaved exposures
+    return run.get("import_error") == TOO_FEW and run.get("frames", 0) + run.get("off_field", 0) >= MINIMUM_FRAMES
+
+
 def combine_exposures(runs, frames=None, *, pending=False):
     """Join adjacent or interleaved sequences of the same field."""
     groups, result = {}, []
     for run in runs:
-        if (run.get("import_error") or run.get("exposures") or run.get("layout") is None
+        if ((run.get("import_error") and not _short_component(run)) or run.get("exposures") or run.get("layout") is None
                 or (not pending and (not run.get("screened") or not run.get("layout")))
                 or not run.get("host") or not run.get("band")
                 or not run.get("dataset_scope", "").split(":")[0]):
@@ -491,7 +511,7 @@ def combine_exposures(runs, frames=None, *, pending=False):
 def _join_exposures(parts, frames):
     durations = sorted({r["exposure"] for r in parts})
     count = sum(r["frames"] for r in parts)
-    if len(durations) != len(parts) or count + 3 * CALIBRATION_LIMIT > MAX_FRAMES:
+    if len(durations) != len(parts) or count < MINIMUM_FRAMES or count + 3 * CALIBRATION_LIMIT > MAX_FRAMES:
         return None
     #keep separate visits apart
     last = parts[0]
@@ -502,6 +522,8 @@ def _join_exposures(parts, frames):
             last = part
     run = {**parts[0], "id": _combined_id((r["exposure"], r["id"]) for r in parts),
            "exposures": durations, "exposure": durations[0], "frames": count, "end": last["end"]}
+    if off_field := sum(r.get("off_field", 0) for r in parts):
+        run.update(off_field=off_field, import_error=None)
     run["span_minutes"] = round((stamp(last["end"]) + last["exposure"] - stamp(run["start"])) / 60, 1)
     for key, reduce in (("airmass_min", min), ("airmass_max", max), ("seeing", median)):
         values = [r[key] for r in parts if r.get(key) is not None]
@@ -535,6 +557,16 @@ def _group_frames(frames, host=None, *, header=None, selected=None):
             groups.setdefault(key, []).append(item)
     runs = []
     for (telescope, instrument, night, label, exposure, code, archive_filter, layout, proposal), files in groups.items():
+        original_count = len(files)
+        mixed_fields = False
+        if instrument == "soi" and original_count >= MINIMUM_FRAMES:
+            #labels can persist after telescope slews
+            center = pointing_of(files)
+            if center is not None:
+                far = {f["md5"] for f in files if f["position"] and separation(f["position"], center) > 2 * HOST_RADIUS}
+                mixed_fields = len(far) * 2 >= sum(f["position"] is not None for f in files)
+                if far and not mixed_fields:
+                    files = [f for f in files if f["md5"] not in far]
         sequence = run_id(item["md5"] for item in files)
         if selected is not None and sequence != selected:
             continue
@@ -545,7 +577,7 @@ def _group_frames(frames, host=None, *, header=None, selected=None):
         if host is not None and (pointing is None or separation(pointing, (host["ra"], host["dec"])) > HOST_RADIUS):
             continue
         screened = True
-        if header is not None and len(files) >= MINIMUM_FRAMES and (layout == "" or (code is None and not archive_filter)):
+        if header is not None and original_count >= MINIMUM_FRAMES and (layout == "" or (code is None and not archive_filter)):
             try:
                 headers = header(files[0]["md5"])
                 merged = {**headers[0], **(headers[1] if len(headers) > 1 else {})}
@@ -567,8 +599,9 @@ def _group_frames(frames, host=None, *, header=None, selected=None):
             status = archive_target(label).get("status") if key else archive_target(entry_host["name"]).get("status") if entry_host else None
         error = ("This NOIRLab sequence has no usable target name." if not 1 <= len(label) <= 120
                  else "This NOIRLab sequence is labelled as a calibration, not a target." if CALIBRATION_LABEL.search(label)
+                 else "This NOIRLab sequence covers multiple fields with no clear target." if mixed_fields
                  else GEOMETRY_ERROR if layout is None else FILTER_ERROR if code is None
-                 else "Fewer than 10 frames in this sequence." if len(files) < MINIMUM_FRAMES
+                 else TOO_FEW if len(files) < MINIMUM_FRAMES
                  else "Too many frames. Use the source archive for this night." if len(files) > MAX_FRAMES else None)
         start, end = files[0]["observed"], files[-1]["observed"]
         masses = [item["airmass"] for item in files if item["airmass"] is not None]
@@ -584,7 +617,9 @@ def _group_frames(frames, host=None, *, header=None, selected=None):
                "layout": layout, "screened": screened, "science_md5": [item["md5"] for item in files],
                "science_files": [filename(item["md5"]) for item in files], "files": [entry(item) for item in files],
                "import_error": error, "query": {"target": label, "night": night, "telescope": telescope, "instrument": instrument}}
-        if not error and layout is not None and selected is None:
+        if original_count != len(files):
+            run["off_field"] = original_count - len(files)
+        if (not error or _short_component(run)) and layout is not None and selected is None:
             try:
                 chosen = _choose_calibration(run, frames)
                 run["calibration"] = {role: len(items) for role, items in chosen.items()}

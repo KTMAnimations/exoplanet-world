@@ -237,6 +237,13 @@ class SearchTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             noirlab.Client().find([["telescope", "ct09m"]], ["md5sum"], 0)
 
+    def test_only_a_read_timeout_is_isolated(self):
+        for error, expected in ((requests.ReadTimeout(), noirlab.ArchiveReadTimeout),
+                                (requests.ConnectTimeout(), noirlab.ArchiveUnavailable)):
+            with patch.object(requests.Session, "request", side_effect=error), self.assertRaises(noirlab.ArchiveUnavailable) as result:
+                noirlab.Client().night_rows("ct09m", "ccd_imager", "2018-01-06")
+            self.assertIs(type(result.exception), expected)
+
     def test_header_requests_json_once_per_file(self):
         urls = []
 
@@ -337,6 +344,49 @@ class SequenceTests(unittest.TestCase):
             altered = [({**r, **change} if 10 <= i < 20 else r) for i, r in enumerate(rows)]
             runs = noirlab.group_runs(altered, today=TODAY)
             self.assertFalse(any(r.get("exposures") for r in runs), change)
+
+    def test_soi_slew_with_unchanged_label_excludes_only_other_field(self):
+        from app.noirlab_recent import public_run
+        rows = self.mixed_night([4, 5] * 10, soi=True)
+        headers = fixture("headers-soi-563.json")
+        original, = noirlab.group_runs(rows, today=TODAY, header=lambda _: headers)
+        for index in (3, 17, 19):
+            rows[index].update(ra_center=50., dec_center=-5.)
+        frames = noirlab._night_frames(rows, TODAY)
+        parts = noirlab._group_frames(frames, header=lambda _: headers)
+        shortened = next(r for r in parts if r["frames"] == 7)
+        self.assertEqual(shortened["import_error"], noirlab.TOO_FEW)
+        cached, = noirlab.combine_exposures([public_run(run) for run in parts])
+        run, = noirlab.group_runs(rows[::-1], today=TODAY, header=lambda _: headers)
+        self.assertIsNone(run["import_error"])
+        self.assertEqual((run["frames"], run["off_field"], run["exposures"]), (17, 3, [4, 5]))
+        self.assertEqual(run["end"], rows[18]["DATE-OBS"])
+        self.assertEqual(cached["id"], run["id"])
+        self.assertNotEqual(original["id"], run["id"])
+        query = run["query"]
+        client = FakeClient({(query["telescope"], query["instrument"], query["night"]): rows},
+                            {row["md5sum"]: headers for row in rows})
+        manifest = noirlab.select(run["id"], query, source=client, today=TODAY)
+        noirlab.check_manifest(manifest)
+        self.assertEqual([f["id"] for f in manifest["files"] if f["role"] == "science"],
+                         [row["md5sum"] for i, row in enumerate(rows[:20]) if i not in (3, 17, 19)])
+        for key in (shortened["id"], original["id"]):
+            with self.assertRaises(ValueError):
+                noirlab.select(key, query, source=client, today=TODAY)
+
+    def test_soi_field_requires_agreement_across_known_pointings(self):
+        rows = self.mixed_night([4] * 12, soi=True)
+        headers = fixture("headers-soi-563.json")
+        for i, row in enumerate(rows[:12]):
+            row.update(ra_center=(359.999 if i % 2 else .001) if i < 10 else None)
+        intact, = noirlab.group_runs(rows, today=TODAY, header=lambda _: headers)
+        self.assertEqual(intact["frames"], 12)
+        self.assertIsNone(intact["import_error"])
+        for row in rows[:5]:
+            row.update(ra_center=50.)
+        ambiguous, = noirlab.group_runs(rows, today=TODAY, header=lambda _: headers)
+        self.assertEqual(ambiguous["frames"], 12)
+        self.assertIn("multiple fields", ambiguous["import_error"])
 
     def runs(self, name, **arguments):
         return noirlab.group_runs(night(name), today=TODAY, **arguments)

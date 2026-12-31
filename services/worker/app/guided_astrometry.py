@@ -440,6 +440,67 @@ def _ioo_field(points, sky, original, existing, initial, width, height, progress
     return result, {**metrics, 'previous_median_error_pixels': float(np.median(errors))}
 
 
+def _soi_counterpart(target, sky, scale):
+    #check neighbors across the full field
+    distances = target.separation(sky).arcsec / scale
+    hits = np.flatnonzero(distances <= 2.)
+    if len(hits) != 1 or np.count_nonzero(distances <= 6.) != 1:
+        raise NoGuidedSolution("The SOI target has no unique Gaia counterpart.")
+    return sky[hits[0]]
+
+
+def _soi_host_pair(points, sky, initial, center, half_diagonal, scale, data, header, planet_name, event, progress, lookup):
+    """pointing can fall between detectors"""
+    from .archive_host_positions import position
+    from .lco_host_catalog import host_key
+    from .comparison_stars import measure_star, saturation_limit
+
+    if len(points) < 14 or not planet_name:
+        return None
+    try:
+        host = position(host_key(planet_name))
+        if host is None and lookup:
+            resolved = lookup(planet_name)
+            if resolved:
+                host = (resolved["ra"], resolved["dec"])
+        if host is None:
+            return None
+        target = SkyCoord(*host, unit="deg")
+        if center.separation(target).deg > half_diagonal:
+            return None
+        match = _soi_counterpart(target, sky, scale)
+    except (OSError, ValueError):
+        return None
+    aimed = initial.deepcopy()
+    aimed.wcs.crval = [match.ra.deg, match.dec.deg]
+    aimed.wcs.set()
+    height, width = data.shape
+    distances = center.separation(sky).deg
+    #try offset and crowded fields separately
+    for radius in (1.65, 1.1):
+        if event.is_set():
+            raise InterruptedError
+        stars = sky[distances <= half_diagonal * radius][:200]
+        if len(stars) < 14:
+            break
+        try:
+            wcs, metrics = _soi_pair(points, stars, aimed, width, height, event, progress)
+        except NoGuidedSolution:
+            continue
+        x, y = wcs.all_world2pix([aimed.wcs.crval], 0)[0]
+        offset = 0 if wcs.wcs.name == "SOI-LEFT" else width // 2
+        if not offset + 20 <= x < offset + width // 2 - 20 or not 20 <= y < height - 20:
+            return None
+        try:
+            measure_star(data, x, y, saturation=saturation_limit(header))
+        except ValueError:
+            return None
+        #retain the measured epoch for projection
+        return wcs, {**metrics, "target_position": {"ra": float(match.ra.deg), "dec": float(match.dec.deg),
+                                                    "position_epoch": float(match.obstime.jyear)}}
+    return None
+
+
 def solve(data, header, planet_name, event=None, *, hints=None, catalog=None, progress=lambda message: None,
           ioo_challenge=None, soi_target=None):
     import sep
@@ -460,6 +521,7 @@ def solve(data, header, planet_name, event=None, *, hints=None, catalog=None, pr
     layout = header.get("NLLAYOUT")
     soi = layout in SOI_LAYOUTS and (width, height) == (2048, 2028)
     tek = layout in TEK_LAYOUTS and data.shape == LAYOUTS[layout]["shape"]
+    dual = tek and layout == "ct09m-dual"
     if soi_target is not None and (not soi or ioo):
         raise NoGuidedSolution("This image does not have two SOI detectors.")
     rise = ((width, height) == (513, 513) and header.get("TELESCOP") == "Liverpool Telescope"
@@ -485,7 +547,7 @@ def solve(data, header, planet_name, event=None, *, hints=None, catalog=None, pr
         return np.column_stack([objects['x'], objects['y']])
 
     points = detect(5.)
-    refined = _windowed_centroids(pixels, mask, noise, event, width, height, rise=rise) if soi or rise else iter(())
+    refined = _windowed_centroids(pixels, mask, noise, event, width, height, rise=rise) if soi or rise or dual else iter(())
     sparse = soi and len(points) < 12
     if len(points) < 12:
         points = next(refined, points)
@@ -515,7 +577,7 @@ def solve(data, header, planet_name, event=None, *, hints=None, catalog=None, pr
         rows = catalog
     elif soi:
         rows = query_gaia(center, float(radius * 1.65), event, deep=True)
-    elif rise or ioo:
+    elif rise or ioo or dual or (tek and layout == "ct09m-upper"):
         rows = query_gaia(center, float(radius), event, deep=True)
     else:
         rows = query_gaia(center, float(radius), event)
@@ -545,12 +607,8 @@ def solve(data, header, planet_name, event=None, *, hints=None, catalog=None, pr
             raise NoGuidedSolution('The observation date is invalid for catalog proper-motion correction.')
         sky = sky.apply_space_motion(new_obstime=timestamp)
     if soi_target is not None:
-        #require a unique motion-corrected catalog target
         target = SkyCoord(*soi_target, unit="deg")
-        distances = target.separation(sky).arcsec / scale
-        if not np.any(distances <= 2.) or np.count_nonzero(distances <= 6.) != 1:
-            raise NoGuidedSolution("The SOI target has no unique Gaia counterpart.")
-        #keep the original field catalog
+        _soi_counterpart(target, sky, scale)
         initial.wcs.crval = [target.ra.deg, target.dec.deg]
         initial.wcs.set()
     if event.is_set():
@@ -563,16 +621,21 @@ def solve(data, header, planet_name, event=None, *, hints=None, catalog=None, pr
                 raise NoGuidedSolution('No independently verified Liverpool IO:O correction.')
             wcs, metrics = verified
         elif soi or tek:
-            wcs, metrics = _match_noirlab(points, detect, sky, initial, width, height, event, progress, refined,
-                                          soi=soi, paired=sparse or soi_target is not None, center=center,
-                                          half_diagonal=half_diagonal)
+            preferred = None
+            if soi and layout == "soi-567" and soi_target is None:
+                preferred = _soi_host_pair(points, sky, initial, center, half_diagonal, scale, data, header,
+                                           planet_name, event, progress, resolve_planet_coordinates if catalog is None else None)
+            wcs, metrics = preferred or _match_noirlab(
+                points, detect, sky, initial, width, height, event, progress, refined,
+                soi=soi, paired=sparse or soi_target is not None, center=center, half_diagonal=half_diagonal)
         else:
             wcs, metrics = match_field(points, sky, initial, width, height, event, progress)
     except NoGuidedSolution:
-        if rise:
+        if rise or dual:
+            focused = sky[center.separation(sky).deg <= half_diagonal * 1.05][:100] if dual else sky
             for centroids in refined:
                 try:
-                    wcs, metrics = match_field(centroids, sky, initial, width, height, event, progress)
+                    wcs, metrics = match_field(centroids, focused, initial, width, height, event, progress)
                     break
                 except NoGuidedSolution:
                     continue

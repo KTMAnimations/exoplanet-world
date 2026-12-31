@@ -138,6 +138,23 @@ test("NOIRLab field filters use the catalog host without replacing named planets
   }
 });
 
+test("NOIRLab observing notes skip name lookup and keep the archive selection", async () => {
+  for (const [target, host, filter, expected] of [
+    ["test", "GJ 367", "Cousins I", "GJ 367"],
+    ["GJ0367 at V for PI", "GJ 367", "Johnson V", "GJ 367"],
+    ["LP771-095ABC at V", "LTT 1445 A", "Johnson V", "LTT 1445 A"],
+    ["wasp23_I_130104", "WASP-23", "Cousins I", "WASP-23"],
+    ["GJ0367 at V for PI", "GJ 367", "Johnson B", "GJ0367 at V for PI"],
+    ["WASP-23 b", "WASP-23", "Cousins I", "WASP-23 b"],
+  ]) {
+    const query = { ...noirSearch, target };
+    const route = routes("noirlab", { changes: { query, target, host, filter } });
+    assert.equal((await route.post({ runId: route.run.id, query, auto: true })).status, 202);
+    assert.equal(route.calls.find(c => c.preflight).preflight.target, expected);
+    assert.deepEqual(route.calls.find(c => c.worker).worker.archiveQuery, query);
+  }
+});
+
 test("warming public targets starts only after a successful Auto import", async () => {
   for (const provider of ["eso", "noirlab"]) {
     for (const [options, auto] of [[{}, true], [{ workerFailure: true }, true], [{}, false], [{ active: true }, true]]) {

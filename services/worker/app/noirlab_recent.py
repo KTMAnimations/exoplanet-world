@@ -9,10 +9,10 @@ import time
 from . import noirlab
 from .archive_host_positions import positions as saved_positions, refresh_positions
 from .lco_host_catalog import catalog
-from .noirlab_metadata import GEOMETRY_ERROR, layout_for
+from .noirlab_metadata import GEOMETRY_ERROR, SOI_LAYOUTS, layout_for
 
 VERSION = 1
-GEOMETRY_REVISION = 1
+GEOMETRY_REVISION = 2
 #one request per ten seconds
 DAILY_REQUESTS = 3000
 RECHECK = 30 * 86400
@@ -22,7 +22,8 @@ PRIORITY = ("WASP-", "HAT-P-", "HATS-", "TrES-", "KELT-", "XO-")
 MAX_BYTES = 16 * 1024**2
 FIELDS = ("id", "provider", "target", "host", "host_status", "status", "night", "telescope", "site", "camera", "filter",
           "archive_filter", "band", "exposure", "exposures", "dataset_scope", "frames", "darks", "calibrated", "start", "end",
-          "span_minutes", "airmass_min", "airmass_max", "seeing", "layout", "screened", "calibration", "import_error", "query")
+          "span_minutes", "airmass_min", "airmass_max", "seeing", "layout", "screened", "calibration", "import_error", "query",
+          "off_field")
 
 
 def night_key(query):
@@ -30,7 +31,7 @@ def night_key(query):
 
 
 def public_run(run):
-    if run.get("provider") != "noirlab" or run.get("frames", 0) < noirlab.MINIMUM_FRAMES:
+    if run.get("provider") != "noirlab" or run.get("frames", 0) + run.get("off_field", 0) < noirlab.MINIMUM_FRAMES:
         return None
     return {key: run[key] for key in FIELDS if key in run}
 
@@ -64,7 +65,7 @@ class RecentTargets:
             if state.get("geometry_revision", 0) < GEOMETRY_REVISION:
                 #recheck affected nights within budget
                 for night in state["nights"].values():
-                    if any(run.get("import_error") == GEOMETRY_ERROR for run in night["runs"]):
+                    if any(run.get("import_error") == GEOMETRY_ERROR or run.get("layout") in SOI_LAYOUTS for run in night["runs"]):
                         night["checked"] = 0
                 state["geometry_revision"] = GEOMETRY_REVISION
             self.state = state
@@ -98,12 +99,18 @@ class RecentTargets:
         if self.state.get("retry_after", 0) > now or self._budget_used(now):
             return None, None
         nights = self.state["nights"]
+        pending_night = None
         for key, item in nights.items():
             if not item["checked"] and item.get("retry_after", 0) <= now:
-                return "night", key
+                if any(run.get("import_error") == GEOMETRY_ERROR for run in item["runs"]):
+                    return "night", key
+                pending_night = pending_night or key
         for key, item in nights.items():
-            if item.get("unscreened") and item.get("screen_tried", 0) < now - 86400 and item.get("retry_after", 0) <= now:
+            if (item["checked"] and item.get("unscreened") and item.get("screen_tried", 0) < now - 86400
+                    and item.get("retry_after", 0) <= now):
                 return "screen", key
+        if pending_night:
+            return "night", pending_night
         searched = self.state["hosts"]
         #never searched hosts in priority order
         pending = [host for key, host in hosts.items()
@@ -148,6 +155,9 @@ class RecentTargets:
                 query = item["query"]
                 rows = self.client.night_rows(query["telescope"], query["instrument"], query["night"])
                 runs, unscreened = {}, {}
+                #reuse unchanged verified detector headers
+                layouts = {run["id"]: run["layout"] for run in item["runs"] if not item["checked"]
+                           and run.get("screened") and run.get("layout") in SOI_LAYOUTS}
                 for host_key in item["hosts"]:
                     if host_key not in hosts:
                         continue
@@ -155,7 +165,9 @@ class RecentTargets:
                         visible = public_run(run)
                         if visible is not None:
                             runs[run["id"]] = visible
-                            if not run["screened"]:
+                            if not run["screened"] and run["id"] in layouts:
+                                visible.update(layout=layouts[run["id"]], screened=True)
+                            elif not run["screened"]:
                                 unscreened[run["id"]] = run["science_md5"][0]
                 with self.lock:
                     item.update(runs=sorted(runs.values(), key=lambda r: r["start"]), unscreened=unscreened,
@@ -165,6 +177,7 @@ class RecentTargets:
                 layout = layout_for(self.client.header(md5))
                 with self.lock:
                     item["unscreened"].pop(run_id, None)
+                    item.update(retry_after=0, error=None)
                     for run in item["runs"]:
                         if run["id"] == run_id:
                             run.update(layout=layout, screened=True)
@@ -172,15 +185,21 @@ class RecentTargets:
                                 run["import_error"] = GEOMETRY_ERROR
             with self.lock:
                 self.state["error"] = None
+                self.state.pop("read_timeout", None)
         except Exception as error:
             logging.getLogger(__name__).exception("NOIRLab metadata refresh failed; retaining saved matches")
             with self.lock:
                 unavailable = isinstance(error, noirlab.ArchiveUnavailable)
-                item["retry_after"] = now + 3600
+                #isolate one slow night or header
+                timed_out = kind in ("night", "screen") and isinstance(error, noirlab.ArchiveReadTimeout)
+                isolated = timed_out and not self.state.get("read_timeout")
+                if timed_out:
+                    self.state["read_timeout"] = True
+                item["retry_after"] = now + (120 if isolated and not item.get("error") else 3600)
                 item["error"] = str(error) if unavailable else "Could not refresh NOIRLab. Saved observations are still available."
-                if kind == "screen":
+                if kind == "screen" and not timed_out:
                     item["screen_tried"] = now
-                if unavailable:
+                if unavailable and not isolated:
                     self.state["retry_after"] = now + 3600
                 self.state["error"] = item["error"]
         with self.lock:
@@ -214,9 +233,14 @@ class RecentTargets:
                 self.thread.start()
             runs = {run["id"]: run for item in self.state["nights"].values() for run in item["runs"]}
             visible = (public_run(run) for run in runs.values() if public_run(run))
-            runs = sorted(noirlab.combine_exposures(visible), key=lambda r: (r["night"], r["start"]), reverse=True)
+            runs = sorted((run for run in noirlab.combine_exposures(visible) if run["frames"] >= noirlab.MINIMUM_FRAMES),
+                          key=lambda r: (r["night"], r["start"]), reverse=True)
             recent = sorted(stamp for stamp in self.state["requests"] if stamp > now - 86400)
             resume = max(recent[-DAILY_REQUESTS] + 86400 if len(recent) >= DAILY_REQUESTS else 0, self.state.get("retry_after", 0))
+            if not work_due and resume <= now:
+                resume = min((item["retry_after"] for item in self.state["nights"].values()
+                              if item.get("retry_after", 0) > now and (not item["checked"] or item.get("unscreened"))
+                              and item.get("screen_tried", 0) < now - 86400), default=0)
             return {"runs": runs, "truncated": False,
                     "updating": bool(work_due and self.thread and self.thread.is_alive()),
                     "catalogue_hosts": len(hosts),

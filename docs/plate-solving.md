@@ -18,6 +18,8 @@ Hints (pointing, pixel scale, planet coordinates when FITS pointing is missing) 
 
 For a NOIRLab reference sent from the browser, Automatic skips the all-sky scan when the image has a valid scale, its original pointing agrees with the saved host position within 0.1°, and the search radius is 1–3°. Local Astrometry.net tries the supplied scale and then searches the same region without a scale constraint. Selecting Astrometry.net (local) explicitly keeps the all-sky fallback.
 
+For SOAR SOI images with 567 columns per amplifier, Auto mode starts with a central retained frame. If the telescope points between detectors, the solver can use a unique Gaia match to the host after correcting for proper motion. It checks both detectors and measures the star before using that position. For faint Tek2K dual-amplifier fields it can locate candidates on a smoothed image and measure their centroids on the original pixels.
+
 ## Catalog guides and target
 
 A solution is saved before catalog lookup. Status requests read saved progress and queue catalog work in the background. Catalog failures retry up to three times. Retry catalog lookup reuses the saved WCS. The browser retries status up to six times, then offers Retry status.

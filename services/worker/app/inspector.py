@@ -827,9 +827,14 @@ def refresh_review_settings(dataset: Path, review: dict) -> dict:
     setup_path = dataset.parent / "observing-setup.json"
     if setup_path.is_file():
         from .lco_equipment import equipment_readiness
-        submission_setup = equipment_readiness(json.loads(setup_path.read_text()))
+        setup = json.loads(setup_path.read_text())
+        submission_setup = equipment_readiness(setup)
         if submission_setup:
             review = {**review, "submission_setup": submission_setup}
+        if setup.get("instrument") == "noirlab" and isinstance(setup.get("noirlab"), dict):
+            from .noirlab_metadata import is_noirlab
+            if is_noirlab(setup["noirlab"]):
+                review = {**review, "noirlab_layout": setup["noirlab"]["NLLAYOUT"]}
     if review.get("settings_version") == SETTINGS_VERSION and "target_metadata" in review:
         return review
     readable = next((frame for frame in review["frames"] if frame.get("error") is None), None)

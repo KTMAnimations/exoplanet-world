@@ -118,6 +118,25 @@ class CalibrationTests(unittest.TestCase):
         self.assertEqual(preview["width"], 2)
         self.assertEqual(preview["frame_review_revision"], frame_review(self.dataset)["revision"])
 
+    def test_tek_window_masks_exactly_zero_response_after_bias_subtraction(self):
+        for path in (self.dataset / "darks").glob("*"):
+            path.unlink()
+        self.header["NLLAYOUT"] = "ct09m-window21"
+        self.write("science.fits", np.full((2, 2), 800, dtype=np.uint16), NLROLE="science")
+        offsets = [591, 593, 593, 590, 594, 593, 588]
+        flats = [592, 605, 592, 590, 590, 589, 584]
+        self.assertEqual(sum(offsets), sum(flats))
+        for i, (bias, flat) in enumerate(zip(offsets, flats)):
+            self.write(f"biases/b{i}.fits", np.full((2, 2), bias, dtype=np.uint16), exposure=0., NLROLE="bias")
+            data = np.array([[flat, flat + int(i == 0)], [10000, 12000]], dtype=np.uint16)
+            self.write(f"flats/f{i}.fits", data, exposure=2., NLROLE="flat")
+        image, report = calibrate_reference(self.dataset)
+        self.assertEqual(report["tek_flat_version"], 1)
+        for path in (image, image.parent / "master-flat-normalized.fits"):
+            pixels = fits.getdata(path)
+            self.assertTrue(np.isnan(pixels[0, 0]))
+            self.assertTrue(np.isfinite(pixels.ravel()[1:]).all())
+
     def test_no_bias_same_exposure_dark_removes_bias_once(self):
         for path in (self.dataset / "biases").glob("*"): path.unlink()
         for path in (self.dataset / "flats").glob("*"): path.unlink()

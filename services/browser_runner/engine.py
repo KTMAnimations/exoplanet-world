@@ -500,6 +500,14 @@ def solve(root, request):
         guides = chart(root, request["planet_name"])
     except (OSError, ValueError, KeyError, TypeError):
         guides = {}
+    #keep the measured gaia target
+    position = saved.get("target_position") if saved else None
+    if (automatic_soi and header.get("NLLAYOUT") == "soi-567" and isinstance(position, dict)
+            and saved.get("solver") == "gaia-pattern" and saved.get("planet_name") == request["planet_name"]
+            and wcs.wcs.name in ("SOI-LEFT", "SOI-RIGHT") and "position_epoch" in position
+            and all(isinstance(position.get(key), (int, float)) for key in ("ra", "dec"))
+            and np.allclose(wcs.wcs.crval, [position["ra"], position["dec"]], rtol=0, atol=1e-9)):
+        guides = {**guides, "ra": position["ra"], "dec": position["dec"]}
     if original is not None:
         previous = [marker["pixel"] for marker in project_chart(original, guides, data.shape[1], data.shape[0])
                     if marker.get("kind") == "catalog-target"]

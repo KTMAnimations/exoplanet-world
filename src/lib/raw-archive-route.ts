@@ -60,7 +60,11 @@ function catalogRun(run: RawArchiveListing["runs"][number]) {
   //filter letters can resemble planet designations
   const field = /^NGC\d+([a-z]+)$/i.exec(run.target);
   const annotated = / (?:filter1\s*=\s*dia,\s*filter2\s*=\s*[a-z]+|#\d+ [griz][_-]SDSS)$/i.test(run.target);
-  if (annotated || (field && run.archive_filter?.toLowerCase() === `dia ${field[1].toLowerCase()}`))
+  //skip catalog lookups for observing notes
+  const legacy = /^(?:GJ\s*\d+|LP\d+-\d+[ABC]*) at ([BVRI])(?: for PI)?$/i.exec(run.target)
+    ?? /^WASP-?\d+_([BVRI])_\d{6}$/i.exec(run.target);
+  if (annotated || /^test$/i.test(run.target) || (legacy && run.filter.endsWith(` ${legacy[1].toUpperCase()}`))
+      || (field && run.archive_filter?.toLowerCase() === `dia ${field[1].toLowerCase()}`))
     return { ...run, target: run.host };
   return run;
 }

@@ -143,6 +143,12 @@ def _select_darks(entries, header, bias_available, skipped, warnings):
     return selected, bool(known and min(known) > 2)
 
 
+def _integer_tek_window(header, role="science"):
+    return (header.get("NLLAYOUT") in ("ct09m-window11", "ct09m-window21") and header.get("NLROLE") == role
+            and header.get("BITPIX") == 16 and header.get("BSCALE", 1) == 1
+            and header.get("BZERO", 0) in (0, 32768))
+
+
 def calibration_inventory(dataset: Path, reference: dict | None = None, *, session=None, source_header=None) -> dict:
     review = reference or reference_context(dataset)
     image_header = session.header if session else _image_header
@@ -194,6 +200,7 @@ def calibration_inventory(dataset: Path, reference: dict | None = None, *, sessi
             "available": installed and any(groups.values()), "warnings": warnings, "skipped": skipped,
             "engine": engine, "combine": "average", "display_only": True, "policy_version": 3,
             "approximate": approximate,
+            **({"tek_flat_version": 1} if _integer_tek_window(header) else {}),
             **({"lco_banzai_version": 2} if str(header.get("ORIGIN", "")).upper() == "LCOGT" and header.get("RLEVEL") == 91 else {})}
 
 
@@ -427,7 +434,14 @@ def _build_masters(session: CalibrationSession, frames, images):
     if flats:
         master = images.average(flats)
         flats.clear()
-        valid = np.isfinite(master.data) & (master.data > 0) & ~np.asarray(master.mask, dtype=bool)
+        minimum = 0.
+        if (bias is not None and _integer_tek_window(flat_header, "flat")
+                and not any(report["darks"] for report in flat_reports) and all(
+                    not entry["master"] and _integer_tek_window(session.header(session.dataset / entry["file"]), role)
+                    for role in ("bias", "flat") for entry in frames[role])):
+            #roundoff below half an integer stack step
+            minimum = .5 / (len(frames["bias"]) * len(frames["flat"]))
+        valid = np.isfinite(master.data) & (master.data > minimum) & ~np.asarray(master.mask, dtype=bool)
         if not valid.any():
             raise ValueError("The corrected flat has no valid positive pixels. Continue with the raw image.")
         #mask bad flat pixels instead of clamping

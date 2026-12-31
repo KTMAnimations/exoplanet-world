@@ -400,8 +400,9 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   }, [framePreparation]);
   useLayoutEffect(() => { displayedSnapshot.current = { preview, view: previewView }; }, [preview, previewView]);
   const reviewedFrames = useMemo(() => (review?.frames ?? []).map(item => ({ ...item, ...framePreparation?.frames[item.path] })), [review?.frames, framePreparation?.frames]);
-  const automaticReference = useMemo(() => !selectedReference && job.sourceName?.startsWith("MicroObservatory-")
-    ? preferredCentralReference(reviewedFrames, excluded) : null, [selectedReference, job.sourceName, reviewedFrames, excluded]);
+  const centralSoi = auto && job.reviewedBy !== "person" && job.sourceName?.startsWith("NOIRLab-") && review?.noirlab_layout === "soi-567";
+  const automaticReference = useMemo(() => !selectedReference && (centralSoi || job.sourceName?.startsWith("MicroObservatory-"))
+    ? preferredCentralReference(reviewedFrames, excluded) : null, [selectedReference, centralSoi, job.sourceName, reviewedFrames, excluded]);
   const referencePath = review?.frames.find((item) => item.path === (selectedReference ?? automaticReference) && !excluded.includes(item.path))?.path
     ?? review?.frames.find((item) => !excluded.includes(item.path))?.path;
   const referenceIndex = review?.frames.findIndex(item => item.path === referencePath) ?? -1;

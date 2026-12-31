@@ -315,6 +315,47 @@ def test_crowded_soi_retains_both_detectors_and_checks_all_target_neighbors():
         solve(image, header, "", hints=hints, soi_target=target, catalog=distant + nearby + [nearby[9]])
 
 
+def test_soi_pointing_in_gap_requires_a_visible_unique_host_and_both_detectors():
+    _, field, sky = _sparse_pair()
+    field.wcs.crpix = [300., 1700.]
+    center = field.pixel_to_world(1050, 1014)
+    hints = dict(center_ra=center.ra.deg, center_dec=center.dec.deg)
+    header = {"NLLAYOUT": "soi-567", "PIXSCALE": .154}
+    entries = [dict(ra=star.ra.deg, dec=star.dec.deg, phot_g_mean_mag=12 + i / 4) for i, star in enumerate(sky)]
+    image = np.random.default_rng(98).normal(0, 1, (2028, 2048))
+    yy, xx = np.mgrid[-12:13, -12:13]
+    for i, (x, y) in enumerate(np.rint(np.column_stack(field.world_to_pixel(sky))).astype(int)):
+        x -= 53 if i >= 9 else 0
+        image[y-12:y+13, x-12:x+13] += (2000 - 50 * i) * np.exp(-(xx**2 + yy**2) / 12.)
+
+    host = (sky[11].ra.deg, sky[11].dec.deg)
+    with patch("app.archive_host_positions.position", return_value=host) as saved, \
+            patch("app.catalog_targets.resolve_planet_coordinates") as lookup:
+        result, metrics = solve(image, header, "K2-33 b", hints=hints, catalog=entries)
+        saved.assert_called_once_with("k233")
+        lookup.assert_not_called()
+        assert result["WCSNAME"] == "SOI-RIGHT"
+        assert metrics["matched_stars"] >= 14 and metrics["validation_max_pixels"] <= 1.
+        np.testing.assert_allclose(WCS(result).all_world2pix([host], 0)[0], [1665, 789], atol=.1)
+        for incomplete in (entries + [entries[11]], entries[4:]):
+            with pytest.raises(NoGuidedSolution):
+                solve(image, header, "K2-33 b", hints=hints, catalog=incomplete)
+        blended = image.copy()
+        blended[789, 1660] += 2500
+        with pytest.raises(NoGuidedSolution):
+            solve(blended, header, "K2-33 b", hints=hints, catalog=entries)
+
+    with patch("app.archive_host_positions.position", return_value=None), \
+            patch("app.comparison_stars.query_gaia", return_value=entries) as gaia, \
+            patch("app.catalog_targets.resolve_planet_coordinates", return_value=dict(ra=host[0], dec=host[1])) as lookup:
+        assert solve(image, header, "K2-33 b", hints=hints)[0]["WCSNAME"] == "SOI-RIGHT"
+        lookup.assert_called_once_with("K2-33 b")
+        gaia.assert_called_once()
+        lookup.side_effect = TimeoutError
+        with pytest.raises(NoGuidedSolution):
+            solve(image, header, "K2-33 b", hints=hints)
+
+
 def test_tek_window_recovers_stars_beyond_the_brightest_catalog_entries():
     data, _, hints, _, points, _ = field()
     image = np.random.default_rng(82).normal(100., 2., (1024, 1024))
@@ -336,6 +377,36 @@ def test_tek_window_recovers_stars_beyond_the_brightest_catalog_entries():
     query.assert_called_once()
     assert metrics["matched_stars"] >= 25 and metrics["validation_rms_pixels"] < .03
     np.testing.assert_allclose(np.column_stack(WCS(result).world_to_pixel(stars)), expected, atol=.04)
+
+
+@pytest.mark.parametrize(("layout", "width"), [("ct09m-dual", 1024), ("ct09m-upper", 2046)])
+def test_tek_split_windows_use_deep_catalog_and_check_original_centroids(layout, width):
+    rng = np.random.default_rng(928)
+    initial = WCS(naxis=2)
+    initial.wcs.crpix = [(width + 1) / 2, 512.]
+    initial.wcs.crval = [310.1, -31.2]
+    initial.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    initial.wcs.cdelt = [-.401 / 3600, .401 / 3600]
+    points = rng.uniform([26, 26], [width - 26, 997], (30, 2))
+    stars = initial.pixel_to_world(*points.T)
+    catalog = [dict(ra=p.ra.deg, dec=p.dec.deg, phot_g_mean_mag=16 + i / 10) for i, p in enumerate(stars)]
+    image = rng.normal(500, 1, (1023, width))
+    yy, xx = np.mgrid[-12:13, -12:13]
+    for i, (x, y) in enumerate(points):
+        ix, iy = round(x), round(y)
+        flux = 40 if i < 6 or layout == "ct09m-upper" else 4
+        image[iy-12:iy+13, ix-12:ix+13] += flux * np.exp(-((xx+ix-x)**2 + (yy+iy-y)**2) / 7.)
+    original = image.copy()
+    hints = dict(center_ra=310.1, center_dec=-31.2)
+    with patch("app.comparison_stars.query_gaia", return_value=catalog) as query:
+        result, metrics = solve(image, {"NLLAYOUT": layout, "PIXSCALE": .401}, "", hints=hints)
+    assert query.call_args.kwargs == {"deep": True}
+    assert metrics["matched_stars"] >= 12 and metrics["validation_rms_pixels"] <= .5
+    assert np.linalg.norm(np.column_stack(WCS(result).world_to_pixel(stars)) - points, axis=1).max() < 1
+    np.testing.assert_array_equal(image, original)
+    if layout == "ct09m-dual":
+        with pytest.raises(NoGuidedSolution):
+            solve(image, {"PIXSCALE": .401}, "", hints=hints, catalog=catalog)
 
 
 def test_binned_rise_resolves_faint_defocused_stars_without_trusting_headers():

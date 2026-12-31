@@ -189,6 +189,41 @@ class RecentTests(unittest.TestCase):
             self.assertFalse(restarted.step(NOW + 3))  #saved budget survives restart
             self.assertTrue(restarted.step(NOW + 86401))
 
+    def test_pointing_recheck_reuses_only_unchanged_soi_file_sets(self):
+        rows = self.client.nights[("soar", "soi", "2008-08-22")]
+        self.client.found["wasp4"] = position_rows(rows)
+        self.drain()
+        original, = self.listing()["runs"]
+        for changed in (False, True):
+            state = json.loads(self.path.read_text())
+            state["geometry_revision"] = 1
+            self.path.write_text(json.dumps(state))
+            if changed:
+                target = next(r for r in rows if r.get("OBJECT") == original["target"] and r.get("EXPTIME") == original["exposure"])
+                target.update(ra_center=50., dec_center=-5.)
+            self.client.calls.clear()
+            self.index = self.make()
+            self.drain(NOW + 5)
+            self.assertEqual([call[0] for call in self.client.calls], ["night", "header"] if changed else ["night"])
+            current, = self.listing()["runs"]
+            self.assertEqual(current["frames"], original["frames"] - int(changed))
+            self.assertEqual(current["layout"], "soi-563")
+            self.assertEqual(current["id"] == original["id"], not changed)
+
+    def test_blocked_readouts_are_checked_before_routine_rechecks(self):
+        for host, key in zip(("wasp19", "wasp4"), self.client.nights):
+            self.client.found[host] = position_rows(self.client.nights[key])
+        self.drain()
+        state = json.loads(self.path.read_text())
+        for item in state["nights"].values():
+            item["checked"] = 0
+        state["nights"]["soar/soi/2008-08-22"]["runs"][0].update(layout=None, import_error=noirlab.GEOMETRY_ERROR)
+        self.path.write_text(json.dumps(state))
+        self.client.calls.clear()
+        self.index = self.make()
+        self.assertEqual(self.drain(NOW + 10), 3)
+        self.assertEqual([c[1] if c[0] == "night" else c[0] for c in self.client.calls], ["soar", "header", "ct09m"])
+
     def test_archive_outages_pause_the_index(self):
         self.client.error = noirlab.ArchiveUnavailable("NOIRLab's archive is unavailable. Try again later.")
         self.assertTrue(self.index.step(NOW))
@@ -200,6 +235,49 @@ class RecentTests(unittest.TestCase):
         self.client.error = None
         self.assertTrue(self.index.step(NOW + 3601))
         self.assertEqual(self.client.calls[-1], ("host", "hatp1"))
+
+    def test_one_slow_night_retains_matches_and_allows_other_nights(self):
+        for host, key in zip(("wasp19", "wasp4"), self.client.nights):
+            self.client.found[host] = position_rows(self.client.nights[key])
+        self.drain()
+        before = self.listing()["runs"]
+        state = json.loads(self.path.read_text())
+        for item in state["nights"].values():
+            item["checked"] = 0
+        self.path.write_text(json.dumps(state))
+        self.index = self.make()
+        self.client.calls.clear()
+        self.client.error = noirlab.ArchiveReadTimeout("slow")
+        self.assertTrue(self.index.step(NOW))
+        self.assertEqual(self.listing()["runs"], before)
+        self.assertIsNone(self.listing()["unavailable_reason"])
+        self.client.error = None
+        self.index = self.make()
+        self.assertEqual(self.drain(NOW + 70), 1)
+        self.assertEqual(self.client.calls[1][1], "soar")
+        self.assertEqual(self.listing(NOW + 70)["next_search_at"], NOW + 120)
+        self.assertEqual(self.drain(NOW + 120), 1)
+        self.assertEqual(self.client.calls[-1], self.client.calls[0])
+        self.assertEqual(self.listing(NOW + 121)["runs"], before)
+        self.assertEqual(len(json.loads(self.path.read_text())["requests"]), len(state["requests"]) + 3)
+
+    def test_repeated_header_timeouts_pause_even_after_restart(self):
+        self.client.found["wasp4"] = position_rows(self.client.nights[("soar", "soi", "2008-08-22")])
+        for _ in range(4):
+            self.assertTrue(self.index.step(NOW))
+        self.client.error = noirlab.ArchiveReadTimeout("slow")
+        self.assertTrue(self.index.step(NOW))
+        self.assertEqual(self.client.calls[-1][0], "header")
+        self.assertIsNone(self.listing()["unavailable_reason"])
+        self.index = self.make()
+        self.assertTrue(self.index.step(NOW + 120))
+        self.assertEqual(self.client.calls[-1], self.client.calls[-2])
+        self.assertEqual(self.listing(NOW + 121)["unavailable_reason"], "slow")
+        self.assertFalse(self.index.step(NOW + 3719))
+        self.client.error = None
+        self.assertTrue(self.index.step(NOW + 3720))
+        self.assertEqual(self.listing(NOW + 3720)["runs"][0]["layout"], "soi-563")
+        self.assertIsNone(self.listing(NOW + 3720)["unavailable_reason"])
 
     def test_other_failures_skip_one_host_for_an_hour(self):
         self.client.error = ValueError("unexpected")
