@@ -135,7 +135,7 @@ class ReviewControl {
 }
 
 //real review effects with image tools stubbed
-function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(selectionDraft)]]), { review = selectionReview, frameResponse, planetResponse, timingResponse, jobTarget, jobSourceName, execution = "server", autoTargetCheck = true, auto = false, headless = false, recoverLiverpool = false, recheckFrames = false, parallelSolve = false } = {}) {
+function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(selectionDraft)]]), { review = selectionReview, frameResponse, planetResponse, timingResponse, jobTarget, jobSourceName, reviewedBy, execution = "server", autoTargetCheck = true, auto = false, headless = false, recoverLiverpool = false, recheckFrames = false, parallelSolve = false } = {}) {
   const slots = [], effects = [], requests = [], starts = [], confirmations = [], timers = new Map();
   let now = 0, nextTimer = 0;
   let cursor = 0, dirty = true, tree, acceptReferenceChange = false;
@@ -233,7 +233,7 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
     mocks[`./${name}.ts`] = mocks[`@/lib/${name}`];
   }
   const Component = load('../src/components/observation-selection.tsx').ObservationSelection;
-  const props = { auto, headless, recoverLiverpool, recheckFrames, job: { id: 'job', target: jobTarget, sourceName: jobSourceName }, connected: true, disabled: false, onConnect() {}, onStart: async selection => starts.push(plain(selection)) };
+  const props = { auto, headless, recoverLiverpool, recheckFrames, job: { id: 'job', target: jobTarget, sourceName: jobSourceName, reviewedBy }, connected: true, disabled: false, onConnect() {}, onStart: async selection => starts.push(plain(selection)) };
   return {
     values, requests, starts, confirmations,
     pagehide() { globals.window.dispatchEvent(new Event("pagehide")); },
@@ -662,6 +662,62 @@ test('restored MicroObservatory Auto stars return to updated frame checks before
     await untouched.settle();
     await untouched.tick(250);
     assert.notEqual(untouched.node('AutoReview').props.decision.step, 'frames');
+    untouched.cleanup();
+  }
+});
+
+test('a restored NOIRLab Auto review waits for screening and keeps saved exclusions and stars', async () => {
+  const review = { ...selectionReview, excluded_frames: ['b'], frames: selectionReview.frames.map(frame => frame.path === 'c'
+    ? { ...frame, screening: { star_warning: 'Stars 99% fainter' } } : frame) };
+  const opts = { auto: true, execution: 'browser', headless: true, recheckFrames: true, jobSourceName: 'NOIRLab-night.zip', review,
+    planetResponse: () => Response.json({ planets: [{ name: 'K2-31 b' }] }) };
+  const ui = selectionHarness(undefined, opts);
+  const driver = () => ui.node('AutoReview').props;
+  await ui.settle();
+  await ui.tick(250);
+  for (const step of ['frames', 'exclude', 'stars']) {
+    assert.equal(driver().decision.step, step, JSON.stringify(driver().decision));
+    driver().onStep(step);
+    await ui.settle();
+  }
+  assert.notEqual(driver().decision.step, 'frames');
+  assert.deepEqual(JSON.parse(ui.values.get('observation-session:job')).excluded, ['b', 'c']);
+  for (const key of ['reference', 'targetInputs', 'comparisons', 'settings']) assert.deepEqual(ui.draft()[key], selectionDraft[key]);
+  assert.deepEqual(ui.starts, []);
+  ui.cleanup();
+
+  const preparing = selectionHarness(undefined, { ...opts, review: { ...selectionReview, frame_preparation:
+    { revision: 'rev', state: 'preparing', completed: 1, total: 3, frames: {} } } });
+  await preparing.settle();
+  await preparing.tick(250);
+  const first = preparing.node('AutoReview').props;
+  assert.equal(first.decision.step, 'frames');
+  first.onStep('frames');
+  await preparing.settle();
+  assert.match(preparing.node('AutoReview').props.decision.message, /Checking frames/);
+  preparing.cleanup();
+
+  const flagged = selectionHarness(undefined, { ...opts, review: { ...selectionReview, frames: selectionReview.frames.map(frame =>
+    frame.path === 'a' ? { ...frame, screening: { star_warning: 'Stars 99% fainter' } } : frame) } });
+  await flagged.settle();
+  await flagged.tick(250);
+  flagged.node('AutoReview').props.onStep('frames');
+  await flagged.settle();
+  const blocked = flagged.node('AutoReview').props.decision;
+  assert.equal(blocked.kind, 'blocked');
+  assert.match(blocked.message, /reference frame is flagged/);
+  assert.equal(blocked.bad, undefined);
+  assert.deepEqual(flagged.draft().comparisons, selectionDraft.comparisons);
+  flagged.cleanup();
+
+  for (const override of [{ headless: false }, { recheckFrames: false }, { execution: 'server' }, { reviewedBy: 'person' },
+    { manual: true }, { review: selectionReview }]) {
+    const saved = override.manual ? { ...selectionDraft, planetChoice: { name: 'K2-31 b', source: 'manual' } } : selectionDraft;
+    const untouched = selectionHarness(new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(saved)]]), { ...opts, ...override });
+    await untouched.settle();
+    await untouched.tick(250);
+    assert.notEqual(untouched.node('AutoReview').props.decision.step, 'frames');
+    assert.equal(untouched.draft().step, 'stars');
     untouched.cleanup();
   }
 });

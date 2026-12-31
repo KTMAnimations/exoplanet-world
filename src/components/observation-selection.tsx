@@ -1126,8 +1126,11 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       }
     }
     //restored stars may predate cloud screening
-    if (step === "stars" && headless && recheckFrames && execution === "browser"
-        && job.sourceName?.startsWith("MicroObservatory-") && (frameChecksIncomplete || retainedWarnings.length)) {
+    const recheckAuto = headless && recheckFrames && execution === "browser";
+    const recheckNoirlab = recheckAuto && job.sourceName?.startsWith("NOIRLab-") && job.reviewedBy !== "person"
+      && planetChoice?.source !== "manual" && !ownParameters && !chosenMidTransit;
+    if (step === "stars" && recheckAuto && (job.sourceName?.startsWith("MicroObservatory-") || recheckNoirlab)
+        && (frameChecksIncomplete || retainedWarnings.length)) {
       return { kind: "act", step: "frames", key: `screen:${excluded.length}`, message: "Rechecking frames" };
     }
     if (step === "frames") {
@@ -1144,6 +1147,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       }
       const flagged = retainedWarnings.map(item => item.path);
       if (flagged.length) {
+        if (recheckNoirlab && reference && flagged.includes(reference.path) && (targetInputs.some(Boolean) || comparisons.length))
+          return stop("The saved reference frame is flagged. Review it before changing the selected stars.");
         const kept = retained.length - flagged.length;
         if (kept < Math.max(1, review.minimum_fit_frames ?? 1)) return stop(`${flagged.length} of ${retained.length} frames are flagged. Excluding them leaves ${kept}, too few for EXOTIC.`);
         return { kind: "act", step: "exclude", key: `exclude:${excluded.length}:${flagged.length}`, message: "Excluding flagged frames",
