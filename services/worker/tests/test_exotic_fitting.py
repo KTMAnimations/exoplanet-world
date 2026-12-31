@@ -69,6 +69,41 @@ def selection_loop(guarded, fit, *, empty_comparison=False):
 
 
 class CandidateFittingTests(unittest.TestCase):
+    def test_orbit_nonconvergence_rejects_only_the_failed_trial(self):
+        from pylightcurve.models.exoplanet_lc import planet_orbit
+
+        def failed_trial(times, *args):
+            with np.errstate(invalid="ignore"):
+                planet_orbit(.381073, 3., .19, 90.6, 46.7, np.nan, times)
+
+        samples = np.arange(30, dtype=float)
+        skipped = Counter()
+        with self.assertRaisesRegex(RuntimeError, "10000 loops"):
+            guarded_lightcurve(failed_trial, skipped)(samples)
+        self.assertFalse(skipped)
+
+        def trial(times, *args):
+            if not skipped:
+                return failed_trial(times)
+            result = SimpleNamespace(bounds={}, parameters={}, residuals=np.resize([.01, -.01], len(times)),
+                                     data=np.ones(len(times)), time=times.copy(), _source_rows=np.arange(len(times)))
+            return result, np.ones(len(times)), np.ones(len(times))
+
+        trial._validated_candidate = True
+        result = selection_loop(True, guarded_lightcurve(trial, skipped))()
+        self.assertIsNotNone(result["best_fit_lc"])
+        self.assertEqual(sum(skipped.values()), 1)
+        failed_trial._validated_candidate = True
+        with self.assertRaisesRegex(ValueError, NO_USABLE_FIT):
+            selection_loop(True, guarded_lightcurve(failed_trial, Counter()))()
+
+    def test_unrelated_runtime_errors_still_stop_validated_trials(self):
+        for message in ("Failed to find a solution in 10000 loops", "backend unavailable"):
+            trial = Mock(side_effect=RuntimeError(message))
+            trial._validated_candidate = True
+            with self.subTest(message=message), self.assertRaisesRegex(RuntimeError, message):
+                guarded_lightcurve(trial, Counter())(np.arange(30, dtype=float))
+
     def test_actual_native_nan_cadence_crash_is_reproduced_and_skipped(self):
         original = native_fit()
         skipped = Counter()

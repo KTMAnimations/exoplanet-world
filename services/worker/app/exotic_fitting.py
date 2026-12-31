@@ -36,6 +36,17 @@ NO_USABLE_FIT = (
 )
 
 
+def _orbit_nonconvergence(error):
+    if type(error) is not RuntimeError or error.args != ("Failed to find a solution in 10000 loops",):
+        return False
+    trace = error.__traceback__
+    while trace.tb_next:
+        trace = trace.tb_next
+    frame = trace.tb_frame
+    return (frame.f_code.co_name == "planet_orbit"
+            and frame.f_globals.get("__name__") == "pylightcurve.models.exoplanet_lc")
+
+
 def guarded_lightcurve(original, skipped):
     @wraps(original)
     def fit(times, *args, _source_indices=None, **kwargs):
@@ -59,8 +70,10 @@ def guarded_lightcurve(original, skipped):
             result = original(times, *args, **kwargs)
         except FitSetupError:
             raise
-        except (ValueError, FloatingPointError, OverflowError, ZeroDivisionError, np.linalg.LinAlgError) as error:
+        except (ValueError, FloatingPointError, OverflowError, ZeroDivisionError, np.linalg.LinAlgError, RuntimeError) as error:
             if getattr(original, "_validated_candidate", False) is not True:
+                raise
+            if isinstance(error, RuntimeError) and not _orbit_nonconvergence(error):
                 raise
             skipped[f"numerical fit rejected: {type(error).__name__}: {str(error)[:240]}"] += 1
             return None, None, None

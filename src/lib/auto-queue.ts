@@ -251,6 +251,8 @@ export function retryFailedImports(items: AutoImport[]): AutoImport[] {
 
 //stops only a person can clear
 const PERSON_STOPS = /^(Connect your AAVSO observer code\.|Choose the observation filter\.|Planet not identified\.|Insufficient candidate information: |NASA classifies this object as a false positive|Open this report to refit it\.|Left for you to review\.|Stopped\.|Open on another browser or device\.|The copy in this browser was lost )/;
+const LIMB_DARKENING_REVIEW = "Limb darkening could not be calculated. Review the stellar parameters.";
+const needsReview = (note: string) => note === LIMB_DARKENING_REVIEW || PERSON_STOPS.test(note);
 const CANDIDATE_STOP = /^Insufficient candidate information: /;
 //stops meaning frames give no light curve
 const DATA_STOPS: [RegExp, string][] = [
@@ -281,7 +283,7 @@ export function autoReviewStop(status: { message: string; bad?: string; candidat
   if (status.bad) return { state: "failed", bad: status.bad, ...(status.message ? { note: status.message } : {}) };
   const bad = dataStop(status.message);
   if (bad) return { state: "failed", bad, note: status.message };
-  if (PERSON_STOPS.test(status.message)) return { state: "review", note: status.message, rechecked: true,
+  if (needsReview(status.message)) return { state: "review", note: status.message, rechecked: true,
     ...(CANDIDATE_STOP.test(status.message) ? { catalogChecked: true } : {}) };
   //keep unrelated observations moving during outages
   if (catalogDelayed(status.message) || SERVICE_OUTAGE.test(status.message)) return { state: "waiting", note: status.message,
@@ -358,7 +360,7 @@ const needsRoom = (job: JobFacts) => !job.execution && job.state === "failed" &&
   && /^(This complete sequence needs about [\d.]+ GB free for import, review and reduction|Storage is low\. Try again when space is available\.)/.test(job.error ?? "");
 
 //failure kinds for auto mode
-export type AutoFailure = { kind: "data"; reason: string } | { kind: "person" } | { kind: "reload" } | { kind: "interrupted" } | { kind: "retry" };
+export type AutoFailure = { kind: "data"; reason: string } | { kind: "person"; note?: string } | { kind: "reload" } | { kind: "interrupted" } | { kind: "retry" };
 const REFERENCE_ALIGNMENT = "Reference alignment failed";
 const DATA_FAILURES: [RegExp, string][] = [
   [/A NOIRLab flat frame is saturated or underexposed\./, "Unusable flat frames"],
@@ -373,8 +375,11 @@ const DATA_FAILURES: [RegExp, string][] = [
 ];
 const PERSON_FAILURES = /no transiting-planet parameter row|Insufficient candidate information: |Report lacks refit metadata|requires comma-separated BJD_TDB|Ambiguous NASA target|Connect your AAVSO observer code/;
 //says if saturation warning was accepted
-export function autoFailure(job: Pick<JobFacts, "error" | "message" | "sourceName">, note?: string): AutoFailure {
+export function autoFailure(job: Pick<JobFacts, "error" | "message" | "sourceName" | "progress">, note?: string): AutoFailure {
   const text = job.error ?? "";
+  //limb darkening uses a fixed grid
+  if (job.progress === 24 && /^QhullError: QH6154 Qhull precision error: Initial simplex is flat\b/.test(text))
+    return { kind: "person", note: LIMB_DARKENING_REVIEW };
   if (archiveProviderOf(job.sourceName) === "lco" && text.includes("Could not align the star-selection frame with the earliest retained frame."))
     return { kind: "data", reason: REFERENCE_ALIGNMENT };
   const data = DATA_FAILURES.find(([pattern]) => pattern.test(text));
@@ -454,7 +459,7 @@ export function parseAutoQueue(text: string | null): AutoQueueItem[] {
         : item.state === "review" && !item.candidate && !item.bad && catalogDelayed(item.note ?? "")
           ? { ...item, state: "waiting" as const, checkAt: undefined, stops: item.stops ?? 1, retriedAt: item.retriedAt ?? 0 }
         //only person stops wait for a person
-        : item.state === "review" && !item.candidate && !PERSON_STOPS.test(item.note ?? "")
+        : item.state === "review" && !item.candidate && !needsReview(item.note ?? "")
           ? { ...item, state: "failed" as const, ...(dataStop(item.note ?? "") ? { bad: dataStop(item.note ?? "") } : {}) }
         //passing stops resume trying
         : item.state === "failed" && !item.bad && (catalogDelayed(item.note ?? "")
@@ -787,7 +792,7 @@ function failedStep(item: AutoQueueItem, job: JobFacts, where: "local" | "accoun
       && failure.kind === "data" && failure.reason === REFERENCE_ALIGNMENT)
     return { kind: "restore", count: "attempts" };
   if (failure.kind === "data") return { kind: "settle", state: "failed", note, bad: failure.reason };
-  if (failure.kind === "person") return { kind: "settle", state: "review", note };
+  if (failure.kind === "person") return { kind: "settle", state: "review", note: failure.note ?? note };
   if (failure.kind === "reload") return { kind: "wait", message: "Reload this page to continue", needsReload: true };
   if (where === "account" && (needsRoom(job) || deliveryDelayed(job))) return { kind: "again", delivery: true };
   if (failure.kind === "interrupted" && where === "local") {

@@ -137,6 +137,20 @@ test("older missing-file failures recheck the local original once before recover
   }
 });
 
+test("a flat limb-darkening grid needs review without repeating the run or blaming the frames", () => {
+  const error = "QhullError: QH6154 Qhull precision error: Initial simplex is flat (facet 1 is coplanar with the interior point)";
+  const job = { state: "failed", progress: 24, sourceName: "LCO-WD 1856+534 b-2024-08-06.zip", error };
+  const current = item("night", { state: "working" });
+  const step = autoStep(current, job, undefined, true);
+  assert.deepEqual(step, { kind: "settle", state: "review", note: "Limb darkening could not be calculated. Review the stellar parameters." });
+  assert.equal(parseAutoQueue(JSON.stringify([{ ...current, ...step }]))[0].state, "review");
+  assert.equal(autoCandidate(job, true), false);
+  assert.equal(badDataReason(job), null);
+  for (const other of [{ progress: 30 }, { progress: undefined }, { error: "QhullError: QH6006 other error" }, { error: "NetworkError" }]) {
+    assert.deepEqual(autoStep(current, { ...job, ...other }, undefined, true), { kind: "restore", count: "attempts" });
+  }
+});
+
 test("a review that skipped the candidate lookup gets exactly one new attempt", () => {
   const message = "Insufficient candidate information: Stellar or orbital parameters are missing. Review fit parameters.";
   const previous = item("night", { state: "review", rechecked: true, note: message });
