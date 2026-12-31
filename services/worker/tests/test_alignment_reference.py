@@ -245,6 +245,11 @@ class ReferenceAlignmentTests(unittest.TestCase):
         sources.finish_frame(False)
 
     def test_trial_rejections_keep_matches_errors_and_random_order(self):
+        for tolerance in (1, 2):
+            with self.subTest(tolerance=tolerance), patch.object(astroalign, "PIXEL_TOL", tolerance):
+                self._check_trial_rejections()
+
+    def _check_trial_rejections(self):
         rng = np.random.default_rng(243)
         source = rng.uniform(20., 1000., (35, 2))
         original = astroalign._ransac

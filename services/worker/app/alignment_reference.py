@@ -68,7 +68,7 @@ class _TriangleSupport:
                     if np.max(np.abs(matrix)) <= 1e6:
                         #any inlier needs its first vertex
                         x, y = (self.source @ matrix[:2].T).T
-                        #one spare pixel covers roundoff
+                        #allow at least one spare pixel
                         possible = (np.abs(x[self.index] - self.x) < 3.) & (np.abs(y[self.index] - self.y) < 3.)
                         if np.count_nonzero(possible) < self.minimum:
                             return self.rejected
@@ -80,15 +80,17 @@ class _TriangleSupport:
 def _bounded_trials(library):
     from skimage import __version__ as version
     original = library._ransac
+    #exotic tightens astroalign's default tolerance
+    tolerance = library.PIXEL_TOL
     if (library.__version__ != "2.6.2" or np.__version__ != "1.26.4"
-            or version not in ("0.23.2", "0.24.0") or library.PIXEL_TOL != 2
+            or version not in ("0.23.2", "0.24.0") or tolerance not in (1, 2)
             or not isinstance(original, FunctionType) or original.__module__ != "astroalign"
             or getattr(library._MatchTransform.get_error, "__module__", None) != "astroalign"):
         return original
 
     def trials(data, model, thresh, min_matches):
         try:
-            if (thresh == 2 and min_matches == 10 and type(model) is library._MatchTransform
+            if (thresh == tolerance and min_matches == 10 and type(model) is library._MatchTransform
                     and type(data) is np.ndarray and data.ndim == 3 and data.shape[1:] == (3, 2)
                     and data.dtype.kind == "i" and 180 <= len(data) <= 16384
                     and _plain_positions(model.source) and _plain_positions(model.target)
