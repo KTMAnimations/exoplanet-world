@@ -84,6 +84,50 @@ class InputRetentionTests(unittest.TestCase):
                                  transfer["excluded_frames"])
                 self.assertEqual(client.post(url, json={}).status_code, 200)
 
+    def test_quota_recovery_keeps_active_and_recent_inputs_and_protects_review(self):
+        from fastapi.testclient import TestClient
+        from app import main
+        import time
+        for state in (JobState.READY, JobState.FAILED, JobState.RUNNING):
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {
+                    "EXOPLANET_WORLD_WORK_ROOT": folder, "EXOPLANET_WORLD_WORKER_TOKEN": "quota-test"}):
+                root, review = self.observation(folder)
+                store = JobStore()
+                store.create(ReductionStatus(job_id=root.name, state=state, progress=18, message="Review"))
+                ids = list(range(len(review["frames"])))
+                source = root / "lco-source.json"
+                retention.write(source, {"id": hashlib.sha256(json.dumps(ids).encode()).hexdigest(),
+                                "query": {"target": "star", "start": "2026-01-01"}, "files": [{"id": i} for i in ids]})
+                if state == JobState.FAILED:
+                    (root / "observation-review.json").unlink()
+                with patch.object(main, "store", store):
+                    client = TestClient(main.app, base_url="http://localhost")
+                    client.headers["Authorization"] = "Bearer quota-test"
+                    url = f"/jobs/{root.name}/inputs/offload"
+                    def reclaim():
+                        return client.post(url, json={"reclaim": True})
+                    retention.touch(root)
+                    self.assertEqual(reclaim().status_code, 409)
+                    retention.write(root / retention.MARKER, {"last_used_at": time.time() - 301})
+                    with patch.object(main, "input_tasks_active", return_value=True):
+                        self.assertEqual(reclaim().status_code, 409)
+                    self.assertTrue((root / "dataset").exists())
+                    if state == JobState.RUNNING:
+                        self.assertEqual(reclaim().status_code, 409)
+                        self.assertTrue((root / "dataset").exists())
+                        continue
+                    if state == JobState.FAILED:
+                        self.assertEqual(client.post(url, json={}).status_code, 409)
+                    response = reclaim()
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertTrue(response.json()["expired"])
+                    self.assertEqual(response.json()["restore"], "archive")
+                    self.assertEqual(retention.held_bytes(root), 0)
+                    self.assertTrue(source.exists())
+                    self.assertEqual(store.get(root.name).state, state)
+                    if state == JobState.READY:
+                        self.assertTrue((root / "input-restore-workspace.json").exists())
+
     def test_six_hours_without_use_expires_only_sources_and_keeps_the_observation(self):
         with tempfile.TemporaryDirectory() as folder:
             root, review = self.observation(folder)

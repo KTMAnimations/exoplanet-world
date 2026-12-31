@@ -70,7 +70,7 @@ export async function POST(request: Request, context: Context) {
     if (body?.action === "touch") return Response.json(await observationInputs(id, "touch"), { headers });
     if (body?.action !== "restore") throw new Response("Choose a valid input action.", { status: 400 });
     if (busy(job)) throw new Response("Wait for the active operation to finish.", { status: 409 });
-    const over = await sourceAllowanceRefusal(user.id);
+    const over = await sourceAllowanceRefusal(user.id, body.auto === true);
     if (over) return Response.json({ error: over, storageLimit: true }, { status: 409, headers });
     previous = await transaction(async client => {
       const current = (await client.query<JobRow>("SELECT * FROM jobs WHERE id=$1 AND user_id=$2 FOR UPDATE", [id, user.id])).rows[0];

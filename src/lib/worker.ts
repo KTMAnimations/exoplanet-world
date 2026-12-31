@@ -87,9 +87,10 @@ export async function releaseSubmittedInputs(jobId: string, receiptUrl: string) 
   if (!response.ok) throw new Error(`Submitted-input cleanup returned ${response.status}.`);
 }
 
-export async function observationInputs(jobId: string, action?: "touch" | "offload", workspace?: unknown): Promise<ObservationInputs> {
-  const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/inputs${action ? "/" + action : ""}`, {
-    ...(action === "offload" ? { body: JSON.stringify({ workspace }) } : {}),
+export async function observationInputs(jobId: string, action?: "touch" | "offload" | "reclaim", workspace?: unknown): Promise<ObservationInputs> {
+  const endpoint = action === "reclaim" ? "offload" : action;
+  const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/inputs${endpoint ? "/" + endpoint : ""}`, {
+    ...(endpoint === "offload" ? { body: JSON.stringify(action === "reclaim" ? { reclaim: true } : { workspace }) } : {}),
     method: action ? "POST" : "GET", headers: headers(), cache: "no-store",
   });
   const result = await workerPayload<ObservationInputs & { detail?: string }>(response, "Could not check observation inputs");
@@ -115,6 +116,12 @@ export async function expiredInputUploads(): Promise<{ job_id: string; expired_a
 
 export async function observationInputStatuses(jobIds: string[]): Promise<Record<string, ObservationInputs>> {
   if (!jobIds.length) return {};
+  if (jobIds.length > 100) {
+    const statuses: Record<string, ObservationInputs> = {};
+    for (let i = 0; i < jobIds.length; i += 100)
+      Object.assign(statuses, await observationInputStatuses(jobIds.slice(i, i + 100)));
+    return statuses;
+  }
   const response = await workerFetch("/storage/input-status", {
     method: "POST", headers: headers(), cache: "no-store", body: JSON.stringify(jobIds),
   }, 2); //read only despite post, retry restarts

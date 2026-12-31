@@ -376,6 +376,51 @@ test('the allowance counts only unreduced server observations and never blocks o
   assert.equal(await sourceAllowanceRefusal('owner'), null);
 });
 
+test('auto imports reclaim failed archives then idle nights only until the next pick fits', async () => {
+  const rows = ['new', 'old', 'upload', 'expired', 'busy', 'locked', 'failed', 'active'].map(id => ({
+    id, source_name: 'LCO-' + id, idle: id !== 'active', state: id === 'failed' ? 'failed' : 'ready',
+  }));
+  const checked = [], released = [];
+  const gib = 1024 ** 3;
+  let held = 4.2 * gib;
+  const { sourceAllowanceRefusal } = compile('../src/lib/source-allowance.ts', {
+    '@/lib/archive-providers': { isArchiveSource: name => name.startsWith('LCO-') },
+    '@/lib/db': {
+      query: async () => ({ rows }),
+      transaction: fn => fn({ query: async (sql, [owner, id]) => {
+        assert.equal(owner, 'owner');
+        assert.match(sql, /execution IS NULL AND submission IS NULL/);
+        assert.match(sql, /FOR UPDATE SKIP LOCKED/);
+        checked.push(id);
+        return { rows: id === 'locked' ? [] : [{ id }] };
+      } }),
+    },
+    '@/lib/worker': {
+      sourceUsage: async () => held,
+      observationInputStatuses: async ids => Object.fromEntries(ids.map(id =>
+        [id, { expired: id === 'expired', restore: id === 'upload' ? 'upload' : 'archive' }])),
+      observationInputs: async (id, action) => {
+        assert.equal(action, 'reclaim');
+        if (id === 'busy') throw new Response('Busy', { status: 409 });
+        released.push(id);
+        held -= gib;
+        return { expired: true, restore: 'archive' };
+      },
+    },
+  }, { process: { env: {} } });
+  assert.match(await sourceAllowanceRefusal('owner'), /4.2 GB/);
+  assert.deepEqual(checked, []);
+  assert.equal(await sourceAllowanceRefusal('owner', true), null);
+  assert.deepEqual(checked, ['failed', 'locked', 'busy', 'old']);
+  assert.deepEqual(released, ['failed', 'old']);
+  assert.equal(await sourceAllowanceRefusal('owner', true), null);
+  assert.equal(released.length, 2);
+  held = 8 * gib;
+  rows.splice(0, rows.length, { id: 'active', idle: false }, { id: 'file', idle: true, source_name: 'original.zip' });
+  assert.match(await sourceAllowanceRefusal('owner', true), /8.0 GB/);
+  assert.equal(released.length, 2);
+});
+
 test('expired inputs are private, ownership checked, and status reads never renew their lifetime', async () => {
   for (const options of [{}, { owned: false }, { signedIn: false }]) {
     const h = await inputsRoute(options);

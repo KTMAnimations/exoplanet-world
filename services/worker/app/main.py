@@ -322,19 +322,27 @@ def offload_archive_inputs(job_id: UUID, payload: dict, _: Auth):
     from .execution_workspace import export_workspace, import_workspace
     job = str(job_id)
     root = store.path.parent / job
+    reclaim = payload.get("reclaim") is True
     with storage_turn() as free:
-        if (not free or executions.active(job) or input_tasks_active(root)
-                or job_states([job]).get(job) != "ready"):
+        if not free or executions.active(job) or input_tasks_active(root):
+            raise HTTPException(status_code=409, detail="Observation is busy.")
+        state = job_states([job]).get(job)
+        if state != "ready" and not (reclaim and state == "failed"):
             raise HTTPException(status_code=409, detail="Observation is busy.")
         try:
             input_retention.verify_archive(root)
             status = input_retention.status(root)
             if status["expired"] and payload.get("workspace") is None:
                 return status
+            idle = (60 if state == "failed" else 300) if reclaim else 0
+            if reclaim and (payload.get("workspace") is not None or time.time() - status["last_used_at"] < idle):
+                raise HTTPException(status_code=409, detail="Observation is busy.")
             if payload.get("workspace") is not None:
                 import_workspace(root, payload["workspace"])
-            input_retention.write(root / "input-restore-workspace.json", export_workspace(root))
-            input_retention.expire(root, idle=0)
+            #failed imports may lack a review
+            if state == "ready" or (root / "observation-review.json").exists():
+                input_retention.write(root / "input-restore-workspace.json", export_workspace(root))
+            input_retention.expire(root, idle=idle)
             return input_retention.status(root)
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
             raise HTTPException(status_code=409, detail="Could not verify the archive and saved review.") from error
@@ -422,6 +430,8 @@ def _prefetch_browser_source(job_id, request, frame, selection, token):
     root = _safe_child(store.path.parent, str(job_id))
     if input_retention.status(root)["expired"]:
         raise HTTPException(status_code=410, detail="Restore this observation's inputs first.")
+    if frame is not None or token is not None:
+        input_retention.touch(root)
     try:
         if token is not None:
             current = status(root, job.state.value)
@@ -505,9 +515,10 @@ def export_browser_source(job_id: UUID, _auth: Auth, disk: bool = False, frame: 
     try:
         from .archive_providers import PROVIDERS, provider_for_root
         provider = provider_for_root(root)
+        if provider or (root / "microobservatory-source.json").is_file():
+            input_retention.touch(root)
         if disk and provider and (root / "dataset" / PROVIDERS[provider]["provenance"]).is_file():
             from .browser_lco_inputs import directory_source, input_file
-            input_retention.touch(root)
             if frame is not None:
                 original, record = input_file(root, frame, source_sha256 or '', provider=provider)
                 return _BrowserFrameResponse(original, media_type='application/fits', stat_result=original.stat(),

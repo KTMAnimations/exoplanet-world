@@ -70,7 +70,7 @@ export async function POST(request: Request) {
     const active = await query("SELECT id FROM jobs WHERE user_id = $1 AND state IN ('queued', 'running', 'uploading') AND progress < 19 LIMIT 10", [user.id]);
     if (active.rows.length >= 10) throw new Response("Ten of your observations are still opening. Wait for one to finish, or remove one from Observations.", { status: 409 });
     if (await siteUpdating()) return NextResponse.json({ error: SITE_UPDATING, updating: true }, { status: 503, headers });
-    const over = await sourceAllowanceRefusal(user.id);
+    const over = await sourceAllowanceRefusal(user.id, body.auto === true);
     if (over) return NextResponse.json({ error: over, storageLimit: true }, { status: 409, headers });
     const [listing, bad] = await Promise.all([timing.measure("listing", browseLco(search)), timing.measure("flags", badArchiveDatasets(user.id))]);
     const run = listing.runs.find(run => run.id === body.runId);
