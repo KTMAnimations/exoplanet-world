@@ -142,7 +142,7 @@ class _ScanHeaders:
         return _image_header(path)
 
 
-def _frame_kind(candidate: Path, root: Path, *, scan=None) -> str:
+def _frame_kind(candidate: Path, root: Path, *, scan=None, header=None) -> str:
     master = re.fullmatch(r"master[-_ ]?(bias|dark|flat)\.(?:fits|fit|fts)(?:\.(?:gz|fz))?", candidate.name, re.I)
     if master:
         return {"bias": "biases", "dark": "darks", "flat": "flats"}[master.group(1).lower()]
@@ -150,7 +150,8 @@ def _frame_kind(candidate: Path, root: Path, *, scan=None) -> str:
         if any(part.lower() in names for part in candidate.relative_to(root).parts[:-1]):
             return kind
     try:
-        header = scan.classify(candidate) if scan else _image_header(candidate)
+        if header is None:
+            header = scan.classify(candidate) if scan else _image_header(candidate)
         image_type = str(_header_value(header, ("IMAGETYP", "FRAME", "OBSTYPE"), "")).lower()
         for kind, marker in (("darks", "dark"), ("flats", "flat"), ("biases", "bias")):
             if marker in image_type:

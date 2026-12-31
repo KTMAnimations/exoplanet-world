@@ -202,6 +202,76 @@ class BrowserParallelPreparationTests(unittest.TestCase):
                 self.context.commit({**result, **patch})
         self.assertEqual(self.context.payload["completed"], 0)
 
+    def test_browser_banzai_checks_share_one_open_file_only_during_measurement(self):
+        from astropy.io import fits
+        from types import SimpleNamespace
+        from app.browser_frame_preparation import archive_cache, read_archive_preview, warm_archive_frame
+        from services.worker.tests.test_lco import raw_frame, image_data, frame_record, query
+
+        frame = frame_record(raw_frame(), query("HAT-P-32 b"))
+        source = self.root / frame["filename"]
+        source.write_bytes(image_data(frame))
+        path = "science/" + source.name
+        opened = []
+        read = fits.open
+
+        def track(*args, **kwargs):
+            opened.append(read(*args, **kwargs))
+            return opened[-1]
+
+        def measure(runtime):
+            sha = hashlib.sha256(source.read_bytes()).hexdigest()
+            self.assertTrue(warm_archive_frame(self.root, runtime, path, sha, source, playback=False))
+            self.assertTrue(all(hdus._file.closed for hdus in opened))
+            return read_archive_preview(archive_cache(self.root, runtime) / (source.name + ".gz"), playback=False)
+
+        with patch.object(fits, "open", side_effect=track):
+            expected = measure("1" * 64)
+            self.assertEqual(len(opened), 3)
+            with patch("app.calibration.sys", SimpleNamespace(platform="emscripten")):
+                self.assertEqual(measure("2" * 64), expected)
+                self.assertEqual(len(opened), 4)
+                source.write_bytes(image_data(frame, bad=False))
+                changed = measure("3" * 64)
+                self.assertEqual(len(opened), 5)
+                self.assertEqual(changed["info"]["calibration"]["masked_bad_pixels"], 0)
+                self.assertEqual(expected["info"]["calibration"]["masked_bad_pixels"], 1)
+                source.write_bytes(image_data(frame, OBSTYPE="BIAS"))
+                digest = hashlib.sha256(source.read_bytes()).hexdigest()
+                self.assertFalse(warm_archive_frame(self.root, "4" * 64, path, digest, source, playback=False))
+                self.assertTrue(opened[-1]._file.closed)
+
+    def test_browser_banzai_retry_preserves_warnings_and_invalid_calibrations(self):
+        from astropy.io import fits
+        from types import SimpleNamespace
+        import warnings
+        from app.calibration import CalibrationSession
+        from services.worker.tests.test_lco import raw_frame, image_data, frame_record, query
+
+        frame = frame_record(raw_frame(), query("HAT-P-32 b"))
+        dataset = self.root / "dataset"
+        (dataset / "science").mkdir(parents=True)
+        (dataset / "lco-provenance.json").write_text("{}")
+        (self.root / "lco-source.json").write_text("{}")
+        path = "science/" + frame["filename"]
+        source = dataset / path
+        source.write_bytes(image_data(frame))
+        read = fits.open
+
+        def noisy(*args, **kwargs):
+            warnings.warn("unusual FITS metadata", RuntimeWarning)
+            return read(*args, **kwargs)
+
+        reference = {"reference_file": path, "revision": "test"}
+        with patch("app.calibration.sys", SimpleNamespace(platform="emscripten")):
+            with warnings.catch_warnings(record=True) as messages, patch.object(fits, "open", side_effect=noisy):
+                warnings.simplefilter("always")
+                CalibrationSession(dataset).prepare(reference, decoded=[])
+            self.assertEqual([str(msg.message) for msg in messages], ["unusual FITS metadata"] * 2)
+            source.write_bytes(image_data(frame, L1IDFLAT="UNKNOWN"))
+            with self.assertRaisesRegex(ValueError, "missing its BANZAI calibration provenance"):
+                CalibrationSession(dataset).prepare(reference, decoded=[])
+
     def test_download_preparation_binds_bytes_runtime_path_and_final_review(self):
         from app.browser_frame_preparation import archive_cache, warm_archive_frame
         from app.file_integrity import browser_verified

@@ -8,7 +8,7 @@ import uuid
 import zlib
 from tempfile import TemporaryDirectory
 
-from app.calibration import CalibrationSession
+from app.calibration import CalibrationSession, _open_banzai
 from app.frame_preparation import FramePreparation, VERSION
 from app.reference_context import review_revision
 from app.sequence_screening import RISE_VERSION, VERSION as SCREENING_VERSION, current_screening, screen_sequence, stale_rise_measurement
@@ -92,17 +92,18 @@ def warm_archive_frame(root, runtime, path, checksum, source, *, playback=True, 
         dataset = Path(staging) / "dataset"
         (dataset / "science").mkdir(parents=True)
         (dataset / path).symlink_to(source)
-        session = CalibrationSession(dataset)
-        overview = {}
-        try:
-            if session.files:
-                return False
-            from app.alignment_sources import offer_frame
-            observe = (lambda data: offer_frame((root, runtime), data)) if alignment else None
-            info, measurement = FramePreparation.measure({"path": path}, session, checksum, overview=overview,
-                                                         playback=playback, observe=observe)
-        finally:
-            session.read.cache_clear()
+        with _open_banzai(dataset / path) as current:
+            session = CalibrationSession(dataset, banzai=current)
+            overview = {}
+            try:
+                if session.files:
+                    return False
+                from app.alignment_sources import offer_frame
+                observe = (lambda data: offer_frame((root, runtime), data)) if alignment else None
+                info, measurement = FramePreparation.measure({"path": path}, session, checksum, overview=overview,
+                                                             playback=playback, observe=observe)
+            finally:
+                session.read.cache_clear()
         report = info.get("calibration", {})
         if ((playback and not overview) or not report.get("existing_calibration") or report.get("source_sha256") != checksum
                 or not (report.get("on_demand") or report.get("unchanged_pixels"))):

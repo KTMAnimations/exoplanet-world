@@ -1,12 +1,15 @@
 """shared ccdproc calibration for previews and exotic"""
 from __future__ import annotations
 
+from contextlib import contextmanager, ExitStack, nullcontext
 from copy import deepcopy
+from dataclasses import dataclass
 import hashlib
 import json
 import re
 import sys
 import tempfile
+import warnings
 import weakref
 from functools import lru_cache
 from pathlib import Path
@@ -67,7 +70,7 @@ def _header_kind(file: Path, dataset: Path, _identity: tuple) -> str:
     return _frame_kind(file, dataset)
 
 
-def _kind(file: Path, dataset: Path) -> tuple[str | None, bool]:
+def _kind(file: Path, dataset: Path, *, header=None) -> tuple[str | None, bool]:
     name = file.name.lower()
     master = re.fullmatch(r"master[-_ ]?(bias|dark|flat)\.(?:fits|fit|fts)(?:\.gz|\.fz)?", name)
     if master:
@@ -76,9 +79,12 @@ def _kind(file: Path, dataset: Path) -> tuple[str | None, bool]:
         if folders.intersection(part.lower() for part in file.relative_to(dataset).parts[:-1]):
             return kind, False
     #avoid rescanning headers for every frame
-    stat = file.stat()
-    classified = _header_kind(file, dataset, (stat.st_dev, stat.st_ino, stat.st_size,
-                                            stat.st_mtime_ns, stat.st_ctime_ns))
+    if header is None:
+        stat = file.stat()
+        classified = _header_kind(file, dataset, (stat.st_dev, stat.st_ino, stat.st_size,
+                                                  stat.st_mtime_ns, stat.st_ctime_ns))
+    else:
+        classified = _frame_kind(file, dataset, header=header)
     return {"biases": ("bias", False), "darks": ("dark", False), "flats": ("flat", False)}.get(classified, (None, False))
 
 
@@ -137,10 +143,10 @@ def _select_darks(entries, header, bias_available, skipped, warnings):
     return selected, bool(known and min(known) > 2)
 
 
-def calibration_inventory(dataset: Path, reference: dict | None = None, *, session=None) -> dict:
+def calibration_inventory(dataset: Path, reference: dict | None = None, *, session=None, source_header=None) -> dict:
     review = reference or reference_context(dataset)
     image_header = session.header if session else _image_header
-    header = image_header(dataset / review["reference_file"])
+    header = source_header if source_header is not None else image_header(dataset / review["reference_file"])
     groups: dict[str, list[dict]] = {"bias": [], "dark": [], "flat": []}
     skipped, warnings = [], []
     if session:
@@ -195,15 +201,45 @@ def _ccd(data: np.ndarray) -> CCDData:
     return CCDData(data, unit=u.adu, mask=~np.isfinite(data))
 
 
+@dataclass(frozen=True)
+class _BanzaiFrame:
+    source: Path
+    header: fits.Header
+    hdus: fits.HDUList
+
+
+@contextmanager
+def _open_banzai(source):
+    """share one open file during browser measurement"""
+    opened = None
+    with ExitStack() as stack:
+        if sys.platform == "emscripten" and source.name.lower().endswith("-e91.fits.fz"):
+            from .lco_pixels import is_banzai, banzai_structure
+            try:
+                #retry warnings through original reads
+                with warnings.catch_warnings():
+                    warnings.simplefilter("error")
+                    hdus = stack.enter_context(fits.open(source, memmap=False))
+                    if "SCI" in hdus and is_banzai(hdus["SCI"].header):
+                        opened = _BanzaiFrame(source, banzai_structure(hdus)[1], hdus)
+            except (Warning, ValueError, OSError, TypeError, KeyError, MemoryError):
+                pass
+            if opened is None:
+                stack.close()
+        yield opened
+
+
 class CalibrationSession:
     """bounded per job source cache"""
-    def __init__(self, dataset: Path, *, science_headers=None):
+    def __init__(self, dataset: Path, *, science_headers=None, banzai: _BanzaiFrame | None = None):
+        self._banzai = banzai
         self.dataset = dataset
         from .archive_providers import calibration_files
         #skip scanning headers for darks and flats
         archived = calibration_files(dataset)
         self.files = [file for file in (sorted(dataset.rglob("*")) if archived is None else archived) if file.is_file()
-                      and file.name.lower().endswith((*FITS_SUFFIXES, ".fits.fz")) and _kind(file, dataset)[0]]
+                      and file.name.lower().endswith((*FITS_SUFFIXES, ".fits.fz")) and _kind(
+                          file, dataset, header=banzai.header if banzai and file == banzai.source else None)[0]]
         known = {dataset / name: header for name, header in (science_headers or {}).items()}
         self.header = lru_cache(maxsize=1024)(lambda file: known[file] if file in known else _image_header(file))
         self.read = lru_cache(maxsize=4)(read_image)
@@ -236,6 +272,11 @@ class CalibrationSession:
         return self._master_digests[name][1]
 
     def prepare(self, reference, *, decoded=None):
+        if decoded is not None and not self.files and sys.platform == "emscripten":
+            source = self.dataset / reference["reference_file"]
+            current = self._banzai
+            with (nullcontext(current) if current and current.source == source else _open_banzai(source)) as opened:
+                return prepare_frame(self.dataset, reference, session=self, decoded=decoded, banzai=opened)
         return prepare_frame(self.dataset, reference, session=self, decoded=decoded)
 
     def masters(self, frames, shape, images, exposure):
@@ -527,10 +568,12 @@ def calibration_header(header, report):
     return result
 
 
-def prepare_frame(dataset: Path, reference: dict, *, session=None, decoded=None) -> tuple[Path, dict]:
+def prepare_frame(dataset: Path, reference: dict, *, session=None, decoded=None,
+                  banzai: _BanzaiFrame | None = None) -> tuple[Path, dict]:
     """cache shared calibration, originals untouched"""
     session = session or CalibrationSession(dataset)
-    inventory = calibration_inventory(dataset, reference, session=session)
+    inventory = calibration_inventory(dataset, reference, session=session,
+                                      source_header=banzai.header if banzai else None)
     source = dataset / reference["reference_file"]
     #review revision labels request only
     from .science_protocol import calibration_runtime
@@ -549,7 +592,7 @@ def prepare_frame(dataset: Path, reference: dict, *, session=None, decoded=None)
         if inventory.get("lco_banzai_version"):
             #review uses masked pixels right away
             from .lco_pixels import banzai_pixels
-            with fits.open(source, memmap=False) as hdus:
+            with (nullcontext(banzai.hdus) if banzai else fits.open(source, memmap=False)) as hdus:
                 calibrated, header, steps, masked = banzai_pixels(hdus, metadata_only=decoded is None)
             if decoded is not None:
                 decoded.append((calibrated, header))
