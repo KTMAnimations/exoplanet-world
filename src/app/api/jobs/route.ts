@@ -14,6 +14,7 @@ import { createWorkerJob, observationInputStatuses } from "@/lib/worker";
 import { showsInputExpiry } from "@/lib/observation-inputs";
 import type { ObservationInputs } from "@/lib/observation-inputs";
 import { requireStorageSpace } from "@/lib/storage";
+import { pendingCorrections } from "@/lib/noirlab-delivery";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -45,7 +46,8 @@ export async function GET(request?: Request) {
     );
     //open workspace without waiting on external services
     if (request && new URL(request.url).searchParams.get("snapshot") === "1") {
-      return NextResponse.json({ jobs: result.rows.map(serializeJob), owner: user.id }, { headers: { "Cache-Control": "private, no-store" } });
+      const corrections = await pendingCorrections(user.id).catch(() => undefined);
+      return NextResponse.json({ jobs: result.rows.map(serializeJob), owner: user.id, corrections }, { headers: { "Cache-Control": "private, no-store" } });
     }
     const jobs = await Promise.all(result.rows.map(async job => {
       const status = ["queued", "running", "uploading"].includes(job.state)

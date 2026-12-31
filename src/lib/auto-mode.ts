@@ -1,6 +1,7 @@
 "use client";
 
 import { reportClientProblem } from "@/lib/client-log";
+import { correctedQueue, type NoirlabCorrections } from "./noirlab-corrections";
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { AUTO_LANES_LIMIT, AUTO_MEMORY_STOP, NOIRLAB_RETRY_VERSION, addAutoImport, autoCapacity, autoImportKey, autoReviewStop, autoStopPaused, parseAutoImports, parseAutoQueue, removeAutoImport, updateAutoItem, type AutoCapacity, type AutoImport, type AutoImportProvider, type AutoQueueItem } from "./auto-queue";
 
@@ -52,6 +53,44 @@ export function autoQueuedIds(userId: string): Set<string> {
 
 //archive datasets picked but not imported
 const importsKey = (userId: string) => `exoplanet-world:auto-imports:${userId}`;
+
+export async function restoreNoirlabQueue(owner: string, batch: NoirlabCorrections) {
+  const key = `exoplanet-world:noirlab:${owner}:${batch.revision}`;
+  const restore = async () => {
+    const saved = localStorage.getItem(key);
+    const device = saved?.split(":")[0] || crypto.randomUUID();
+    const claim = async (received: boolean) => {
+      const response = await fetch("/api/noirlab/corrections", {
+        method: "POST", headers: { "Content-Type": "application/json" }, signal: AbortSignal.timeout(8000),
+        body: JSON.stringify({ owner, revision: batch.revision, device, received }),
+      });
+      return response.ok && (await response.json()).claimed;
+    };
+    const merge = (add: boolean, preview = false) => {
+      const queue = parseAutoQueue(localStorage.getItem(queueKey(owner)));
+      const imports = parseAutoImports(localStorage.getItem(importsKey(owner)));
+      const result = correctedQueue(queue, imports, add ? batch : { ...batch, imports: [] });
+      if (!result) return false;
+      if (preview) return true;
+      if (result.queue.length !== queue.length) localStorage.setItem(queueKey(owner), JSON.stringify(result.queue));
+      if (add || result.imports.length !== imports.length) localStorage.setItem(importsKey(owner), JSON.stringify(result.imports));
+      for (const listener of [...listeners]) listener();
+      return true;
+    };
+    merge(false);
+    if (!batch.imports.length) return;
+    if (!saved) localStorage.setItem(key, device);
+    if (!saved?.endsWith(":saved")) {
+      //claim only with room to spare
+      if (!merge(true, true) || !await claim(false) || !merge(true)) return;
+      localStorage.setItem(key, device + ":saved");
+    }
+    await claim(true);
+  };
+  if (navigator.locks) await navigator.locks.request(key, restore);
+  else await restore();
+}
+
 export function useAutoImports(userId: string | undefined) {
   const text = useSyncExternalStore(subscribe, () => userId ? read(importsKey(userId)) : null, () => null);
   const items = useMemo(() => parseAutoImports(text), [text]);

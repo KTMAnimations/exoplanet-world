@@ -86,7 +86,8 @@ import type { ReductionSelection, RefitSelection } from "@/lib/reduction-selecti
 import { AutoHost, AutoModeSwitch, AutoPickRows, AutoQueueClear, AutoQueueRow, AutoQueueRunner, AutoQueueStatus, useAutoBad, useAutoDriving, useAutoOpening, useAutoPickCount, useAutoRetrying } from "@/components/auto-queue";
 import { AutoWatchdog } from "@/components/auto-watchdog";
 import { autoSavePending, badDataReason, enqueueAuto } from "@/lib/auto-queue";
-import { autoQueuedIds, releaseAutoItem, reportAutoReview, setSiteUpdating, useAutoLane, useAutoMode, useAutoPicks, useAutoQueue } from "@/lib/auto-mode";
+import { autoQueuedIds, releaseAutoItem, reportAutoReview, restoreNoirlabQueue, setSiteUpdating, useAutoLane, useAutoMode, useAutoPicks, useAutoQueue } from "@/lib/auto-mode";
+import type { NoirlabCorrections } from "@/lib/noirlab-corrections";
 
 const ReportRefit = dynamic(() => import("./report-refit").then(module => module.ReportRefit), { loading: () => <p role="status">Opening report…</p> });
 const LcoFilterRefit = dynamic(() => import("./lco-filter-refit").then(module => module.LcoFilterRefit), { loading: () => <p role="status">Loading filters…</p> });
@@ -371,7 +372,9 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     setUser(payload.user);
     if (payload.user) {
       const jobsResponse = await fetch("/api/jobs?snapshot=1", { cache: "no-store" });
-      const jobsPayload = await readApiResponse<{ jobs: JobRecord[] }>(jobsResponse, "Could not load observations");
+      const jobsPayload = await readApiResponse<{ jobs: JobRecord[]; owner: string; corrections?: NoirlabCorrections }>(jobsResponse, "Could not load observations");
+      if (jobsPayload.corrections && jobsPayload.owner === payload.user.id)
+        await restoreNoirlabQueue(payload.user.id, jobsPayload.corrections).catch(() => {});
       const savedChoices: Record<string, ReductionExecution> = {};
       for (const job of jobsPayload.jobs) {
         const saved = storedExecutionChoice(payload.user.id, job.id);
