@@ -42,6 +42,65 @@ def _triangle_patterns(points):
     return patterns[keep], arranged[keep]
 
 
+class _TriangleSupport:
+    """rule out trials without enough possible inliers"""
+    def __init__(self, matches, model, minimum):
+        from skimage.transform import SimilarityTransform
+
+        self.fit = model.fit
+        self.errors = model.get_error
+        self.minimum = minimum
+        self.transform = SimilarityTransform
+        self.rejected = np.full(len(matches) - 1, np.inf)
+        #include even the held trial
+        self.index, target = matches[:, 0, :].T
+        self.x, self.y = model.target[target].T
+        self.source = np.ones((len(model.source), 3))
+        self.source[:, :2] = model.source
+
+    def get_error(self, points, transform):
+        #refinements always use all triangles
+        if len(points) == len(self.rejected) and type(transform) is self.transform:
+            matrix = transform.params
+            if (matrix.shape == (3, 3) and matrix.dtype == np.dtype("float64")
+                    and matrix[2, 0] == matrix[2, 1] == 0 and matrix[2, 2] == 1):
+                try:
+                    if np.max(np.abs(matrix)) <= 1e6:
+                        #any inlier needs its first vertex
+                        x, y = (self.source @ matrix[:2].T).T
+                        #one spare pixel covers roundoff
+                        possible = (np.abs(x[self.index] - self.x) < 3.) & (np.abs(y[self.index] - self.y) < 3.)
+                        if np.count_nonzero(possible) < self.minimum:
+                            return self.rejected
+                except (MemoryError, FloatingPointError):
+                    pass  #use original residual calculation
+        return self.errors(points, transform)
+
+
+def _bounded_trials(library):
+    from skimage import __version__ as version
+    original = library._ransac
+    if (library.__version__ != "2.6.2" or np.__version__ != "1.26.4"
+            or version not in ("0.23.2", "0.24.0") or library.PIXEL_TOL != 2
+            or not isinstance(original, FunctionType) or original.__module__ != "astroalign"
+            or getattr(library._MatchTransform.get_error, "__module__", None) != "astroalign"):
+        return original
+
+    def trials(data, model, thresh, min_matches):
+        try:
+            if (thresh == 2 and min_matches == 10 and type(model) is library._MatchTransform
+                    and type(data) is np.ndarray and data.ndim == 3 and data.shape[1:] == (3, 2)
+                    and data.dtype.kind == "i" and 180 <= len(data) <= 16384
+                    and _plain_positions(model.source) and _plain_positions(model.target)
+                    and np.geterr()["under"] == "ignore" and data.min() >= 0
+                    and data[:, :, 0].max() < len(model.source) and data[:, :, 1].max() < len(model.target)):
+                model = _TriangleSupport(data, model, min_matches)
+        except (MemoryError, FloatingPointError):
+            pass  #retain original model on pressure
+        return original(data, model, thresh, min_matches)
+    return trials
+
+
 class ReferenceAlignment:
     def __init__(self, image, *, retain_sources=False):
         import astroalign
@@ -94,8 +153,10 @@ class ReferenceAlignment:
                     cached = tuple(value.copy() for value in patterns(control))
                 #private arrays for matching
                 return tuple(value.copy() for value in cached)
-            self._find = FunctionType(find.__code__, {**find.__globals__, "_generate_invariants": invariants},
-                                      find.__name__, find.__defaults__, find.__closure__)
+            namespace = {**find.__globals__, "_generate_invariants": invariants}
+            if batch:
+                namespace["_ransac"] = _bounded_trials(astroalign)
+            self._find = FunctionType(find.__code__, namespace, find.__name__, find.__defaults__, find.__closure__)
             self._find.__kwdefaults__ = find.__kwdefaults__
             self._original_find = find
             self._original_generate = generate

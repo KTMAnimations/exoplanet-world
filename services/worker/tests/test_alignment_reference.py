@@ -14,7 +14,7 @@ from scipy.ndimage import shift
 
 from app import alignment_sources as sources
 from app.exotic_alignment import accelerated_alignment
-from app.alignment_reference import ReferenceAlignment, _plain_positions, _triangle_patterns
+from app.alignment_reference import ReferenceAlignment, _TriangleSupport, _bounded_trials, _plain_positions, _triangle_patterns
 
 
 class TrianglePatternsTests(unittest.TestCase):
@@ -243,6 +243,59 @@ class ReferenceAlignmentTests(unittest.TestCase):
         sources.offer_frame("other", self.image)
         self.assertFalse(sources._detections)
         sources.finish_frame(False)
+
+    def test_trial_rejections_keep_matches_errors_and_random_order(self):
+        rng = np.random.default_rng(243)
+        source = rng.uniform(20., 1000., (35, 2))
+        original = astroalign._ransac
+        self.enterContext(patch.object(astroalign, "_find_sources", return_value=source.copy()))
+        reference = ReferenceAlignment(self.image)
+        rejected = []
+        exact = _TriangleSupport.get_error
+
+        def audit(bound, subset, transform):
+            errors = exact(bound, subset, transform)
+            if errors is bound.rejected:
+                count = np.count_nonzero(bound.errors(subset, transform) < astroalign.PIXEL_TOL)
+                self.assertLess(count, bound.minimum)
+                rejected.append(count)
+            return errors
+
+        for i, target in enumerate((rng.uniform(20., 1000., source.shape), source + (6., -8.),
+                                    source + rng.normal(0, .5, source.shape))):
+            expected = self.signature(lambda: astroalign.find_transform(source, target), 321+i)
+            with patch.object(_TriangleSupport, "get_error", audit):
+                self.assertEqual(self.signature(lambda: reference.find(target), 321+i), expected)
+            self.assertIs(astroalign._ransac, original)
+        self.assertTrue(rejected)
+        with patch("app.alignment_reference._TriangleSupport", side_effect=MemoryError) as support:
+            self.assertEqual(self.signature(lambda: reference.find(target), 323), expected)
+            self.assertTrue(support.called)
+        with patch.object(astroalign, "PIXEL_TOL", 5):
+            self.assertIs(_bounded_trials(astroalign), original)
+
+    def test_trial_support_counts_borderline_matches_and_preserves_refinements(self):
+        from skimage.transform import SimilarityTransform
+
+        source = np.array([[100., 100.], [150., 250.], [300., 500.]])
+        model = astroalign._MatchTransform(source, source.copy())
+        matches = np.tile(np.array([[0, 0], [1, 1], [2, 2]]), (200, 1, 1))
+        matches[10:, 0, 1] = 2
+        for possible in (10, 9):
+            matches[possible:, 0, 1] = 2
+            support = _TriangleSupport(matches, model, 10)
+            for shift in (np.nextafter(2., 0.), 2., np.nextafter(2., 3.), 2.99):
+                transform = SimilarityTransform(translation=(shift, 0.))
+                errors = support.get_error(matches[:-1], transform)
+                if possible == 10:
+                    np.testing.assert_array_equal(errors, model.get_error(matches[:-1], transform))
+                else:
+                    self.assertIs(errors, support.rejected)
+                np.testing.assert_array_equal(support.get_error(matches, transform), model.get_error(matches, transform))
+        extreme = SimilarityTransform(translation=(1e7, 0.))
+        np.testing.assert_array_equal(support.get_error(matches[:-1], extreme), model.get_error(matches[:-1], extreme))
+        with patch.object(np, "count_nonzero", side_effect=MemoryError):
+            np.testing.assert_array_equal(support.get_error(matches[:-1], transform), model.get_error(matches[:-1], transform))
 
     def test_transforms_matches_random_draws_and_failures_are_exact_with_one_reference_detection(self):
         targets = [shift(self.image, (.3,.7), order=1), shift(self.image, (-1,2), order=1), np.zeros_like(self.image)]
