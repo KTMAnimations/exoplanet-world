@@ -81,9 +81,35 @@ function protectSourceReads() {
   const fs = python.FS;
   const operations = fs.filesystems.WORKERFS.stream_ops;
   const read = operations.read;
-  operations.read = function (...args) {
-    try { return read.apply(this, args); }
-    catch (error) {
+  const windows = new WeakMap();
+  operations.read = function (stream, buffer, offset, length, position) {
+    try {
+      //combine sequential reads of fits headers
+      const file = stream.node.contents;
+      if (length !== 4096 || !(file instanceof Blob) || file.size !== stream.node.size
+          || !Number.isSafeInteger(position) || position < 0 || position >= file.size) {
+        return read.apply(this, arguments);
+      }
+      const needed = Math.min(length, file.size - position);
+      let block = windows.get(stream);
+      if (!block || block.file !== file || position < block.start || position + needed > block.start + block.bytes.length) {
+        //extension headers are usually shorter
+        const size = Math.min(position === 0 ? 32768 : 12288, file.size - position);
+        if (size === needed) return read.apply(this, arguments);
+        //speculative reads can fail independently
+        try {
+          const bytes = new Uint8Array(size);
+          if (read.call(this, stream, bytes, 0, size, position) === size) {
+            block = { file, start: position, bytes };
+            windows.set(stream, block);
+          } else block = null;
+        } catch { block = null; }
+        if (!block) return read.apply(this, arguments);
+      }
+      const start = position - block.start;
+      buffer.set(block.bytes.subarray(start, start + needed), offset);
+      return needed;
+    } catch (error) {
       if (!(error instanceof DOMException)) throw error;
       //avoid domexception poisoning the interpreter
       sourceReadFailure = sourceError(error);

@@ -2008,6 +2008,65 @@ test('Local review skips stellar spectra and the first fit installs them before 
   assert.deepEqual(events, ['dispatch', 'bokeh', 'spectra', 'dispatch', 'dispatch']);
 });
 
+test("local file reads combine header blocks within one open stream", () => {
+  const data = Uint8Array.from({ length: 70_123 }, (_, i) => (i * 17 + (i >> 9)) % 251);
+  const file = new Blob([data]);
+  const files = new Map([[file, data]]);
+  const calls = [];
+  let fail = "";
+  const streamOps = {
+    read(stream, buffer, offset, length, position) {
+      assert.equal(this, streamOps);
+      calls.push([position, length]);
+      if (fail === "original" || fail === "ahead" && length > 4096) throw new DOMException("Disconnected", "NotFoundError");
+      if (fail === "short" && length > 4096) return 1;
+      const bytes = files.get(stream.node.contents).subarray(position, position + length);
+      buffer.set(bytes, offset);
+      return bytes.length;
+    },
+  };
+  const context = { Blob, DOMException, Uint8Array, postMessage() {}, fs: {
+    filesystems: { WORKERFS: { stream_ops: streamOps } },
+    ErrnoError: class extends Error { constructor(errno) { super("io"); this.errno = errno; } },
+  } };
+  vm.runInNewContext(readFileSync(new URL('../services/browser_runner/worker.js', import.meta.url), 'utf8') +
+    '\npython = { FS: fs }; protectSourceReads(); globalThis.failure = () => sourceReadFailure;', context);
+  const stream = { node: { contents: file, size: file.size } };
+  const check = (stream, position, length = 4096) => {
+    const output = new Uint8Array(length + 14).fill(255);
+    const expected = files.get(stream.node.contents).subarray(position, position + length);
+    assert.equal(streamOps.read(stream, output, 7, length, position), expected.length);
+    const complete = new Uint8Array(length + 14).fill(255);
+    complete.set(expected, 7);
+    assert.deepEqual(output, complete);
+  };
+  for (const position of [0, 4096, 8192, 12288, 16433, 28672, 4096]) check(stream, position);
+  assert.deepEqual(calls, [[0, 32768]]);
+  check(stream, 28673);
+  check(stream, 65536);
+  check(stream, 69632);
+  assert.deepEqual(calls.slice(1), [[28673, 12288], [65536, file.size - 65536]]);
+  check(stream, file.size);
+  check(stream, 0, 0);
+  check(stream, 0, 51200);
+  assert.deepEqual(calls.slice(-3), [[file.size, 4096], [0, 0], [0, 51200]]);
+  check({ node: stream.node }, 0);
+  assert.deepEqual(calls.at(-1), [0, 32768]);
+  check(stream, 0);
+  const replacement = data.slice().reverse();
+  stream.node.contents = new Blob([replacement]);
+  files.set(stream.node.contents, replacement);
+  check(stream, 0);
+  for (fail of ["ahead", "short"]) {
+    check(stream, 45000);
+    assert.deepEqual(calls.slice(-2), [[45000, 12288], [45000, 4096]]);
+    assert.equal(context.failure(), undefined);
+  }
+  fail = "original";
+  assert.throws(() => check({ node: stream.node }, 0), error => error.errno === 29);
+  assert.match(context.failure(), /NotFoundError: Disconnected/);
+});
+
 function browserLoader({ fetch, cache, packages = [] } = {}) {
   const bytes = new Uint8Array([1, 9, 3]);
   return crypto.subtle.digest('SHA-256', bytes).then(hash => {
