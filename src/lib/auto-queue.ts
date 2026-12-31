@@ -833,13 +833,31 @@ export function autoDownloadTurn(items: AutoQueueItem[], jobs: readonly JobRecor
   return { active, candidates, canImport };
 }
 
-export function autoImportPause(message: string, download?: string, now = Date.now()) {
+const LOW_STORAGE = "Storage is low. Try again when space is available.";
+
+//mirror the account allowance exclusions
+export function heldSourceCount(jobs: readonly Pick<JobRecord, "state" | "execution">[]) {
+  return jobs.reduce((n, job) => n + Number(!job.execution && job.state !== "succeeded" && job.state !== "deleting"), 0);
+}
+
+export function autoImportPause(reason: string | ImportDelay, download?: string, now = Date.now(),
+  context?: { held: number; storageWaits?: number }): { until: number; download?: string; held?: number; storageWaits?: number } {
+  const message = typeof reason === "string" ? reason : reason.message;
   if (download && message.startsWith("Waiting for your other download to finish")) return { until: now + 60_000, download };
+  if (context && typeof reason !== "string") {
+    if (reason.hold && message.startsWith("Your unreduced observations hold "))
+      return { until: now + 30_000, held: context.held };
+    if (reason.capacity) {
+      //try smaller nights before backing off
+      const storageWaits = Math.min(3, (context.storageWaits ?? 0) + 1);
+      return { until: now + (storageWaits === 1 ? 2000 : storageWaits === 2 ? 8000 : 30_000), storageWaits };
+    }
+  }
   return { until: now + 30_000, download: undefined };
 }
 
-export function remainingImportPause(pause: ReturnType<typeof autoImportPause> | null, download?: string, now = Date.now()) {
-  if (!pause || pause.download && pause.download !== download) return 0;
+export function remainingImportPause(pause: ReturnType<typeof autoImportPause> | null, download?: string, now = Date.now(), held?: number) {
+  if (!pause || pause.download && pause.download !== download || pause.held !== undefined && held !== undefined && held < pause.held) return 0;
   return Math.max(0, pause.until - now);
 }
 export const AUTO_IMPORT_ENDPOINT: Record<AutoImportProvider, string> = { microobservatory: "/api/microobservatory", lco: "/api/lco", liverpool: "/api/liverpool",
@@ -915,7 +933,7 @@ export function recheckImports(items: AutoImport[], now = Date.now()): AutoImpor
 
 type CatalogReview = { kind: "review"; message: string; temporary: boolean };
 //server answer meaning for queue
-type ImportDelay = { kind: "later"; message: string; hold?: boolean; outage?: boolean };
+type ImportDelay = { kind: "later"; message: string; hold?: boolean; outage?: boolean; capacity?: boolean };
 export type AutoImportOutcome<Job> = CatalogReview | { kind: "imported"; job: Job } | { kind: "present" } | { kind: "confirm" } | ImportDelay | { kind: "failed"; message: string };
 export function autoImportOutcome<Job extends { id: string }>(status: number, body: unknown): AutoImportOutcome<Job> {
   const fields = body && typeof body === "object" ? body as { job?: Job; error?: unknown; review?: unknown; temporary?: unknown; confirmationRequired?: unknown; storageLimit?: unknown; updating?: unknown; busy?: unknown;
@@ -936,8 +954,8 @@ export function autoImportOutcome<Job extends { id: string }>(status: number, bo
   //wait for deployment without using tries
   if (fields?.updating) return { kind: "later", hold: true, message: "Waiting for a site update." };
   //let smaller archive nights proceed
-  if (status === 409 && fields?.busy && message === "Storage is low. Try again when space is available.")
-    return { kind: "later", message, outage: true };
+  if (status === 409 && fields?.busy && message === LOW_STORAGE)
+    return { kind: "later", message, outage: true, capacity: true };
   //wait while server downloads other nights
   if (status === 409 && fields?.busy) return { kind: "later", hold: true, message: message || "The server has no room for another import yet." };
   //keep place and retry later

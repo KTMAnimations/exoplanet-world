@@ -582,6 +582,36 @@ test("the account download finishing wakes a waiting import without bypassing ot
   assert.equal(remainingImportPause(autoImportPause(message, undefined, 1000), undefined, 2000), 29_000);
 });
 
+test("storage pauses release early for another night without expediting the blocked dataset", async () => {
+  const { autoImportPause, remainingImportPause, heldSourceCount } = await import("../src/lib/auto-queue.ts");
+  const jobs = [{ state: "ready" }, { state: "running" }, { state: "succeeded" }, { state: "deleting" }, { state: "running", execution: { kind: "local" } }];
+  const held = heldSourceCount(jobs);
+  assert.equal(held, 2);
+  const full = autoImportOutcome(409, { storageLimit: true, error: "Your unreduced observations hold 4.2 GB of source data. Reduce or delete one to get more." });
+  const pause = autoImportPause(full, undefined, 1000, { held });
+  assert.equal(remainingImportPause(pause, undefined, 1500, held), 29_500);
+  assert.equal(remainingImportPause(pause, undefined, 1500, held + 1), 29_500);
+  for (const change of [{ state: "succeeded" }, { execution: { kind: "local" } }, { state: "deleting" }]) {
+    const count = heldSourceCount([{ ...jobs[0], ...change }, ...jobs.slice(1)]);
+    assert.equal(remainingImportPause(pause, undefined, 1500, count), 0);
+  }
+  const error = "Storage is low. Try again when space is available.";
+  const low = autoImportOutcome(409, { busy: true, error });
+  const picks = [{ key: "large", state: "waiting" }, { key: "smaller", state: "waiting" }];
+  const list = settleAutoImport(picks, "large", low, 1000);
+  assert.equal(list[0].checkAt, 31_000);
+  assert.equal(list[1], picks[1]);
+  let storageWaits;
+  for (const delay of [2000, 8000, 30_000, 30_000]) {
+    const next = autoImportPause(low, undefined, 1000, { held, storageWaits });
+    assert.equal(remainingImportPause(next, undefined, 1000, 0), delay);
+    storageWaits = next.storageWaits;
+  }
+  for (const other of [autoImportOutcome(409, { busy: true, error: "The worker queue is full." }), autoImportOutcome(409, { error }), autoImportOutcome(503, error)]) {
+    assert.equal(remainingImportPause(autoImportPause(other, undefined, 1000, { held }), undefined, 1500, 0), 29_500);
+  }
+});
+
 test("a refused import keeps its place, and only a real refusal fails it", () => {
   const job = { id: "job-1" };
   assert.deepEqual(autoImportOutcome(202, { job }), { kind: "imported", job });

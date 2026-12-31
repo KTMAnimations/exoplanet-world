@@ -16,7 +16,7 @@ import { reductionProgress } from "@/lib/reduction-progress";
 import { saveExecutionChoice } from "@/lib/reduction-execution";
 import { navigateInPlace } from "@/lib/in-place-navigation";
 import { AUTO_IMPORT_ENDPOINT, NOIRLAB_RETRY_VERSION, autoOpenFailure, autoRetryLater, autoDiskBudget, autoDiskNeed, fitAutoDisk, autoDownloadAhead, appendAutoNote, autoOpeningMessage, withoutStallNote, autoQueueProgress, autoProgressTasks, autoCandidate, autoReclaims, autoImportOutcome, autoReady, autoStep, autoWeight, currentAutoItems, enqueueAuto, retryFailedAuto, retryFailedImports, reconcileAuto, removeAutoImport, retryStoppedAuto,
-  autoDownloadTurn, autoRetryPause, autoSavePending, autoImportBody, autoImportReady, autoImportPause, remainingImportPause, settleCatalogCheck, recheckImports, settleAutoImport, updateAutoItem, type AutoFacts, type AutoImportProvider, type AutoQueueItem } from "@/lib/auto-queue";
+  autoDownloadTurn, autoRetryPause, autoSavePending, autoImportBody, autoImportReady, autoImportPause, heldSourceCount, remainingImportPause, settleCatalogCheck, recheckImports, settleAutoImport, updateAutoItem, type AutoFacts, type AutoImportProvider, type AutoQueueItem } from "@/lib/auto-queue";
 import { backgroundTimeout } from "@/lib/background-timer";
 import { noteAutoImported, reportAutoReview, useBrowserDevice, setAutoHost, setAutoImportStage, setAutoLaneStage, setAutoQueueStage, useAutoCapacity, useAutoHost, useAutoImports, useAutoLane, useAutoMode, useAutoQueue, useAutoMoving, useAutoReviewMessage, useAutoStage, useSiteUpdating } from "@/lib/auto-mode";
 import { setConcurrentObservations } from "@/lib/local-compute-budget";
@@ -153,6 +153,7 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   const importing = useRef(false);
   const importAfter = useRef<ReturnType<typeof autoImportPause> | null>(null);
   const activeDownload = turn.active;
+  const held = heldSourceCount(jobs);
   const importKey = nextImport?.key;
   const changeImports = imports.change;
   const checkAt = Math.min(...imports.items.map(item => item.state !== "failed" ? item.checkAt ?? Infinity : Infinity));
@@ -162,8 +163,9 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   }, [enabled, loaded, checkAt, changeImports]);
   useEffect(() => {
     if (!owner || !enabled || !loaded || !nextImport || importing.current || !canImport) return;
-    const wait = remainingImportPause(importAfter.current, activeDownload);
+    const wait = remainingImportPause(importAfter.current, activeDownload, Date.now(), held);
     if (wait > 0) return backgroundTimeout(() => setImportTick(tick => tick + 1), wait);
+    const storageWaits = importAfter.current?.storageWaits;
     importAfter.current = null;
     importing.current = true;
     const item = nextImport;
@@ -183,7 +185,7 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
         if (outcome.kind === "confirm") outcome = await ask(true);
         if (outcome.kind === "confirm") outcome = { kind: "later", message: "The server asked twice to confirm this import." };
         if (outcome.kind === "imported") { if (userId) noteAutoImported(userId, item.key, outcome.job.id); onImported(outcome.job); }
-        else if (outcome.kind === "later") importAfter.current = autoImportPause(outcome.message, activeDownload);
+        else if (outcome.kind === "later") importAfter.current = autoImportPause(outcome, activeDownload, Date.now(), { held, storageWaits });
         setAutoImportStage({ note: outcome.kind === "later" ? outcome.message : null });
         changeImports(list => settleAutoImport(list, item.key, outcome));
       } catch {
@@ -195,7 +197,7 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
     })();
     //nextImport followed through its key
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [owner, enabled, loaded, importKey, canImport, activeDownload, importTick, changeImports]);
+  }, [owner, enabled, loaded, importKey, canImport, activeDownload, held, importTick, changeImports]);
 
   //extra interpreters judged against cores left
   const local = lanes.filter(item => item.execution === "browser").length;
