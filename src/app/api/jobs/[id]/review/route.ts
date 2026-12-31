@@ -12,7 +12,10 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
     const { id } = await context.params;
     const owned = await query("SELECT id FROM jobs WHERE id = $1 AND user_id = $2", [id, user.id]);
     if (!owned.rows.length) return NextResponse.json({ error: "Observation not found." }, { status: 404 });
-    return NextResponse.json(await getWorkerReview(id, new URL(request.url).searchParams.get('prepare') !== 'false'), { headers: { "Cache-Control": "private, no-store" } });
+    const params = new URL(request.url).searchParams;
+    const prepare = params.get("prepare") !== "false";
+    const handoff = !prepare && params.get("handoff") === "true";
+    return NextResponse.json(await getWorkerReview(id, handoff ? "handoff" : prepare), { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {
     if (error instanceof Response) return NextResponse.json({ error: await error.text() }, { status: error.status });
     return NextResponse.json({ error: "Could not load the observation for review." }, { status: 502 });

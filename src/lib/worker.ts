@@ -1,5 +1,6 @@
 import type { Artifact, JobState } from "@/lib/jobs";
 import type { ObservationReview, ReductionSelection } from "@/lib/reduction-selection";
+import type { ReviewSessionSource } from "@/lib/observation-review-draft";
 import type { ObservationInputs } from "@/lib/observation-inputs";
 import { readApiPayload, apiErrorMessage } from "@/lib/api-response";
 
@@ -276,13 +277,16 @@ export async function startWorkerJob(jobId: string, observerCode: string, select
   return payload as WorkerStatus;
 }
 
-export async function getWorkerReview(jobId: string, prepare = true): Promise<ObservationReview> {
-  const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/review${prepare ? '' : '?prepare=false'}`, { headers: headers(), cache: "no-store" }, 1, 90_000);
+export function getWorkerReview(jobId: string, prepare?: boolean): Promise<ObservationReview>;
+export function getWorkerReview(jobId: string, prepare: boolean | "handoff"): Promise<ReviewSessionSource>;
+export async function getWorkerReview(jobId: string, prepare: boolean | "handoff" = true): Promise<ReviewSessionSource> {
+  const query = prepare === "handoff" ? "?prepare=false&handoff=true" : prepare ? "" : "?prepare=false";
+  const response = await workerFetch(`/jobs/${encodeURIComponent(jobId)}/review${query}`, { headers: headers(), cache: "no-store" }, 1, 90_000);
   if (!response.ok) {
     const payload = await workerPayload(response, "Could not read the worker response") as { detail?: string } | null;
     throw new Response(payload?.detail ?? "Could not load observation images.", { status: response.status });
   }
-  return workerPayload<ObservationReview>(response, "Could not load observation images");
+  return workerPayload<ReviewSessionSource>(response, "Could not load observation images");
 }
 
 //one original frame at 512 px

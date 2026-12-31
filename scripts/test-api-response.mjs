@@ -119,6 +119,28 @@ function worker(fetch) {
   return exports;
 }
 
+test('review handoff requires ownership and explicit non-preparing requests', async () => {
+  const calls = [], exports = {}, older = { frames: [], calibrations: {}, filters: [] };
+  const api = worker(async url => { calls.push(url.slice(url.indexOf('/jobs/'))); return Response.json(older); });
+  const source = ts.transpileModule(readFileSync(new URL('../src/app/api/jobs/[id]/review/route.ts', import.meta.url), 'utf8'), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  vm.runInNewContext(source, { exports, Response, URL, require: name => ({
+    'next/server': { NextResponse: Response },
+    '@/lib/worker': api,
+    '@/lib/session': { requireUser: async () => ({ id: 'owner' }) },
+    '@/lib/db': { query: async (_sql, [id, owner]) => ({ rows: id === 'mine' && owner === 'owner' ? [{}] : [] }) },
+  })[name] });
+  const read = (params, id = 'mine') => exports.GET(new Request('https://example.test/review' + params), { params: Promise.resolve({ id }) });
+  assert.equal((await read('?prepare=false&handoff=true', 'other')).status, 404);
+  for (const query of ['', '?handoff=true', '?prepare=false', '?prepare=false&handoff=true']) {
+    const response = await read(query);
+    assert.equal(response.headers.get('cache-control'), 'private, no-store');
+    assert.deepEqual(await response.json(), older);
+  }
+  assert.deepEqual(calls, ['', '', '?prepare=false', '?prepare=false&handoff=true'].map(query => '/jobs/mine/review' + query));
+});
+
 test('worker adapters reject malformed successful replies instead of returning an empty observation', async () => {
   const api = worker(async () => new Response('<html>Not JSON</html>'));
   for (const call of [() => api.getWorkerReview('job'), () => api.workerWorkspace('job'), () => api.workerAction('job', 'report', 'GET')]) {

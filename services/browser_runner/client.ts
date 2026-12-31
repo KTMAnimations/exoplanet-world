@@ -1,7 +1,7 @@
 import { serializeQuality, type JobRecord, type JobRow } from "@/lib/jobs";
 import { apiErrorMessage, readApiResponse, ApiResponseError, scienceRuntimeNeedsReload } from "@/lib/api-response";
 import { browserReferenceImage } from "@/lib/browser-reference-image";
-import { seedReviewSession } from "@/lib/observation-review-draft";
+import { seedReviewSession, type ReviewSessionSource } from "@/lib/observation-review-draft";
 import { setStoredItem } from "@/lib/draft-storage";
 import { reloadForUpdateOnce, reportClientProblem, watchUncaughtProblems } from "@/lib/client-log";
 import { checkBrowserArchive, browserArchiveSize } from "@/lib/browser-archive-limit";
@@ -1690,8 +1690,9 @@ export class BrowserWorkspace {
     let savedReviewFallback = false;
     if (!name.toLowerCase().endsWith(".txt")) {
       //transfer review choices and handoff concurrently
-      const reviewTransfer = this.network(`/api/jobs/${id}/review?prepare=false`, {cache:"no-store",signal})
-        .then(response => readApiResponse<ObservationReview>(response, "Could not transfer the saved frame review"))
+      const choicesOnly = preparedOnly && !saved && !prefetchedZip && response.headers.get("content-type")?.includes("application/json");
+      const reviewTransfer = this.network(`/api/jobs/${id}/review?prepare=false${choicesOnly ? "&handoff=true" : ""}`, {cache:"no-store",signal})
+        .then(response => readApiResponse<ReviewSessionSource>(response, "Could not transfer the saved frame review"))
         .then(review => { if (!signal.aborted && this.hasControl()) seedReviewSession(id, review); })
         .catch(() => {});
       try {

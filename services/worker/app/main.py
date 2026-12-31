@@ -727,7 +727,7 @@ def reopen_job(job_id: UUID, _: Auth) -> ReductionStatus:
 
 
 @app.get("/jobs/{job_id}/review")
-def get_review(job_id: UUID, _: Auth, prepare: bool = True) -> dict:
+def get_review(job_id: UUID, _: Auth, prepare: bool = True, handoff: bool = False) -> dict:
     review = observation_review(str(job_id))
     revision = review_revision(review)
     root = _safe_child(Path(os.environ.get("EXOPLANET_WORLD_WORK_ROOT", "/work")).resolve(), str(job_id))
@@ -736,9 +736,13 @@ def get_review(job_id: UUID, _: Auth, prepare: bool = True) -> dict:
     if prepare:
         preparation = frame_preparation.start(root / "dataset", review, revision)
         review = frame_preparation.enrich(review, preparation)
-    from .archive_providers import calibrated_dataset
-    review["on_demand_calibration"] = calibrated_dataset(root / "dataset")
+    from .archive_providers import archive_dataset, calibrated_dataset
     review["excluded_frames"] = load_exclusions(root, review, revision)
+    #transfer choices without regenerating calibration reports
+    if handoff and not prepare and "settings" in review and archive_dataset(root / "dataset") in {"noirlab", "eso"}:
+        return {"revision": revision, "frames": review["frames"], "excluded_frames": review["excluded_frames"],
+                "settings": review["settings"], "settings_sources": review.get("settings_sources", {})}
+    review["on_demand_calibration"] = calibrated_dataset(root / "dataset")
     retained = [frame for frame in review["frames"] if frame["path"] not in review["excluded_frames"] and not frame["error"]]
     review["calibration_review"] = calibration_review(root / "dataset", retained)
     review["calibrations"] = {kind: count > 0 for kind, count in review["calibration_review"]["counts"].items()}

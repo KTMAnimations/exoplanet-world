@@ -31,7 +31,8 @@ export const reviewDraftKey = (jobId: string, revision: string) => `observation-
 export function saveReviewDraft(key: string, draft: ReviewDraft) {
   try { setStoredItem(key, JSON.stringify(draft)); removeOlderRevisions(key); } catch { /*review works without browser storage*/ }
 }
-export function loadReviewDraft(key: string, review: ObservationReview, excluded: string[]): ReviewDraft | null {
+export type ReviewSessionSource = Pick<ObservationReview, "frames" | "revision" | "settings" | "settings_sources" | "excluded_frames">;
+export function loadReviewDraft(key: string, review: ReviewSessionSource, excluded: string[]): ReviewDraft | null {
   try { return validateReviewDraft(JSON.parse(localStorage.getItem(key) ?? "null"), review, excluded); }
   catch { return null; }
 }
@@ -58,7 +59,7 @@ export function draftFromSelection(review: ObservationReview, excluded: string[]
       planetChoice: { name: settings.planet_name, source: "confirmed" } }, review, excluded);
   } catch { return null; }
 }
-function validateReviewDraft(draft: ReviewDraft | null, review: ObservationReview, excluded: string[]): ReviewDraft | null {
+function validateReviewDraft(draft: ReviewDraft | null, review: ReviewSessionSource, excluded: string[]): ReviewDraft | null {
   try {
     if (!draft || !["frames", "stars"].includes(draft.step) || !Number.isInteger(draft.index)
       || draft.index < 0 || draft.index >= review.frames.length) return null;
@@ -120,7 +121,7 @@ function validateReviewDraft(draft: ReviewDraft | null, review: ObservationRevie
 type ReviewSession = { frames: Pick<ObservationReview["frames"][number], "path" | "width" | "height" | "observed_at">[];
   draft: ReviewDraft; excluded: string[]; source?: "server" | "browser" };
 const sessionKey = (jobId: string) => `observation-session:${jobId}`;
-export function saveReviewSession(jobId: string, review: ObservationReview, draft: ReviewDraft, excluded: string[], source: "server" | "browser" = "server") {
+export function saveReviewSession(jobId: string, review: ReviewSessionSource, draft: ReviewDraft, excluded: string[], source: "server" | "browser" = "server") {
   saveReviewDraft(reviewDraftKey(jobId, review.revision), draft);
   try {
     setStoredItem(sessionKey(jobId), JSON.stringify({
@@ -130,7 +131,7 @@ export function saveReviewSession(jobId: string, review: ObservationReview, draf
 }
 
 //carry review only when frames match
-export function restoreReviewSession(jobId: string, review: ObservationReview, source?: "server" | "browser"): { draft: ReviewDraft; excluded: string[] } | null {
+export function restoreReviewSession(jobId: string, review: ReviewSessionSource, source?: "server" | "browser"): { draft: ReviewDraft; excluded: string[] } | null {
   try {
     const saved = JSON.parse(localStorage.getItem(sessionKey(jobId)) ?? "null") as ReviewSession | null;
     if (!saved || !Array.isArray(saved.frames) || saved.frames.length !== review.frames.length || !Array.isArray(saved.excluded)) return null;
@@ -188,7 +189,7 @@ export function clearObservationDrafts(jobId: string) {
 }
 
 //first transfer keeps other computer exclusions
-export function seedReviewSession(jobId: string, review: ObservationReview) {
+export function seedReviewSession(jobId: string, review: ReviewSessionSource) {
   if (restoreReviewSession(jobId, review)) return;
   let excluded = review.excluded_frames ?? [];
   try {

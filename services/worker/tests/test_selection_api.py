@@ -61,6 +61,37 @@ class SelectionStartTests(unittest.TestCase):
         with self.assertRaises(ValidationError):
             StartReductionRequest(observer_code="TEST")
 
+    def test_archive_review_handoff_preserves_session_without_calibration_report(self):
+        from app.frame_exclusions import save_exclusions
+        review = self.main.observation_review(self.job)
+        revision = self.main.review_revision(review)
+        save_exclusions(self.root, review, revision, ["three.fits"])
+        keys = {"frames", "revision", "settings", "settings_sources", "excluded_frames"}
+        with patch.object(self.main, "calibration_review", wraps=self.main.calibration_review) as report:
+            for provider in ("eso", "noirlab"):
+                source = self.root / f"{provider}-source.json"
+                provenance = self.dataset / f"{provider}-provenance.json"
+                source.write_text("{}")
+                provenance.write_text("{}")
+                full = self.main.get_review(self.job, None, prepare=False)
+                self.assertIn("calibration_review", full)
+                report.reset_mock()
+                seed = self.main.get_review(self.job, None, prepare=False, handoff=True)
+                self.assertEqual(seed, {key: full[key] for key in keys})
+                self.assertEqual(seed["excluded_frames"], ["three.fits"])
+                report.assert_not_called()
+                with patch.object(self.main.input_retention, "status", return_value={"expired": True}):
+                    with self.assertRaises(HTTPException) as error:
+                        self.main.get_review(self.job, None, prepare=False, handoff=True)
+                    self.assertEqual(error.exception.status_code, 410)
+                with patch.object(self.main.frame_preparation, "start", return_value={}), \
+                     patch.object(self.main.frame_preparation, "enrich", side_effect=lambda current, _: current):
+                    self.assertIn("calibration_review", self.main.get_review(self.job, None, handoff=True))
+                report.assert_called_once()
+                source.unlink()
+                provenance.unlink()
+            self.assertIn("calibration_review", self.main.get_review(self.job, None, prepare=False, handoff=True))
+
     def test_target_advisory_routes_to_shared_runtime_and_busy_only_requests_a_retry(self):
         from app.exotic_reduction import TargetCheckBusy
         request = TargetCheckRequest(reference_file="frame.fits", revision="a" * 64, target=(63, 48))

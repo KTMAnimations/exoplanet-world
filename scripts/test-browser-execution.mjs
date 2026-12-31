@@ -1206,6 +1206,25 @@ test('a browser inspection failure can transfer its verified original to Server 
 });
 
 
+test('only background directory copies request review choices and still verify the manifest', async () => {
+  const id = crypto.randomUUID();
+  for (const preparedOnly of [true, false]) {
+    const h = browserAdapter({ networkOverride: async url => {
+      if (url.includes('/browser-source')) return Response.json({ version: 2 }, { headers: {
+        'x-browser-source-receipt': 'verified', 'x-observation-name': 'NOIRLab-test.zip', 'x-observation-size': '42',
+      } });
+      if (url.endsWith('/execution')) return Response.json({ busy: false, workspace: null });
+      if (url.includes('/review?')) return Response.json({ frames: [] });
+    } });
+    h.useSavedRecords([]);
+    await assert.rejects(h.workspace.importObservation(id, preparedOnly, false), /Invalid original frame manifest/);
+    assert.deepEqual(h.networkCalls.filter(call => call.url.includes('/review?')).map(call => call.url),
+      [`/api/jobs/${id}/review?prepare=false${preparedOnly ? '&handoff=true' : ''}`]);
+    assert.equal(h.workspace.jobs.has(id), false);
+    h.workspace.dispose();
+  }
+});
+
 test('restoring a server handoff releases browser activity before announcing Ready to the review', async()=>{
   const id='11111111-1111-4111-8111-111111111111';
   const h=browserAdapter({networkOverride:async url=> {
