@@ -168,6 +168,18 @@ class DirectoryPrefetchTests(unittest.TestCase):
                 response = client.get(url + f"?frame=0&selection={selected['id']}", headers=headers)
                 self.assertEqual(response.content, b"data")
                 self.assertEqual(response.headers["x-browser-source-sha256"], hashlib.sha256(b"data").hexdigest())
+                large = bytes(range(256)) * 4096 + b"last"
+                digest = hashlib.sha256(large).hexdigest()
+                cache.write(selected["files"][1], large, digest)
+                frame_url = url + f"?frame=1&selection={selected['id']}"
+                response = client.get(frame_url, headers=headers)
+                self.assertEqual(response.content, large)
+                self.assertEqual(response.headers["content-length"], str(len(large)))
+                self.assertEqual(response.headers["cache-control"], "private, no-store")
+                part = client.get(frame_url, headers={**headers, "Range": "bytes=524285-1048578"})
+                self.assertEqual(part.status_code, 206)
+                self.assertEqual(part.content, large[524285:1048579])
+                self.assertEqual(part.headers["x-browser-source-sha256"], digest)
                 (root / "lco-source.json").unlink()
                 waiting = client.get(url, headers=headers)
                 self.assertEqual(waiting.status_code, 202)

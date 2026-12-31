@@ -400,6 +400,11 @@ def restore_observation_inputs(job_id: UUID, _: Auth, observer_code: Annotated[s
     return queue_input_restore(str(job_id), observer_code, account=account)
 
 
+class _BrowserFrameResponse(FileResponse):
+    #reduce thread switches for large frames
+    chunk_size = 512 * 1024
+
+
 @app.get("/jobs/{job_id}/browser-prefetch")
 async def prefetch_browser_source(job_id: UUID, request: Request, _auth: Auth, frame: int | None = None,
                                   selection: str | None = None, token: str | None = None):
@@ -424,7 +429,7 @@ async def prefetch_browser_source(job_id: UUID, request: Request, _auth: Auth, f
                                      media_type="application/zip", headers={"Cache-Control": "private, no-store", "X-Accel-Buffering": "no"})
         if frame is not None:
             path, record = await asyncio.to_thread(original, root, frame, selection)
-            return FileResponse(path, media_type="application/fits", stat_result=path.stat(), headers={
+            return _BrowserFrameResponse(path, media_type="application/fits", stat_result=path.stat(), headers={
                 "X-Browser-Source-Sha256": record["sha256"], "Cache-Control": "private, no-store"})
         return JSONResponse(await asyncio.to_thread(status, root, job.state.value), headers={"Cache-Control": "private, no-store"})
     except SelectionPending as error:
@@ -497,7 +502,7 @@ def export_browser_source(job_id: UUID, _auth: Auth, disk: bool = False, frame: 
             input_retention.touch(root)
             if frame is not None:
                 original, record = input_file(root, frame, source_sha256 or '', provider=provider)
-                return FileResponse(original, media_type='application/fits', stat_result=original.stat(),
+                return _BrowserFrameResponse(original, media_type='application/fits', stat_result=original.stat(),
                     headers={'X-Browser-Source-Sha256': record['sha256'], 'Cache-Control': 'private, no-store'})
             descriptor = directory_source(root, provider=provider)
             return JSONResponse(descriptor, headers={'X-Browser-Source-Sha256': descriptor['source_sha256'],

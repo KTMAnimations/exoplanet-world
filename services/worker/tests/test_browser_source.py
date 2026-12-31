@@ -126,10 +126,16 @@ class BrowserSourceTests(unittest.TestCase):
                 self.assertEqual(response.json(), expected)
                 self.assertEqual(response.headers['x-browser-source-size'], str(expected['source_size']))
                 for frame in expected['files']:
-                    response = client.get(path + f'&frame={frame["index"]}&source_sha256={expected["source_sha256"]}', headers=headers)
+                    frame_path = path + f'&frame={frame["index"]}&source_sha256={expected["source_sha256"]}'
+                    response = client.get(frame_path, headers=headers)
                     self.assertEqual(response.status_code, 200)
                     self.assertEqual(response.content, (root / 'dataset' / frame['path']).read_bytes())
                     self.assertEqual(hashlib.sha256(response.content).hexdigest(), response.headers['x-browser-source-sha256'])
+                    part = client.get(frame_path, headers={**headers, 'Range': 'bytes=-8'})
+                    self.assertEqual(part.status_code, 206)
+                    self.assertEqual(part.content, response.content[-8:])
+                    self.assertEqual(part.headers['x-browser-source-sha256'], response.headers['x-browser-source-sha256'])
+                    self.assertEqual(part.headers['cache-control'], 'private, no-store')
                 self.assertEqual(client.get(path + '&frame=0&source_sha256=' + 'b'*64, headers=headers).status_code, 409)
                 self.assertEqual(client.get(path + '&frame=10000&source_sha256=' + expected['source_sha256'], headers=headers).status_code, 409)
                 self.assertFalse(list(root.glob('browser-source-*')))
