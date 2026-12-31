@@ -436,7 +436,8 @@ test("a run cut off by a reload is restored each time, and a failed run is run a
   assert.deepEqual(autoStep(working, { state: "failed", error: "NASA recognizes the selected identity but has no transiting-planet parameter row." }, undefined),
     { kind: "settle", state: "review", note: "NASA recognizes the selected identity but has no transiting-planet parameter row." });
   //stale page files hold queue until reload
-  assert.deepEqual(autoStep(working, { state: "failed", error: "Scientific files unavailable. Reload this page." }, undefined), { kind: "wait", message: "Reload this page to continue" });
+  assert.deepEqual(autoStep(working, { state: "failed", error: "Scientific files unavailable. Reload this page." }, undefined),
+    { kind: "wait", message: "Reload this page to continue", needsReload: true });
   assert.deepEqual(autoFailure({ error: "The site was updated while this observation was open. Try again to restore it.", message: "Browser science stopped" }), { kind: "retry" });
   assert.deepEqual(autoFailure({ error: "EXOTIC reduction failed: LostTarget: EXOTIC lost the target star in 57 of 60 frames: it was measuring empty sky." }), { kind: "data", reason: "Target lost" });
 });

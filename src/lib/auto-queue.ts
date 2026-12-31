@@ -695,7 +695,7 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
 
 //next queue step from observation status
 export type AutoStep =
-  | { kind: "wait"; message: string }
+  | { kind: "wait"; message: string; needsReload?: true }
   | { kind: "open" }                      //open and inspect in this browser
   | { kind: "review" }                    //run review steps
   | { kind: "restore"; count: "attempts" | "interruptions" } //restore failed browser run and rerun
@@ -725,7 +725,7 @@ function failedStep(item: AutoQueueItem, job: JobFacts, where: "local" | "accoun
     return { kind: "restore", count: "attempts" };
   if (failure.kind === "data") return { kind: "settle", state: "failed", note, bad: failure.reason };
   if (failure.kind === "person") return { kind: "settle", state: "review", note };
-  if (failure.kind === "reload") return { kind: "wait", message: "Reload this page to continue" };
+  if (failure.kind === "reload") return { kind: "wait", message: "Reload this page to continue", needsReload: true };
   if (where === "account" && (needsRoom(job) || deliveryDelayed(job))) return { kind: "again", delivery: true };
   if (failure.kind === "interrupted" && where === "local") {
     return (item.interruptions ?? 0) < AUTO_INTERRUPTIONS ? { kind: "restore", count: "interruptions" } : { kind: "settle", state: "failed", note };

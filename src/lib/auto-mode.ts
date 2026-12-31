@@ -109,7 +109,7 @@ export function releaseAutoItem(userId: string, id: string) {
 }
 
 //live queue state published by running tab
-export type AutoLaneStage = { id: string; message: string; percent: number | null; reviewing: boolean; headless: boolean };
+export type AutoLaneStage = { id: string; message: string; percent: number | null; reviewing: boolean; headless: boolean; needsReload?: boolean };
 //import step shown to the user
 export type AutoImportStage = { importing: { name: string; night?: string } | null; note: string | null };
 export type AutoStage = { userId: string; elsewhere: boolean; lanes: AutoLaneStage[]; imports: AutoImportStage };

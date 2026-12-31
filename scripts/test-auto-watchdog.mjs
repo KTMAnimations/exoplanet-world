@@ -122,8 +122,9 @@ test("a held unattended tab wakes on drain and rechecks work and input before re
   const code = ts.transpileModule(readFileSync(new URL("../src/components/auto-watchdog.tsx", import.meta.url), "utf8"), {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText;
-  for (const interrupt of ["none", "input", "dialog", "fit", "offline", "elsewhere", "deployment"]) {
-    const stage = { lanes: [{ id: "one" }], imports: { importing: {} } };
+  for (const interrupt of ["none", "retired worker", "input", "dialog", "fit", "offline", "elsewhere", "deployment"]) {
+    const waiting = interrupt === "none" ? [] : [{ id: "retired", needsReload: true }];
+    const stage = { lanes: [{ id: "one" }, ...waiting], imports: { importing: {} } };
     const tab = new EventTarget(), page = { visibilityState: "hidden" };
     const refs = [], effects = [], scheduled = new Map();
     let moving = false, reloads = 0, cursor = 0, blocked = false, online = true, updating = false;
@@ -163,7 +164,7 @@ test("a held unattended tab wakes on drain and rechecks work and input before re
     render();
     await fire(MINUTE);
     assert.equal(moving, true);
-    stage.lanes = [];
+    stage.lanes = waiting;
     render();
     assert.deepEqual([...scheduled.values()], [MINUTE]);
     stage.imports.importing = null;
@@ -179,8 +180,9 @@ test("a held unattended tab wakes on drain and rechecks work and input before re
       render();
       await fire(1500);
     }
-    assert.equal(reloads, Number(interrupt === "none"), interrupt);
-    assert.equal(moving, interrupt === "none" || interrupt === "fit", interrupt);
+    const expected = interrupt === "none" || interrupt === "retired worker";
+    assert.equal(reloads, Number(expected), interrupt);
+    assert.equal(moving, expected || interrupt === "fit", interrupt);
     for (const entry of effects) entry?.clean?.();
     assert.equal(scheduled.size, 0);
   }

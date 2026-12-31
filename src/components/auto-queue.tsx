@@ -149,7 +149,8 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   const driving = owner && enabled && loaded && !updating && !moving && turn.delivery ? [...lanes, turn.delivery] : lanes;
 
   //archive picks imported one at time
-  const canImport = !updating && (!moving || lanes.length > 0) && turn.canImport(lanes);
+  const canImport = !updating && (!moving || lanes.some(item => !stage?.lanes.find(lane => lane.id === item.id)?.needsReload))
+    && turn.canImport(lanes);
   const [importTick, setImportTick] = useState(0);
   const importing = useRef(false);
   const importAfter = useRef<ReturnType<typeof autoImportPause> | null>(null);
@@ -484,9 +485,10 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
     : step.kind === "review" && reviewMessage ? reviewMessage : step.kind === "open" ? autoOpeningMessage(opening) : "Opening";
   const percent = step.kind === "wait" || step.kind === "open" ? reductionProgress(message)?.percent ?? null : null;
   const headless = reviewing && !hosted;
+  const needsReload = step.kind === "wait" && Boolean(step.needsReload);
   useEffect(() => {
-    setAutoLaneStage(id, { id, message, percent, reviewing, headless });
-  }, [id, message, percent, reviewing, headless]);
+    setAutoLaneStage(id, { id, message, percent, reviewing, headless, needsReload });
+  }, [id, message, percent, reviewing, headless, needsReload]);
   useEffect(() => () => setAutoLaneStage(id, null), [id]);
 
   //only one review copy takes steps

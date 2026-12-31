@@ -23,7 +23,8 @@ export function AutoWatchdog({ user, jobs, browserJobs }: { user: { id: string }
   const lanes = stage?.lanes.map(lane => lane.id).join() ?? "";
   const laneMessages = stage?.lanes.map(lane => `${lane.id.slice(0, 8)} ${lane.message}`).join(" ; ") ?? "";
   const laneProgress = new Map(stage?.lanes.map(lane => [lane.id, `${lane.message}|${lane.percent ?? ""}`]) ?? []);
-  const moving = useAutoMoving(), occupied = Boolean(lanes || stage?.imports.importing || autoFitting(browserJobs));
+  //reload waits cannot block their own recovery
+  const moving = useAutoMoving(), occupied = Boolean(stage?.lanes.some(lane => !lane.needsReload) || stage?.imports.importing || autoFitting(browserJobs));
   const wake = useRef<(() => void) | null>(null);
   const latest = useRef({ items, imports, jobs, browserJobs, updating, elsewhere: Boolean(stage?.elsewhere), lanes, laneMessages, laneProgress, occupied });
   useEffect(() => { latest.current = { items, imports, jobs, browserJobs, updating, elsewhere: Boolean(stage?.elsewhere), lanes, laneMessages, laneProgress, occupied }; });
