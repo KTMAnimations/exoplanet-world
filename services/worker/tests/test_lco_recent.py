@@ -104,6 +104,32 @@ class LcoRecentTests(unittest.TestCase):
             state.update(runs=None, checked=0, retry_after=float("inf"))
             self.assertEqual(archive.listing(limit=12)["runs"], [])
 
+    def test_restore_reuses_target_labels_without_skipping_any_run_checks(self):
+        original = self.populated_archive()
+        item = original.sequences["fixture"]
+        runs = item["runs"]
+        runs[0]["frames"] = 4
+        runs[1]["incomplete"] = True
+        runs[2]["camera"] = "other"
+        runs[3]["filter"] = "R"
+        runs[4]["night"] = "2024-01-01"
+        runs[5]["target"] = "not in the catalog"
+        runs[6]["calibrated"] = False
+        expected = [value for run in runs if (value := public_run(run, item["query"], item["checked"])) is not None]
+        self.assertEqual(len(expected), 33)
+        original._save()
+        restored = self.archive()
+        with patch("app.lco_recent.archive_target", wraps=archive_target) as identify:
+            restored._load()
+            identify.assert_called_once_with(runs[0]["target"])
+        saved = next(iter(restored.sequences.values()))
+        self.assertEqual(saved["runs"], expected)
+        self.assertIsNot(saved["query"], saved["runs"][0]["query"])
+        data, _, aliases = catalog()
+        with patch("app.lco_recent.catalog", return_value=(dict(data), {}, aliases)):
+            self.assertEqual(restored.listing(cached_only=True)["runs"], [])
+        self.assertEqual(len(restored.listing(cached_only=True)["runs"]), 33)
+
     def test_index_larger_than_16_mib_preserves_progress_and_allowance_after_restart(self):
         archive = self.archive()
         archive._load()
@@ -291,6 +317,50 @@ class LcoRecentTests(unittest.TestCase):
             self.assertEqual(save.call_count, 3)
         self.assertEqual(len(json.loads(self.path.read_text())["request_times"]), 3)
         self.assertIsNone(archive.flush_timer)
+
+    def test_repeated_search_does_not_overwrite_a_newer_shared_index(self):
+        first, second = (frame_record(raw_frame(i), query("HAT-P-32")) for i in (1, 2))
+        writer = RecentTargets(self.path)
+        writer.observe([first])
+        reader = RecentTargets(self.path)
+        reader._load()
+        writer.observe([second])
+        writer.close()
+        latest = self.path.read_bytes()
+        with patch.object(reader, "_save", wraps=reader._save) as save:
+            reader.observe([first, first])
+            self.assertIsNone(reader.flush_timer)
+            reader.close()
+            save.assert_not_called()
+        self.assertEqual(self.path.read_bytes(), latest)
+        restored = RecentTargets(self.path)
+        restored._load()
+        self.assertEqual(next(iter(restored.sequences.values()))["latest"], second["observed_at"])
+
+    def test_older_frames_still_save_new_sequences_and_history(self):
+        archive = RecentTargets(self.path)
+        latest = frame_record(raw_frame(3), query("HAT-P-32"))
+        earlier = frame_record(raw_frame(2, instrument_id="kb93"), query("HAT-P-32"))
+        with patch("app.lco_recent.SAVE_SECONDS", 0), patch.object(archive, "_save", wraps=archive._save) as save:
+            archive.observe([latest])
+            archive.observe([earlier])
+            self.assertEqual(len(json.loads(self.path.read_text())["sequences"]), 2)
+            archive.histories.clear()
+            archive.observe([earlier])
+            archive.observe([earlier, latest])
+            self.assertEqual(save.call_count, 3)
+            self.assertEqual(len(json.loads(self.path.read_text())["histories"]), 1)
+
+    def test_unchanged_search_retries_failed_checkpoint(self):
+        archive = RecentTargets(self.path)
+        frame = frame_record(raw_frame(), query("HAT-P-32"))
+        with patch.object(archive, "_save", side_effect=OSError("disk busy")):
+            with self.assertRaises(OSError):
+                archive.observe([frame])
+        self.assertTrue(archive.dirty)
+        archive.observe([frame])
+        self.assertFalse(archive.dirty)
+        self.assertEqual(len(json.loads(self.path.read_text())["sequences"]), 1)
 
     def test_daily_budget_cannot_be_reset_by_refresh_or_restart(self):
         archive = self.archive()

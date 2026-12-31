@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 from copy import deepcopy
+from functools import lru_cache
 import json
 import logging
 import hashlib
@@ -55,9 +56,20 @@ def public_run(run, search, checked):
     """publish only fully counted importable streams"""
     try:
         clean = query(**search)
-        _, hosts, _ = catalog()
-        key = archive_host(run["target"])
-        if (key not in hosts or not re.fullmatch(r"[a-f0-9]{64}", run["id"])
+    except (KeyError, ValueError, TypeError):
+        return None
+    return _validated_run(run, clean, checked, _public_target)
+
+
+def _public_target(name):
+    if archive_host(name) in catalog()[1]:
+        return archive_target(name)
+
+
+def _validated_run(run, clean, checked, identify):
+    try:
+        target = identify(run["target"])
+        if (target is None or not re.fullmatch(r"[a-f0-9]{64}", run["id"])
                 or run.get("incomplete") or run.get("import_error")
                 or run.get("provider") != "lco" or run.get("calibrated") is not True
                 or type(run.get("frames")) is not int or run["frames"] < 5
@@ -67,8 +79,8 @@ def public_run(run, search, checked):
             return None
         fields = ("id", "provider", "dataset_scope", "target", "night", "site", "telescope",
                   "camera", "filter", "exposure", "start", "end", "frames", "darks", "calibrated")
-        return {**{field: run[field] for field in fields}, "query": clean,
-                **archive_target(run["target"]),
+        return {**{field: run[field] for field in fields}, "query": dict(clean),
+                **target,
                 "request_ids": run.get("request_ids", []),
                 "checked_at": datetime.fromtimestamp(checked, timezone.utc).isoformat()}
     except (KeyError, ValueError, TypeError):
@@ -151,9 +163,12 @@ class RecentTargets:
                     if not all(isinstance(record[field], str) for field in ("night", "observed_at", "telescope", "camera", "filter")):
                         continue
                 self.entries[key] = {field: item.get(field) for field in ("checked", "offset", "record", "complete")}
+            #reuse labels only during this restore
+            lookup = lru_cache(maxsize=8192)(archive_host)
+            identify = lru_cache(maxsize=8192)(_public_target)
             for item in (saved.get("sequences") or {}).values():
                 clean = query(**item["query"])
-                if archive_host(clean["target"]) not in hosts:
+                if lookup(clean["target"]) not in hosts:
                     continue
                 if not clean["start"] or clean["start"] != clean["end"] or not all(clean.get(field) for field in ("camera", "filter", "site", "telescope_id")):
                     continue
@@ -162,11 +177,19 @@ class RecentTargets:
                     continue
                 runs = item.get("runs")
                 key = sequence_key(clean)
+                validated = None
+                if isinstance(runs, list):
+                    validated = []
+                    #recheck older noncanonical searches as before
+                    canonical = clean == item["query"]
+                    for run in runs:
+                        visible = _validated_run(run, clean, checked, identify) if canonical else public_run(run, clean, checked)
+                        if visible is not None:
+                            validated.append(visible)
                 self.sequences[key] = {"query": clean, "checked": checked,
                     "retry_after": float(item.get("retry_after", 0)),
-                    "runs": [visible for run in runs if (visible := public_run(run, clean, checked)) is not None] if isinstance(runs, list) else None,
+                    "runs": validated,
                     "excluded": max(0, int(item.get("excluded", 0))), "latest": str(item.get("latest", ""))}
-                validated = self.sequences[key]["runs"]
                 self.visible_sequences[key] = (validated, dict(clean), checked, data, validated or [])
             #upgrade old host only cache
             if not self.sequences:
@@ -223,11 +246,11 @@ class RecentTargets:
         #caller holds lock, writes within minute
         if self.load_error:
             return
+        self.dirty = True
         wait = 0 if self.saved_at is None else self.saved_at + SAVE_SECONDS - time.monotonic()
         if wait <= 0:
             self._save()
             return
-        self.dirty = True
         if self.flush_timer is None:
             self.flush_timer = Timer(wait, self._flush)
             self.flush_timer.daemon = True
@@ -260,18 +283,26 @@ class RecentTargets:
         search = query(record["query"]["target"], record["night"], record["night"],
                        "", grouping="night",
                        camera=record["camera"], filter=record["filter"], site=site, telescope_id=telescope)
-        item = self.sequences.setdefault(sequence_key(search), {"query": search, "checked": 0,
-                                                         "retry_after": 0, "runs": None, "excluded": 0, "latest": ""})
+        key = sequence_key(search)
+        item = self.sequences.get(key)
         latest = record["observed_at"]
+        if item is None:
+            self.sequences[key] = {"query": search, "checked": 0, "retry_after": 0, "runs": None, "excluded": 0, "latest": latest}
+            return True
         if latest > item.get("latest", ""):
             item["latest"] = latest
             if item["checked"] and latest > max((run["end"] for run in item.get("runs") or []), default=""):
                 item.update(checked=0, retry_after=0, runs=None)
+            return True
+        return False
 
     def _schedule_history(self, record):
-        self.histories.setdefault(sequence_key({"target": record["query"]["target"]}),
-            {"target": record["query"]["target"], "host": host_key(record["target"]),
-            "offset": 0, "checked": 0, "done": False, "retry_after": 0})
+        key = sequence_key({"target": record["query"]["target"]})
+        if key in self.histories:
+            return False
+        self.histories[key] = {"target": record["query"]["target"], "host": host_key(record["target"]),
+                               "offset": 0, "checked": 0, "done": False, "retry_after": 0}
+        return True
 
     def _discover_raw(self, raw):
         record = target_record(raw)
@@ -700,6 +731,7 @@ class RecentTargets:
         #host searches add metadata for free
         with self.lock:
             self._load()
+            changed = False
             for frame in frames:
                 raw = {"id": frame["id"], "filename": frame["filename"], "observation_date": frame["observed_at"],
                        "public_date": "2000-01-01T00:00:00Z", "observation_day": frame["night"],
@@ -710,14 +742,18 @@ class RecentTargets:
                 record = target_record(raw)
                 if record is None:
                     continue
-                self._enqueue(record, frame["site"], frame["telescope_id"])
-                self._schedule_history(record)
+                if self._enqueue(record, frame["site"], frame["telescope_id"]):
+                    changed = True
+                if self._schedule_history(record):
+                    changed = True
                 key = host_key(record["target"])
                 current = self.entries.get(key, {}).get("record")
                 if current is None or record["observed_at"] > current["observed_at"]:
                     self.entries[key] = {"record": record, "checked": time.time(), "offset": 0, "complete": True}
                     self.updated_at = datetime.now(timezone.utc).isoformat()
-            self._changed()
+                    changed = True
+            if changed or (self.dirty and self.flush_timer is None):
+                self._changed()
 
 
 recent_targets = RecentTargets()
