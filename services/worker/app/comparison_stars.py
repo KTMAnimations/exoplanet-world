@@ -567,6 +567,10 @@ def recommend(data, raw, header, wcs, target, filter_name, method, event, progre
         try:
             psf = measure_star(data, float(x), float(y), raw=raw, saturation=limit, min_snr=5)
         except ValueError as exc:
+            if (soi and entry["source"] == "Image" and _column_streak(data, pixel)
+                    and _column_streak(raw, pixel, original=True)):
+                rejected.append({"label": entry["label"], "reason": "single-column detector artifact"})
+                continue
             #keep catalog coords exotic can use
             if entry["source"] == "Image" and str(exc) in {
                 "no detectable star", "too narrow to be a reliable star; possible hot pixel",
@@ -616,6 +620,29 @@ def recommend(data, raw, header, wcs, target, filter_name, method, event, progre
                 "No distinct in-frame candidates found. Choose comparison stars manually.", "target_color": target_color}
 
 
+def _column_streak(data, pixel, *, original=False):
+    """verify an isolated illuminated detector column"""
+    from .soi_registration import SHAPE
+    x, y = pixel
+    if (getattr(data, "shape", None) != SHAPE or not 0 <= x < SHAPE[1] or not 10 <= x % 512 < 502
+            or not 20 <= y < SHAPE[0] - 20):
+        return False
+    stamp = np.asarray(data[y-20:y+21, x-10:x+11], dtype=float)
+    if not np.isfinite(stamp).all():
+        return False
+    side = np.concatenate((stamp[:, :10], stamp[:, 11:]), axis=1)
+    sky = np.median(side)
+    noise = max(.01, 1.4826 * np.median(abs(side - sky)))
+    if side[10:31].max() - sky >= 4 * noise:
+        return False
+    column = (stamp[:, 10] - sky) / noise
+    if column[20] > 12 and np.count_nonzero(column[10:31] > 6) >= 8:
+        return True
+    #persistent line visible before calibration
+    return (column[20] > (4 if original else 10) and np.all(column > 0)
+            and np.count_nonzero(column > (2 if original else 6)) >= 30)
+
+
 def _scaling_identity(reference_file):
     #recheck compressed detector saturation limits
     return {"compressed_scaling": 1} if reference_file.lower().endswith(".fz") else {}
@@ -644,7 +671,7 @@ def candidate_identity(request, wcs_digest, image_digest=None, *, shape=None):
     #candidates come from reference frame alone
     soi = shape == (2028, 2048) and request.reference_file.startswith("science/noirlab-")
     return {**request.model_dump(exclude={"api_key", "spread_frames"}), **_scaling_identity(request.reference_file),
-            **({"soi_rows": 1} if soi else {}),
+            **({"soi_rows": 1, "soi_columns": 1} if soi else {}),
             "wcs_sha256": wcs_digest,
             "image_sha256": image_digest, "version": 8}
 

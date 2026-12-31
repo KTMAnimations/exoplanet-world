@@ -208,9 +208,54 @@ def test_recommendations_drop_only_unambiguous_image_artifacts(tmp_path):
     previous = candidate_identity(request, "wcs")
     current = candidate_identity(request, "wcs", shape=source.shape)
     assert candidate_identity(request, "wcs", shape=(2048, 2048)) == previous
+    assert current["soi_columns"] == 1 and "soi_columns" not in previous
+    assert reference_candidates(dataset, {**previous, "soi_rows": 1}, lambda: previously) == previously
     assert reference_candidates(dataset, previous, lambda: previously) == previously
     assert reference_candidates(dataset, current, lambda: screened) == screened
     assert reference_candidates(dataset, current, Mock(side_effect=AssertionError)) == screened
+
+
+def test_soi_column_rejection_requires_original_and_reduction_evidence():
+    from astropy.wcs import WCS
+    from app.comparison_stars import _column_streak, recommend
+
+    header = {**_header(), "INSTRUME": "soi", "NLLAYOUT": "soi-568"}
+    wcs = WCS(naxis=2)
+    wcs.wcs.crpix = [1024, 1014]
+    wcs.wcs.cdelt = [-.154/3600, .154/3600]
+    wcs.wcs.crval = [15, 20]
+    wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    wcs.wcs.set()
+    raw = np.full(soi_registration.SHAPE, 1999, dtype=np.float32)
+    raw[:, 1::2] += 2
+    data = raw.copy()
+    for image in (raw, data):
+        for x in (100, 160, 220, 280, 340):
+            image[655:666, x] += 30
+        image[660, 220+1] += 18
+    raw[655:666, 160] -= 30
+    raw[640:681, 400] += 6
+    raw[660, 400] += 3
+    data[640:681, 400] += 18
+    raw[660, 340] = np.nan
+    assert not _column_streak(raw, [340, 660], original=True)
+    assert not _column_streak(raw, [400, 660])
+    assert _column_streak(raw, [400, 660], original=True)
+    assert not _column_streak(data[:, :-1], [100, 660])
+    assert not _column_streak(data, [512, 660])
+    assert not _column_streak(data, [2200, 660])
+    entries = [{"sky": wcs.pixel_to_world(x, 660), "source": "Gaia" if x == 280 else "Image",
+                "label": str(x), "magnitude": None} for x in (100, 160, 220, 280, 340, 400)]
+    with patch("app.comparison_stars.image_candidates", return_value=entries), \
+            patch("app.comparison_stars.query_variables", return_value=[]):
+        def choices(h):
+            return recommend(data, raw, h, wcs, [720, 440], "Cousins I", "image", Event(), lambda *_: None)
+        ordinary = choices({**header, "NLROLE": "flat"})
+        screened = choices(header)
+    assert {star["label"] for star in ordinary["stars"]} == {entry["label"] for entry in entries}
+    assert {star["label"] for star in screened["stars"]} == {"160", "220", "280", "340"}
+    assert {entry["label"] for entry in screened["rejected"]
+            if entry["reason"] == "single-column detector artifact"} == {"100", "400"}
 
 
 def test_dim_anchors_are_measured_before_using_the_rigid_fit():
