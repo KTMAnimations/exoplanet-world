@@ -52,12 +52,87 @@ test('verified frames reach client storage before the archive finishes and are n
     download:async(query)=>{const index=Number(query.get('frame'));downloads.push(index);return source(frames[index]);},
     checkpoint:async()=>{checkpoints.push({...saved.files});},
     frameReady:(path,file)=>{assert.equal(checkpoints.at(-1)[path],file);offered.push(path);},
-    pause:async()=>{assert.deepEqual(offered,[frames[0].path]);assert.equal(saved.files[frames[0].path].sha256,digest);assert.equal(finalFrameReady,false);finalFrameReady=true;},
+    pause:async()=>{
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.deepEqual(offered,[frames[0].path]);assert.equal(saved.files[frames[0].path].sha256,digest);assert.equal(finalFrameReady,false);finalFrameReady=true;
+    },
   });
   assert.deepEqual(offered,frames.map(frame=>frame.path));
   assert.deepEqual(downloads,[0,1,2,3,4,5]);
   assert.deepEqual(checkpoints.map(files=>Object.keys(files).length),[1,2,5,6]);
   assert.deepEqual(checkpoints.at(-1),saved.files);
+});
+
+test('growing manifests refill idle slots without waiting for the slowest original', async t => {
+  const saved=initial(), downloads=[], offered=[], polls=[];
+  const slow=Promise.withResolvers();
+  let now=0, active=0, peak=0, pending=true;
+  t.mock.method(performance,'now',()=>now);
+  await prefetchArchive({...defaults(saved),
+    pause:async ms=>{now+=ms;},
+    status:async()=>{
+      polls.push(now);peak=Math.max(peak,active+1);
+      if(polls.length===1)return status(frames.slice(0,4));
+      assert.ok(pending);
+      return status([frames[5],...frames.slice(0,5)],true);
+    },
+    download:async(query,name,signal,bytes,sha256)=>{
+      const index=Number(query.get('frame'));
+      assert.equal(query.get('selection'),selection);
+      assert.equal(name,source(frames[index]).name);
+      assert.equal(bytes,frames[index].bytes);
+      assert.equal(sha256,digest);
+      downloads.push(index);active++;peak=Math.max(peak,active);
+      try {
+        await Promise.resolve();
+        if(index===0){await slow.promise;pending=false;}
+        if(index===5){assert.ok(pending);slow.resolve();}
+        signal.throwIfAborted();
+        return source(frames[index]);
+      }finally{active--;}
+    },
+    frameReady:(path,file)=>{assert.equal(saved.files[path],file);offered.push(path);},
+  });
+  assert.deepEqual(polls,[0,1000]);
+  assert.equal(peak,4);assert.equal(active,0);assert.equal(pending,false);
+  assert.deepEqual(downloads,[0,1,2,3,5,4]);
+  assert.deepEqual(offered.sort(),frames.map(f=>f.path));
+});
+
+test('a changed manifest aborts and drains pending originals before accepting any new files',async()=>{
+  for(const changes of [{selection:'c'.repeat(64)},{provider:'microobservatory'},{total:20},
+    {files:[{...frames[0],sha256:'c'.repeat(64)}]},{files:[{...frames[0],bytes:101}]},
+    {files:[{...frames[0],index:1}]},{files:[{...frames[1],index:0}]}]){
+    const saved=initial(), started=[];
+    let polls=0, drained=false;
+    await assert.rejects(prefetchArchive({...defaults(saved),
+      status:async()=>++polls===1?status([frames[0]]):{...status([frames[0],frames[1]]),...changes},
+      download:async(query,name,signal)=>{
+        started.push(query.get('frame'));
+        try {await new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}));}
+        finally {await new Promise(resolve=>setImmediate(resolve));drained=true;}
+      },
+    }),/sequence changed/);
+    assert.equal(drained,true);assert.deepEqual(started,['0']);assert.deepEqual(saved.files,{});
+  }
+});
+
+test('a failed original cancels a concurrent status request or poll delay',async()=>{
+  for(const step of ['pause','status']){
+    const stalled=Promise.withResolvers(), saved=initial();
+    let polls=0, cancelled=false;
+    const wait=async signal=>{
+      stalled.resolve();
+      try {await new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}));}
+      finally {cancelled=true;}
+    };
+    await assert.rejects(prefetchArchive({...defaults(saved),
+      status:async signal=>++polls===1?status([frames[0]]):wait(signal),
+      pause:async(ms,signal)=>{if(step==='pause')await wait(signal);},
+      download:async()=>{await stalled.promise;throw Error('corrupt input');},
+    }),/corrupt input/);
+    assert.equal(polls,step==='pause'?1:2);assert.equal(cancelled,true);assert.deepEqual(saved.files,{});
+  }
 });
 
 test('a failed group of waiting frames preserves the last saved copy and can resume',async()=>{

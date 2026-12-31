@@ -1559,7 +1559,7 @@ export class BrowserWorkspace {
       const url = `/api/jobs/${id}/browser-prefetch`;
       const preparation = this.prepareDuringDownload(id, signal);
       await prefetchArchive({saved,signal,frameReady:preparation.frameReady,
-        status: async () => readApiResponse<ArchivePrefetchStatus | {pending: true}>(await this.network(url, {cache:"no-store",signal}), "Could not copy downloaded inputs"),
+        status: async transferSignal => readApiResponse<ArchivePrefetchStatus | {pending: true}>(await this.network(url, {cache:"no-store", signal:transferSignal}), "Could not copy downloaded inputs"),
         download: async (query, name, transferSignal, bytes, checksum) => {
           if (!this.hasControl()) throw new Error("Control moved to another tab.");
           if (bytes) await checkBrowserStorage(bytes,0);
@@ -1575,11 +1575,11 @@ export class BrowserWorkspace {
           saved.updatedAt = Date.now();
           await stored("readwrite",store=>store.put(saved),"observation-state");
         },
-        pause: delayMs => new Promise<void>((resolve,reject) => {
-          const abort = () => {cancel();reject(signal.reason);};
-          const cancel = backgroundTimeout(() => {signal.removeEventListener("abort",abort);resolve();},delayMs);
-          signal.addEventListener("abort",abort,{once:true});
-          if (signal.aborted) abort();
+        pause: (delayMs, transferSignal) => new Promise<void>((resolve,reject) => {
+          const abort = () => {cancel();reject(transferSignal.reason);};
+          const cancel = backgroundTimeout(() => {transferSignal.removeEventListener("abort",abort);resolve();},delayMs);
+          transferSignal.addEventListener("abort",abort,{once:true});
+          if (transferSignal.aborted) abort();
         }),
       }).finally(preparation.close);
     })().catch(() => { /*optional overlap with normal transfer available*/ })
