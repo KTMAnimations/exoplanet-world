@@ -107,6 +107,14 @@ const syncDetail = (error: unknown) => {
 const saveDetail = (error: unknown) => apiErrorMessage(error, "Could not save the results");
 //retry delays total about half hour
 const SAVE_RETRY_SECONDS = [10, 20, 40, 80, 160, 300, 300, 300, 300, 300];
+function pauseTransfer(delayMs: number, signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    const abort = () => { cancel(); reject(signal.reason); };
+    const cancel = backgroundTimeout(() => { signal.removeEventListener("abort", abort); resolve(); }, delayMs);
+    signal.addEventListener("abort", abort, { once: true });
+    if (signal.aborted) abort();
+  });
+}
 const originalsReleasedMessage = "This result is saved to your account, so its original frames were removed from this browser. Results and plots are read from your account.";
 //saved results do not need original frames
 const releasedActions = new Set(["cancel", "stop-and-edit", "transit-model", "report", "quick-look"]);
@@ -1582,12 +1590,7 @@ export class BrowserWorkspace {
           saved.updatedAt = Date.now();
           await stored("readwrite",store=>store.put(saved),"observation-state");
         },
-        pause: (delayMs, transferSignal) => new Promise<void>((resolve,reject) => {
-          const abort = () => {cancel();reject(transferSignal.reason);};
-          const cancel = backgroundTimeout(() => {transferSignal.removeEventListener("abort",abort);resolve();},delayMs);
-          transferSignal.addEventListener("abort",abort,{once:true});
-          if (transferSignal.aborted) abort();
-        }),
+        pause: pauseTransfer,
       }).finally(preparation.close);
     })().catch(() => { /*optional overlap with normal transfer available*/ })
       .finally(() => { if (this.archivePrefetch === task) this.archivePrefetch = null; });
@@ -2498,10 +2501,26 @@ export class BrowserWorkspace {
         if (!idleReview) { plate!.generation = generation; this.active = job.id; }
         try {
           await this.register(job);
+          const checkCurrent = () => {
+            controller.signal.throwIfAborted();
+            if (generation !== this.operation || this.jobs.get(job.id) !== job || job.attempt !== context.attempt
+                || job.state !== "ready" || job.serverMode || !this.hasControl()) throw new Error("Reference-frame upload stopped.");
+          };
+          const retryUnavailable = async (response: Response) => {
+            if (![502, 503, 504].includes(response.status) || response.headers.has("Retry-After")) return false;
+            await response.body?.cancel().catch(() => {});
+            await pauseTransfer(1500, controller.signal);
+            checkCurrent();
+            return true;
+          };
+          checkCurrent();
           //inspection may finish before metadata sync
-          await readApiResponse(await this.server(`jobs/${job.id}/status`, this.statusBody(job)), "Could not sync browser readiness");
-          signal?.throwIfAborted();
-          if (generation !== this.operation) throw new Error("Reference-frame upload stopped.");
+          const readiness = this.statusBody(job);
+          const reportReady = () => this.server(`jobs/${job.id}/status`, readiness);
+          const response = await reportReady();
+          //reuse sequence on a lost reply
+          await readApiResponse(await retryUnavailable(response) ? await reportReady() : response, "Could not sync browser readiness");
+          checkCurrent();
           await this.mount(job, true, signal);
           signal?.throwIfAborted();
           const requestedScale = request.pixel_scale;
@@ -2536,10 +2555,25 @@ export class BrowserWorkspace {
           plate!.assisted = true;
           plate!.status = { ...plate!.status, state: "uploading", message: "Sending reference frame to solver…" };
           this.onChange();
-          const result = await readApiResponse<Json>(await this.owned(job, () => this.network(`/api/browser/jobs/${job.id}/solve?${search}`, {
+          const url = `/api/browser/jobs/${job.id}/solve?${search}`;
+          const body = new Blob([image], { type: "application/fits" });
+          const upload = () => this.owned(job, () => this.network(url, {
             method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/fits", "x-browser-device": this.deviceId },
-            body: new Blob([image], { type: "application/fits" }), signal,
-          })), "Could not start plate solving");
+            body, signal,
+          }));
+          const sent = await upload();
+          let result: Json;
+          if (context.solver === "auto" && request.force !== true && await retryUnavailable(sent)) {
+            //check for an accepted upload first
+            const status = await readApiResponse<Json>(await this.network(url, {
+              method: "GET", cache: "no-store", credentials: "same-origin", headers: { "x-browser-device": this.deviceId },
+              signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]),
+            }), "Could not check plate solving");
+            checkCurrent();
+            if (status.request_id === plate!.requestId) result = status;
+            else if (status.state === "idle" && !status.request_id) result = await readApiResponse<Json>(await upload(), "Could not start plate solving");
+            else throw new Error("Could not confirm the reference upload. Try again shortly.");
+          } else result = await readApiResponse<Json>(sent, "Could not start plate solving");
           signal?.throwIfAborted();
           if (generation !== this.operation) throw new Error("Plate solving stopped.");
           if (result.state === "succeeded") {

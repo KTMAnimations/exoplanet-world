@@ -3812,6 +3812,80 @@ test('aborting a local solve interrupts the worker instead of leaving invisible 
   h.workspace.dispose();
 });
 
+const fastPlateTimers = {
+  setTimeout(callback, delay) { return delay === 1500 ? queueMicrotask(callback) : setTimeout(callback, delay); },
+  clearTimeout,
+};
+
+test('a transient readiness failure reuses the sequence once before plate solving', async () => {
+  for (const status of [502, 503, 504, 409, 429, 'persistent', 'retry-after']) {
+    const bodies = [];
+    const h = browserAdapter({ timers: fastPlateTimers, networkOverride: (url, init) => {
+      if (url.endsWith('/status')) {
+        bodies.push(init.body);
+        if (bodies.length === 1 || status === 'persistent') return Response.json({ error: 'Unavailable' }, {
+          status: typeof status === 'number' ? status : 503,
+          headers: status === 'retry-after' ? { 'Retry-After': '15' } : {},
+        });
+      }
+      if (url.includes('/solve?')) return Response.json({ state: 'queued' });
+    } });
+    const result = await startPlate(h);
+    const recovered = [502, 503, 504].includes(status);
+    assert.equal(result.ok, recovered);
+    assert.equal(bodies.length, recovered || status === 'persistent' ? 2 : 1);
+    assert.equal(new Set(bodies).size, 1);
+    assert.equal(h.commands.filter(c => c.command === 'solve-local').length, Number(recovered));
+    h.workspace.dispose();
+  }
+});
+
+test('an unavailable solver reply checks the same request before resending an idle upload', async () => {
+  for (const outcome of ['idle', 'accepted', 'different', 'unreachable', 'persistent', 'forced']) {
+    const calls = [];
+    const h = browserAdapter({ timers: fastPlateTimers, networkOverride: (url, init) => {
+      if (!url.includes('/solve?')) return;
+      calls.push({ url, init });
+      const request = JSON.parse(new URL(url, 'https://example.test').searchParams.get('context'));
+      if (init.method === 'GET') {
+        if (outcome === 'unreachable') return Response.json({ error: 'Unavailable' }, { status: 503 });
+        if (outcome === 'accepted' || outcome === 'different') return Response.json({
+          state: 'solving', request_id: outcome === 'accepted' ? request.request_id : 'another',
+        });
+        return Response.json({ state: 'idle' });
+      }
+      if (calls.length === 1 || outcome === 'persistent') return Response.json({ error: 'Could not synchronize browser results.' }, { status: 503 });
+      return Response.json({ state: 'queued', request_id: request.request_id });
+    } });
+    const response = await h.workspace.fetch(plateUrl, { method: 'POST', body: JSON.stringify({ ...plateRequest, force: outcome === 'forced' }) });
+    assert.equal(response.ok, ['idle', 'accepted'].includes(outcome), outcome);
+    const resend = ['idle', 'persistent'].includes(outcome);
+    assert.deepEqual(calls.map(c => c.init.method), outcome === 'forced' ? ['POST'] : resend ? ['POST', 'GET', 'POST'] : ['POST', 'GET']);
+    assert.equal(new Set(calls.map(c => c.url)).size, 1);
+    if (resend) assert.equal(calls[0].init.body, calls[2].init.body);
+    if (outcome === 'accepted') assert.equal((await response.json()).state, 'solving');
+    h.workspace.dispose();
+  }
+});
+
+test('stopping during a readiness retry cancels the delay before any image is sent', async () => {
+  let waiting = false;
+  const h = browserAdapter({ timers: {
+    setTimeout(callback, delay) {
+      if (delay === 1500) waiting = true;
+      return setTimeout(callback, delay);
+    }, clearTimeout,
+  }, networkOverride: url => url.endsWith('/status') ? Response.json({ error: 'Unavailable' }, { status: 503 }) : undefined });
+  const post = startPlate(h);
+  for (let i = 0; i < 30 && !waiting; i++) await new Promise(setImmediate);
+  assert.equal(waiting, true);
+  await h.workspace.fetch(plateUrl, { method: 'DELETE' });
+  assert.equal((await post).status, 422);
+  assert.equal(h.networkCalls.filter(call => call.url.endsWith('/status')).length, 1);
+  assert.equal(h.workers.length, 0);
+  h.workspace.dispose();
+});
+
 test('Stop during solver preparation prevents a later mount or solve', async () => {
   let releaseStatus;
   const h = browserAdapter({ networkOverride: (url) => url.endsWith('/status') ? new Promise(resolve => { releaseStatus = () => resolve(Response.json({})); }) : undefined });
