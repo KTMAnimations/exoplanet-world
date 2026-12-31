@@ -659,10 +659,14 @@ def prepare_frame(dataset: Path, reference: dict, *, session=None, decoded=None,
 
 
 def calibrate_reference(dataset: Path, reference: dict | None = None) -> tuple[Path, dict]:
+    from .liverpool_metadata import is_liverpool
     reference = reference or reference_context(dataset)
     session = CalibrationSession(dataset)
     inventory = calibration_inventory(dataset, reference, session=session)
-    if not inventory["available"] and not inventory.get("lco_banzai_version") and not any(_flag(session.header(dataset / reference["reference_file"]), key) for key in ("BIASSUB", "DARKSUB", "FLATCOR")):
+    header = session.header(dataset / reference["reference_file"])
+    #prepare validates liverpool pipeline corrections
+    if not (inventory["available"] or inventory.get("lco_banzai_version") or is_liverpool(header)
+            or any(_flag(header, key) for key in ("BIASSUB", "DARKSUB", "FLATCOR"))):
         if inventory["engine"] == "CCDProc unavailable":
             raise ValueError("Calibration service unavailable. Try again later.")
         if any("exposure" in entry["reason"] or "master dark" in entry["reason"] for entry in inventory["skipped"]):

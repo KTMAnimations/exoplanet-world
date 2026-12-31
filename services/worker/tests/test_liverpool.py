@@ -897,6 +897,37 @@ class LiverpoolTests(unittest.TestCase):
                 self.assertEqual([frame["filename"] for frame in published["files"]], [frame["filename"] for frame in run["files"]])
                 self.assertTrue(directory_members(root / "dataset/liverpool-provenance.json", root / "dataset"))
 
+    def test_browser_solve_accepts_verified_pipeline_calibration_without_extra_flats(self):
+        from app.calibration import calibrate_reference
+        from app.reference_context import reference_context
+        from services.browser_runner import engine
+        rise = json.loads((Path(__file__).with_name("fixtures") / "rise-2013-header.json").read_text())["header"]
+        for header, name, missing in [(HEADER, "h_e_20190125_44_286_1_1.fits", "L1STATFL"),
+                                      (rise, "q_e_20130830_1_5060_1_1.fits.gz", "L1STATDA")]:
+            with self.subTest(camera=header["INSTRUME"]), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                dataset = root / "dataset"
+                source = dataset / "science" / name
+                source.parent.mkdir(parents=True)
+                pixels = np.full((header["NAXIS2"], header["NAXIS1"]), 731.25, dtype=np.float32)
+                pixels[2, 3] = 1450.5
+                metadata = fits.Header({k: v for k, v in header.items() if not k.startswith("NAXIS")})
+                fits.writeto(source, pixels, metadata)
+                original = hashlib.sha256(source.read_bytes()).digest()
+                reference = reference_context(dataset, f"science/{name}")
+                request = {**reference, "calibrated": True}
+                exported = engine.export_solve(root, request)
+                np.testing.assert_array_equal(fits.getdata(exported["path"]), pixels)
+                path, report = calibrate_reference(dataset, reference)
+                self.assertEqual(path, source)
+                self.assertTrue(report["existing_calibration"])
+                self.assertEqual(report["applied"], [])
+                self.assertEqual(hashlib.sha256(source.read_bytes()).digest(), original)
+                metadata[missing] = 0
+                fits.writeto(source, pixels, metadata, overwrite=True)
+                with self.assertRaisesRegex(ValueError, "calibration is incomplete"):
+                    engine.export_solve(root, request)
+
     def test_pipeline_calibration_preserves_every_float64_pixel(self):
         from app.calibration import _calibrate_stored
         data = np.array([[0., -5.125, 2.**40, np.nan]], dtype=np.float64)
