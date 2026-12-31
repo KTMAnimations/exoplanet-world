@@ -229,7 +229,7 @@ export function useBrowserWorkspace(user: BrowserUser | null) {
   const release = useCallback((id: string) => {
     const current = controllers.current.get(id);
     if (!current) return true;
-    if (selected.current === id || opening.current.has(id) || current.client.isBusy(id)) return false;
+    if (selected.current === id || opening.current.has(id) || !current.client.canRelease(id)) return false;
     controllers.current.delete(id);
     current.client.dispose();
     setJobs(list => list.map(job => job.id === id && job.controlledHere ? { ...job, controlledHere: undefined } : job));

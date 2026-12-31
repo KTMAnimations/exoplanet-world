@@ -763,6 +763,11 @@ export class BrowserWorkspace {
       key.startsWith(`${id}/plate:`) && ["queued", "uploading", "solving"].includes(String((value as Json)?.state)));
   }
 
+  //let review status outlive inspection
+  canRelease(id: string) {
+    return !this.isBusy(id) && !(this.syncing.has(id) && this.jobs.get(id)?.state === "ready");
+  }
+
   constructor(readonly user: BrowserUser, readonly observationId?: string) { watchUncaughtProblems(); }
 
   private hasControl() {
@@ -2068,7 +2073,9 @@ export class BrowserWorkspace {
       if (operation !== this.operation) return;
       this.active = null;
       this.changed(job, { state: "ready", message: "Ready for frame and star review" });
-      await this.save(job); void this.register(job).catch(() => {});
+      if (job.registered) void this.syncStatus(job);
+      await this.save(job);
+      if (!job.registered) void this.register(job).catch(() => {});
     } catch (error) { if (operation === this.operation) { this.changed(job, { state: "failed", message: failureStage, error: detail(error) }); await this.save(job).catch(() => {}); } }
     finally { if (operation === this.operation) this.active = null; this.onChange(); }
   }
@@ -2162,25 +2169,34 @@ export class BrowserWorkspace {
   private async syncStatus(job: BrowserJob) {
     if (job.preparedOnly || job.serverMode || this.transferring === job.id || this.syncing.has(job.id)) return;
     const attempt = job.attempt;
+    let inspecting = false;
     this.syncing.add(job.id);
     try {
       await this.register(job);
       let idle: string | undefined;
       const reply = await readApiResponse<{ accepted?: boolean; sequence?: number }>(await this.owned(job, () => {
         const body = this.statusBody(job);
+        inspecting = (body.state === "running" || body.state === "queued") && job.progress < 19;
         idle = body.state === "ready" || body.state === "failed" ? JSON.stringify(body) : undefined;
         return this.server(`jobs/${job.id}/status`, body);
       }), "Could not sync browser progress");
       if (reply?.accepted && idle) this.idleReports.set(job, { body: idle, at: Date.now() });
       //continue from the account report count
-      if (reply?.accepted === false && Number.isSafeInteger(reply.sequence) && reply.sequence! >= job.sequence) job.sequence = reply.sequence!;
+      if (job.attempt === attempt && reply?.accepted === false && Number.isSafeInteger(reply.sequence) && reply.sequence! >= job.sequence) job.sequence = reply.sequence!;
       if (job.attempt === attempt && this.jobs.get(job.id) === job && job.state !== "succeeded" && job.syncError) {
         this.changed(job, { syncError: "" }); await this.save(job);
       }
     } catch (error) {
       if (!job.synced && (job.state !== "succeeded" || !job.syncError)) this.changed(job, { syncError: syncDetail(error) });
     }
-    finally { this.syncing.delete(job.id); }
+    finally {
+      this.syncing.delete(job.id);
+      if (this.jobs.get(job.id) === job && job.state === "ready" && this.hasControl()) {
+        //inspection finished during a heartbeat
+        if (inspecting && job.attempt === attempt && job.progress === 18) void this.syncStatus(job);
+        else this.onChange();
+      }
+    }
   }
 
   private statusBody(job: BrowserJob, sequence = ++job.sequence): Json {

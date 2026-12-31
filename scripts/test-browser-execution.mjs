@@ -2306,6 +2306,84 @@ test('a failed fit publishes its outcome as soon as its checkpoint finishes', as
   } finally { h.workspace.dispose(); }
 });
 
+test('inspection publishes ready before auto release even during a running heartbeat', async () => {
+  for (const overlap of [null, 'queued', 'running']) {
+    const reports = [];
+    let releaseHeartbeat, releaseReady;
+    const heartbeat = new Promise(resolve => { releaseHeartbeat = resolve; });
+    const ready = new Promise(resolve => { releaseReady = resolve; });
+    const h = browserAdapter({ networkOverride: async (url, init) => {
+      if (!url.endsWith('/status')) return;
+      const body = JSON.parse(init.body);
+      reports.push(body);
+      await (body.state === 'ready' ? ready : heartbeat);
+      return Response.json({ accepted: true });
+    } });
+    try {
+      if (overlap) {
+        Object.assign(h.job, {state: overlap, progress: overlap === 'queued' ? 0 : 16});
+        void h.workspace.syncStatus(h.job);
+        await new Promise(setImmediate);
+      }
+      await h.workspace.inspect(h.job);
+      assert.equal(h.job.state, 'ready');
+      releaseHeartbeat();
+      await new Promise(setImmediate);
+      assert.deepEqual(reports.map(r => r.state), overlap ? [overlap, 'ready'] : ['ready']);
+      assert.equal(reports.at(-1).sequence, overlap ? 2 : 1);
+      assert.equal(reports.at(-1).progress, 18);
+      assert.equal(reports.at(-1).frameCount, 45);
+      assert.equal(h.workspace.isBusy(h.job.id), false);
+      assert.equal(h.workspace.canRelease(h.job.id), false);
+      let notified = false;
+      h.workspace.onChange = () => { notified = true; };
+      releaseReady();
+      await new Promise(setImmediate);
+      assert.equal(notified, true);
+      assert.equal(h.workspace.canRelease(h.job.id), true);
+      assert.equal(h.workspace.heartbeatDue(h.job), false);
+    } finally { releaseHeartbeat(); releaseReady(); h.workspace.dispose(); }
+  }
+});
+
+test('a delayed inspection update cannot revive a cancelled or replaced review', async () => {
+  for (const change of [{ state: 'cancelled' }, { attempt: 'next', sequence: 0 }, { state: 'running', progress: 19 }]) {
+    const blocked = Promise.withResolvers();
+    let reports = 0;
+    const h = browserAdapter({ networkOverride: async url => {
+      if (!url.endsWith('/status')) return;
+      reports++;
+      await blocked.promise;
+      return Response.json({ accepted: false, sequence: 7 });
+    } });
+    try {
+      Object.assign(h.job, {state: 'running', progress: 16});
+      const reporting = h.workspace.syncStatus(h.job);
+      await new Promise(setImmediate);
+      await h.workspace.inspect(h.job);
+      Object.assign(h.job, change);
+      blocked.resolve();
+      await reporting;
+      await new Promise(setImmediate);
+      assert.equal(reports, 1);
+      if (change.attempt) assert.equal(h.job.sequence, 0);
+    } finally { blocked.resolve(); h.workspace.dispose(); }
+  }
+});
+
+test('a refused review status leaves inspection available for retry without holding the worker', async () => {
+  const h = browserAdapter({ networkOverride: async url => url.endsWith('/status')
+    ? Response.json({ error: 'Account offline' }, { status: 503 }) : undefined });
+  try {
+    await h.workspace.inspect(h.job);
+    await new Promise(setImmediate);
+    assert.equal(h.job.state, 'ready');
+    assert.match(h.job.syncError, /offline/i);
+    assert.equal(h.workspace.canRelease(h.job.id), true);
+    assert.equal(h.workspace.heartbeatDue(h.job), true);
+  } finally { h.workspace.dispose(); }
+});
+
 test('only acknowledged idle statuses share a minute between browser heartbeats', async () => {
   let tick, now = 0, reply = 503;
   const reports = [];
@@ -4040,6 +4118,7 @@ test('the workspace hook releases idle background workers and replaces relinquis
     preparationStatus() {}
     jobs = new Map(); waitingForLock = false; controlTransferred = false; message = 'Ready';
     isBusy() { return this.busy; }
+    canRelease() { return !this.isBusy() && !this.reporting; }
     constructor(user, id) { this.user = user; this.observationId = id; clients.push(this); }
     async initialize() {}
     async importObservation(id) { const job = {id,state:'ready'}; this.jobs.set(id,job);return job; }
@@ -4062,6 +4141,10 @@ test('the workspace hook releases idle background workers and replaces relinquis
   assert.equal(hook.release('background'), false);
   assert.equal(states[0].find(job => job.id === 'background').controlledHere, true);
   background.busy = false;
+  background.reporting = true;
+  assert.equal(hook.release('background'), false);
+  assert.equal(background.disposed, undefined);
+  background.reporting = false;
   assert.equal(hook.release('background'), true);
   assert.equal(background.disposed, true);
   assert.equal(states[0].find(job => job.id === 'background').controlledHere, undefined);
