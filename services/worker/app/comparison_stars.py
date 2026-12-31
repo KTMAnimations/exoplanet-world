@@ -406,7 +406,9 @@ def image_candidates(data, wcs, known, event):
 
 
 def recommend(data, raw, header, wcs, target, filter_name, method, event, progress) -> dict:
+    from .soi_registration import SHAPE, eligible, row_burst
     height, width = data.shape
+    soi = data.shape == SHAPE and eligible(header)
     left, right = solved_columns(wcs, width)
     if not left <= target[0] < right:
         return {"stars": [], "warnings": [], "rejected": [], "message": "Target is outside the solved detector. Select comparison stars manually."}
@@ -517,6 +519,9 @@ def recommend(data, raw, header, wcs, target, filter_name, method, event, progre
         if np.linalg.norm(np.subtract(pixel, target)) < 6:
             rejected.append({"label": entry["label"], "reason": "target position"})
             continue
+        if soi and entry["source"] == "Image" and row_burst(raw, pixel) and row_burst(data, pixel):
+            rejected.append({"label": entry["label"], "reason": "single-row detector artifact"})
+            continue
         notes = []
         flag = str(entry.get("phot_variable_flag", "")).upper()
         if flag == "VARIABLE" or variable[index]:
@@ -608,9 +613,11 @@ def tracking_identity(dataset, reference_file, width, height):
     return scaling
 
 
-def candidate_identity(request, wcs_digest, image_digest=None):
+def candidate_identity(request, wcs_digest, image_digest=None, *, shape=None):
     #candidates come from reference frame alone
+    soi = shape == (2028, 2048) and request.reference_file.startswith("science/noirlab-")
     return {**request.model_dump(exclude={"api_key", "spread_frames"}), **_scaling_identity(request.reference_file),
+            **({"soi_rows": 1} if soi else {}),
             "wcs_sha256": wcs_digest,
             "image_sha256": image_digest, "version": 8}
 
@@ -703,7 +710,7 @@ class ComparisonSuggester:
         if not (0 <= request.target[0] < width and 0 <= request.target[1] < height):
             raise ValueError("Select a target inside this frame.")
         context["candidate_identity"] = candidate_identity(request, hashlib.sha256(wcs_path.read_bytes()).hexdigest(),
-                                                           solved.get("upload_sha256"))
+                                                           solved.get("upload_sha256"), shape=(height, width))
         identity = {**context["candidate_identity"], "excluded_frames": sorted(context["suggestion_excluded_frames"]),
                     **tracking_identity(dataset, request.reference_file, width, height),
                     **({"spread_frames": True} if request.spread_frames else {})}

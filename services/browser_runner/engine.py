@@ -605,7 +605,7 @@ def suggestions(root, request):
         return {"stars": candidates[:10], "warnings": ["No celestial WCS: image-only suggestions. Review the field and run comparison diagnostics before reducing."],
                   "rejected": [], "message": f"Measured {len(candidates[:10])} image-based comparison candidates."}
 
-    result = reference_candidates(root / "dataset", candidate_identity(parsed, digest), compute)
+    result = reference_candidates(root / "dataset", candidate_identity(parsed, digest, shape=data.shape), compute)
     from app.frame_exclusions import load_exclusions
     excluded = load_exclusions(root, read_json(root / "observation-review.json"), parsed.revision)
     result = check_recommendations(root / "dataset", parsed.reference_file, parsed.revision, parsed.target,

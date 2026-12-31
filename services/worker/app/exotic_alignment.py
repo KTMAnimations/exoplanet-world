@@ -12,8 +12,10 @@ import numpy as np
 
 try:
     from .alignment_reference import ReferenceAlignment
+    from .soi_registration import checked_alignment
 except ImportError:
     from alignment_reference import ReferenceAlignment
+    from soi_registration import checked_alignment
 
 
 host_median = None
@@ -57,6 +59,9 @@ class _Registration:
         self.references = OrderedDict()
 
     def find_transform(self, source, target):
+        return checked_alignment(self._match(source, target), source, target)
+
+    def _match(self, source, target):
         #cache only full immutable reference views
         owner = getattr(source, "base", None)
         if (not _registration_plane(owner) or owner.flags.writeable or not owner.flags.owndata

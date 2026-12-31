@@ -205,7 +205,10 @@ def diagnose(dataset, request, frames, event, progress):
                     else:
                         if alignment is None:
                             alignment = ReferenceAlignment(reference)
-                        transform, _ = alignment.find(data)
+                        match = alignment.find(data)
+                        if soi:
+                            match = soi_registration.checked_alignment(match, reference, data, reference_header, header)
+                        transform, _ = match
                 except Exception:
                     check_cancelled(event)
                     if reference.shape != (513, 513) or not is_rise(reference_header) or not is_rise(header):

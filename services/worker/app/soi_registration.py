@@ -1,19 +1,22 @@
 """independently verified soar soi detector registration"""
+from contextvars import ContextVar
 from functools import partial
 from weakref import ref
 
 import numpy as np
 
 
-METHOD = "soi-detectors-v2"
+METHOD = "soi-detectors-v3"
 SHAPE = (2028, 2048)
 _CENTER = 1024 + 1014j
 _cached_reference = None
+_ordinary_soi = ContextVar("ordinary_soi", default=False)
 
 
 def eligible(header):
     return (header.get("NLLAYOUT") in ("soi-563", "soi-568") and header.get("NLROLE") == "science"
-            and header.get("TELESCOP") in ("SOAR 4.1m", "SOAR telescope") and header.get("INSTRUME") == "SOI"
+            and header.get("TELESCOP") in ("SOAR 4.1m", "SOAR telescope")
+            and str(header.get("INSTRUME", "")).strip().upper() == "SOI"
             and header.get("CCDSUM") == "2 2" and header.get("PIXSCALE") == .154)
 
 
@@ -21,6 +24,45 @@ def _same_setup(first, current):
     return (eligible(first) and eligible(current)
             and all(first.get(key) not in (None, "") and first[key] == current.get(key)
                     for key in ("NLLAYOUT", "NLHOST", "NLBAND", "EXPTIME")))
+
+
+def row_burst(data, position):
+    """check for a single illuminated readout row"""
+    if getattr(data, "shape", None) != SHAPE:
+        return False
+    x, y = (round(float(value)) for value in position)
+    if not (0 <= x < SHAPE[1] and 5 <= x % 512 < 507 and 5 <= y < SHAPE[0]-5):
+        return False
+    stamp = np.asarray(data[y-5:y+6, x-5:x+6], dtype=float)
+    if not np.isfinite(stamp).all():
+        return False
+    sky = np.concatenate((stamp[:5], stamp[6:]))
+    background = np.median(sky)
+    noise = max(.01, 1.4826 * np.median(abs(sky - background)))
+    signal = np.maximum(stamp - background, 0.)
+    return (signal[5].max() > 100 * noise and np.count_nonzero(signal[5] > 10 * noise) >= 3
+            and signal[5].sum() > .95 * signal.sum())
+
+
+def _row_controls(data, points):
+    positions = np.asarray(points)
+    if (positions.ndim != 2 or positions.shape[1] != 2 or len(positions) < 4
+            or not np.isfinite(positions).all() or np.ptp(positions[:, 0]) < 24.):
+        return False
+    rows = positions[:, 1]
+    if np.max(abs(rows - np.rint(rows[0]))) > .01:
+        return False
+    return sum(row_burst(data, point) for point in positions) >= max(3, len(positions) * .5)
+
+
+def checked_alignment(match, source, current, first_header=None, header=None):
+    """reject transforms supported only by readout artifacts"""
+    active = _ordinary_soi.get() if first_header is None else _same_setup(first_header, header)
+    if active and source.shape == current.shape == SHAPE and match[1] is not None:
+        before, after = match[1]
+        if _row_controls(source, before) and _row_controls(current, after):
+            raise ValueError("Matching single-row readout artifacts cannot verify the stellar alignment.")
+    return match
 
 
 def _reference(data, extract):
@@ -490,4 +532,11 @@ def register(ordinary, images, filename, first_header, header, x, y, comparisons
         recovered = mosaic_registration(images[1], images[0], first_header, header, [x, y], comparisons, legacy=True)
         if recovered is not None:
             return recovered[0]
+        if _same_setup(first_header, header):
+            #allow ordinary median retry on artifacts
+            token = _ordinary_soi.set(True)
+            try:
+                return ordinary(images, filename)
+            finally:
+                _ordinary_soi.reset(token)
     return ordinary(images, filename)

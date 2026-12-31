@@ -97,6 +97,122 @@ def test_short_shift_verifies_the_target_across_all_registration_paths(tmp_path)
     ordinary.assert_not_called()
 
 
+def _row_field():
+    first = {**_header(), "TELESCOP": "SOAR telescope", "INSTRUME": "soi", "NLLAYOUT": "soi-568"}
+    before = np.column_stack(([125, 150, 167, 698, 1157, 1240, 1621, 1683], np.full(8, 1330.00002)))
+    after = before + [128, -1296]
+    source, current = _amplifiers([], 10), _amplifiers([], 12)
+    for image, controls in ((source, before), (current, after)):
+        for x, y in np.rint(controls).astype(int):
+            image[y, x-3:x+4] += [18000, 23000, 32000, 43000, 29000, 17000, 14000]
+    return first, source, current, before, after
+
+
+def test_row_artifacts_trigger_only_the_verified_soi_alignment_retry():
+    from app.exotic_alignment import _Registration, registration_pair
+
+    first, source, current, before, after = _row_field()
+    assert soi_registration.eligible(first)
+    assert not soi_registration.eligible({**first, "INSTRUME": "OTHER"})
+    assert not soi_registration.eligible({**first, "CCDSUM": "1 1"})
+    bad = object(), (before, after)
+    align = _Registration(SimpleNamespace(find_transform=lambda *_: bad))
+    images = registration_pair([current, source])
+    fallback = object()
+
+    def ordinary(pair, filename):
+        try:
+            return align.find_transform(pair[1], pair[0])[0]
+        except ValueError as exc:
+            assert "single-row" in str(exc)
+            return fallback
+
+    for mismatched in ({"NLHOST": "other"}, {"NLBAND": "B"}, {"INSTRUME": "OTHER"}, {"NLROLE": "bias"}):
+        assert register(ordinary, images, "frame", first, {**first, **mismatched}, 905, 1200, []) is bad[0]
+    assert register(ordinary, images, "frame", first, first, 905, 1200, []) is fallback
+    #never reuse a previous guard
+    assert align.find_transform(source, current) is bad
+    with pytest.raises(RuntimeError):
+        register(Mock(side_effect=RuntimeError), images, "frame", first, first, 905, 1200, [])
+    assert align.find_transform(source, current) is bad
+
+
+def test_real_controls_and_blends_retain_the_original_transform():
+    first, source, current, before, after = _row_field()
+    match = object(), (before, after)
+    stars = _amplifiers(before[:, 0] + 1j * before[:, 1], 2)
+    assert soi_registration.checked_alignment(match, stars, current, first, first) is match
+    assert not soi_registration.row_burst(stars, before[0])
+    blended = stars + np.roll(stars, 3, axis=1)
+    assert not soi_registration.row_burst(blended, before[2])
+    broad = before.copy()
+    broad[0, 1] -= 740
+    broad[1, 1] += 450
+    distributed = object(), (broad, after)
+    assert soi_registration.checked_alignment(distributed, source, current, first, first) is distributed
+    genuine, moved = _drifting_stars()
+    real = object(), (soi_registration._xy(genuine), soi_registration._xy(moved))
+    assert soi_registration.checked_alignment(real, _amplifiers(genuine, 5), _amplifiers(moved, 6),
+                                              first, first) is real
+
+
+def test_readout_rows_cannot_map_selections_or_supply_diagnostics(tmp_path):
+    from app.comparison_diagnostics import diagnose
+    from app.models import ComparisonDiagnosticsRequest
+    from app.star_reference import reduction_coordinates
+
+    first, source, current, before, after = _row_field()
+    images = [(source, first), (current, first)]
+    match = lambda coordinates: np.asarray(coordinates) + [128, -1296]
+    frames = [{"path": "first"}, {"path": "second", "width": 2048, "height": 2028}]
+    request = ComparisonDiagnosticsRequest(reference_file="first", revision="a" * 64,
+                                           target=[305, 1810], comparisons=[[330, 1610], [1660, 1760]])
+    with patch("app.comparison_diagnostics.read_identification_image", side_effect=images), \
+            patch("app.alignment_reference.ReferenceAlignment.find", return_value=(match, (before, after))):
+        result = diagnose(tmp_path, request, frames, Event(), lambda *_: None)
+    assert result["alignment_failures"] == 1
+    assert all("Field tracking unavailable" in point["error"] for point in result["points"][1]["stars"])
+    selection = SimpleNamespace(reference_frame="first", target=request.target, comparisons=request.comparisons)
+    with patch("app.color_camera.read_identification_image", side_effect=images), \
+            patch("astroalign.find_transform", return_value=(match, (before, after))), \
+            pytest.raises(ValueError, match="Could not align"):
+        reduction_coordinates(tmp_path, selection, frames[1])
+
+
+def test_recommendations_drop_only_unambiguous_image_artifacts(tmp_path):
+    from astropy.wcs import WCS
+    from app.comparison_stars import candidate_identity, recommend, reference_candidates
+
+    first, source, _, before, _ = _row_field()
+    wcs = WCS(naxis=2)
+    wcs.wcs.crpix = [1024, 1014]
+    wcs.wcs.cdelt = [-.154/3600, .154/3600]
+    wcs.wcs.crval = [15, 20]
+    wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    wcs.wcs.set()
+    points = [(125, 1330), (220, 1330), (280, 600)]
+    source += _amplifiers([220+1330j, 223+1330j, 280+600j], 7)
+    assert soi_registration.row_burst(source, before[0])
+    with patch("app.comparison_stars._brightest_image_peaks", return_value=points), \
+            patch("app.comparison_stars.query_variables", return_value=[]):
+        def choices(header):
+            return recommend(source, source, header, wcs, [720, 440], "Cousins I", "image", Event(), lambda *_: None)
+        previously = choices({**first, "INSTRUME": "other"})
+        screened = choices(first)
+    assert any(star["pixel"] == [125, 1330] for star in previously["stars"])
+    assert {star["label"] for star in screened["stars"]} == {"Image star 220, 1330", "Image star 280, 600"}
+    assert any(entry["reason"] == "single-row detector artifact" for entry in screened["rejected"])
+    dataset = tmp_path / "dataset"
+    dataset.mkdir()
+    request = SimpleNamespace(reference_file="science/noirlab-abc.fits.fz", model_dump=Mock(return_value={}))
+    previous = candidate_identity(request, "wcs")
+    current = candidate_identity(request, "wcs", shape=source.shape)
+    assert candidate_identity(request, "wcs", shape=(2048, 2048)) == previous
+    assert reference_candidates(dataset, previous, lambda: previously) == previously
+    assert reference_candidates(dataset, current, lambda: screened) == screened
+    assert reference_candidates(dataset, current, Mock(side_effect=AssertionError)) == screened
+
+
 def test_dim_anchors_are_measured_before_using_the_rigid_fit():
     source, current = _drifting_stars()
     image = _amplifiers(source, 4)
