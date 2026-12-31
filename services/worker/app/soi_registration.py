@@ -6,7 +6,7 @@ from weakref import ref
 import numpy as np
 
 
-METHOD = "soi-detectors-v3"
+METHOD = "soi-detectors-v4"
 SHAPE = (2028, 2048)
 _CENTER = 1024 + 1014j
 _cached_reference = None
@@ -31,17 +31,20 @@ def row_burst(data, position):
     if getattr(data, "shape", None) != SHAPE:
         return False
     x, y = (round(float(value)) for value in position)
-    if not (0 <= x < SHAPE[1] and 5 <= x % 512 < 507 and 5 <= y < SHAPE[0]-5):
+    if not (0 <= x < SHAPE[1] and 5 <= x % 512 < 507 and 0 < y < SHAPE[0]-1):
         return False
-    stamp = np.asarray(data[y-5:y+6, x-5:x+6], dtype=float)
+    #retain sky on both sides
+    top = min(max(y-5, 0), SHAPE[0]-11)
+    row = y - top
+    stamp = np.asarray(data[top:top+11, x-5:x+6], dtype=float)
     if not np.isfinite(stamp).all():
         return False
-    sky = np.concatenate((stamp[:5], stamp[6:]))
+    sky = np.concatenate((stamp[:row], stamp[row+1:]))
     background = np.median(sky)
     noise = max(.01, 1.4826 * np.median(abs(sky - background)))
     signal = np.maximum(stamp - background, 0.)
-    return (signal[5].max() > 100 * noise and np.count_nonzero(signal[5] > 10 * noise) >= 3
-            and signal[5].sum() > .95 * signal.sum())
+    return (signal[row].max() > 100 * noise and np.count_nonzero(signal[row] > 10 * noise) >= 3
+            and signal[row].sum() > .95 * signal.sum())
 
 
 def _row_controls(data, points):

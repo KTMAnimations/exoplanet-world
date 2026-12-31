@@ -137,6 +137,24 @@ def test_row_artifacts_trigger_only_the_verified_soi_alignment_retry():
     assert align.find_transform(source, current) is bad
 
 
+@pytest.mark.parametrize("y,edge", [(1, 0), (2026, 2027)])
+def test_edge_row_requires_both_sky_neighbors_and_isolated_signal(y, edge):
+    first, source, current, before, after = _row_field()
+    current[y] = current[34]
+    after[:, 1] = y
+    match = object(), (before, after)
+    assert all(soi_registration.row_burst(current, point) for point in after)
+    with pytest.raises(ValueError, match="single-row"):
+        soi_registration.checked_alignment(match, source, current, first, first)
+    current[edge] = current[y]
+    assert not any(soi_registration.row_burst(current, point) for point in after)
+    assert soi_registration.checked_alignment(match, source, current, first, first) is match
+    current[y] = current[35]
+    after[:, 1] = edge
+    assert not any(soi_registration.row_burst(current, point) for point in after)
+    assert soi_registration.checked_alignment(match, source, current, first, first) is match
+
+
 def test_real_controls_and_blends_retain_the_original_transform():
     first, source, current, before, after = _row_field()
     match = object(), (before, after)
@@ -437,6 +455,7 @@ def test_only_matching_targets_can_reuse_soi_diagnostics(tmp_path):
     saved = {"state": "succeeded", "request": original}
     assert subset_result(saved, {**original, "target": [305, 1800]}, []) is None
     assert subset_result(saved, {**original, "soi_tracking": "soi-detectors-v1"}, []) is None
+    assert subset_result(saved, {**original, "soi_tracking": "soi-detectors-v3"}, []) is None
     assert subset_result(saved, {**original, "soi_tracking": "stale"}, []) is None
 
 
