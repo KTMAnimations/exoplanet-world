@@ -618,6 +618,24 @@ class RecentTargets:
                 self.thread = None
                 self.next_refresh = time.monotonic() + (FAILURE_COOLDOWN if self.error else REFRESH_SECONDS)
 
+    def _ordered_runs(self, data):
+        #caller holds the index lock
+        by_id = {}
+        for key, item in self.sequences.items():
+            source = item.get("runs")
+            cached = self.visible_sequences.get(key)
+            #revalidate only when inputs change
+            if not cached or cached[0] is not source or cached[1] != item["query"] or cached[2] != item["checked"] or cached[3] is not data:
+                visible = [value for run in source or []
+                           if (value := public_run(run, item["query"], item["checked"] or time.time())) is not None]
+                cached = (source, dict(item["query"]), item["checked"], data, visible)
+                self.visible_sequences[key] = cached
+            for run in cached[4]:
+                if run["id"] not in by_id or item["query"].get("request_id"):
+                    by_id[run["id"]] = run
+        self.visible_sequences = {key: value for key, value in self.visible_sequences.items() if key in self.sequences}
+        return sorted(by_id.values(), key=lambda run: (run["start"], run["id"]), reverse=True)
+
     def listing(self, refresh=False, *, limit=None, view="datasets", status="all", search="", sort="newest", minimum_frames=5,
                 maximum_frames=None, ids=None, cached_only=False, encoded=False):
         """encoded returns listing as json text"""
@@ -642,21 +660,7 @@ class RecentTargets:
                        for key, item in self.entries.items() if item.get("record") and key in hosts]
             records.sort(key=lambda item: (item["observed_at"], item["target"]), reverse=True)
             complete = sum(bool(item.get("complete")) for key, item in self.entries.items() if key in hosts)
-            by_id = {}
-            for key, item in self.sequences.items():
-                source = item.get("runs")
-                cached = self.visible_sequences.get(key)
-                #revalidate only when inputs change
-                if not cached or cached[0] is not source or cached[1] != item["query"] or cached[2] != item["checked"] or cached[3] is not data:
-                    visible = [value for run in source or []
-                               if (value := public_run(run, item["query"], item["checked"] or time.time())) is not None]
-                    cached = (source, dict(item["query"]), item["checked"], data, visible)
-                    self.visible_sequences[key] = cached
-                for run in cached[4]:
-                    if run["id"] not in by_id or item["query"].get("request_id"):
-                        by_id[run["id"]] = run
-            self.visible_sequences = {key: value for key, value in self.visible_sequences.items() if key in self.sequences}
-            runs = sorted(by_id.values(), key=lambda run: (run["start"], run["id"]), reverse=True)
+            runs = self._ordered_runs(data)
             ready_hosts = len({run["host"] for run in runs})
             key = re.sub(r"[^a-z0-9]", "", search.lower())
             def matches(text, disposition):
@@ -697,21 +701,34 @@ class RecentTargets:
     def search(self, **search):
         """search every saved dataset after restart"""
         clean = query(**search)
-        snapshot = self.listing(cached_only=True)
-        key = host_key(archive_host(clean["target"]) or clean["target"])
-        def names(run):
-            return {host_key(run[field]) for field in ("host", "target") if run.get(field)}
-        exact = [run for run in snapshot["runs"] if key in names(run)]
-        runs = exact or [run for run in snapshot["runs"] if any(key in name for name in names(run))]
-        runs = [run for run in runs if (not clean["start"] or run["night"] >= clean["start"])
-                and (not clean["end"] or run["night"] <= clean["end"])
-                and all(not clean.get(field) or run["query"].get(field) == clean[field]
-                        for field in ("request_id", "camera", "filter", "site", "telescope_id"))]
-        page = int(clean.get("page") or "0")
-        offset, size = page * 50, 50
-        more = len(runs) > offset + size
-        return {"runs": runs[offset:offset + size], "query": clean, "source_url": SOURCE,
-                "fetched_at": snapshot["fetched_at"], "cached": True, "truncated": more,
+        with self.lock:
+            self._load()
+            if self.load_error:
+                raise ValueError(self.load_error)
+            self._budget()
+            snapshot = self._ordered_runs(catalog()[0])
+            fetched_at = self.updated_at
+            key = host_key(archive_host(clean["target"]) or clean["target"])
+            normalize = lru_cache(maxsize=8192)(host_key)
+            exact, related = [], []
+            for run in snapshot:
+                names = {normalize(run[field]) for field in ("host", "target") if run.get(field)}
+                if key in names:
+                    exact.append(run)
+                elif not exact and any(key in name for name in names):
+                    related.append(run)
+            runs = exact or related
+            runs = [run for run in runs if (not clean["start"] or run["night"] >= clean["start"])
+                    and (not clean["end"] or run["night"] <= clean["end"])
+                    and all(not clean.get(field) or run["query"].get(field) == clean[field]
+                            for field in ("request_id", "camera", "filter", "site", "telescope_id"))]
+            page = int(clean.get("page") or "0")
+            offset, size = page * 50, 50
+            more = len(runs) > offset + size
+            #only copy the returned page
+            selected = deepcopy(runs[offset:offset + size])
+        return {"runs": selected, "query": clean, "source_url": SOURCE,
+                "fetched_at": fetched_at, "cached": True, "truncated": more,
                 **({"next_query": {**clean, "page": str(page + 1)}} if more and page < 999 else {}),
                 **({"previous_query": {**clean, "page": str(page - 1)}} if page else {})}
 

@@ -1,4 +1,5 @@
 import hashlib
+from copy import deepcopy
 from pathlib import Path
 import tempfile
 import time
@@ -44,6 +45,41 @@ class CachedSearchTests(unittest.TestCase):
                 self.assertFalse(set(item['id'] for item in first['runs']) & set(item['id'] for item in second['runs']))
                 self.assertEqual(second['previous_query']['page'],'0')
                 self.assertFalse(second['truncated'])
+
+    def test_cached_search_copies_only_the_page_and_keeps_exact_host_precedence(self):
+        with tempfile.TemporaryDirectory() as directory:
+            index = RecentTargets(Path(directory) / "index.json")
+            index._load()
+            for name, camera, count in (("HAT-P-32", "kb92", 56), ("HAT-P-3", "kb93", 1)):
+                search = query(name, "2020-11-13", "2020-11-13", "123", camera=camera,
+                               filter="V", site="elp", telescope_id="0m4a")
+                frames = [frame_record(raw_frame(i, target_name=name, instrument_id=camera), search) for i in range(1, 8)]
+                run = group_runs(frames)[0]
+                runs = [{**run, "id": hashlib.sha256(f"{name}-{i}".encode()).hexdigest()} for i in range(count)]
+                index.sequences[sequence_key(search)] = dict(query=search, checked=time.time(), retry_after=0,
+                                                            runs=runs, excluded=0, latest=run["end"])
+            self.assertEqual(index.search(target="HAT-P-3", camera="kb92")["runs"], [])
+            self.assertEqual(len(index.search(target="HAT-P-3")["runs"]), 1)
+            with patch("app.lco_recent.deepcopy", wraps=deepcopy) as copy:
+                selected = index.search(target="HAT-P-32", page="1")["runs"]
+                self.assertEqual(len(selected), 6)
+                self.assertEqual(len(copy.call_args.args[0]), 6)
+            selected[0]["query"]["target"] = "another target"
+            selected[0]["request_ids"].append("456")
+            again = index.search(target="HAT-P-32", page="1")["runs"][0]
+            self.assertEqual(again["query"]["target"], "HAT-P-32")
+            self.assertEqual(again["request_ids"], ["123"])
+
+    def test_cached_search_keeps_damaged_checkpoint_for_repair(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "index.json"
+            path.write_text('{"version":1,')
+            index = RecentTargets(path)
+            with self.assertLogs("app.lco_recent", level="WARNING"), self.assertRaisesRegex(ValueError, "preserved"):
+                index.search(target="HAT-P-32")
+            self.assertEqual(path.read_text(), '{"version":1,')
+            path.write_text('{"version":1,"entries":{}}')
+            self.assertEqual(index.search(target="HAT-P-32")["runs"], [])
 
     def test_last_live_result_can_be_read_after_its_refresh_deadline_without_network(self):
         archive = Archive(remember=False)
