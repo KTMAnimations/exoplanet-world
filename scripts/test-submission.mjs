@@ -2112,7 +2112,7 @@ test('a failed observation back in the auto queue is opened as waiting to run ag
   }
 });
 
-test('a run that failed because of its data is labelled bad data with the reason; other failures keep the failed label', () => {
+test('failed measurements need review, bad input times and runtime failures keep distinct labels', () => {
   const queue = {};
   const d = dashboard({}, async () => Response.json({}), queue);
   const row = job => {
@@ -2121,7 +2121,9 @@ test('a run that failed because of its data is labelled bad data with the reason
     return [pill.props.children, pill.props.title, tree.find(node => node.type === 'AutoQueueRow').props.bad];
   };
   const failed = error => ({ id: 'night', state: 'failed', progress: 60, sourceName: 'night.zip', target: 'TRAPPIST-1 e', createdAt: '2026-12-17T00:00:00Z', updatedAt: '2026-12-17T00:00:00Z', artifacts: [], message: 'EXOTIC stopped', error });
-  assert.deepEqual(row(failed('No usable target measurement was found in any retained frame.')), ['bad data', 'Target not measurable', 'Target not measurable']);
+  assert.deepEqual(row(failed('No usable target measurement was found in any retained frame.')), ['Needs review', 'Target not measurable', 'Target not measurable']);
+  assert.deepEqual(row(failed('EXOTIC lost the target star in 12 of 60 frames.')), ['Needs review', 'Target lost', 'Target lost']);
+  assert.deepEqual(row(failed('Frame has invalid exposure timing metadata.')), ['bad data', 'Frame times unusable', 'Frame times unusable']);
   assert.deepEqual(row(failed('The browser science worker stopped. Retry to restore the observation.')), ['failed', undefined, null]);
   assert.deepEqual(row({ ...failed(null), state: 'ready' }), ['ready', undefined, null]);
   //back in queue so stops saying failed

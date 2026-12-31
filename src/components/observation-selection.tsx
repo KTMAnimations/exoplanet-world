@@ -46,7 +46,7 @@ import { reviewerOf } from "@/lib/reviewed-by";
 import settingStyles from "./observation-settings.module.css";
 import { ExclusionSaver, readExclusionDraft, writeExclusionDraft } from "@/lib/frame-exclusion-draft";
 import { assignComparisonLabels, comparisonKey, loadReviewDraft, draftFromSelection, restoreReviewSession, saveReviewSession, reviewDraftKey } from "@/lib/observation-review-draft";
-import { canShowReductionImages, frameReviewIndices, frameWarnings } from "@/lib/frame-review";
+import { canShowReductionImages, frameReviewIndices, frameWarnings, recoverCloudFrames } from "@/lib/frame-review";
 import { CandidateParameters } from "@/components/candidate-parameters";
 import { candidateParametersRequired, isCandidate, validatePlanetParameters } from "@/lib/planet-parameters";
 import { EclipsingBinaryNote } from "@/components/result-caution";
@@ -66,6 +66,7 @@ type Props = {
   headless?: boolean;
   recoverLiverpool?: boolean;
   recheckFrames?: boolean;
+  recovery?: "reference" | "coverage";
   onAuto?: (status: AutoReviewStatus) => void;
 };
 
@@ -114,7 +115,7 @@ function riseReferenceAfterTwilight(frames: ObservationReview["frames"], timed: 
   return times.reduce((best, item) => Math.abs(item.ms - middle) < Math.abs(best.ms - middle) ? item : best).path;
 }
 
-export function ObservationSelection({ job, connected, disabled, onConnect, onStart, localHelper = false, auto = false, headless = false, recoverLiverpool = false, recheckFrames = false, onAuto }: Props) {
+export function ObservationSelection({ job, connected, disabled, onConnect, onStart, localHelper = false, auto = false, headless = false, recoverLiverpool = false, recheckFrames = false, recovery, onAuto }: Props) {
   const fetch = useObservationFetch();
   const execution = useContext(ExecutionContext);
   const loadingMessage = useContext(ObservationLoadingContext);
@@ -154,6 +155,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const automaticFrame = useRef<number | null>(null);
   const pendingPlaybackSave = useRef<(() => void) | null>(null);
   const [selectedReference, setSelectedReference] = useState<string | null>(null);
+  const [realigned, setRealigned] = useState(false);
   const exclusionSaver = useRef<ExclusionSaver | null>(null);
   const [exclusionSaving, setExclusionSaving] = useState(false);
   const [exclusionError, setExclusionError] = useState<string | null>(null);
@@ -853,10 +855,19 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const preparingFrames = Boolean(framePreparation && ["queued", "preparing"].includes(framePreparation.state));
   const frameChecksIncomplete = Boolean(review?.frame_preparation && framePreparation?.state !== "succeeded");
   const reference = retained.find(item => item.path === referencePath);
+  const recovering = auto && headless && execution === "browser" && recovery && job.sourceName?.startsWith("LCO-")
+    && job.reviewedBy !== "person" && planetChoice?.source !== "manual" && !ownParameters && !chosenMidTransit;
+  const realign = recovering && recovery !== "coverage" && !realigned;
+  const restoredClouds = useMemo(() => {
+    if (!recovering || recovery !== "coverage" || !reference || frameChecksIncomplete || pairedTransit || !searchEphemeris?.duration)
+      return new Set<string>();
+    const full = exoticMidpoint(planetTimingTimes, searchEphemeris);
+    return new Set(full?.inside ? recoverCloudFrames(reviewedFrames, excluded, reference, transitWarnings, full.nearest, searchEphemeris.duration) : []);
+  }, [recovering, recovery, reference, frameChecksIncomplete, pairedTransit, searchEphemeris, planetTimingTimes, reviewedFrames, excluded, transitWarnings]);
   const retainedWarnings = useMemo(() => reviewedFrames.flatMap((item, frameIndex) => {
-    const warnings = excludedSet.has(item.path) ? [] : frameWarnings(item, reference, transitWarnings[item.path]);
+    const warnings = excludedSet.has(item.path) || restoredClouds.has(item.path) ? [] : frameWarnings(item, reference, transitWarnings[item.path]);
     return warnings.length ? [{ index: frameIndex, path: item.path, warnings }] : [];
-  }), [reviewedFrames, excludedSet, reference, transitWarnings]);
+  }), [reviewedFrames, excludedSet, reference, transitWarnings, restoredClouds]);
   const frameOptions = useMemo(() => navigationIndices.map(i => <option key={i} value={i}>{i + 1} · {review!.frames[i].name}</option>), [navigationIndices, review]);
   const autoLoading = auto && (!review || !settings) ? <AutoReview onStatus={onAuto} decision={loadError ? { kind: "blocked", message: loadError }
     : { kind: "wait", message: loadingMessage || "Opening images", patience: 20 * 60_000, giveUp: "The observation's images did not open." }} /> : null;
@@ -919,14 +930,17 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     setError("");
   };
 
+  const selectReference = (path: string, image: FramePreview | null) => {
+    setSelectedReference(path);
+    setTargetInputs(["", ""]); setComparisonInputs(["", ""]); setComparisons([]);
+    setComparisonLabels({}); setSuggestedMarkers([]);
+    setMode("target"); setConfirmed(false); setCalibrated(null); setSolution(null); setReferencePreview(image?.resolution === "preview" ? null : image);
+    setReferenceActivity(null); setDiagnosticActivity(null); setError("");
+  };
   const useFrameAsReference = () => {
     if (disabled || preparation || isReference || frame.error || excluded.includes(frame.path)) return;
     if ((targetInputs.some(Boolean) || comparisons.length) && !window.confirm("Changing the reference frame clears your target and comparison stars. You will need to select them again on the new image. Continue?")) return;
-    setSelectedReference(frame.path);
-    setTargetInputs(["", ""]); setComparisonInputs(["", ""]); setComparisons([]);
-    setComparisonLabels({}); setSuggestedMarkers([]);
-    setMode("target"); setConfirmed(false); setCalibrated(null); setSolution(null); setReferencePreview(rawPreview?.resolution === "preview" ? null : rawPreview);
-    setReferenceActivity(null); setDiagnosticActivity(null); setError("");
+    selectReference(frame.path, rawPreview);
   };
 
   const proceedToStars = () => {
@@ -1098,7 +1112,9 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
 
   //auto takes default steps until input needed
   const autoPublished = forecastTransit && (forecastTransit.period !== undefined ? Boolean(pairedTransit) : forecastOffset !== null && Math.abs(forecastOffset) >= 5) ? forecastTransit : null;
-  type AutoStepName = "siblings" | "exclude" | "stars" | "frames" | "reference" | "published" | "warning" | "confirm" | "start";
+  const alternateReference = realign && reference && step === "frames" && !frameChecksIncomplete
+    ? preferredCentralReference(reviewedFrames, [...excluded, reference.path, ...retainedWarnings.map(item => item.path)]) : null;
+  type AutoStepName = "siblings" | "exclude" | "restore-coverage" | "realign" | "stars" | "frames" | "reference" | "published" | "warning" | "confirm" | "start";
   const autoDecision = ((): AutoDecision<AutoStepName> | null => {
     if (!auto) return null;
     const wait = (message: string, patience?: number, giveUp?: string): AutoDecision<AutoStepName> => ({ kind: "wait", message, patience, giveUp });
@@ -1133,7 +1149,19 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     if (!isCandidate(planetName) && planetTimingTimes.length && siblingsChecked !== siblingKey) {
       return wait("Checking for other planets’ transits", 3 * 60_000, "Could not check for other planets’ transits in these frames.");
     }
-    //close too short sequences before frame checks
+    if (headless && recovery && !recovering && !realigned && !autoStarts && !settings.mid_transit_source)
+      return stop("Left for you to review. Check the saved selection before retrying.");
+    const restoreCount = excluded.filter(path => restoredClouds.has(path)).length;
+    if (step === "stars" && (realign || restoreCount || recovering && frameChecksIncomplete))
+      return { kind: "act", step: "frames", key: "recheck", message: "Rechecking frames" };
+    const waitForFrames = () => {
+      if (framePreparation?.state === "failed") return stop(framePreparation.message || preparationError || "Frame checks failed.");
+      if (preparationError) return wait(preparationError, 2 * 60_000, preparationError);
+      return wait(framePreparation?.total ? `Checking frames ${framePreparation.completed} of ${framePreparation.total}` : "Checking frames", 20 * 60_000, "Frame checks stopped making progress.");
+    };
+    if (recovering && frameChecksIncomplete) return waitForFrames();
+    if (restoreCount) return { kind: "act", step: "restore-coverage", key: "restore-coverage", message: "Rechecking transit coverage",
+      note: `Restored ${restoreCount} dim frames with measurable stars` };
     if (tooShort && transitUnusable) return unusable(transitUnusable.bad, transitUnusable.note);
     const archiveTiming = headless && isArchiveSource(job.sourceName) && keptTimes.length === retained.length
       && !ownParameters && !chosenMidTransit && !pairedTransit && siblingTiming?.revision === review.revision ? siblingTiming : null;
@@ -1156,11 +1184,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       return { kind: "act", step: "frames", key: `screen:${excluded.length}`, message: "Rechecking frames" };
     }
     if (step === "frames") {
-      if (review.frame_preparation && framePreparation?.state !== "succeeded") {
-        if (framePreparation?.state === "failed") return stop(framePreparation.message || preparationError || "Frame checks failed.");
-        if (preparationError) return wait(preparationError, 2 * 60_000, preparationError);
-        return wait(framePreparation?.total ? `Checking frames ${framePreparation.completed} of ${framePreparation.total}` : "Checking frames", 20 * 60_000, "Frame checks stopped making progress.");
-      }
+      if (frameChecksIncomplete) return waitForFrames();
       if (!isCandidate(planetName) && planetTimingTimes.length) {
         const timing = siblingTiming;
         if (timing && timing.revision === review.revision && timing.planet === planetName && autoSiblings !== siblingKey) {
@@ -1192,12 +1216,17 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         if (savedReference)
           return stop("The saved reference frame is flagged. Review it before changing the selected stars.");
         const kept = retained.length - flagged.length;
+        if (kept < Math.max(1, review.minimum_fit_frames ?? 1) && flagged.every(path => transitWarnings[path]))
+          return unusable("Too few usable frames", "Possible transits of other planets overlap these frames. Review the predicted times.");
         if (kept < Math.max(1, review.minimum_fit_frames ?? 1)) return stop(`${flagged.length} of ${retained.length} frames are flagged. Excluding them leaves ${kept}, too few for EXOTIC.`);
         return { kind: "act", step: "exclude", key: `exclude:${excluded.length}:${flagged.length}`, message: "Excluding flagged frames",
           note: `${flagged.length} flagged ${flagged.length === 1 ? "frame" : "frames"} excluded` };
       }
       if (frameReviewError) return stop(frameReviewError);
       if (!reference) return stop("No frame can serve as the reference image.");
+      if (realign) return alternateReference
+        ? { kind: "act", step: "realign", key: "realign", message: "Trying a different reference frame", note: "Selected a new reference after losing the target" }
+        : unusable("Target lost", "No other clear reference frame is available.");
       return { kind: "act", step: "stars", key: `stars:${excluded.length}`, message: "Opening star selection" };
     }
     if (!framesReviewed) return { kind: "act", step: "frames", key: `frames:${excluded.length}`, message: "Rechecking frames" };
@@ -1241,6 +1270,13 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   //each step matches a button press
   const takeAutoStep = (name: AutoStepName) => {
     if (name === "siblings") setAutoSiblings(`${review.revision}\n${planetName}`);
+    else if (name === "restore-coverage") changeExclusions(excluded.filter(path => !restoredClouds.has(path)));
+    else if (name === "realign") {
+      if (!alternateReference) return;
+      selectReference(alternateReference, null);
+      setIndex(reviewedFrames.findIndex(item => item.path === alternateReference));
+      setRealigned(true);
+    }
     else if (name === "exclude") {
       const next = [...excluded, ...retainedWarnings.map(item => item.path)];
       changeExclusions(next, freshLiverpool ? riseReferenceAfterTwilight(reviewedFrames, timedFrames, next) : null);

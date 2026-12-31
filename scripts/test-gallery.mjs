@@ -17,7 +17,7 @@ import { readArchive } from "../src/lib/aavso-archive.ts";
 import { archivedFrameCount } from "../src/lib/archived-frame-counts.ts";
 import { zipStream, ZIP_LIMITS } from "../src/lib/zip.ts";
 import { reductionFailure } from "../src/lib/reduction-failure.ts";
-import { autoSavePending, badDataReason } from "../src/lib/auto-queue.ts";
+import { autoSavePending, badDataReason, bulkBadData } from "../src/lib/auto-queue.ts";
 
 const require = createRequire(import.meta.url), views = {}, noop = () => null;
 const source = ts.transpileModule(readFileSync(new URL("../src/components/transit-dashboard.tsx", import.meta.url), "utf8"), {
@@ -32,7 +32,7 @@ vm.runInNewContext(source + "\nexports.card = ContributionCard; exports.gallery 
     if (name === "@/lib/observation-inputs") return { inputExpiryLabel };
     if (name === "@/lib/gallery") return gallery;
     if (name === "@/lib/reduction-failure") return { reductionFailure };
-    if (name === "@/lib/auto-queue") return { autoSavePending, badDataReason };
+    if (name === "@/lib/auto-queue") return { autoSavePending, badDataReason, bulkBadData };
     if (name === "@/components/auto-queue") return new Proxy({
       useAutoRetrying: () => new Set(globalThis.autoRetrying ?? []), useAutoOpening: () => new Set(),
       useAutoBad: () => new Map(), useAutoPickCount: () => 0,

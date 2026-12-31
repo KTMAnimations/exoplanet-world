@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { canShowReductionImages, frameReviewIndices, frameWarnings, skyBackgroundNote } from "../src/lib/frame-review.ts";
+import { canShowReductionImages, frameReviewIndices, frameWarnings, recoverCloudFrames, skyBackgroundNote } from "../src/lib/frame-review.ts";
 import { coordinateString, fetchFinderChart, finderChartApiUrl, finderChartPageUrl, normalizeFinderChart, planetCoordinatesUrl } from "../src/lib/finder-chart.ts";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
@@ -8,6 +8,29 @@ import ts from "typescript";
 import * as finderCharts from "../src/lib/finder-chart.ts";
 import { catalogHost } from "../src/lib/reference-aids.ts";
 import { apiErrorMessage, readApiResponse } from "../src/lib/api-response.ts";
+
+test("cloud recovery needs measurable stars, missing center and both baselines", () => {
+  const time = Date.parse("2026-12-29T08:00:00Z"), mid = time / 86400000 + 2440587.5;
+  const cloud = { star_warning: "Stars 80% fainter than this night's clearest frames; cloud is likely.",
+    star_signal_adu: 51, background_noise_adu: 5 };
+  const frames = [-120, -110, -100, -10, 0, 10, 100, 110, 120].map(minutes => ({
+    path: String(minutes), width: 50, height: 50, observed_at: new Date(time + minutes * 60000).toISOString(),
+    screening: Math.abs(minutes) < 20 ? cloud : undefined,
+  }));
+  const recover = (change = {}, excluded = ["-10", "0", "10"], transits = {}) =>
+    recoverCloudFrames(frames.map(frame => frame.path === "0" ? { ...frame, ...change } : frame), excluded, frames[0], transits, mid, 2);
+  assert.deepEqual(recover(), ["-10", "0", "10"]);
+  assert.deepEqual(recover({}, []), ["-10", "0", "10"]);
+  for (const change of [{ width: 45 }, { error: "bad" }, { warning: "sky" }, { uploaded_warning: "bad" },
+    { calibration_error: "bad" }, { observed_at: "unknown" }, { screening: null },
+    ...[{ star_signal_adu: 50 }, { background_noise_adu: undefined }, { sequence_warning: "sky" }, { rise_warning: "bad" },
+      { star_warning: "Saturated" }].map(data => ({ screening: { ...cloud, ...data } }))])
+    assert.deepEqual(recover(change), []);
+  assert.deepEqual(recover({}, ["-120"]), []);
+  assert.deepEqual(recover({}, ["120"]), []);
+  assert.deepEqual(recover({}, [], { 0: "Another transit" }), []);
+  assert.deepEqual(recover({ screening: null }, []), []);
+});
 
 test('frame preparation reconnects after exhausted network retries without reopening the observation', async () => {
   const source = readFileSync(new URL('../src/components/observation-selection.tsx', import.meta.url), 'utf8');

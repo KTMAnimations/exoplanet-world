@@ -29,6 +29,10 @@ export type AutoQueueItem = {
   interruptions?: number;
   //short reason data failed
   bad?: string;
+  //retain ambiguous stops for review
+  reviewReason?: string;
+  //one fresh automatic selection
+  recovery?: "reference" | "coverage";
   //times assignment was released and reopened here
   reclaims?: number;
   //recover missing browser archive originals
@@ -371,6 +375,21 @@ export function badDataReason(job: { state: string; error?: string | null; messa
   return failure.kind === "data" ? failure.reason : null;
 }
 
+//processing failures cannot establish bad inputs
+const reviewReasons = new Set([
+  "Target lost", "Target not measurable", "Target star not found", "Star field not recognised",
+  "No comparison stars", "No usable reference frame", "Too few usable measurements", "Too few usable frames",
+  "No transit in these frames", "Mid-transit not in these frames", "Too little transit coverage", "Too short for a transit",
+]);
+
+export function bulkBadData(job: JobFacts, queued?: string) {
+  if (!["ready", "failed", "cancelled"].includes(job.state) || job.submission) return null;
+  const reason = badDataReason(job);
+  if (reason === "Target not measurable" && queued === "Target saturated") return queued;
+  if (reviewReasons.has(reason ?? "") || reviewReasons.has(queued ?? "")) return null;
+  return reason ?? queued ?? null;
+}
+
 const OLDER_STOP = /^(Planet not identified\. Enter the full planet designation\.$|No predicted mid-transit of |These frames end about |NASA’s entry pairs .* use an observation that includes it\.$)/;
 const UNASSIGNED_STOP = /Local observation not found\./;
 const SOLVE_STOP = /^(Plate solving failed\.|Plate solving did not finish\.|The target star was not located on the solved image\.)/;
@@ -389,7 +408,8 @@ export function parseAutoQueue(text: string | null): AutoQueueItem[] {
       && (item.candidate === undefined || typeof item.candidate === "string") && (item.checkAt === undefined || Number.isFinite(item.checkAt))
       && (item.execution === "browser" || item.execution === "server")).slice(0, 600)
       //older stops run once more
-      .map(item => item.state === "review" && item.note?.startsWith("NASA classifies this object as a false positive or false alarm.")
+      .map(item => item.state === "review" && reviewReasons.has(item.reviewReason ?? "") ? item
+        : item.state === "review" && item.note?.startsWith("NASA classifies this object as a false positive or false alarm.")
           ? { ...item, state: "failed" as const, bad: dataStop(item.note), checkAt: undefined }
         : item.state === "review" && item.catalogChecked && item.candidate && item.checkAt && item.note?.startsWith("Candidate catalog request timed out")
           ? { ...item, state: "waiting" as const }
@@ -428,6 +448,7 @@ export function parseAutoQueue(text: string | null): AutoQueueItem[] {
 
 //set while a browser holds the observation
 export type JobFacts = { state: string; progress?: number; updatedAt?: string; message?: string | null; error?: string | null; synced?: boolean; syncError?: string; accountResults?: boolean; sourceName?: string; telescope?: string | null;
+  submission?: unknown;
   reviewedBy?: "auto" | "person";
   attempt?: string; adoptReceipt?: string; sourceUnavailable?: boolean;
   execution?: { runtime?: string; deviceId?: string; attempt?: string; lastSeenAt?: string } | null;
@@ -657,14 +678,6 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
       changed = true;
       return [{ ...item, state: "waiting", note: undefined, bad: undefined, microRecovery: "pending" }];
     }
-    if (browserFailure && !item.lcoMaskRecovery && item.bad === "Target lost" && provider === "lco"
-        && known.account?.reviewedBy === "auto" && known.account.telescope?.startsWith("LCO ")
-        && known.account.execution?.runtime === "browser" && badDataReason(known.account) === "Target lost"
-        && badDataReason(job) === "Target lost" && (known.stored || known.local
-          || known.account.inputs?.expired === false && autoReclaims(item) < AUTO_RECLAIMS && takeBack(known.account, device, now))) {
-      changed = true;
-      return [{ ...item, state: "waiting", note: undefined, bad: undefined, retriedAt: undefined, lcoMaskRecovery: "pending" }];
-    }
     //recheck the paired detector match
     const paired = (known.account?.telescope ?? job.telescope) === "SOAR 4.1 m" && (unmatched || SOLVE_TIMEOUT.test(item.note ?? ""));
     const revision = memoryStop ? NOIRLAB_MEMORY_VERSION : paired ? NOIRLAB_PAIRED_VERSION : NOIRLAB_FIELD_VERSION;
@@ -677,6 +690,26 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
       return [{ ...item, state: "waiting", note: undefined, bad: undefined, noirlabRetryVersion: NOIRLAB_RETRY_VERSION, reindexed: true,
         ...(paired ? { stops: undefined, retriedAt: undefined } : {}),
         memoryRetry: item.memoryRetry || memoryStop }];
+    }
+    const reason = item.state === "failed" ? item.bad : item.state === "review" ? item.reviewReason : undefined;
+    if (reason && reviewReasons.has(reason)) {
+      const account = known.account;
+      const local = known.local || known.stored;
+      const available = local || account && (account.inputs?.expired === false || account.inputs?.restore === "archive")
+        && (!account.execution || autoReclaims(item) < AUTO_RECLAIMS && takeBack(account, device, now));
+      //account failure may arrive later
+      const eligible = item.execution === "browser" && !item.recovery && provider === "lco" && account && !account.submission && !job.submission
+        && account.telescope?.startsWith("LCO ") && account.reviewedBy !== "person" && job.reviewedBy !== "person"
+        && (!account.execution || account.execution.runtime === "browser") && available;
+      const lost = eligible && reason === "Target lost" && account.reviewedBy === "auto"
+        && account.execution?.runtime === "browser" && badDataReason(account) === reason && badDataReason(job) === reason;
+      const coverage = eligible && job.state === "ready" && account.state === "ready"
+        && ["Mid-transit not in these frames", "No transit in these frames", "Too little transit coverage", "Too few usable frames"].includes(reason);
+      if (!lost && !coverage && item.state === "review") return [item];
+      changed = true;
+      if (lost || coverage) return [{ ...item, state: "waiting", note: undefined, bad: undefined, reviewReason: undefined, stops: undefined,
+        retriedAt: undefined, recovery: lost ? "reference" : "coverage", ...(lost ? { lcoMaskRecovery: "pending" as const } : {}) }];
+      return [{ ...item, state: "review", reviewReason: reason, note: item.note || reason, bad: undefined, checkAt: undefined }];
     }
     //older held stops wait now
     if (item.state === "review" && item.note === AUTO_HELD_NOTE) return settle("waiting", known.local || known.stored || takeBack(known.account, device, now) ? undefined : AUTO_ELSEWHERE_NOTE);
@@ -741,6 +774,10 @@ export function autoOpeningMessage(progress: string | undefined) {
 
 export function autoStep(item: AutoQueueItem, local: JobFacts | undefined, account: JobFacts | undefined, stored = false, device?: string | null, now = Date.now()): AutoStep {
   const job = item.execution === "browser" ? local : account;
+  if (item.recovery && account?.state === "succeeded") return { kind: "settle", state: "done" };
+  if (item.recovery && (account?.state === "cancelled" || account?.submission || local?.submission
+      || account?.reviewedBy === "person" || local?.reviewedBy === "person"))
+    return { kind: "settle", state: "review", note: "Left for you to review." };
   if (item.execution === "browser" && !local) {
     if (account?.state === "succeeded") return { kind: "settle", state: "done" };
     //stored files open from here
@@ -893,9 +930,11 @@ export function addAutoImport(items: AutoImport[], added: Pick<AutoImport, "prov
 }
 export const removeAutoImport = (items: AutoImport[], key: string) => items.some(item => item.key === key) ? items.filter(item => item.key !== key) : items;
 
+const importReason = (note: string) => badDataReason({ state: "failed", error: note }) ?? dataStop(note);
 function classifyImport(item: AutoImport): AutoImport {
   if (item.state === "waiting" || !item.note) return item;
-  const bad = badDataReason({ state: "failed", error: item.note }) ?? dataStop(item.note);
+  const bad = importReason(item.note);
+  if (bad && reviewReasons.has(bad)) return { ...item, state: "review", bad: undefined, checkAt: undefined };
   return bad ? { ...item, state: "failed", bad, checkAt: undefined } : item;
 }
 
@@ -905,7 +944,8 @@ export function parseAutoImports(text: string | null): AutoImport[] {
     const value: unknown = JSON.parse(text);
     if (!Array.isArray(value)) return [];
     return value.filter((item): item is AutoImport => Boolean(item) && typeof item.runId === "string" && typeof item.name === "string" && typeof item.addedAt === "number"
-      && item.provider in AUTO_IMPORT_ENDPOINT && item.key === autoImportKey(item.provider, item.runId) && (item.state === "waiting" || item.state === "failed" || item.state === "review" && Number.isFinite(item.checkAt))
+      && item.provider in AUTO_IMPORT_ENDPOINT && item.key === autoImportKey(item.provider, item.runId) && (item.state === "waiting" || item.state === "failed"
+        || item.state === "review" && (Number.isFinite(item.checkAt) || typeof item.note === "string" && reviewReasons.has(importReason(item.note) ?? "")))
       //older version kept workspace picks as failures
       && !(item.state === "failed" && item.note === "Already in your workspace.")).slice(0, AUTO_IMPORT_LIMIT)
       .map(item => item.state === "review" && !item.stellarChecked && item.note === "Published transit timing or fit parameters are missing."

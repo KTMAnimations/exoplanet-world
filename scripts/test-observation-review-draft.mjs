@@ -135,7 +135,7 @@ class ReviewControl {
 }
 
 //real review effects with image tools stubbed
-function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(selectionDraft)]]), { review = selectionReview, frameResponse, planetResponse, timingResponse, publishedResponse, jobTarget, jobSourceName, reviewedBy, execution = "server", autoTargetCheck = true, auto = false, headless = false, recoverLiverpool = false, recheckFrames = false, parallelSolve = false } = {}) {
+function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(selectionDraft)]]), { review = selectionReview, frameResponse, planetResponse, timingResponse, publishedResponse, jobTarget, jobSourceName, reviewedBy, execution = "server", autoTargetCheck = true, auto = false, headless = false, recoverLiverpool = false, recheckFrames = false, recovery, parallelSolve = false } = {}) {
   const slots = [], effects = [], requests = [], starts = [], confirmations = [], timers = new Map();
   let now = 0, nextTimer = 0;
   let cursor = 0, dirty = true, tree, acceptReferenceChange = false;
@@ -233,7 +233,7 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
     mocks[`./${name}.ts`] = mocks[`@/lib/${name}`];
   }
   const Component = load('../src/components/observation-selection.tsx').ObservationSelection;
-  const props = { auto, headless, recoverLiverpool, recheckFrames, job: { id: 'job', target: jobTarget, sourceName: jobSourceName, reviewedBy }, connected: true, disabled: false, onConnect() {}, onStart: async selection => starts.push(plain(selection)) };
+  const props = { auto, headless, recoverLiverpool, recheckFrames, recovery, job: { id: 'job', target: jobTarget, sourceName: jobSourceName, reviewedBy }, connected: true, disabled: false, onConnect() {}, onStart: async selection => starts.push(plain(selection)) };
   return {
     values, requests, starts, confirmations,
     pagehide() { globals.window.dispatchEvent(new Event("pagehide")); },
@@ -633,6 +633,74 @@ test('Liverpool retries a timed out first reference once only during unattended 
       assert.equal(harness.node('ReferenceAids').props.reference.reference_file, expected);
     }
     harness.cleanup();
+  }
+});
+
+test('LCO target recovery solves once on a different clean reference and clears obsolete pixels', async () => {
+  const options = { auto: true, headless: true, execution: 'browser', jobSourceName: 'LCO-night.zip', reviewedBy: 'auto',
+    recovery: 'reference', planetResponse: () => Response.json({ planets: [{ name: 'K2-31 b' }] }) };
+  const ui = selectionHarness(undefined, options);
+  const driver = () => ui.node('AutoReview').props;
+  await ui.settle();
+  await ui.tick(250);
+  for (const step of ['frames', 'realign', 'stars']) {
+    assert.equal(driver().decision.step, step, JSON.stringify(driver().decision));
+    driver().onStep(step);
+    await ui.settle();
+  }
+  assert.equal(ui.node('ReferenceAids').props.reference.reference_file, 'b');
+  assert.equal(ui.node('ReferenceAids').props.autoStart, true);
+  assert.notEqual(driver().decision.step, 'frames');
+  ui.pagehide();
+  const saved = JSON.parse(ui.values.get(reviewDraftKey('job', 'rev')));
+  assert.deepEqual(saved.targetInputs, ['', '']);
+  assert.deepEqual(saved.comparisons, []);
+  assert.deepEqual(ui.confirmations, []);
+  assert.deepEqual(ui.starts, []);
+  ui.cleanup();
+  for (const change of [{ reviewedBy: 'person' }, { recovery: undefined }, { jobSourceName: 'other.zip' }]) {
+    const kept = selectionHarness(undefined, { ...options, ...change });
+    await kept.settle();
+    await kept.tick(250);
+    assert.equal(kept.node('ReferenceAids').props.reference.reference_file, 'a');
+    assert.notEqual(kept.node('AutoReview').props.decision.step, 'frames');
+    kept.cleanup();
+  }
+});
+
+test('a saved LCO transit stop can recover cloud-only exclusions while retaining hard exclusions', async () => {
+  const name = 'K2-31 b', center = Date.parse('2026-12-22T10:00:00Z'), mid = center / 86400000 + 2440587.5;
+  const frames = Array.from({ length: 61 }, (_, i) => ({ ...selectionReview.frames[0], path: 's' + i,
+    observed_at: new Date(center + (i - 30) * 300000).toISOString(),
+    ...(i >= 15 ? { screening: { star_warning: "Stars 80% fainter than this night's clearest frames; cloud is likely.",
+      star_signal_adu: 300, background_noise_adu: 7 } } : {}), ...(i === 20 ? { warning: 'Bad frame' } : {}) }));
+  const review = { ...selectionReview, frames, excluded_frames: ['s0', ...frames.slice(15).map(f => f.path)] };
+  const options = { auto: true, headless: true, execution: 'browser', jobSourceName: 'LCO-night.zip', review, recovery: 'coverage',
+    planetResponse: () => Response.json({ planets: [{ name }] }),
+    timingResponse: () => Response.json({ planet: name, candidates: [{ name, status: 'overlap', windows: [[mid - .078, mid + .078]] }],
+      ephemerides: { [name]: { period: 1.09, tranmid: mid - 109, duration: 3 } } }) };
+  const ui = selectionHarness(new Map(), options);
+  const driver = () => ui.node('AutoReview').props;
+  await ui.settle();
+  await ui.tick(1000);
+  assert.equal(driver().decision.step, 'restore-coverage', JSON.stringify(driver().decision));
+  driver().onStep('restore-coverage');
+  await ui.settle();
+  await ui.tick(1000);
+  if (driver().decision.step === 'siblings') { driver().onStep('siblings'); await ui.settle(); }
+  assert.equal(driver().decision.step, 'stars', JSON.stringify(driver().decision));
+  driver().onStep('stars');
+  await ui.settle();
+  assert.equal(ui.node('ReferenceAids').props.reference.reference_file, 's1');
+  assert.notEqual(driver().decision.step, 'frames');
+  assert.deepEqual(ui.starts, []);
+  ui.cleanup();
+  for (const change of [{ recovery: undefined }, { reviewedBy: 'person' }, { jobSourceName: 'Liverpool-night.zip' }]) {
+    const kept = selectionHarness(new Map(), { ...options, ...change });
+    await kept.settle();
+    await kept.tick(1000);
+    assert.notEqual(kept.node('AutoReview').props.decision.step, 'restore-coverage');
+    kept.cleanup();
   }
 });
 

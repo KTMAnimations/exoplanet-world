@@ -85,7 +85,7 @@ import { ResultCaution } from "@/components/result-caution";
 import type { ReductionSelection, RefitSelection } from "@/lib/reduction-selection";
 import { AutoHost, AutoModeSwitch, AutoPickRows, AutoQueueClear, AutoQueueRow, AutoQueueRunner, AutoQueueStatus, useAutoBad, useAutoDriving, useAutoOpening, useAutoPickCount, useAutoRetrying } from "@/components/auto-queue";
 import { AutoWatchdog } from "@/components/auto-watchdog";
-import { autoSavePending, badDataReason, enqueueAuto } from "@/lib/auto-queue";
+import { autoSavePending, badDataReason, bulkBadData, enqueueAuto } from "@/lib/auto-queue";
 import { autoQueuedIds, releaseAutoItem, reportAutoReview, restoreNoirlabQueue, setSiteUpdating, useAutoLane, useAutoMode, useAutoPicks, useAutoQueue } from "@/lib/auto-mode";
 import type { NoirlabCorrections } from "@/lib/noirlab-corrections";
 
@@ -1508,7 +1508,7 @@ function ObservationsIndex({ loading, user, jobs, browserJobIds = [], onDelete, 
       || (rank(left) < 2 ? (queuePlace.get(left.id) ?? Infinity) - (queuePlace.get(right.id) ?? Infinity) : 0)
       || Date.parse(left.createdAt) - Date.parse(right.createdAt) || left.id.localeCompare(right.id));
   //reason a row data is unusable
-  const badData = (job: JobRecord) => retrying.has(job.id) ? null : badDataReason(job) ?? (["ready", "failed", "cancelled"].includes(job.state) ? queueBad.get(job.id) : undefined) ?? null;
+  const badData = (job: JobRecord) => retrying.has(job.id) || queueState.get(job.id) === "review" ? null : bulkBadData(job, queueBad.get(job.id));
   const badRows = visible.filter(job => badData(job));
   const grouped = auto || queueItems.length > 0 || picked > 0;
   const completed = grouped ? visible.filter(job => job.state === "succeeded" && !autoSavePending(job)
@@ -1520,13 +1520,16 @@ function ObservationsIndex({ loading, user, jobs, browserJobIds = [], onDelete, 
     const expiry = inputExpiryLabel(job, expiryNow, browserJobIds.includes(job.id));
     const warmReview = () => { if (job.state === "ready" && allowListingPreload()) void import("./observation-selection").catch(() => {}); };
     const bad = badData(job);
+    const diagnostic = badDataReason(job);
+    const review = queueState.get(job.id) === "review" || !bad && !retrying.has(job.id)
+      && ["ready", "failed"].includes(job.state) && (diagnostic || queueBad.has(job.id));
     //current server step with frame bar
     const serverStep = ["queued", "running", "uploading"].includes(job.state) && job.execution?.kind !== "local" && !browserJobIds.includes(job.id) ? job.message : "";
     const serverProgress = serverStep ? reductionProgress(serverStep) : null;
     return <Link key={job.id} onFocus={warmReview} onPointerEnter={warmReview} className="observation-row" href={observationPath(job.id)} onClick={event => navigateInPlace(event, observationPath(job.id))}>{opening.has(job.id) && ["ready", "failed", "cancelled"].includes(job.state) ? <span className="job-state job-state--running">running</span>
       : job.state === "failed" && retrying.has(job.id) ? <span className="job-state job-state--ready">ready</span>
-      : <span className={`job-state job-state--${bad ? "failed" : job.state}`} title={bad ?? undefined}>{bad ? "bad data" : jobStatusLabel(job)}</span>}<div><strong>{job.target ?? job.sourceName}</strong><small>{job.telescope ?? (job.state === "failed" && retrying.has(job.id) ? "Waiting to run again" : ["failed", "cancelled"].includes(job.state) ? "Open for details" : "Waiting for FITS inspection")}</small>{serverStep && <small className="observation-progress" role="status">{serverStep}</small>}
-      {serverProgress && <span className="run-meter auto-queue-meter" role="progressbar" aria-label={serverStep} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(serverProgress.percent)}><i style={{ width: `${serverProgress.percent}%` }} /></span>}{user && <AutoQueueRow userId={user.id} id={job.id} bad={badDataReason(job)} />}{expiry && <small className="observation-expiry" title={job.inputs?.expires_at ? new Date(job.inputs.expires_at * 1000).toLocaleString() : undefined}>{expiry}</small>}</div><span>{job.frameCount ? `${job.frameCount} ${job.sourceName.toLowerCase().endsWith(".txt") ? "measurements" : "frames"}` : ""}</span><time>{new Date(job.createdAt).toLocaleDateString()}</time>{bad && onDelete
+      : <span className={`job-state job-state--${bad ? "failed" : job.state}`} title={bad ?? diagnostic ?? undefined}>{bad ? "bad data" : review ? "Needs review" : jobStatusLabel(job)}</span>}<div><strong>{job.target ?? job.sourceName}</strong><small>{job.telescope ?? (job.state === "failed" && retrying.has(job.id) ? "Waiting to run again" : ["failed", "cancelled"].includes(job.state) ? "Open for details" : "Waiting for FITS inspection")}</small>{serverStep && <small className="observation-progress" role="status">{serverStep}</small>}
+      {serverProgress && <span className="run-meter auto-queue-meter" role="progressbar" aria-label={serverStep} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(serverProgress.percent)}><i style={{ width: `${serverProgress.percent}%` }} /></span>}{user && <AutoQueueRow userId={user.id} id={job.id} bad={diagnostic} />}{expiry && <small className="observation-expiry" title={job.inputs?.expires_at ? new Date(job.inputs.expires_at * 1000).toLocaleString() : undefined}>{expiry}</small>}</div><span>{job.frameCount ? `${job.frameCount} ${job.sourceName.toLowerCase().endsWith(".txt") ? "measurements" : "frames"}` : ""}</span><time>{new Date(job.createdAt).toLocaleDateString()}</time>{bad && onDelete
       ? <button type="button" className="observation-row__remove observation-row__remove--delete" aria-label={`Delete ${job.target ?? job.sourceName}`} title="Delete"
           onClick={event => { event.preventDefault(); event.stopPropagation(); onDelete(job); }}><Trash2 aria-hidden="true" /></button>
       : <ArrowRight />}<NavigationProgress /></Link>;

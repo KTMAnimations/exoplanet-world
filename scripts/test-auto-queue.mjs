@@ -91,10 +91,10 @@ test("SOAR detector updates revisit only automatic tracking failures and missed 
     assert.equal(retry.bad, undefined);
     assert.equal(retry.noirlabRetryVersion, NOIRLAB_RETRY_VERSION);
     assert.equal(autoStep(retry, account, account, true).kind, item === old ? "review" : "restore");
-    assert.equal(reconcileAuto([{ ...item, noirlabRetryVersion: NOIRLAB_RETRY_VERSION }], facts)[0].state, "failed");
+    assert.equal(reconcileAuto([{ ...item, noirlabRetryVersion: NOIRLAB_RETRY_VERSION }], facts)[0].state, "review");
     for (const override of [{ telescope: "CTIO 0.9 m" }, { sourceName: "Liverpool-night" }, { reviewedBy: "person" }, { state: "cancelled" }])
-      assert.equal(reconcileAuto([item], () => ({ account: { ...account, ...override }, stored: true }))[0].state, "failed");
-    assert.equal(reconcileAuto([{ ...item, execution: "server" }], facts)[0].state, "failed");
+      assert.equal(reconcileAuto([item], () => ({ account: { ...account, ...override }, stored: true }))[0].state, "review");
+    assert.equal(reconcileAuto([{ ...item, execution: "server" }], facts)[0].state, "review");
   }
   const copy = { ...failed, inputs: { expired: false } };
   const [reclaim] = reconcileAuto([lost], () => ({ account: copy, stored: false }), Date.now(), "here");
@@ -345,7 +345,7 @@ test("temporary space and archive failures never exhaust an expired download", (
     assert.equal(recover({ ...job, ...change }).state, "failed");
   }
   assert.equal(recover(job, true).state, "failed");
-  assert.equal(recover(job, false, { ...failed, bad:"Target lost" }).state, "failed");
+  assert.equal(recover(job, false, { ...failed, bad:"Target lost" }).state, "review");
   assert.equal(recover(job, false, { ...failed, note:"Stopped." }).state, "failed");
 });
 
@@ -899,7 +899,7 @@ test("earlier local NOIRLab memory and solve stops retry once when ready", () =>
     assert.equal(retry.state, "waiting");
     assert.equal(retry.memoryRetry, note.startsWith("Not enough memory"));
     const failed = parseAutoQueue(JSON.stringify([{ ...retry, ...autoReviewStop({ message: note }, retry) }]));
-    assert.equal(reconcileAuto(failed, ready)[0].state, "failed");
+    assert.equal(reconcileAuto(failed, ready)[0].state, failed[0].bad ? "review" : "failed");
     assert.equal(reconcileAuto([{ ...old, noirlabRetried: true }], ready)[0].state, "waiting");
     assert.equal(reconcileAuto([{...old, noirlabRetryVersion:2}], ready)[0].state, retry.memoryRetry ? "failed" : "waiting");
     for (const change of [{bad:"bad data"}, {execution:"server"}, {note:"Stopped."}, {noirlabRetryVersion:4}])
@@ -922,12 +922,12 @@ test("older Liverpool stops get a single retry with restored reference recovery"
     assert.equal(again.bad, undefined);
     assert.equal(again.stops, undefined);
     const second = parseAutoQueue(JSON.stringify([{ ...again, ...failure, reindexed: false }]));
-    assert.equal(reconcileAuto(second, ready)[0].state, "failed");
+    assert.equal(reconcileAuto(second, ready)[0].state, failure.bad ? "review" : "failed");
     for (const change of [{ bad: "Target lost" }, { execution: "server" }, { note: "Stopped." }, { reviewRecovery: true }])
-      assert.equal(reconcileAuto([{ ...old, ...change }], ready)[0].state, "failed");
+      assert.equal(reconcileAuto([{ ...old, ...change }], ready)[0].state, change.bad || failure.bad ? "review" : "failed");
     const other = () => ({ account: { state: "ready", sourceName: "LCO-night" }, stored: false });
-    assert.equal(reconcileAuto([old], other)[0].state, note.includes("transfer expired") ? "waiting" : "failed");
-    assert.equal(reconcileAuto([old], () => ({ ...ready(), account: { ...ready().account, state: "cancelled" } }))[0].state, "failed");
+    assert.equal(reconcileAuto([old], other)[0].state, note.includes("transfer expired") ? "waiting" : failure.bad ? "review" : "failed");
+    assert.equal(reconcileAuto([old], () => ({ ...ready(), account: { ...ready().account, state: "cancelled" } }))[0].state, failure.bad ? "review" : "failed");
   }
 });
 
@@ -946,10 +946,10 @@ test("an old server launcher failure gets one automatic recovery with available 
     assert.equal(reconcileAuto([old], () => ({ account: { ...account, ...override } }))[0].state, "failed");
   }
   for (const override of [{ launcherRecovery: true }, { note: "Stopped." }, { bad: "Target lost" }])
-    assert.equal(reconcileAuto([{ ...old, ...override }], () => ({ account }))[0].state, "failed");
+    assert.equal(reconcileAuto([{ ...old, ...override }], () => ({ account }))[0].state, override.bad ? "review" : "failed");
 });
 
-test("earlier LCO target losses recheck masked frames once with available originals", () => {
+test("LCO target losses get one new reference even after the older mask retry", () => {
   const error = "EXOTIC lost the target star in 8 of 60 frames. Check the target position and image alignment.";
   const account = { state: "failed", sourceName: "LCO-WASP-1 b-2023-11-03.zip", error, telescope: "LCO ELP 0m4a",
     reviewedBy: "auto", execution: { runtime: "browser", deviceId: "this", attempt: "first" } };
@@ -960,20 +960,66 @@ test("earlier LCO target losses recheck masked frames once with available origin
   assert.equal(next.lcoMaskRecovery, "pending");
   assert.equal(autoStep(next, account, account, true).kind, "restore");
   assert.equal(autoStep({ ...next, lcoMaskRecovery: "tried" }, account, account, true).bad, "Target lost");
-  assert.equal(reconcileAuto([{ ...old, lcoMaskRecovery: "tried" }], () => facts)[0].state, "failed");
+  const [legacy] = reconcileAuto([{ ...old, lcoMaskRecovery: "tried" }], () => facts);
+  assert.equal(legacy.state, "waiting");
+  assert.equal(legacy.recovery, "reference");
+  const [exhausted] = reconcileAuto([{ ...old, lcoMaskRecovery: "tried", recovery: "reference" }], () => facts);
+  assert.equal(exhausted.state, "review");
+  assert.equal(exhausted.bad, undefined);
+  assert.equal(exhausted.reviewReason, "Target lost");
+  const saved = parseAutoQueue(JSON.stringify([exhausted]));
+  assert.deepEqual(saved, [JSON.parse(JSON.stringify(exhausted))]);
+  assert.equal(reconcileAuto(saved, () => facts), saved);
+  const [early] = reconcileAuto([old], () => ({ local: account, stored: true, account: { ...account, state: "running" } }));
+  assert.equal(early.state, "review");
+  assert.equal(reconcileAuto([early], () => facts)[0].recovery, "reference");
   for (const override of [{ reviewedBy: "person" }, { execution: null }, { sourceName: "other.zip" }, { telescope: "Other" },
     { state: "cancelled" }, { error: "Another problem" }])
-    assert.equal(reconcileAuto([old], () => ({ ...facts, account: { ...account, ...override } }))[0].state, "failed");
+    assert.equal(reconcileAuto([old], () => ({ ...facts, account: { ...account, ...override } }))[0].state, "review");
   assert.equal(reconcileAuto([old], () => ({ ...facts, local: { ...account, state: "succeeded" } }))[0].state, "done");
   const resume = (inputs, device = "this", changes = {}) => reconcileAuto([{ ...old, ...changes }],
     () => ({ account: { ...account, inputs }, stored: false }), 10000, device)[0];
-  assert.equal(resume(undefined).state, "failed");
-  assert.equal(resume({ expired: true }).state, "failed");
-  assert.equal(resume({ expired: false }, "other").state, "failed");
-  assert.equal(resume({ expired: false }, "this", { reclaims: AUTO_RECLAIMS }).state, "failed");
+  assert.equal(resume(undefined).state, "review");
+  assert.equal(resume({ expired: true }).state, "review");
+  assert.equal(resume({ expired: false }, "other").state, "review");
+  assert.equal(resume({ expired: false }, "this", { reclaims: AUTO_RECLAIMS }).state, "review");
   const restored = resume({ expired: false });
   assert.equal(restored.lcoMaskRecovery, "pending");
   assert.equal(autoStep(restored, undefined, account, false, "this").kind, "reclaim");
+});
+
+test("LCO timing reviews run once with available originals and keep all other stops for review", () => {
+  const account = { state: "ready", sourceName: "LCO-TOI-3884 b-2023-06-06.zip", telescope: "LCO ELP 0m4a" };
+  const facts = () => ({ account, stored: true });
+  for (const bad of ["Mid-transit not in these frames", "Too few usable frames", "Too little transit coverage", "No transit in these frames"]) {
+    const failure = autoReviewStop({ bad, message: "No predicted mid-transit of TOI-3884 b falls in these frames." });
+    const old = item("night", failure);
+    const [retry] = reconcileAuto([old], facts);
+    assert.equal(retry.state, "waiting");
+    assert.equal(retry.recovery, "coverage");
+    assert.equal(autoStep(retry, account, account, true).kind, "review");
+    const [kept] = reconcileAuto([{ ...retry, ...failure }], facts);
+    assert.equal(kept.state, "review");
+    assert.equal(kept.bad, undefined);
+    const saved = parseAutoQueue(JSON.stringify([kept]));
+    assert.equal(saved[0].reviewReason, bad);
+    assert.equal(reconcileAuto(saved, facts), saved);
+    for (const change of [{ reviewedBy: "person" }, { state: "cancelled" }, { submission: { state: "submitted" } },
+      { sourceName: "ESO-night.zip" }, { execution: { runtime: "server" } }])
+      assert.equal(reconcileAuto([old], () => ({ account: { ...account, ...change }, stored: true }))[0].state, "review");
+    assert.equal(reconcileAuto([old], () => ({ account, stored: false }))[0].state, "review");
+    const expired = { ...account, inputs: { expired: true, restore: "archive" } };
+    const [queued] = reconcileAuto([old], () => ({ account: expired, stored: false }));
+    assert.equal(autoStep(queued, undefined, expired).kind, "fetch");
+  }
+});
+
+test("ambiguous imports keep their review label after reload", () => {
+  const pick = { key: "lco:one", runId: "one", provider: "lco", name: "WASP-1", addedAt: 3, state: "waiting" };
+  const [stop] = settleAutoImport([pick], pick.key, { kind: "failed", message: "No comparison stars were suggested." });
+  assert.equal(stop.state, "review");
+  assert.equal(stop.bad, undefined);
+  assert.equal(parseAutoImports(JSON.stringify([stop]))[0].state, "review");
 });
 
 test("restored MicroObservatory target losses recheck cloud flags only once in Auto", () => {
@@ -987,11 +1033,11 @@ test("restored MicroObservatory target losses recheck cloud flags only once in A
   assert.equal(autoStep(next, account, account, true).kind, "restore");
   for (const microRecovery of ["review", "tried"]) {
     assert.equal(autoStep({ ...next, microRecovery }, account, account, true).bad, "Target lost");
-    assert.equal(reconcileAuto([{ ...old, microRecovery }], () => facts)[0].state, "failed");
+    assert.equal(reconcileAuto([{ ...old, microRecovery }], () => facts)[0].state, "review");
   }
   for (const override of [{ reviewedBy: "person" }, { execution: null }, { sourceName: "night.zip" }])
-    assert.equal(reconcileAuto([old], () => ({ ...facts, account: { ...account, ...override } }))[0].state, "failed");
-  assert.equal(reconcileAuto([old], () => ({ account, stored: false }))[0].state, "failed");
+    assert.equal(reconcileAuto([old], () => ({ ...facts, account: { ...account, ...override } }))[0].state, "review");
+  assert.equal(reconcileAuto([old], () => ({ account, stored: false }))[0].state, "review");
 });
 
 test("only former Auto Liverpool target losses with local originals get one validation retry", () => {
@@ -1008,14 +1054,14 @@ test("only former Auto Liverpool target losses with local originals get one vali
   assert.deepEqual(autoStep(next, account, account, true), { kind: "restore", count: "attempts" });
   for (const iooRecovery of ["review", "tried"]) {
     assert.equal(autoStep({ ...next, iooRecovery }, account, account, true).bad, "Target lost");
-    assert.equal(reconcileAuto([{ ...old, iooRecovery }], () => facts)[0].state, "failed");
+    assert.equal(reconcileAuto([{ ...old, iooRecovery }], () => facts)[0].state, "review");
   }
   for (const changed of [{ reviewedBy: "person" }, { reviewedBy: undefined }, { state: "cancelled" },
     { execution: null }, { sourceName: "uploaded.zip" }, { telescope: "other" }, { error: "Other failure" }]) {
-    assert.equal(reconcileAuto([old], () => ({ ...facts, account: { ...account, ...changed } }))[0].state, "failed");
+    assert.equal(reconcileAuto([old], () => ({ ...facts, account: { ...account, ...changed } }))[0].state, "review");
   }
-  assert.equal(reconcileAuto([old], () => ({ ...facts, stored: false }))[0].state, "failed");
-  assert.equal(reconcileAuto([{ ...old, execution: "server" }], () => facts)[0].state, "failed");
+  assert.equal(reconcileAuto([old], () => ({ ...facts, stored: false }))[0].state, "review");
+  assert.equal(reconcileAuto([{ ...old, execution: "server" }], () => facts)[0].state, "review");
 });
 
 test("only an earlier stored SOAR target loss restarts with rotation correction", () => {
@@ -1030,10 +1076,10 @@ test("only an earlier stored SOAR target loss restarts with rotation correction"
   assert.equal(autoStep(again, job, job, true).kind, "restore");
   const tried = { ...again, rotationRecovery: "tried" };
   assert.equal(autoStep(tried, job, job, true).bad, "Target lost");
-  assert.equal(reconcileAuto([{ ...old, rotationRecovery: "tried" }], ready)[0].state, "failed");
+  assert.equal(reconcileAuto([{ ...old, rotationRecovery: "tried" }], ready)[0].state, "review");
   for (const facts of [{ account: job, stored: false }, { stored: true, account: { ...job, telescope: "CTIO" } },
     { stored: true, account: { ...job, error: "Other error" } }, { stored: true, local: job, account: { state: "cancelled" } }]) {
-    assert.equal(reconcileAuto([old], () => facts)[0].state, "failed");
+    assert.equal(reconcileAuto([old], () => facts)[0].state, "review");
   }
 });
 
@@ -1047,9 +1093,9 @@ test("the revised SOI match retries only obsolete field and stall decisions once
     assert.equal(again.state, "waiting");
     assert.equal(again.bad, undefined);
     assert.equal(again.noirlabRetryVersion, NOIRLAB_RETRY_VERSION);
-    assert.equal(reconcileAuto([{ ...again, ...failure, state: "failed" }], ready)[0].state, "failed");
-    assert.equal(reconcileAuto([{ ...old, bad: "Target lost" }], ready)[0].state, "failed");
-    assert.equal(reconcileAuto([old], () => ({ account: { state: "cancelled", sourceName: "NOIRLab-night" } }))[0].state, "failed");
+    assert.equal(reconcileAuto([{ ...again, ...failure, state: "failed" }], ready)[0].state, failure.bad ? "review" : "failed");
+    assert.equal(reconcileAuto([{ ...old, bad: "Target lost" }], ready)[0].state, "review");
+    assert.equal(reconcileAuto([old], () => ({ account: { state: "cancelled", sourceName: "NOIRLab-night" } }))[0].state, failure.bad ? "review" : "failed");
   }
 });
 
@@ -1069,13 +1115,13 @@ test("paired detector solves reopen the affected SOAR timeouts and misses once",
     assert.equal(retry.bad, undefined);
     assert.equal(autoReady(retry, facts(), null, 200), true);
     assert.equal(autoStep(retry, undefined, ready, true).kind, "open");
-    assert.equal(reconcileAuto([{ ...retry, state: "failed", ...failure }], facts)[0].state, "failed");
+    assert.equal(reconcileAuto([{ ...retry, state: "failed", ...failure }], facts)[0].state, failure.bad ? "review" : "failed");
     for (const change of [{ telescope: "CTIO 1.0 m" }, { sourceName: "Liverpool-night.zip" }, { state: "cancelled" }])
-      assert.equal(reconcileAuto([old], () => ({ account: { ...ready, ...change }, stored: true }))[0].state, "failed");
+      assert.equal(reconcileAuto([old], () => ({ account: { ...ready, ...change }, stored: true }))[0].state, failure.bad ? "review" : "failed");
     for (const change of [{ note: "Stopped." }, { note: AUTO_STALL_NOTE }, { execution: "server" }, { bad: "No transit" }])
-      assert.equal(reconcileAuto([{ ...old, ...change }], facts)[0].state, "failed");
+      assert.equal(reconcileAuto([{ ...old, ...change }], facts)[0].state, failure.bad && !change.bad ? "review" : "failed");
     for (const state of ["succeeded", "cancelled"])
-      assert.equal(reconcileAuto([old], () => ({ account: { ...ready, state }, local: ready, stored: true }))[0].state, "failed");
+      assert.equal(reconcileAuto([old], () => ({ account: { ...ready, state }, local: ready, stored: true }))[0].state, failure.bad ? "review" : "failed");
   }
 });
 
@@ -1439,7 +1485,7 @@ test("browser opens recover after an outage without spending EXOTIC retries or t
   const old = item("a", { state: "failed", note: message, attempts: 1 });
   let [next] = reconcileAuto([old], () => facts);
   assert.equal(next.state, "waiting");
-  assert.equal(reconcileAuto([{ ...old, bad: "Target lost" }], () => facts)[0].state, "failed");
+  assert.equal(reconcileAuto([{ ...old, bad: "Target lost" }], () => facts)[0].state, "review");
   let now = 1000;
   for (const pause of [15_000, 60_000, 180_000, 600_000]) {
     next = { ...next, ...autoOpenFailure(next, message, now) };

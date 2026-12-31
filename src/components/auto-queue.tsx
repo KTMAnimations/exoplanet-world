@@ -390,7 +390,7 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
     const restored = restoring.current;
     const recovered = current.iooRecovery === "pending" ? { iooRecovery: "review" as const }
       : current.microRecovery === "pending" ? { microRecovery: "review" as const }
-      : current.lcoMaskRecovery === "pending" ? { lcoMaskRecovery: "tried" as const }
+      : current.lcoMaskRecovery === "pending" ? { lcoMaskRecovery: "tried" as const, recovery: "reference" as const }
       : current.rotationRecovery === "pending" ? { rotationRecovery: "tried" as const } : null;
     if (restored && controlledState && controlledState !== "failed") {
       restoring.current = null;
@@ -507,6 +507,7 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
     finally { setStarting(false); }
   };
   const review = <ObservationSelection key={id} auto headless job={reviewJob} connected={connected} disabled={starting}
+    recovery={current.recovery}
     recheckFrames={current.microRecovery === "review" || current.microRecovery === "pending" || account?.reviewedBy === "auto"}
     recoverLiverpool={current.iooRecovery === "review" || current.iooRecovery === "pending"} onConnect={nothing} onStart={start} onAuto={receive} />;
   return <div hidden>{current.execution === "browser" && held
@@ -619,7 +620,8 @@ export function AutoQueueRow({ userId, id, bad }: { userId: string; id: string; 
   </>;
   //row label says bad data already
   if (item.state === "failed" && item.bad) return <small className="auto-queue-line auto-queue-line--stopped">{item.bad}{item.note ? `: ${item.note}` : ""}</small>;
-  return <small className="auto-queue-line auto-queue-line--stopped">{item.state === "review" ? "Needs review" : "Auto mode failed"}{item.note ? `: ${item.note}` : ""}</small>;
+  if (item.state === "review") return item.note ? <small className="auto-queue-line auto-queue-line--stopped">{item.note}</small> : null;
+  return <small className="auto-queue-line auto-queue-line--stopped">Auto mode failed{item.note ? `: ${item.note}` : ""}</small>;
 }
 
 //same pause as submit all trash

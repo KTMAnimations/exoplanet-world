@@ -49,6 +49,7 @@ function fixture({ unavailable = false, missing = false, concurrent = false } = 
   const status = load("../src/lib/job-status.ts", { "@/lib/db": db, "@/lib/worker": worker });
   const route = load("../src/app/api/jobs/route.ts", {
     "@/lib/import-queue": { withImportQueuePosition: async row => row },
+    "@/lib/noirlab-delivery": { pendingCorrections: async owner => ({ owner, imports: [] }) },
     "next/server": { NextResponse: { json: body => body } },
     "@/lib/site-update": { SITE_UPDATING: "The site is updating. Try again in a few minutes.", siteUpdating: async () => false },
     "@/lib/source-allowance": { sourceAllowanceRefusal: async () => null },
@@ -371,6 +372,7 @@ test("a ZIP upload is refused while the account holds more unreduced data than i
 test("initial snapshot returns owned saved jobs without waiting for the worker", async () => {
  const f=fixture({unavailable:true});
  const result=await f.route.GET(new Request("https://example.test/api/jobs?snapshot=1"));
+ assert.equal(result.corrections.owner,"owner");
  assert.equal(result.jobs.length,4);
  assert.equal(result.jobs[1].state,"running");
  assert.equal(f.checked.length,0);

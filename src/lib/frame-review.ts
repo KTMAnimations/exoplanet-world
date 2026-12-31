@@ -18,6 +18,39 @@ export function frameWarnings(frame: ObservationFrame, reference?: ObservationFr
   return [...new Set(warnings.filter((warning): warning is string => !!warning))];
 }
 
+//retry only relative cloud warnings
+export function recoverCloudFrames(frames: ObservationFrame[], excluded: string[], reference: ObservationFrame,
+  warnings: Record<string, string>, midpoint: number, durationHours: number) {
+  if (!Number.isFinite(midpoint) || !Number.isFinite(durationHours) || durationHours <= 0) return [];
+  const skipped = new Set(excluded);
+  const restored: string[] = [];
+  let before = 0, after = 0, center = 0, originalCenter = 0;
+  for (const frame of frames) {
+    if (!frame.observed_at || frame.error || frame.calibration_error) continue;
+    const utc = frame.observed_at;
+    const time = Date.parse(/(?:Z|[+-]\d\d:\d\d)$/.test(utc) ? utc : utc + "Z");
+    if (!Number.isFinite(time)) continue;
+    const hours = (time / 86400000 + 2440587.5 - midpoint) * 24;
+    const issues = frameWarnings(frame, reference, warnings[frame.path]);
+    const s = frame.screening;
+    if (issues.length) {
+      if (issues.length !== 1 || !s?.star_warning?.startsWith("Stars ") || issues[0] !== s.star_warning
+          || s.rise_warning || s.unavailable || s.sequence_warning || frame.warning || frame.uploaded_warning
+          || !Number.isFinite(s.star_signal_adu) || !Number.isFinite(s.background_noise_adu)
+          || !(s.background_noise_adu! > 0 && s.star_signal_adu! > 10 * Math.max(1, s.background_noise_adu!))) continue;
+      restored.push(frame.path);
+    } else if (skipped.has(frame.path)) continue;
+    if (hours < -durationHours / 2) before++;
+    if (hours > durationHours / 2) after++;
+    if (Math.abs(hours) <= durationHours / 4) {
+      center++;
+      if (!issues.length) originalCenter++;
+    }
+  }
+  //require baseline on both sides
+  return !originalCenter && before >= 3 && after >= 3 && center >= 3 ? restored : [];
+}
+
 export function skyBackgroundNote(screening: ObservationFrame["screening"]): string | null {
   const difference = screening?.background_difference_adu;
   if (!screening?.sequence_warning || typeof difference !== "number" || !Number.isFinite(difference)) return null;
