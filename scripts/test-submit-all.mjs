@@ -292,6 +292,23 @@ test("a thumbnail is EXOTIC's image, links to the full-size file and reports whe
   assert.ok(tree.some(node => node.type === "button" && text(node) === "Retry plot"));
 });
 
+test("a conflict links to the existing report and lets the next job proceed", async () => {
+  const p = page([run("a"), run("b")], { setTimeout: callback => setTimeout(callback, 0) });
+  const accept = p.setPipeline({}).submit;
+  p.setPipeline({ submit: async job => {
+    if (job.id !== "a") return accept(job);
+    p.update("a", { submission: { state: "failed", attemptedAt: "2026-11-03T00:00:00Z",
+      message: "AAVSO report #22477 already covers this target, date and equipment. Nothing was uploaded." } });
+  } });
+  p.open(); p.plots({});
+  p.button("Submit 2 to AAVSO").props.onClick();
+  for (let i = 0; i < 10 && !p.sent.length; i++) await new Promise(resolve => setTimeout(resolve, 5));
+  const { a } = p.rows();
+  assert.ok(a.links.some(link => link.href === "https://apps.aavso.org/exosite/g/22477"));
+  assert.doesNotMatch(a.words, /Review AAVSO setup/);
+  assert.deepEqual(p.sent, ["b"]);
+});
+
 test("a plot that neither loads nor fails is fetched again directly at high priority", async () => {
   const timers = [], requests = [], url = "/api/jobs/a/artifacts/output/FinalLightCurve_a.png?v=1";
   const h = mount("../src/components/result-plot.tsx", "ResultPlot", { url, label: "Light curve", target: "WASP-12 b", thumbnail: true },

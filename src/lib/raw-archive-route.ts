@@ -10,9 +10,9 @@ import { assertSameOrigin, requireUser } from "@/lib/session";
 import { query } from "@/lib/db";
 import { serializeJob, type JobRow } from "@/lib/jobs";
 import { browseRawArchive, browseRecentRawArchive, createWorkerJob } from "@/lib/worker";
-import { archiveDatasetKey, isArchiveDataset, flagArchiveDataset, rememberArchiveImport, forgetArchiveImport, badArchiveDatasets, isBadArchiveDataset, knownSubmittedDatasets, rememberSubmittedDatasets } from "@/lib/archive-flags";
+import { archiveDatasetKey, archiveDatasetFlagKeys, isArchiveDataset, flagArchiveDataset, rememberArchiveImport, forgetArchiveImport, badArchiveDatasets, isBadArchiveDataset, knownSubmittedDatasets, rememberSubmittedDatasets } from "@/lib/archive-flags";
 import { aavsoObservations, recentAavsoObservations } from "@/lib/aavso-observations";
-import { archiveImportHistory } from "@/lib/observation-history";
+import { archiveImportHistory, type ArchiveImportMatch } from "@/lib/observation-history";
 import { RAW_ARCHIVES, compareRawArchiveRuns, rawArchiveQuery, rawArchiveSourceName, type RawArchiveListing, type RawArchiveProvider, type RawArchiveQuery } from "@/lib/raw-archives";
 
 const headers = { "Cache-Control": "private, no-store" };
@@ -69,6 +69,12 @@ async function failure(error: unknown, fallback: string, label: string) {
   return NextResponse.json({ error: fallback }, { status: 502, headers });
 }
 
+//include older single duration reports
+function historyFor(run: RawArchiveListing["runs"][number], history: Map<string, ArchiveImportMatch[]>) {
+  const entries = archiveDatasetFlagKeys(run).flatMap(key => history.get(key) ?? []);
+  return Array.from(new Map(entries.map(entry => [entry.id, entry])).values());
+}
+
 //get lists, post imports, put flags
 export function rawArchiveRoutes(provider: RawArchiveProvider) {
   const { label } = RAW_ARCHIVES[provider];
@@ -83,14 +89,14 @@ export function rawArchiveRoutes(provider: RawArchiveProvider) {
       const [found, history, bad, known] = await Promise.all([listingRequest, archiveImportHistory(user.id), badArchiveDatasets(user.id), knownSubmittedDatasets(user.id)]);
       //skip nights missing target, setup or exposure
       const listing = { ...found, runs: found.runs.filter(isArchiveDataset) };
-      const hasReceipts = listing.runs.some(run => history.get(archiveDatasetKey(run))?.some(item => item.receiptId));
+      const hasReceipts = listing.runs.some(run => historyFor(run, history).some(item => item.receiptId));
       const saved = recentAavsoObservations(user.observerCode, 60_000);
       const submissions = saved ?? (hasReceipts && !recent ? await aavsoObservations(user.observerCode, 60_000).catch(() => null) : []);
       const live = saved ?? (checks || hasReceipts && !recent ? submissions : null);
       const runs = listing.runs.map(run => {
         const { files: _files, science_files: _names, ...visible } = run;
         void _files; void _names;
-        const owned = history.get(archiveDatasetKey(run)) ?? [];
+        const owned = historyFor(run, history);
         const receipts = new Set(owned.map(item => item.receiptId).filter(Boolean));
         return { ...visible, timing: liverpoolTiming(run), badData: isBadArchiveDataset(run, bad),
           history: owned.map(item => ({ ...item, submitted: Boolean(item.receiptId) })),
@@ -128,7 +134,7 @@ export function rawArchiveRoutes(provider: RawArchiveProvider) {
           body.confirmImport === true ? null : timing.measure("receipts", archiveImportHistory(user.id)),
         ]).then(([bad, imports]) => {
           //overlap only known eligible public runs
-          const early = !listed && indexed && !isBadArchiveDataset(indexed, bad) && !imports?.get(archiveDatasetKey(indexed))?.length
+          const early = !listed && indexed && !isBadArchiveDataset(indexed, bad) && (!imports || !historyFor(indexed, imports).length)
             ? timing.measure("preflight", autoImportCheck(indexed)).then(value => ({ value }), error => ({ error })) : null;
           return { bad, imports, early };
         }),
@@ -137,7 +143,7 @@ export function rawArchiveRoutes(provider: RawArchiveProvider) {
       if (!run) throw new Response(`This ${label} sequence changed. Search again.`, { status: 409 });
       if (listing.truncated || run.import_error) throw new Response(run.import_error || "The complete sequence could not be verified.", { status: 422 });
       if (isBadArchiveDataset(run, bad)) throw new Response("You marked this dataset as bad. Undo its flag before importing.", { status: 409 });
-      if (imports?.get(archiveDatasetKey(run))?.length)
+      if (imports && historyFor(run, imports).length)
         return NextResponse.json({ confirmationRequired: true }, { status: 409, headers });
       if (body.auto === true) {
         //the worker verifies every preflight input

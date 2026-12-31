@@ -506,11 +506,49 @@ class BackgroundSubmissionTests(unittest.IsolatedAsyncioTestCase):
             form.assert_not_awaited()
 
     async def test_existing_exact_report_prevents_duplicate_upload(self):
+        self.req.prior_reports = {"18650": uuid4()}
         session = MagicMock(lock=asyncio.Lock(), verification=None)
         with patch('app.main.submission_package', return_value=(Path('report.txt'), [])), patch.object(self.main.browser_sessions, 'restore', new=AsyncMock(return_value=(session, None))), patch('app.main.find_matching_record', new=AsyncMock(return_value='https://apps.aavso.org/exosite/g/18650')), patch('app.main.submit_form', new=AsyncMock()) as form:
             response = await self.main.submit(self.req)
             self.assertEqual(response.status, SubmissionStatus.SUBMITTED)
             form.assert_not_awaited()
+
+    async def test_different_reduction_of_live_profile_stops_before_upload(self):
+        prior = uuid4()
+        self.req.prior_reports = {"22477": prior}
+        session = MagicMock(lock=asyncio.Lock(), verification=None)
+        profile = {"instrument": "noirlab", "site_name": "SOAR", "equipment_name": "SOI Cousins I"}
+
+        async def lookup(page, report, observer, progress, checked):
+            checked.add("22477")
+            return None
+
+        with (patch("app.main.submission_package", return_value=(Path("report.txt"), [])),
+              patch.object(self.main.browser_sessions, "restore", new=AsyncMock(return_value=(session, None))),
+              patch("app.main.find_matching_record", new=lookup),
+              patch("app.main.setup_for_job", return_value=profile) as setup,
+              patch("app.main.submit_form", new=AsyncMock()) as form):
+            response = await self.main.submit(self.req)
+            self.assertEqual(response.status, SubmissionStatus.REJECTED)
+            self.assertIn("#22477", response.message)
+            self.assertIn("Nothing was uploaded", response.message)
+            self.assertEqual([call.args[1] for call in setup.call_args_list], [self.req.job_id, prior])
+            form.assert_not_awaited()
+
+    def test_profile_conflict_requires_live_receipt_and_matching_setup(self):
+        self.req.prior_reports = {"22321": uuid4()}
+        current = {"instrument": "noirlab", "site_name": "CTIO", "equipment_name": "Tek2K Cousins R"}
+        with patch("app.main.setup_for_job", return_value=current) as prior:
+            def conflict(checked):
+                return self.main.conflicting_record(self.req, checked, Path(self.directory.name), current)
+            self.assertIsNone(conflict({"22477"}))
+            prior.assert_not_called()
+            self.assertEqual(conflict({"22321"}), "22321")
+            for key in current:
+                prior.return_value = {**current, key: "different"}
+                self.assertIsNone(conflict({"22321"}))
+            prior.side_effect = FileNotFoundError()
+            self.assertIsNone(conflict({"22321"}))
 
     async def test_progress_uses_one_scale_through_account_renewal_upload_and_confirmation(self):
         from app.models import SubmissionResponse

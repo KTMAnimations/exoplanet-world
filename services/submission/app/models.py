@@ -23,6 +23,7 @@ class SubmissionRequest(BaseModel):
     job_id: UUID
     attempt_id: UUID | None = None
     verify_only: bool = False
+    prior_reports: dict[str, UUID] = Field(default_factory=dict)
     browser_session: str = Field(pattern=r"^[a-zA-Z0-9_-]{40,100}$")
     owner_id: UUID
     observer_code: str = Field(min_length=1, max_length=16)

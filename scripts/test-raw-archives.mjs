@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
 import { RAW_ARCHIVES, compareRawArchiveRuns, rawArchiveProvider, rawArchiveQuality, rawArchiveQuery, rawArchiveSourceName, rawArchiveSpanMinutes } from "../src/lib/raw-archives.ts";
-import { archiveDatasetKey, isArchiveDataset, isBadArchiveDataset } from "../src/lib/archive-flags.ts";
+import { archiveDatasetKey, archiveDatasetFlagKeys, isArchiveDataset, isBadArchiveDataset } from "../src/lib/archive-flags.ts";
 
 const esoSearch = { target: "WASP-46", night: "2021-07-15", instrument: "SPECULOOS3" };
 const noirSearch = { target: "WASP-19", night: "2018-01-06", telescope: "ct09m", instrument: "ccd_imager" };
@@ -89,7 +89,7 @@ function routes(provider, { active = false, importError = null, history = [], wo
         ...(nameless ? [{ ...run, id: "1".repeat(64), target: "" }] : [])], truncated: false }; },
       createWorkerJob: async input => { calls.push({ worker: input }); if (workerFailure) throw new Response("Archive unavailable", { status: 502 }); },
     },
-    "@/lib/archive-flags": { knownSubmittedDatasets: async () => new Map(), rememberSubmittedDatasets: async () => {}, archiveDatasetKey, isArchiveDataset,
+    "@/lib/archive-flags": { knownSubmittedDatasets: async () => new Map(), rememberSubmittedDatasets: async () => {}, archiveDatasetKey, archiveDatasetFlagKeys, isArchiveDataset,
       flagArchiveDataset: async (owner, dataset, value) => { calls.push({ flag: value }); if (value) bad.add(archiveDatasetKey(dataset)); },
       rememberArchiveImport: async (owner, id) => calls.push({ receipt: id }), forgetArchiveImport: async () => {},
       badArchiveDatasets: async () => bad, isBadArchiveDataset },
@@ -243,3 +243,23 @@ for (const provider of ["eso", "noirlab"]) {
     assert.deepEqual(route.calls.filter(call => "flag" in call), [{ flag: true }]);
   });
 }
+
+test("combined NOIRLab sequences preserve each exposure's prior receipt and flags", () => {
+  const combined = { ...esoRun, provider: "noirlab", exposure: 4, exposures: [4, 5, 6] };
+  const older = [4, 5, 6].map(exposure => archiveDatasetKey({ ...combined, exposure, exposures: undefined }));
+  const key = archiveDatasetKey(combined);
+  assert.ok(!older.includes(key));
+  assert.deepEqual(archiveDatasetFlagKeys(combined), [key, ...older]);
+  assert.equal(isBadArchiveDataset(combined, new Set([older[1]])), true);
+  for (const exposures of [[4], [4, 4], [4, 2], [4, NaN], [3, 4]]) {
+    assert.equal(isArchiveDataset({ ...combined, exposures }), false);
+  }
+});
+
+test("a mixed NOIRLab import finds an earlier single exposure in account history", async () => {
+  const r = routes("noirlab", { changes: { exposure: 4, exposures: [4, esoRun.exposure] }, history: [{ id: "old", receiptId: "123" }] });
+  const response = await r.post({ runId: r.run.id, query: r.search });
+  assert.equal(response.status, 409);
+  assert.equal(response.body.confirmationRequired, true);
+  assert.equal(r.calls.some(call => call.worker), false);
+});

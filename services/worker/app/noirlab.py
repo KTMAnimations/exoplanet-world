@@ -433,7 +433,73 @@ def _choose_calibration(run, frames):
 
 def group_runs(rows, host=None, *, today=None, header=None):
     """group one night's rows into sequences"""
-    return _group_frames(_night_frames(rows, today), host, header=header)
+    frames = _night_frames(rows, today)
+    return combine_exposures(_group_frames(frames, host, header=header), frames)
+
+
+def _combined_id(parts):
+    #bind each duration to its frames
+    return run_id(f"{seconds:.2f}:{sequence}" for seconds, sequence in parts)
+
+
+def combine_exposures(runs, frames=None, *, pending=False):
+    """Join adjacent or interleaved sequences of the same field."""
+    groups, result = {}, []
+    for run in runs:
+        if (run.get("import_error") or run.get("exposures") or run.get("layout") is None
+                or (not pending and (not run.get("screened") or not run.get("layout")))
+                or not run.get("host") or not run.get("band")
+                or not run.get("dataset_scope", "").split(":")[0]):
+            result.append(run)
+            continue
+        key = tuple(run.get(k) for k in ("target", "host", "night", "telescope", "site", "camera",
+                                         "layout", "dataset_scope", "band", "archive_filter"))
+        groups.setdefault(key, []).append(run)
+    for parts in groups.values():
+        parts.sort(key=lambda r: (r["start"], r["id"]))
+        if len(parts) == 1:
+            result.extend(parts)
+            continue
+        joined = _join_exposures(parts, frames)
+        result.extend([joined] if joined else parts)
+    return sorted(result, key=lambda r: (r["start"], r["camera"], r["filter"]), reverse=True)
+
+
+def _join_exposures(parts, frames):
+    durations = sorted({r["exposure"] for r in parts})
+    count = sum(r["frames"] for r in parts)
+    if len(durations) != len(parts) or count + 3 * CALIBRATION_LIMIT > MAX_FRAMES:
+        return None
+    #keep separate visits apart
+    last = parts[0]
+    for part in parts[1:]:
+        if stamp(part["start"]) - stamp(last["end"]) - last["exposure"] > 600:
+            return None
+        if part["end"] > last["end"]:
+            last = part
+    run = {**parts[0], "id": _combined_id((r["exposure"], r["id"]) for r in parts),
+           "exposures": durations, "exposure": durations[0], "frames": count, "end": last["end"]}
+    run["span_minutes"] = round((stamp(last["end"]) + last["exposure"] - stamp(run["start"])) / 60, 1)
+    for key, reduce in (("airmass_min", min), ("airmass_max", max), ("seeing", median)):
+        values = [r[key] for r in parts if r.get(key) is not None]
+        if values:
+            run[key] = reduce(values)
+    if frames is None:
+        return run
+    #validate indexed groups against full metadata
+    files = sorted((item for r in parts for item in r["files"]), key=lambda f: f["observed_at"])
+    if len({f["id"] for f in files}) != count or any(
+            stamp(b["observed_at"]) < stamp(a["observed_at"]) + a["exposure"] - .001
+            for a, b in zip(files, files[1:])):
+        return None
+    by_id = {item["md5"]: item for item in frames}
+    centers = [pointing_of([by_id[key] for key in r["science_md5"]]) for r in parts]
+    if any(c is None for c in centers) or any(separation(centers[0], c) > HOST_RADIUS for c in centers[1:]):
+        return None
+    run.update(files=files, science_md5=[f["id"] for f in files], science_files=[f["filename"] for f in files])
+    chosen = _choose_calibration(run, frames)
+    run["calibration"] = {role: len(items) for role, items in chosen.items()}
+    return run
 
 
 def _group_frames(frames, host=None, *, header=None, selected=None):
@@ -525,6 +591,14 @@ def select(run_id_value, search, *, source=None, today=None):
 
 def _select_frames(frames, run_id_value, search, header, calibration_headers):
     run = next(iter(_group_frames(frames, header=header, selected=run_id_value)), None)
+    if run is None:
+        #old queued ids keep original selections
+        relevant = [f for f in frames if f["role"] != "science" or f["object"] == search["target"]]
+        #check membership before requesting detector headers
+        possible = combine_exposures(_group_frames(relevant), pending=True)
+        if any(r["id"] == run_id_value and r.get("exposures") for r in possible):
+            runs = combine_exposures(_group_frames(relevant, header=header), relevant)
+            run = next((r for r in runs if r["id"] == run_id_value), None)
     if run is None or run["target"] != search["target"]:
         raise ValueError("This NOIRLab sequence changed. Search again.")
     if run["layout"] is None:
@@ -837,7 +911,19 @@ def check_manifest(manifest):
         raise ValueError("The NOIRLab frame list does not match the selected sequence.")
     science = [item["id"] for item in files if item.get("role") == "science"]
     #damaged frames still belong to sequence
-    if (manifest.get("provider") != "noirlab" or run_id(science + [item["id"] for item in damaged]) != manifest.get("id")
+    selection = run_id(science + [item["id"] for item in damaged])
+    if "exposures" in manifest:
+        parts = {}
+        for item in files + damaged:
+            if item["role"] == "science":
+                seconds = item.get("exposure")
+                if type(seconds) not in (float, int) or not math.isfinite(seconds) or seconds <= 0:
+                    raise ValueError("Invalid NOIRLab exposure time.")
+                parts.setdefault(round(seconds, 2), []).append(item["id"])
+        if len(parts) < 2 or sorted(parts) != manifest["exposures"]:
+            raise ValueError("Invalid NOIRLab exposure sequence.")
+        selection = _combined_id((seconds, run_id(ids)) for seconds, ids in parts.items())
+    if (manifest.get("provider") != "noirlab" or selection != manifest.get("id")
             or len(science) < MINIMUM_FRAMES or len(damaged) > damaged_limit(len(science) + len(damaged))):
         raise ValueError("The NOIRLab frame list does not match the selected sequence.")
     if not {"bias", "flat"} <= {item.get("role") for item in files}:

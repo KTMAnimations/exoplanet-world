@@ -6,6 +6,7 @@ export type ArchiveRun = {
   site: string;
   camera: string;
   exposure: number;
+  exposures?: number[];
   filter: string;
   start: string;
   end: string;

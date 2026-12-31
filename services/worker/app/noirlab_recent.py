@@ -20,7 +20,7 @@ NORTH_LIMIT = 40.                #ctio and pachon sit at 30 south
 PRIORITY = ("WASP-", "HAT-P-", "HATS-", "TrES-", "KELT-", "XO-")
 MAX_BYTES = 16 * 1024**2
 FIELDS = ("id", "provider", "target", "host", "host_status", "status", "night", "telescope", "site", "camera", "filter",
-          "archive_filter", "band", "exposure", "dataset_scope", "frames", "darks", "calibrated", "start", "end",
+          "archive_filter", "band", "exposure", "exposures", "dataset_scope", "frames", "darks", "calibrated", "start", "end",
           "span_minutes", "airmass_min", "airmass_max", "seeing", "layout", "screened", "calibration", "import_error", "query")
 
 
@@ -205,7 +205,8 @@ class RecentTargets:
                 self.thread = Thread(target=self._run, daemon=True, name="noirlab-index")
                 self.thread.start()
             runs = {run["id"]: run for item in self.state["nights"].values() for run in item["runs"]}
-            runs = sorted((public_run(run) for run in runs.values() if public_run(run)), key=lambda r: (r["night"], r["start"]), reverse=True)
+            visible = (public_run(run) for run in runs.values() if public_run(run))
+            runs = sorted(noirlab.combine_exposures(visible), key=lambda r: (r["night"], r["start"]), reverse=True)
             recent = sorted(stamp for stamp in self.state["requests"] if stamp > now - 86400)
             resume = max(recent[-DAILY_REQUESTS] + 86400 if len(recent) >= DAILY_REQUESTS else 0, self.state.get("retry_after", 0))
             return {"runs": runs, "truncated": False,

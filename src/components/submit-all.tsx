@@ -263,6 +263,7 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete, s
         <ul className="submit-all-list">{rows.map(job => {
           const outcome = outcomes[job.id];
           const problem = outcome?.state === "failed" || outcome?.state === "uncertain";
+          const existing = outcome?.message?.match(/^AAVSO report #([1-9]\d{0,9}) already covers /)?.[1];
           const step = outcome?.state === "submitting" && sending === job.id ? progress : null;
           const name = job.target ?? job.sourceName;
           //plots are for choosing before sending
@@ -277,7 +278,8 @@ export function SubmitAll({ jobs, observerCode, onUpdated, pipeline, onDelete, s
                 {(step?.completed ?? outcome?.steps)?.map(done => <small key={done}><Check aria-hidden="true" /> {done}</small>)}
                 {outcome?.message && <small className={problem ? "star-error" : undefined}>{outcome.message}</small>}
                 {problem && <small className="submit-all-links"><Link href={observationPath(job.id)}>Open observation</Link>
-                  {/site|equipment|observing setup|account settings/i.test(outcome?.message ?? "") && <a href="https://apps.aavso.org/v2/accounts/settings/sites/" target="_blank" rel="noreferrer">Review AAVSO setup</a>}
+                  {existing ? <a href={`https://apps.aavso.org/exosite/g/${existing}`} target="_blank" rel="noreferrer">View AAVSO report #{existing}</a>
+                    : /site|equipment|observing setup|account settings/i.test(outcome?.message ?? "") && <a href="https://apps.aavso.org/v2/accounts/settings/sites/" target="_blank" rel="noreferrer">Review AAVSO setup</a>}
                   <a href={supportUrl(job.id, "submission")}>Contact support</a></small>}</span></div>
             {outcome && <span className="submit-all-state" role="status">{outcome.state === "submitting" ? <><LoaderCircle className="spin" aria-hidden="true" />{step?.message ?? "Submitting"}</>
               : outcome.state === "submitted" ? <><Check aria-hidden="true" />Submitted</> : outcome.state === "waiting" ? (running ? "Waiting" : "Not sent") : outcome.state === "uncertain" ? "Unconfirmed" : "Not submitted"}</span>}

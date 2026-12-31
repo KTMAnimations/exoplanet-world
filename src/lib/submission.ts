@@ -34,6 +34,7 @@ type SubmissionServiceInput = {
   jobId: string;
   attemptId?: string;
   verifyOnly?: boolean;
+  priorReports?: Record<string, string>;
   browserSession: string;
   ownerId: string;
   observerCode: string;
@@ -66,6 +67,7 @@ export async function submitAavso(input: SubmissionServiceInput): Promise<Submis
       job_id: input.jobId,
       attempt_id: input.attemptId,
       verify_only: input.verifyOnly === true,
+      ...(input.priorReports && Object.keys(input.priorReports).length ? { prior_reports: input.priorReports } : {}),
       browser_session: input.browserSession,
       owner_id: input.ownerId,
       observer_code: input.observerCode,

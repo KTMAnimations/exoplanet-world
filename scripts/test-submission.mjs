@@ -166,7 +166,7 @@ test("only a completed reduction with a confirmed AAVSO receipt releases FITS in
   assert.deepEqual(removed, ["job"]);
 });
 
-function route({ submission = null, result = { status: "submitted", message: "Accepted" }, insertFails = false, owned = true, lco = false, preparationError = null, cancelError = null, clock = Date } = {}) {
+function route({ submission = null, result = { status: "submitted", message: "Accepted" }, insertFails = false, owned = true, lco = false, preparationError = null, cancelError = null, clock = Date, prior = [] } = {}) {
   const calls = [];
   const submissionRules = compile("../src/lib/jobs.ts", {}, { Date: clock });
   const job = { id: "job", state: "succeeded", quality: {}, telescope: "Cecilia", submission,
@@ -189,6 +189,7 @@ function route({ submission = null, result = { status: "submitted", message: "Ac
     "@/lib/worker": { releaseSubmittedInputs: async () => {}, workerAction: async (...args) => { prepared.push(args); if (preparationError) throw preparationError; return { instrument: "lco" }; } },
     "@/lib/db": { query: async (sql, values) => {
       calls.push({ sql, values });
+      if (sql.includes("AS receipt FROM jobs")) return { rows: prior };
       if (sql.includes("count(*)")) return { rows: [{ count: "0" }] };
       if (sql.includes("INSERT INTO submission_attempts") && insertFails) throw Error("Insert failed");
       if (sql.includes("jsonb_array_elements(artifacts)")) {
@@ -205,6 +206,21 @@ function route({ submission = null, result = { status: "submitted", message: "Ac
     method: "POST", body: JSON.stringify({ consent, check, reportSha256, retryOf }),
   }), { params: Promise.resolve({ id: "job" }) }) };
 }
+
+test("archive uploads check only the owner's confirmed reports for this target, date and telescope", async () => {
+  const r = route({ prior: [
+    { id: "original", receipt: "https://apps.aavso.org/exosite/g/22477" },
+    { id: "foreign", receipt: "https://example.test/exosite/g/22478" },
+  ] });
+  Object.assign(r.job, { source_name: "NOIRLab-WASP-22.zip", telescope: "SOAR 4.1 m",
+    observed_at: "2010-12-02T03:22:00Z", target: "WASP-22 b" });
+  await r.post(true);
+  const lookup = r.calls.find(call => call.sql.includes("AS receipt FROM jobs"));
+  assert.match(lookup.sql, /user_id = \$1 AND id <> \$2/);
+  assert.match(lookup.sql, /submission->>'state' = 'submitted'/);
+  assert.deepEqual([...lookup.values], ["owner", "job", "2010-12-02", "SOAR 4.1 m", "wasp22b"]);
+  assert.deepEqual({ ...r.input().priorReports }, { 22477: "original" });
+});
 
 test("a stale result tab returns to the current report before starting an AAVSO upload", async () => {
   const r = route();

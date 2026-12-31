@@ -279,6 +279,56 @@ class SessionReturning:
 
 
 class SequenceTests(unittest.TestCase):
+    def mixed_night(self, durations, soi=False):
+        raw = night("night-soi-2008-08-22.json" if soi else "night-ct09m-2018-01-06.json")
+        run = next(r for r in noirlab.group_runs(raw, today=TODAY) if r["frames"] >= 10)
+        base = next(row for row in raw if row["md5sum"] == run["science_md5"][0])
+        start = noirlab.started(base)
+        calibration = [row for row in raw if (item := noirlab.frame(row, TODAY)) and item["role"] != "science"]
+        rows = [{**base, "md5sum": f"{i+1:032x}", "DATE-OBS": noirlab.iso(start + i * 20),
+                 "OBJECT": "WASP-4" if soi else "wasp19b", "EXPTIME": seconds, "exposure": seconds}
+                for i, seconds in enumerate(durations)]
+        return rows + calibration
+
+    def test_interleaved_and_adjacent_durations_preserve_frames_and_queued_ids(self):
+        from app.noirlab_recent import public_run
+        for soi, durations in [(True, [4, 5, 6] * 160 + [4, 5] * 45 + [4] * 95),
+                               (False, [7] * 56 + [10] * 89)]:
+            rows = self.mixed_night(durations, soi)
+            headers = fixture("headers-soi-563.json")
+            frames = noirlab._night_frames(rows, TODAY)
+            original = [r for r in noirlab._group_frames(frames, header=lambda _: headers) if not r["import_error"]]
+            self.assertEqual(len(original), len(set(durations)))
+            cached, = noirlab.combine_exposures([public_run(run) for run in original])
+            run = next(r for r in noirlab.group_runs(rows[::-1], today=TODAY, header=lambda _: headers) if not r["import_error"])
+            self.assertEqual(run["id"], cached["id"])
+            self.assertEqual(run["exposures"], sorted(set(durations)))
+            self.assertEqual(run["frames"], len(durations))
+            query = run["query"]
+            client = FakeClient({(query["telescope"], query["instrument"], query["night"]): rows},
+                                {row["md5sum"]: headers for row in rows})
+            manifest = noirlab.select(run["id"], query, source=client, today=TODAY)
+            noirlab.check_manifest(manifest)
+            science = [item for item in manifest["files"] if item["role"] == "science"]
+            self.assertEqual([item["exposure"] for item in science], durations)
+            self.assertEqual([item["id"] for item in science], [r["md5sum"] for r in rows[:len(durations)]])
+            self.assertEqual(len(manifest["files"]), len(durations) + sum(manifest["calibration"].values()))
+            legacy = noirlab.select(original[0]["id"], query, source=client, today=TODAY)
+            self.assertEqual(legacy["science_files"], original[0]["science_files"])
+            manifest["damaged"] = [manifest["files"].pop(0)]
+            noirlab.check_manifest(manifest)
+            manifest["damaged"][0]["exposure"] = max(durations)
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                noirlab.check_manifest(manifest)
+
+    def test_mixed_exposures_require_matching_fields_visits_and_setups(self):
+        rows = self.mixed_night([7] * 10 + [10] * 10)
+        for change in ({"proposal": "other"}, {"ra_center": 100.}, {"FILTERS": "other"},
+                       {"DATE-OBS": rows[0]["DATE-OBS"]}, {"DATE-OBS": "2018-01-07T07:00:00"}):
+            altered = [({**r, **change} if 10 <= i < 20 else r) for i, r in enumerate(rows)]
+            runs = noirlab.group_runs(altered, today=TODAY)
+            self.assertFalse(any(r.get("exposures") for r in runs), change)
+
     def runs(self, name, **arguments):
         return noirlab.group_runs(night(name), today=TODAY, **arguments)
 

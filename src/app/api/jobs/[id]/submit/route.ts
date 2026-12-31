@@ -26,6 +26,26 @@ function submissionArtifacts(artifacts: Artifact[]) {
 
 function publicResult(result: SubmissionServiceResult) { return receiptUrl(result.receipt_url); }
 
+//potential conflicts still require live verification
+async function priorReports(job: JobRow, owner: string) {
+  const day = job.observed_at?.slice(0, 10);
+  const target = job.target?.toLowerCase().replace(/[^a-z0-9]/g, "");
+  if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day) || !target || !job.telescope || !archiveProviderOf(job.source_name)) return;
+  const matches = await query<{ id: string; receipt: string }>(
+    `SELECT id, submission->>'receiptUrl' AS receipt FROM jobs
+      WHERE user_id = $1 AND id <> $2 AND state = 'succeeded' AND submission->>'state' = 'submitted'
+        AND left(observed_at::text, 10) = $3 AND telescope = $4
+        AND regexp_replace(lower(target), '[^a-z0-9]', '', 'g') = $5`,
+    [owner, job.id, day, job.telescope, target],
+  );
+  const records: Record<string, string> = {};
+  for (const match of matches.rows) {
+    const id = receiptUrl(match.receipt)?.match(/\/(\d+)\/?$/)?.[1];
+    if (id) records[id] = match.id;
+  }
+  return records;
+}
+
 function responseStatus(result: SubmissionServiceResult) {
   if (result.status === "submitted") return 200;
   if (result.status === "invalid_credentials") return 401;
@@ -184,6 +204,7 @@ export async function POST(request: Request, context: Context) {
         throw error;
       }
     }
+    const related = checking ? undefined : await priorReports(job, user.id);
     //one clock read avoids window overflow
     const started = Date.now();
     const attemptedAt = new Date(started).toISOString();
@@ -228,6 +249,7 @@ export async function POST(request: Request, context: Context) {
       jobId,
       attemptId,
       verifyOnly: checking,
+      priorReports: related,
       browserSession,
       ownerId: user.id,
       observerCode: user.observerCode,

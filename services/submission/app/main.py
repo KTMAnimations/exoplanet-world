@@ -501,6 +501,23 @@ async def submit(request: SubmissionRequest) -> SubmissionResponse:
         return result
 
 
+def conflicting_record(request, checked, work_root, setup):
+    #require live record and verified equipment
+    keys = ("instrument", "site_name", "equipment_name")
+    if not all(setup.get(key) for key in keys):
+        return None
+    for record, job in request.prior_reports.items():
+        if record not in checked or job == request.job_id or not re.fullmatch(r"[1-9][0-9]{0,9}", record):
+            continue
+        try:
+            prior = setup_for_job(work_root, job)
+        except (SubmissionError, OSError, ValueError, KeyError, TypeError):
+            continue
+        if all(prior.get(key) == setup[key] for key in keys):
+            return record
+    return None
+
+
 async def _submit(request: SubmissionRequest) -> SubmissionResponse:
     upload_started = False
     acquired = False
@@ -557,6 +574,10 @@ async def _submit(request: SubmissionRequest) -> SubmissionResponse:
                         return SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message="No matching report found on AAVSO.")
                     completed.append("Checked AAVSO for a duplicate report")
                     observing_setup = setup_for_job(work_root, request.job_id)
+                    conflict = conflicting_record(request, checked, work_root, observing_setup)
+                    if conflict:
+                        return SubmissionResponse(status=SubmissionStatus.REJECTED,
+                            message=f"AAVSO report #{conflict} already covers this target, date and equipment. Nothing was uploaded.")
                     if observing_setup.get("instrument") == "liverpool":
                         from .liverpool_setup import validate_report as validate_liverpool_report
                         metadata = json.loads((work_root / str(request.job_id) / "observing-setup.json").read_text())

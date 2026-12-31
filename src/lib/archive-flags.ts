@@ -4,7 +4,7 @@ import { dirname, join, resolve, sep } from "node:path";
 import type { ArchiveRun } from "@/lib/microobservatory";
 import { ARCHIVE_PROVIDERS, isDirectoryProvider } from "./archive-providers.ts";
 
-type Dataset = Pick<ArchiveRun, "target" | "night" | "telescope" | "site" | "camera" | "exposure" | "filter" | "provider" | "dataset_scope" | "request_ids">;
+type Dataset = Pick<ArchiveRun, "target" | "night" | "telescope" | "site" | "camera" | "exposure" | "exposures" | "filter" | "provider" | "dataset_scope" | "request_ids">;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 //worker record of each import run
 const SOURCE_MANIFESTS = ARCHIVE_PROVIDERS.map(provider => `${provider}-source.json`);
@@ -13,7 +13,10 @@ function dataset(value: Dataset): Dataset {
   const { target, night, telescope, site, camera, exposure, filter } = value;
   if (![target, telescope, site, camera, filter].every(item => typeof item === "string" && item.trim().length > 0 && item.length <= 200)
     || !/^\d{4}-\d{2}-\d{2}$/.test(night) || !Number.isFinite(exposure) || exposure <= 0) throw new Error("Invalid archive dataset.");
-  return { target, night, telescope, site, camera, exposure, filter,
+  const times = value.provider === "noirlab" ? value.exposures : undefined;
+  if (times !== undefined && (!Array.isArray(times) || times.length < 2 || times.length > 500 || times[0] !== exposure
+    || times.some((time, i) => !Number.isFinite(time) || time <= 0 || (i > 0 && time <= times[i - 1])))) throw new Error("Invalid archive exposures.");
+  return { target, night, telescope, site, camera, exposure, filter, ...(times ? { exposures: times } : {}),
     //directory archives scope flags to dataset
     ...(isDirectoryProvider(value.provider) ? { provider: value.provider, dataset_scope: String(value.dataset_scope ?? "").slice(0, 100),
       ...(value.provider === "lco" && value.request_ids ? { request_ids: value.request_ids.filter(id => typeof id === "string" && /^[1-9][0-9]{0,14}$/.test(id)).slice(0, 10000) } : {}) } : {}) };
@@ -27,12 +30,15 @@ export function isArchiveDataset(value: Dataset) {
 //key flag on night and setup
 export function archiveDatasetKey(value: Dataset) {
   const run = dataset(value);
-  return createHash("sha256").update(JSON.stringify([run.night, run.target, run.telescope, run.site, run.camera, run.exposure, run.filter,
+  return createHash("sha256").update(JSON.stringify([run.night, run.target, run.telescope, run.site, run.camera, run.exposures ?? run.exposure, run.filter,
     ...(isDirectoryProvider(run.provider) ? [run.provider, run.dataset_scope] : [])]
     .map(item => typeof item === "string" ? item.trim().toLowerCase() : item))).digest("hex");
 }
 
 export function archiveDatasetFlagKeys(value: Dataset) {
+  if (value.provider === "noirlab" && value.exposures) {
+    return [archiveDatasetKey(value), ...value.exposures.map(exposure => archiveDatasetKey({ ...value, exposure, exposures: undefined }))];
+  }
   return [archiveDatasetKey(value), ...(value.provider === "lco" && value.dataset_scope === "night"
     ? (value.request_ids ?? []).map(id => archiveDatasetKey({ ...value, dataset_scope: id })) : [])];
 }
