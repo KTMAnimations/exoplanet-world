@@ -45,6 +45,7 @@ from .report_refit import inspect_report, parse_report
 from .color_camera import color_review
 from .microobservatory import MANIFEST, archive as microobservatory, import_archive
 from .lco import MANIFEST as LCO_MANIFEST, archive as lco, import_archive as import_lco
+from .lco_resources import initial_import_bytes, pending_import_bytes, reserve_queued_import
 from .transit_model import nasa_parameters, saved_result, report_result, curve_from_text
 from .lco_recent import recent_targets
 from .liverpool import MANIFEST as LIVERPOOL_MANIFEST, archive as liverpool, import_archive as import_liverpool
@@ -141,14 +142,19 @@ def require_download_turn(account: str) -> None:
         raise HTTPException(status_code=409, detail="Waiting for your other download to finish.")
 
 
-def submit_job(job_id, operation, request, *, executor=None, previous=None, owner="", manifest=None):
+def submit_job(job_id, operation, request, *, executor=None, previous=None, owner="", manifest=None, measured=None):
     """rejected submission must not stay queued"""
+    release = None
     try:
         #include retries and input restores
         if executor is import_executor and (store.path.parent / job_id / raw_archives.MANIFESTS["noirlab"]).is_file():
             executor = noirlab_executor
+        if measured is not None:
+            release = reserve_queued_import(store.path.parent.resolve() / job_id, len(manifest["files"]), measured)
         future = executions.submit(job_id, operation, request, executor=executor, owner=owner)
     except Exception as exc:
+        if release:
+            release()
         if previous is None:
             store.update(job_id, state=JobState.FAILED, message="Could not queue this observation",
                          error="The worker could not accept this observation. Retry in a moment.")
@@ -157,6 +163,8 @@ def submit_job(job_id, operation, request, *, executor=None, previous=None, owne
                          message=previous.message, error=previous.error)
         logging.getLogger(__name__).exception("Could not enqueue observation %s", job_id)
         raise HTTPException(status_code=503, detail="The worker could not accept this observation. Retry in a moment.") from exc
+    if release:
+        future.add_done_callback(release)
     if executor is noirlab_executor and manifest and manifest.get("provider") == "noirlab":
         from .noirlab_transfers import transfers
         transfers.watch(job_id, manifest, future)
@@ -1431,6 +1439,8 @@ def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
         message="Queued",
     )
     manifest = None
+    measured = None
+    additional = None
     manifest_name = (raw_archives.MANIFESTS[request.archive_provider] if request.archive_run else LIVERPOOL_MANIFEST if request.liverpool_run
                      else LCO_MANIFEST if request.lco_run else MANIFEST)
     known = store.get(request.job_id)
@@ -1455,15 +1465,13 @@ def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
             headers = {"X-Archive-Retry": "lookup"} if temporary and known is None else None
             raise HTTPException(status_code=503 if temporary else 422, detail=str(exc), headers=headers) from exc
         if known is None and request.microobservatory_run is None:
-            from .lco_resources import initial_import_bytes, pending_import_bytes
             first = liverpool.first_image(request.liverpool_run) if request.liverpool_run else None
             try:
-                #check before writing any import state
-                pending = pending_import_bytes(store.path.parent.resolve())
                 if request.lco_run:
-                    first = lco.first_image(manifest, store.path.parent, pending)
                     pending = pending_import_bytes(store.path.parent.resolve())
-                require_space(store.path.parent, initial_import_bytes(manifest, first) + pending)
+                    first = lco.first_image(manifest, store.path.parent, pending)
+                    measured = first
+                additional = initial_import_bytes(manifest, first)
             except StorageFullError as exc:
                 raise HTTPException(status_code=503, detail=str(exc), headers={"X-Archive-Retry": "capacity"}) from exc
     with job_lock:
@@ -1475,6 +1483,12 @@ def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
                 raise HTTPException(status_code=409, detail="The worker queue is full. Try importing in a moment.")
             if not request.inspect_only or manifest is None:
                 raise HTTPException(status_code=422, detail="Select an archive observation before importing.")
+            if additional is not None:
+                #serialize admission with queued reservations
+                try:
+                    require_space(store.path.parent, additional + pending_import_bytes(root.parent))
+                except StorageFullError as exc:
+                    raise HTTPException(status_code=503, detail=str(exc), headers={"X-Archive-Retry": "capacity"}) from exc
             root.mkdir(parents=True, exist_ok=True)
             (root / manifest_name).write_text(json.dumps(manifest, indent=2))
         try:
@@ -1503,7 +1517,7 @@ def create_job(request: ReductionRequest, _: Auth) -> ReductionStatus:
                 return existing
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         submit_job(request.job_id, _inspect_job if request.inspect_only else _run_job, request,
-                          executor=import_executor if request.inspect_only else None, owner=request.account, manifest=manifest)
+                   executor=import_executor if request.inspect_only else None, owner=request.account, manifest=manifest, measured=measured)
     return status
 
 

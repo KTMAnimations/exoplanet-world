@@ -132,13 +132,29 @@ class _Budget:
 #one worker shares the work volume
 _space_lock = Lock()
 _pending: dict[Path, _Budget] = {}
+_queued: dict[Path, _Budget] = {}
 _shortfalls: OrderedDict[Path, tuple[float, _Budget]] = OrderedDict()
+
+
+def reserve_queued_import(root: Path, frames: int, first: tuple[int, int, int]):
+    """Hold measured writes for admission until the first full frame."""
+    length, width, height = first
+    plan = _Budget(*import_bytes(frames, width, height, 1, length))
+    with _space_lock:
+        _queued[root] = plan
+
+    def release(_future=None):
+        with _space_lock:
+            if _queued.get(root) is plan:
+                _queued.pop(root)
+
+    return release
 
 
 def pending_import_bytes(parent: Path) -> int:
     """Count unwritten frames in other transfers."""
     with _space_lock:
-        return sum(plan.remaining for job, plan in _pending.items() if job.parent == parent)
+        return sum(plan.remaining for plans in (_pending, _queued) for job, plan in plans.items() if job.parent == parent)
 
 
 def import_written(root: Path, added: int):
@@ -185,6 +201,9 @@ def check_import_space(root: Path, frames: int, width: int, height: int, *,
     estimated_bytes, working_bytes = import_bytes(frames, width, height, downloaded, total_bytes)
     plan = _Budget(max(0, estimated_bytes - written_bytes), working_bytes)
     with _space_lock:
+        #replace reservation without delaying current writes
+        if root in _pending:
+            _queued.pop(root, None)
         try:
             reserve = _require_room(root, plan)
         except ValueError:

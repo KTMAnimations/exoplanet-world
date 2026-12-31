@@ -1,6 +1,6 @@
 import io
 import json
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 import shutil
 import tempfile
@@ -123,6 +123,51 @@ class LcoCapacityTests(unittest.TestCase):
 
     def test_capacity_retry_stays_blocked_after_link_expiry(self):
         self.check_capacity_refusal(retry=True)
+
+    def test_queued_import_holds_space_before_first_frame(self):
+        from fastapi.testclient import TestClient
+        from app.lco_resources import import_budget, import_written, pending_import_bytes
+        with patch.dict("os.environ", {"EXOPLANET_WORLD_WORKER_TOKEN": "test-capacity",
+                                       "EXOPLANET_WORLD_WORK_ROOT": str(self.root / "work"),
+                                       "EXOPLANET_WORLD_DATA_ROOT": str(self.root / "data")}):
+            from app import main
+            pending, running = Future(), Future()
+            with patch.object(main, "store", main.JobStore()), patch.object(main, "cleanup_storage"), \
+                    patch.object(main, "lco", self.archive), patch("app.storage.shutil.disk_usage") as usage, \
+                    patch.object(main.executions, "submit", side_effect=[pending, running]) as submit:
+                client = TestClient(main.app)
+                parent = main.store.path.parent.resolve()
+                usage.return_value.free = int(1.62 * 1024**3)
+
+                def queue(name):
+                    return client.post("/jobs", headers={"Authorization": "Bearer test-capacity"},
+                                       json={"job_id": name, "archive_path": f"{name}/input.zip", "inspect_only": True,
+                                             "lco_run": self.run["id"], "lco_query": self.search})
+
+                self.assertEqual(queue("night-1").status_code, 202)
+                refusal = queue("night-2")
+                self.assertEqual(refusal.status_code, 503)
+                self.assertEqual(refusal.headers.get("X-Archive-Retry"), "capacity")
+                self.assertIsNone(main.store.get("night-2"))
+                self.assertFalse((parent / "night-2").exists())
+                submit.assert_called_once()
+                pending.cancel()
+                self.assertEqual(pending_import_bytes(parent), 0)
+                self.assertEqual(queue("night-2").status_code, 202)
+                held = pending_import_bytes(parent)
+                self.assertGreater(held, 0)
+                with import_budget(parent / "night-2"):
+                    self.assertEqual(pending_import_bytes(parent), held)
+                    check_import_space(parent / "night-2", 6, 14, 12, downloaded=1, total_bytes=13314240, written_bytes=0)
+                    self.assertEqual(pending_import_bytes(parent), held)
+                    import_written(parent / "night-2", 13314240)
+                    self.assertEqual(pending_import_bytes(parent), held - 13314240)
+                running.set_result(None)
+                self.assertEqual(pending_import_bytes(parent), 0)
+                submit.side_effect = RuntimeError("executor unavailable")
+                with self.assertLogs("app.main", level="ERROR"):
+                    self.assertEqual(queue("night-3").status_code, 503)
+                self.assertEqual(pending_import_bytes(parent), 0)
 
     def test_estimate_cannot_outlive_or_cross_a_listing(self):
         estimate = (13314240, 14, 12)
