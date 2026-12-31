@@ -146,6 +146,7 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   const picked = owner ? currentAutoItems(turn.candidates, item => autoReady(item, facts(item.id), device, now), capacity, weight) : [];
   const chosen = disk ? fitAutoDisk(picked, disk.used, diskBudget, diskNeed) : picked;
   const lanes = updating || moving ? chosen.filter(item => item.state === "working") : chosen;
+  const driving = owner && enabled && loaded && !updating && !moving && turn.delivery ? [...lanes, turn.delivery] : lanes;
 
   //archive picks imported one at time
   const canImport = !updating && (!moving || lanes.length > 0) && turn.canImport(lanes);
@@ -299,7 +300,7 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   useKeepRunningTasks(owner && pending ? autoProgressTasks({ items, imports: imports.items, jobs: visible, stage, updating, moving }) : []);
 
   if (!userId) return null;
-  return <>{lanes.map(item => <AutoLane key={item.id} item={item} userId={userId} connected={Boolean(user?.observerCode)} device={device} change={change}
+  return <>{driving.map(item => <AutoLane key={item.id} item={item} userId={userId} connected={Boolean(user?.observerCode)} device={device} change={change}
     controlled={browserJobs.find(job => job.id === item.id && job.controlledHere && !job.serverMode)} account={jobs.find(job => job.id === item.id)} savedHere={stored.has(item.id)}
     onChanged={onChanged} acquire={acquire} startServer={startServer} opening={openingProgress[item.id]} />)}</>;
 }

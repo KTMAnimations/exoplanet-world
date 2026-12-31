@@ -813,6 +813,7 @@ export function autoDownloadTurn(items: AutoQueueItem[], jobs: readonly JobRecor
   const busy = starting || Boolean(updated && Math.abs(now - Date.parse(updated)) < 2 * RETRY_PAUSE);
   const pausedDeliveries = new Set<string>();
   let retry: string | undefined;
+  let delivery: AutoQueueItem | undefined;
   const candidates = items.filter(item => {
     if (item.state !== "waiting" && item.state !== "working") return true;
     if (item.execution === "browser" && stored.has(item.id)) return true;
@@ -827,10 +828,18 @@ export function autoDownloadTurn(items: AutoQueueItem[], jobs: readonly JobRecor
       return false;
     }
     retry = item.id;
+    //inspection needs no browser worker
+    if (!active && item.state === "waiting" && item.execution === "browser" && !account.reviewedBy
+        && (account.progress ?? 19) < 19) {
+      const ready = new Set(jobs.filter(job => job.state === "ready" && !job.execution && !expired(job) && !stored.has(job.id)).map(job => job.id));
+      const ahead = items.filter(entry => entry.state === "waiting" && entry.checkAt === undefined && ready.has(entry.id));
+      if (ahead.length < AUTO_IMPORT_AHEAD) delivery = item;
+      return false;
+    }
     return true;
   });
-  const canImport = (lanes: AutoQueueItem[]) => !busy && !lanes.some(item => item.id === retry) && canStartAutoImport(items, now, pausedDeliveries);
-  return { active, candidates, canImport };
+  const canImport = (lanes: AutoQueueItem[]) => !busy && !delivery && !lanes.some(item => item.id === retry) && canStartAutoImport(items, now, pausedDeliveries);
+  return { active, candidates, delivery, canImport };
 }
 
 const LOW_STORAGE = "Storage is low. Try again when space is available.";

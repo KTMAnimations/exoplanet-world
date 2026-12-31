@@ -509,15 +509,49 @@ test("an active archive download leaves reductions running and gives a due retry
   }
   const clear = [{ ...active, state: "ready" }, failed, expired];
   const next = autoDownloadTurn(queue, clear, new Set(), false, now);
-  assert.deepEqual(select(next), [working, partial, ready]);
+  assert.deepEqual(select(next), [working, ready]);
+  assert.equal(next.delivery, partial);
   const retry = autoDownloadTurn([partial], clear, new Set(), false, now);
   assert.equal(retry.canImport(select(retry)), false);
-  assert.equal(retry.canImport([]), true);
+  assert.equal(retry.canImport([]), false);
   const delayed = autoDownloadTurn([{ ...partial, retriedAt: now - 1000 }, restore], clear, new Set(), false, now);
   assert.deepEqual(select(delayed), [restore]);
   assert.equal(delayed.canImport(select(delayed)), false);
   assert.deepEqual(select(autoDownloadTurn(queue, clear, new Set(["partial"]), true, now)), [working, partial, ready]);
   assert.deepEqual(select(autoDownloadTurn(queue, [active, failed, expired], new Set(), false, now + 121_000)), [working, partial, ready]);
+});
+
+test("archive retries use one download slot even with every browser worker busy", async () => {
+  const { autoDownloadTurn, currentAutoItems, fitAutoDisk } = await import("../src/lib/auto-queue.ts");
+  const running = item("reducing", { state: "working", memoryRetry: true });
+  const retry = item("retry"), later = item("later"), ready = item("next");
+  const order = [running, retry, later, ready], now = Date.now();
+  for (const archive of ["NOIRLab", "LCO", "ESO", "Liverpool", "MicroObservatory"]) {
+    const account = { id: "retry", state: "failed", sourceName: archive + "-night.zip", sourceSize: 0, progress: 3,
+      error: "Storage is low. Try again when space is available." };
+    const waiting = { ...account, id: later.id };
+    const turn = (overrides, other = [], stored = [], starting = false) => autoDownloadTurn(order,
+      [{ ...account, ...overrides }, waiting, ...other], new Set(stored), starting, now);
+    const next = turn({});
+    const lanes = fitAutoDisk(currentAutoItems(next.candidates, () => true, { lanes: 1, memory: 1 }), 40e9, 40e9, () => 10e9);
+    assert.deepEqual(lanes, [running]);
+    assert.equal(next.delivery, retry);
+    assert.equal(next.canImport(lanes), false);
+    assert.equal(autoStep(retry, undefined, account).kind, "again");
+    assert.equal(turn({ state: "ready", inputs: { expired:true, restore:"archive" } }).delivery, retry);
+    assert.equal(turn({ updatedAt: new Date(now).toISOString() }).delivery, later);
+    assert.equal(turn({}, [], [], true).delivery, undefined);
+    assert.equal(turn({}, [], [retry.id]).delivery, later);
+    assert.equal(turn({ progress: 20 }).delivery, undefined);
+    assert.equal(turn({ reviewedBy: "person" }).delivery, undefined);
+    assert.equal(turn({ state: "ready" }).delivery, later);
+    assert.equal(turn({ state: "running", updatedAt:new Date(now).toISOString() }).delivery, undefined);
+    const full = [1, 2, 3].map(i => item(String(i)));
+    const jobs = full.map(({ id }) => ({ ...account, id, state:"ready", progress:18 }));
+    const capped = autoDownloadTurn([running, retry, ...full], [account, ...jobs], new Set(), false, now);
+    assert.equal(capped.delivery, undefined);
+    assert.equal(capped.canImport(lanes), false);
+  }
 });
 
 test("three delayed archive deliveries allow a fresh import without rushing a retry", async () => {
@@ -534,7 +568,8 @@ test("three delayed archive deliveries allow a fresh import without rushing a re
   assert.equal(turn(queue).canImport([]), true);
   assert.equal(turn(queue, now + 594_999).canImport([]), true);
   const due = turn(queue, now + 595_000);
-  assert.deepEqual(due.candidates, [queue[0]]);
+  assert.deepEqual(due.candidates, []);
+  assert.equal(due.delivery, queue[0]);
   assert.equal(due.canImport([]), false);
   assert.equal(due.canImport(due.candidates), false);
   assert.equal(turn([...queue, item("fresh")]).canImport([]), false);
