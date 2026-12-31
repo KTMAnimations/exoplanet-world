@@ -408,6 +408,11 @@ class _BrowserFrameResponse(FileResponse):
 @app.get("/jobs/{job_id}/browser-prefetch")
 async def prefetch_browser_source(job_id: UUID, request: Request, _auth: Auth, frame: int | None = None,
                                   selection: str | None = None, token: str | None = None):
+    #keep storage waits off the event loop
+    return await asyncio.to_thread(_prefetch_browser_source, job_id, request, frame, selection, token)
+
+
+def _prefetch_browser_source(job_id, request, frame, selection, token):
     from .browser_import import SelectionPending, status, original, zip_chunks
     job = store.get(str(job_id))
     if job is None:
@@ -419,7 +424,7 @@ async def prefetch_browser_source(job_id: UUID, request: Request, _auth: Auth, f
         raise HTTPException(status_code=410, detail="Restore this observation's inputs first.")
     try:
         if token is not None:
-            current = await asyncio.to_thread(status, root, job.state.value)
+            current = status(root, job.state.value)
             if current["provider"] != "microobservatory" or current.get("zip", {}).get("token") != token or frame is not None:
                 raise ValueError("This archive download was restarted.")
             def state():
@@ -428,10 +433,10 @@ async def prefetch_browser_source(job_id: UUID, request: Request, _auth: Auth, f
             return StreamingResponse(zip_chunks(root, token, request, state),
                                      media_type="application/zip", headers={"Cache-Control": "private, no-store", "X-Accel-Buffering": "no"})
         if frame is not None:
-            path, record = await asyncio.to_thread(original, root, frame, selection)
+            path, record = original(root, frame, selection)
             return _BrowserFrameResponse(path, media_type="application/fits", stat_result=path.stat(), headers={
                 "X-Browser-Source-Sha256": record["sha256"], "Cache-Control": "private, no-store"})
-        return JSONResponse(await asyncio.to_thread(status, root, job.state.value), headers={"Cache-Control": "private, no-store"})
+        return JSONResponse(status(root, job.state.value), headers={"Cache-Control": "private, no-store"})
     except SelectionPending as error:
         if token is None and frame is None and job.state in {JobState.QUEUED, JobState.RUNNING}:
             return JSONResponse({"pending": True}, status_code=202, headers={"Cache-Control": "private, no-store"})
@@ -443,6 +448,10 @@ async def prefetch_browser_source(job_id: UUID, request: Request, _auth: Auth, f
 @app.get("/jobs/{job_id}/import-preview")
 async def import_frame_preview(job_id: UUID, _auth: Auth, frame: int):
     """512 pixel preview of one original frame"""
+    return await asyncio.to_thread(_import_frame_preview, job_id, frame)
+
+
+def _import_frame_preview(job_id, frame):
     job = store.get(str(job_id))
     if job is None:
         raise HTTPException(status_code=404, detail="Observation not found")
@@ -453,16 +462,15 @@ async def import_frame_preview(job_id: UUID, _auth: Auth, frame: int):
     from .browser_lco_inputs import frame_index, _frame
     from .preview import _image_preview
 
-    def render():
+    try:
         provider = provider_for_root(root)
         if not provider or not (root / "dataset" / PROVIDERS[provider]["provenance"]).is_file():
             raise LookupError("This observation has no archive frames to preview.")
         _, files, _ = frame_index(root, provider)
         if not 0 <= frame < len(files):
             raise LookupError("Frame not found")
-        return {**_image_preview(_frame(root, files[frame]), max_size=512), "index": frame}
-    try:
-        return JSONResponse(await asyncio.to_thread(render), headers={"Cache-Control": "private, no-store"})
+        image = _image_preview(_frame(root, files[frame]), max_size=512)
+        return JSONResponse({**image, "index": frame}, headers={"Cache-Control": "private, no-store"})
     except LookupError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
     except (OSError, ValueError, KeyError, TypeError) as error:

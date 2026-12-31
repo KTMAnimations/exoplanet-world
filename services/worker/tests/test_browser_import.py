@@ -5,7 +5,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
-from threading import Event, Thread
+from threading import Event, Thread, get_ident
 from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
@@ -222,7 +222,58 @@ class DirectoryPrefetchTests(unittest.TestCase):
                 self.assertEqual(client.get(url+"&prepare_only=true",headers=headers).status_code,409)
 
 
+class ArchiveReaderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_locked_job_store_does_not_stall_other_worker_requests(self):
+        from uuid import uuid4
+        from httpx import ASGITransport, AsyncClient
+        from app.models import JobState, ReductionStatus
+        from app.store import JobStore
+        with patch.dict(os.environ, {"EXOPLANET_WORLD_WORK_ROOT": _application_root.name}):
+            from app import main
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
+                "EXOPLANET_WORLD_WORK_ROOT": directory, "EXOPLANET_WORLD_WORKER_TOKEN": "prefetch-test-token"}):
+            job = str(uuid4())
+            store = JobStore()
+            store.create(ReductionStatus(job_id=job, state=JobState.RUNNING, progress=3, message="Downloading"))
+            root = Path(directory) / job
+            root.mkdir()
+            selected, cache = fixture(root)
+            cache.write(selected["files"][0], b"data", hashlib.sha256(b"data").hexdigest())
+            loop_thread, entered = get_ident(), Event()
+
+            def lookup(identifier):
+                entered.set()
+                self.assertNotEqual(get_ident(), loop_thread)
+                return store.get(identifier)
+
+            headers = {"Authorization": "Bearer prefetch-test-token"}
+            with patch.object(main, "store", SimpleNamespace(path=store.path, get=lookup)):
+                async with AsyncClient(transport=ASGITransport(app=main.app), base_url="http://worker", headers=headers) as client:
+                    for path, expected in (("browser-prefetch", 200), ("import-preview?frame=0", 404)):
+                        entered.clear()
+                        with store.lock:
+                            pending = asyncio.create_task(client.get(f"/jobs/{job}/{path}"))
+                            self.assertTrue(await asyncio.to_thread(entered.wait, 2))
+                            health = await asyncio.wait_for(client.get("/health"), 2)
+                            self.assertEqual(health.json()["status"], "ok")
+                            self.assertFalse(pending.done())
+                        self.assertEqual((await pending).status_code, expected)
+
+
 class ZipPrefetchTests(unittest.IsolatedAsyncioTestCase):
+    async def test_stream_cancellation_lookup_runs_off_the_event_loop(self):
+        loop_thread = get_ident()
+
+        def state():
+            self.assertNotEqual(get_ident(), loop_thread)
+            return "cancelled"
+
+        request = SimpleNamespace(is_disconnected=lambda: asyncio.sleep(0, result=False))
+        with tempfile.TemporaryDirectory() as directory:
+            stream = zip_chunks(Path(directory), "old-token", request, state)
+            with self.assertRaisesRegex(ValueError, "stopped"):
+                await anext(stream)
+
     async def test_real_import_streams_first_frame_before_last_download_and_keeps_identical_zip_bytes(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

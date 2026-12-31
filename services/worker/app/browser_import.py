@@ -209,7 +209,7 @@ async def zip_chunks(root, token, request, get_state):
         while time.monotonic() < deadline:
             if await request.is_disconnected():
                 return
-            state = get_state()
+            state = await asyncio.to_thread(get_state)
             if state in {"failed", "cancelled", "deleting"}:
                 raise ValueError("The archive import stopped before its ZIP was complete.")
             progress = json.loads((root / PROGRESS).read_text())
