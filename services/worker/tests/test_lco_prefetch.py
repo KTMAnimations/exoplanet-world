@@ -1,6 +1,7 @@
 import hashlib
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import tempfile
 from threading import Barrier, Event, Lock
@@ -162,6 +163,95 @@ class PrefetchTests(unittest.TestCase):
             "Downloading LCO FITS 4 of 9", "Retrying LCO FITS 5 of 9",
             "Downloading LCO FITS 6 of 9", "Downloading LCO FITS 9 of 9",
         ])
+
+    def test_slow_progress_allows_transfers_but_drains_before_retry_cancel_or_exit(self):
+        for mode in ("complete", "retry", "cancel", "failed", "interrupted"):
+            now = 0.
+            entered, copied, release, cancelled = Event(), Event(), Event(), Event()
+            updates = []
+
+            def report(_, message):
+                if message == "Downloading LCO FITS 2 of 9":
+                    entered.set()
+                    self.assertTrue(release.wait(5))
+                    if mode in ("failed", "interrupted"):
+                        raise OSError("progress unavailable")
+                updates.append(message)
+
+            def download(session, url, root, stopped, progress, index, total):
+                nonlocal now
+                if index == 1:
+                    now += 3
+                if index == 3:
+                    copied.set()
+                    if mode == "retry":
+                        progress(0, "Retrying")
+                    if mode == "interrupted":
+                        raise ValueError("transfer interrupted")
+                return self.data[url]
+
+            def consume():
+                with prefetch_images(self.frames, {row['id']: row for row in self.raw}, self.cache,
+                                     self.root, cancelled, report) as images:
+                    return list(images)
+
+            with self.subTest(mode=mode), patch('app.lco_resources.download_workers', return_value=1), \
+                    patch('app.lco_prefetch.monotonic', side_effect=lambda: now), \
+                    patch('app.lco.download_image', side_effect=download), ThreadPoolExecutor(max_workers=1) as caller:
+                task = caller.submit(consume)
+                try:
+                    self.assertTrue(entered.wait(5))
+                    self.assertTrue(copied.wait(5))
+                    self.assertFalse(task.done())
+                    self.assertEqual(updates, ["Downloading LCO FITS 0 of 9", "Downloading LCO FITS 1 of 9"])
+                    if mode == "cancel":
+                        cancelled.set()
+                finally:
+                    release.set()
+                if mode == "cancel":
+                    with self.assertRaises(ReductionCancelled):
+                        task.result(timeout=5)
+                elif mode == "failed":
+                    with self.assertRaisesRegex(OSError, "progress unavailable"):
+                        task.result(timeout=5)
+                elif mode == "interrupted":
+                    with self.assertRaisesRegex(ValueError, "transfer interrupted") as caught:
+                        task.result(timeout=5)
+                    self.assertIsInstance(caught.exception.__cause__, OSError)
+                else:
+                    self.assertEqual(len(task.result(timeout=5)), 9)
+                    self.assertEqual(updates[2], "Downloading LCO FITS 2 of 9")
+                    self.assertEqual(updates[-1], "Downloading LCO FITS 9 of 9")
+                    if mode == "retry":
+                        self.assertEqual(updates[3:5], ["Retrying LCO FITS 3 of 9", "Downloading LCO FITS 4 of 9"])
+
+    def test_progress_error_before_publish_preserves_verified_originals_for_resume(self):
+        now = 0.
+
+        def download(session, url, root, cancelled, progress, index, total):
+            nonlocal now
+            if index == 1:
+                now += 3
+            return self.data[url]
+
+        def report(_, message):
+            if message == "Downloading LCO FITS 2 of 9":
+                raise OSError("progress unavailable")
+
+        with patch('app.lco_resources.download_workers', return_value=1), \
+             patch('app.lco_prefetch.monotonic', side_effect=lambda: now), \
+             patch('app.lco.api_json', return_value={'results': self.raw}), \
+             patch('app.lco.download_image', side_effect=download) as fetch:
+            with self.assertRaisesRegex(OSError, "progress unavailable"):
+                import_archive(self.root, report, Event())
+            self.assertFalse((self.root / "dataset").exists())
+            retained = [row["url"] for row, frame in zip(self.raw, self.frames) if self.cache.paths(frame)[0].exists()]
+            self.assertGreaterEqual(len(retained), 2)
+            fetch.reset_mock()
+            import_archive(self.root, lambda *_: None, Event())
+            self.assertEqual([call.args[1] for call in fetch.call_args_list], [url for url in self.data if url not in retained])
+        for frame, row in zip(self.frames, self.raw):
+            self.assertEqual((self.root / "dataset/science" / frame["filename"]).read_bytes(), self.data[row["url"]])
 
     def test_saved_reads_hash_once_and_keep_each_verified_digest_with_its_bytes(self):
         for frame, row in zip(self.frames, self.raw):
