@@ -110,6 +110,27 @@ class LcoSetupTests(unittest.TestCase):
                 self.assertLessEqual(len(next(field.value for field in equipment_fields(setup, "42") if field.key == "comments")), 1023)
         self.assertEqual(len(names), 8)
 
+    def test_legacy_readout_placeholder_matches_an_omitted_mode(self):
+        m = metadata()
+        m.update(filter="Sloan i", width=4096, height=4096)
+        m["lco"].update(SITEID="lsc", TELID="1m0a", INSTRUME="fl15", FILTER="ip", PIXSCALE=.389)
+        del m["lco"]["CONFMODE"]
+        expected = setup_from_metadata(m)
+        for placeholder in ("N/A", " n/a "):
+            m["lco"]["CONFMODE"] = placeholder
+            setup = setup_from_metadata(m)
+            self.assertEqual(setup, expected)
+            self.assertEqual(setup["filters"], "Sloan i")
+            self.assertIn("readout not recorded", setup["extra_comments"])
+            self.assertEqual(m["lco"]["CONFMODE"], placeholder)
+        m["lco"]["CONFMODE"] = "fast/slow"
+        with self.assertRaises(SubmissionError):
+            setup_from_metadata(m)
+        m["lco"]["CONFMODE"] = "N/A"
+        m["filter"] = "N/A"
+        with self.assertRaises(SubmissionError):
+            setup_from_metadata(m)
+
     def test_long_equipment_names_keep_distinct_modes_and_full_details(self):
         labels = []
         for ending in ("A", "B"):

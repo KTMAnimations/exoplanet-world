@@ -78,6 +78,12 @@ class LcoAuditTests(unittest.TestCase):
                 self.assertLessEqual(len(setup["equipment_name"]), 45)
                 self.assertEqual(metadata, before)
 
+    def test_legacy_readout_placeholder_keeps_automatic_submission_available(self):
+        self.cpt["lco"]["CONFMODE"] = "N/A"
+        self.assertEqual(equipment_readiness(self.cpt)["status"], "automatic")
+        self.cpt["lco"]["CONFMODE"] = "N/A/fast"
+        self.assertEqual(equipment_readiness(self.cpt)["status"], "manual")
+
     def test_immutable_equipment_issues_are_visible_before_exotic_and_editable_coordinates_still_require_review(self):
         self.cpt["latitude"] = None
         self.assertEqual(equipment_readiness(self.cpt)["status"], "automatic")

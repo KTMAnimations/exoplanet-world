@@ -94,6 +94,9 @@ def setup_from_metadata(metadata):
     if band and band["channel"] != channel:
         raise ValueError("The LCO filter disagrees with the camera channel. Review its equipment before submission.")
     mode = str(header.get("CONFMODE", "")).strip()
+    #legacy headers mark missing readout
+    if mode.upper() == "N/A":
+        mode = ""
     if not filter_name or not re.fullmatch(r"[\w '+.-]{1,80}", filter_name) or (mode and not re.fullmatch(r"[\w -]{1,40}", mode)):
         raise ValueError("The LCO filter or readout mode could not be verified.")
     replacement_note = (f"LCO publishes no detector model for {camera}: it took over this {family} channel, and its pixel size "
