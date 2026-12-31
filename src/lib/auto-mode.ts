@@ -153,9 +153,10 @@ export function releaseAutoItem(userId: string, id: string) {
 export type AutoLaneStage = { id: string; message: string; percent: number | null; reviewing: boolean; headless: boolean; needsReload?: boolean };
 //import step shown to the user
 export type AutoImportStage = { importing: { name: string; night?: string } | null; note: string | null };
-export type AutoStage = { userId: string; elsewhere: boolean; lanes: AutoLaneStage[]; imports: AutoImportStage };
+type AutoQueueStage = { userId: string; owner: boolean; elsewhere: boolean };
+export type AutoStage = AutoQueueStage & { lanes: AutoLaneStage[]; imports: AutoImportStage };
 let stage: AutoStage | null = null;
-let queueStage: Pick<AutoStage, "userId" | "elsewhere"> | null = null;
+let queueStage: AutoQueueStage | null = null;
 const laneStages = new Map<string, AutoLaneStage>();
 let importStage: AutoImportStage = { importing: null, note: null };
 const reviewMessages = new Map<string, string>();
@@ -171,8 +172,9 @@ export function setAutoImportStage(next: Partial<AutoImportStage>) {
   publishStage();
 }
 //queue owner and whether tab runs it
-export function setAutoQueueStage(next: Pick<AutoStage, "userId" | "elsewhere"> | null) {
-  if (queueStage === next || queueStage && next && queueStage.userId === next.userId && queueStage.elsewhere === next.elsewhere) return;
+export function setAutoQueueStage(next: AutoQueueStage | null) {
+  if (queueStage === next || queueStage && next && queueStage.userId === next.userId
+      && queueStage.elsewhere === next.elsewhere && queueStage.owner === next.owner) return;
   queueStage = next;
   publishStage();
 }

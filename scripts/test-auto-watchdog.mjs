@@ -72,6 +72,27 @@ test("one action at a time, and the observation is named before the queue", () =
   assert.deepEqual([first.state.entries.b.stalls, first.state.entries[WHOLE_QUEUE].stalls], [0, 0]);
 });
 
+test("a stalled opening waits for a progressing fit without losing elapsed time", () => {
+  const open = { id: "a", mark: "Opening" };
+  let state = null;
+  for (let minute = 0; minute <= 20; minute++) {
+    const jobs = [open, { id: "b", mark: `running|${minute}` }];
+    const result = autoWatchTick(state, jobs, ["a", "b"], minute * MINUTE, false, ["b"]);
+    assert.equal(result.action, null);
+    state = result.watch;
+  }
+  assert.equal(state.entries.a.stalls, 0);
+  assert.equal(autoWatchTick(state, [open], ["a"], 21 * MINUTE, false, ["manual"]).action, null);
+  const recovered = autoWatchTick(state, [open], ["a"], 21 * MINUTE);
+  assert.equal(recovered.action.id, "a");
+  assert.equal(recovered.action.waited, 21 * MINUTE);
+  for (let minute = 21; minute <= 35; minute++) {
+    const result = autoWatchTick(state, [open, { id: "b", mark: "running|20" }], ["a", "b"], minute * MINUTE, false, ["a", "b"]);
+    assert.equal(result.action?.id, minute === 35 ? "a" : undefined);
+    state = result.watch;
+  }
+});
+
 test("expected waits and time asleep are not stalls", () => {
   const stuck = () => [{ id: "a", mark: "stuck" }, { id: WHOLE_QUEUE, mark: "queue" }];
   //release holding work or other tab running
@@ -116,6 +137,98 @@ test("a page moves onto a newer release only when nobody is using it, and not wh
   //fit would restart so hold then reload
   assert.equal(autoMoveStep({ outdated: true, idle: true, fitting: true }), "hold");
   assert.equal(autoMoveStep({ outdated: true, idle: true, fitting: false }), "reload");
+});
+
+test("only the queue owner advances stall timers across tabs and ownership changes", async () => {
+  const code = ts.transpileModule(readFileSync(new URL("../src/components/auto-watchdog.tsx", import.meta.url), "utf8"), {
+    compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  let now = 0;
+  const storage = new Map(), stalls = [], reloads = [], statuses = [], reviews = [];
+  const item = { id: "one", name: "night", execution: "browser", state: "working" };
+  const lane = { id: item.id, message: "Opening", percent: null };
+  function openTab(name, owner) {
+    const tab = new EventTarget(), timers = new Map(), refs = [], effects = [];
+    let cursor = 0;
+    const stage = { userId: "user", owner, elsewhere: !owner, lanes: owner ? [lane] : [], imports: { importing: null } };
+    tab.localStorage = { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) };
+    tab.location = { reload: () => reloads.push(name) };
+    const schedule = (fn, delay) => { timers.set(fn, delay); return () => timers.delete(fn); };
+    const mocks = {
+      react: {
+        useRef: initial => refs[cursor++] ??= { current: initial },
+        useEffect: (fn, deps) => {
+          const previous = effects[cursor];
+          if (!deps || !previous || deps.some((val, i) => val !== previous.deps[i])) {
+            previous?.clean?.();
+            effects[cursor] = { deps, clean: fn() };
+          }
+          cursor++;
+        },
+      },
+      "@/lib/auto-queue": queue,
+      "@/lib/auto-mode": { useAutoMode: () => ({ enabled: true }), useAutoStage: () => stage, useSiteUpdating: () => false,
+        useAutoImports: () => ({ items: [] }), useAutoQueue: () => ({ items: [item] }), useAutoMoving: () => false,
+        setAutoMoving() {}, setSiteBuild() {}, siteOutdated: () => false, currentSiteBuild: () => "current",
+        reportAutoReview: (_, id) => reviews.push([name, id]) },
+      "@/lib/auto-watchdog": { ...watchdog, probeSite: async () => ({ up: true, build: "current" }) },
+      "@/lib/background-timer": { backgroundTimeout: schedule },
+      "@/lib/client-log": { canReloadForUpdate: () => true, reportClientProblem(event) {
+        if (event.kind === "auto-status") statuses.push(name);
+        if (event.kind === "auto-stall") stalls.push([name, event.jobId, now / MINUTE]);
+      } },
+      "@/lib/reload-holds": { reloadClosesSomething: () => false, reloadCutsWork: () => false },
+    };
+    const exports = {};
+    vm.runInNewContext(code, { exports, require: key => mocks[key], window: tab, document: { visibilityState: "visible" },
+      setTimeout: schedule, Date: { now: () => now } });
+    const render = (browserJobs = []) => { cursor = 0; exports.AutoWatchdog({ user: { id: "user" }, jobs: [], browserJobs }); };
+    render();
+    return {
+      render,
+      owner(value) { Object.assign(stage, { owner: value, elsewhere: !value, lanes: value ? [lane] : [] }); render(); },
+      async fire(delay = MINUTE) {
+        assert.deepEqual([...timers.values()], [delay]);
+        const fn = timers.keys().next().value;
+        timers.delete(fn);
+        fn();
+        await new Promise(resolve => setImmediate(resolve));
+      },
+      close() { for (const effect of effects) effect?.clean?.(); },
+    };
+  }
+  const first = openTab("first", true), second = openTab("second", false);
+  try {
+    for (let minute = 0; minute <= 15; minute++) {
+      now = minute * MINUTE;
+      await first.fire();
+      await second.fire();
+      //simulate a passive older browser
+      storage.set("exoplanet-world:auto-watch:user", JSON.stringify({ at: now, entries: {} }));
+    }
+    assert.deepEqual(stalls, [["first", "one", 15]]);
+    assert.ok(statuses.includes("second"));
+    first.owner(false);
+    second.owner(true);
+    await first.fire(1500);
+    assert.deepEqual(reloads, []);
+    for (let minute = 16; minute <= 30; minute++) {
+      now = minute * MINUTE;
+      await second.fire();
+      await first.fire();
+    }
+    assert.deepEqual(stalls[1], ["second", "one", 30]);
+    assert.deepEqual(reviews, [["second", "one"]]);
+    await second.fire(1500);
+    assert.deepEqual(reloads, ["second"]);
+    for (let minute = 31; minute <= 45; minute++) {
+      now = minute * MINUTE;
+      await second.fire();
+    }
+    second.render([{ id: "other", controlledHere: true, state: "running", progress: 42 }]);
+    await second.fire(1500);
+    assert.deepEqual(reloads, ["second"]);
+  } finally { first.close(); second.close(); }
 });
 
 test("a held unattended tab wakes on drain and rechecks work and input before reloading", async () => {

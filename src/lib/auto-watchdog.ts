@@ -88,7 +88,8 @@ export function parseAutoWatch(text: string | null): AutoWatch | null {
 }
 
 //one look at the queue
-export function autoWatchTick(saved: AutoWatch | null, subjects: { id: string; mark: string }[], keep: string[], now: number, paused = false): { watch: AutoWatch; action: AutoWatchAction | null } {
+export function autoWatchTick(saved: AutoWatch | null, subjects: { id: string; mark: string }[], keep: string[], now: number,
+  paused = false, fitting: string[] = []): { watch: AutoWatch; action: AutoWatchAction | null } {
   const slept = !saved || now - saved.at > AUTO_WATCH_GAP_MS || now < saved.at;
   const kept = new Set([...keep, ...subjects.map(subject => subject.id)]);
   const entries: Record<string, AutoWatchEntry> = {};
@@ -96,6 +97,11 @@ export function autoWatchTick(saved: AutoWatch | null, subjects: { id: string; m
     //sleep and paused time is skipped
     if (kept.has(id)) entries[id] = slept || paused || !subjects.some(subject => subject.id === id) ? { ...entry, since: now } : entry;
   }
+  //let progressing fits finish before reloading
+  const busy = fitting.some(id => {
+    const entry = entries[id];
+    return !entry || now - entry.since < AUTO_STALL_MS || !subjects.some(subject => subject.id === id && subject.mark === entry.mark);
+  });
   let action: AutoWatchAction | null = null;
   //judge observations before the whole queue
   for (const subject of [...subjects].sort((a, b) => Number(a.id === WHOLE_QUEUE) - Number(b.id === WHOLE_QUEUE))) {
@@ -107,7 +113,7 @@ export function autoWatchTick(saved: AutoWatch | null, subjects: { id: string; m
     }
     const whole = subject.id === WHOLE_QUEUE, waited = now - entry.since;
     const allowed = whole ? AUTO_STALL_MS * Math.min(4, 2 ** entry.stalls) : AUTO_STALL_MS;
-    if (action || paused || waited < allowed) continue;
+    if (action || paused || busy || waited < allowed) continue;
     const stalls = entry.stalls + 1;
     entries[subject.id] = { ...entry, since: now, stalls };
     action = { kind: whole || stalls === 1 ? "reload" : "set-aside", id: subject.id, stalls, waited };

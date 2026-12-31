@@ -295,8 +295,8 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
 
   const elsewhere = hold === "elsewhere";
   useEffect(() => {
-    setAutoQueueStage(userId && enabled ? { userId, elsewhere } : null);
-  }, [userId, enabled, elsewhere]);
+    setAutoQueueStage(userId && enabled ? { userId, owner, elsewhere } : null);
+  }, [userId, enabled, owner, elsewhere]);
   useEffect(() => () => { setAutoQueueStage(null); setAutoImportStage({ importing: null, note: null }); }, []);
 
   //browser reductions publish their own rows

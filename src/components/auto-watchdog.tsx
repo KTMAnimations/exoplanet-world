@@ -10,7 +10,9 @@ import { canReloadForUpdate, reloadForUpdateOnce, reportClientProblem } from "@/
 import { reloadClosesSomething, reloadCutsWork } from "@/lib/reload-holds";
 
 type Listed = WatchedJob & { id: string; logTail?: string | null; controlledHere?: boolean; serverMode?: boolean };
-const watchKey = (userId: string) => `exoplanet-world:auto-watch:${userId}`;
+const watchedBrowserJob = (job?: Listed) => watchedJob(job && { ...job, log: job.logTail });
+//older tabs reset shared timers
+const watchKey = (userId: string) => `exoplanet-world:auto-watch:2:${userId}`;
 const minutes = (time: number) => Math.round(time / 60_000);
 
 //keeps auto mode moving unattended
@@ -26,8 +28,9 @@ export function AutoWatchdog({ user, jobs, browserJobs }: { user: { id: string }
   //reload waits cannot block their own recovery
   const moving = useAutoMoving(), occupied = Boolean(stage?.lanes.some(lane => !lane.needsReload) || stage?.imports.importing || autoFitting(browserJobs));
   const wake = useRef<(() => void) | null>(null);
-  const latest = useRef({ items, imports, jobs, browserJobs, updating, elsewhere: Boolean(stage?.elsewhere), lanes, laneMessages, laneProgress, occupied });
-  useEffect(() => { latest.current = { items, imports, jobs, browserJobs, updating, elsewhere: Boolean(stage?.elsewhere), lanes, laneMessages, laneProgress, occupied }; });
+  const owner = stage?.userId === userId && Boolean(stage?.owner);
+  const latest = useRef({ items, imports, jobs, browserJobs, updating, owner, elsewhere: Boolean(stage?.elsewhere), lanes, laneMessages, laneProgress, occupied });
+  useEffect(() => { latest.current = { items, imports, jobs, browserJobs, updating, owner, elsewhere: Boolean(stage?.elsewhere), lanes, laneMessages, laneProgress, occupied }; });
   useEffect(() => {
     if (moving && !occupied) wake.current?.();
   }, [moving, occupied]);
@@ -54,7 +57,7 @@ export function AutoWatchdog({ user, jobs, browserJobs }: { user: { id: string }
       updatingSince = current.updating ? updatingSince || now : 0;
       const open = current.items.filter(item => item.state === "waiting" || item.state === "working");
       const account = new Map(current.jobs.map(job => [job.id, job])), local = new Map(current.browserJobs.map(job => [job.id, job]));
-      const facts = (id: string) => `${watchedJob(account.get(id))}/${watchedJob(local.has(id) ? { ...local.get(id), log: local.get(id)!.logTail } : undefined)}`;
+      const facts = (id: string) => `${watchedJob(account.get(id))}/${watchedBrowserJob(local.get(id))}`;
       const waitingImports = current.imports.filter(pick => pick.state === "waiting");
       const inHand = new Set(current.lanes.split(","));
       //stopped queues report so they show remotely
@@ -82,6 +85,8 @@ export function AutoWatchdog({ user, jobs, browserJobs }: { user: { id: string }
         } finally { acting = false; }
         return;
       }
+      //only the owner records progress
+      if (!current.owner) return;
       const subjects = [
         //only browser runs need unsticking here
         ...open.filter(item => item.state === "working" && item.execution === "browser" && inHand.has(item.id)).map(item => ({ id: item.id, mark: `${item.state}|${item.note ?? ""}|${facts(item.id)}|${current.laneProgress.get(item.id) ?? ""}` })),
@@ -89,10 +94,11 @@ export function AutoWatchdog({ user, jobs, browserJobs }: { user: { id: string }
           mark: JSON.stringify([current.items.map(item => [item.id, item.state, item.note, item.attempts, item.interruptions]), current.imports.map(pick => [pick.key, pick.state, pick.note]), open.map(item => facts(item.id)), current.laneMessages]) }] : []),
       ];
       //expected waits are not stalls
-      const paused = current.elsewhere || updatingSince > 0 && now - updatingSince < AUTO_UPDATE_ALLOWANCE_MS;
+      const paused = updatingSince > 0 && now - updatingSince < AUTO_UPDATE_ALLOWANCE_MS;
       let saved = null;
       try { saved = parseAutoWatch(window.localStorage.getItem(watchKey(userId))); } catch { /*without storage watch restarts each load*/ }
-      const { watch, action } = autoWatchTick(saved, subjects, current.items.map(item => item.id), now, paused);
+      const fitting = new Map(current.browserJobs.filter(job => autoFitting([job])).map(job => [job.id, watchedBrowserJob(job)]));
+      const { watch, action } = autoWatchTick(saved, subjects, current.items.map(item => item.id), now, paused, [...fitting.keys()]);
       const save = (value: typeof watch) => { try { window.localStorage.setItem(watchKey(userId), JSON.stringify(value)); } catch { /*same as above*/ } };
       if (!action) { save(watch); return; }
       //submit all still sending: watch stays so next look retries
@@ -112,7 +118,9 @@ export function AutoWatchdog({ user, jobs, browserJobs }: { user: { id: string }
         }
         //report is sent before page goes
         await new Promise(resolve => setTimeout(resolve, 1500));
-        if (!ended) window.location.reload();
+        if (ended || !latest.current.owner || reloadCutsWork()) return;
+        const resumed = latest.current.browserJobs.some(job => autoFitting([job]) && fitting.get(job.id) !== watchedBrowserJob(job));
+        if (!resumed) window.location.reload();
       } finally { acting = false; }
     };
     const again = (delay = 60_000) => { stop = backgroundTimeout(() => { void look().finally(() => { if (!ended) again(); }); }, delay); };
