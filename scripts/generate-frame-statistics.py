@@ -26,7 +26,7 @@ if args.build:
         output = Path(folder) / "statistics.wasm"
         subprocess.run([args.clang, "--target=wasm32", "-O3", "-ffp-contract=off", "-ffreestanding",
                         "-nostdlib", "-c", source, "-o", obj], check=True)
-        subprocess.run([args.linker, "--no-entry", "--strip-all", "--export=band", "--export=__heap_base",
+        subprocess.run([args.linker, "--no-entry", "--strip-all", "--export=band", "--export=above", "--export=__heap_base",
                         "--export-memory", "--max-memory=16777216", obj, "-o", output], check=True)
         binary = output.read_bytes()
 else:

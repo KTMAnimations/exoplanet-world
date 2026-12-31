@@ -31,16 +31,39 @@ def _sparse_peak_indices(data, center, peaks):
                 return None
         #scan contiguous mask in row order
         ys, xs = np.divmod(np.flatnonzero(peaks), peaks.shape[1])
-        values = center[ys, xs]
-        retained = np.ones(len(xs), dtype=bool)
-        for dy in (-1, 0, 1):
-            for dx in (-1, 0, 1):
-                if dx or dy:
-                    retained &= values > data[ys+3+dy, xs+3+dx]
-        return ys[retained], xs[retained]
+        return _strict_maxima(data, center, ys, xs)
     except MemoryError:
         #optional indexing never fails a frame
         return None
+
+
+def _strict_maxima(data, center, ys, xs):
+    values = center[ys, xs]
+    retained = np.ones(len(xs), dtype=bool)
+    for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+            if dx or dy:
+                retained &= values > data[ys+3+dy, xs+3+dx]
+    return ys[retained], xs[retained]
+
+
+def _peak_indices(data, center, threshold):
+    from .frame_statistics import bright_indices
+    candidates = bright_indices(data, threshold)
+    if candidates is not None:
+        try:
+            return _strict_maxima(data, center, *candidates)
+        except MemoryError:
+            del candidates
+    peaks = center > threshold if data.dtype == np.uint16 else np.isfinite(center) & (center > threshold)
+    sparse = _sparse_peak_indices(data, center, peaks)
+    if sparse is not None:
+        return sparse
+    for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+            if dx or dy:
+                peaks &= center > data[3+dy:data.shape[0]-3+dy, 3+dx:data.shape[1]-3+dx]
+    return np.nonzero(peaks)
 
 
 def _single_pixel_warning(data: np.ndarray, *, sky) -> str | None:
@@ -52,16 +75,7 @@ def _single_pixel_warning(data: np.ndarray, *, sky) -> str | None:
     noise = max(noise, np.finfo(float).eps * max(1., abs(background)) * 32)
     center = data[3:-3, 3:-3]
     threshold = background + 8 * noise
-    peaks = center > threshold if data.dtype == np.uint16 else np.isfinite(center) & (center > threshold)
-    sparse = _sparse_peak_indices(data, center, peaks)
-    if sparse is None:
-        for dy in (-1, 0, 1):
-            for dx in (-1, 0, 1):
-                if dx or dy:
-                    peaks &= center > data[3+dy:data.shape[0]-3+dy, 3+dx:data.shape[1]-3+dx]
-        ys, xs = np.nonzero(peaks)
-    else:
-        ys, xs = sparse
+    ys, xs = _peak_indices(data, center, threshold)
     if len(xs) < 8:
         return None
     values = center[ys, xs]
