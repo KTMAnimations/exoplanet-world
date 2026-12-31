@@ -97,6 +97,69 @@ def test_short_shift_verifies_the_target_across_all_registration_paths(tmp_path)
     ordinary.assert_not_called()
 
 
+def test_dim_anchors_are_measured_before_using_the_rigid_fit():
+    source, current = _drifting_stars()
+    image = _amplifiers(source, 4)
+    image.flags.writeable = False
+    faint = _amplifiers([], 6)
+    for i, point in enumerate(current):
+        x, y = round(point.real), round(point.imag)
+        yy, xx = np.mgrid[y-15:y+16, x-15:x+16]
+        faint[y-15:y+16, x-15:x+16] += (90. if i == 0 else 9.) * np.exp(
+            -((xx-point.real)**2 + (yy-point.imag)**2) / (2 * 2.75**2))
+    original = faint.copy()
+    target = [source[0].real, source[0].imag]
+    initial = _header()
+    assert soi_registration._short_shift(image, faint, source[0]) is None
+    transform, evidence = mosaic_registration(image, faint, initial, {**initial, "ROTATOR": 156.}, target, [])
+    assert evidence["faint_detection"] and evidence["matched_anchors"] >= 9
+    assert evidence["target_residual_pixels"] < .5 and evidence["anchor_rms_pixels"] <= .5
+    np.testing.assert_allclose(transform(target)[0], [current[0].real, current[0].imag], atol=.5)
+    np.testing.assert_array_equal(original, faint)
+    x, y = round(current[0].real), round(current[0].imag)
+    faint[y-20:y+21, x-20:x+21] = 1030.
+    for point in ([], [x], range(x-6, x+7)):
+        faint[y, point] = 50000.
+        assert mosaic_registration(image, faint, initial, initial, target, []) is None
+
+
+def test_verified_affine_requires_distributed_stars_and_predicts_the_held_target():
+    source, _ = _drifting_stars()
+    source = np.r_[source, 340+1340j, 120+1770j, 590+1830j]
+    current = source + 1.3 - .2j + .001j * (source.imag - 1014)
+    target = [source[0].real, source[0].imag]
+    assert _rigid(source[1:], current[1:], source[0], current[0]) is None
+    transform, evidence = mosaic_registration(_amplifiers(source, 4), _amplifiers(current, 17),
+                                              _header(), _header(), target, [])
+    assert evidence["affine"] and evidence["matched_anchors"] >= 12
+    assert evidence["anchor_rms_pixels"] < .05 and evidence["target_residual_pixels"] < .05
+    np.testing.assert_allclose(transform(target)[0], [current[0].real, current[0].imag], atol=.05)
+    affine = soi_registration._small_affine
+    #hold back a second unseen star
+    rng = np.random.default_rng(585)
+    measured = current[2:] + .03 * (rng.standard_normal(len(source)-2) + 1j*rng.standard_normal(len(source)-2))
+    recovered, _ = affine(source[2:], measured, source[0], current[0])
+    np.testing.assert_allclose(recovered([source[1].real, source[1].imag])[0],
+                               [current[1].real, current[1].imag], atol=.05)
+    assert affine(source[1:], current[1:], source[0], current[0] + .7j) is None
+    assert affine(source[1:12], current[1:12], source[0], current[0]) is None
+    assert affine(source[1:], source[1:] * 1.002, source[0], source[0] * 1.002) is None
+    contaminated = current.copy()
+    contaminated[3] += 1.2j
+    assert affine(source[1:], contaminated[1:], source[0], current[0]) is None
+    assert affine(source[1:], current[1:], 2030+980j, 2031.3+979.76j) is None
+
+
+def test_verified_short_shifts_skip_additional_measurements():
+    source, current = _drifting_stars()
+    first = _amplifiers(source, 1)
+    last = _amplifiers(current, 2)
+    with patch.object(soi_registration, "_faint_peak", side_effect=AssertionError), \
+            patch.object(soi_registration, "_small_affine", side_effect=AssertionError):
+        for angle in (None, 94., "invalid"):
+            assert mosaic_registration(first, last, _header(), {**_header(), "ROTATOR": angle}, [305, 1810], [])
+
+
 def test_blurred_rotated_stars_recover_only_with_independent_native_positions():
     source, current = fields(1j)
     first = _header()
@@ -212,6 +275,7 @@ def test_only_matching_targets_can_reuse_soi_diagnostics(tmp_path):
     original = {**tracking, "target": [305, 1810], "comparisons": [[115, 155]], "excluded_frames": []}
     saved = {"state": "succeeded", "request": original}
     assert subset_result(saved, {**original, "target": [305, 1800]}, []) is None
+    assert subset_result(saved, {**original, "soi_tracking": "soi-detectors-v1"}, []) is None
     assert subset_result(saved, {**original, "soi_tracking": "stale"}, []) is None
 
 

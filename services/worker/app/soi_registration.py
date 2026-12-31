@@ -5,7 +5,7 @@ from weakref import ref
 import numpy as np
 
 
-METHOD = "soi-detectors-v1"
+METHOD = "soi-detectors-v2"
 SHAPE = (2028, 2048)
 _CENTER = 1024 + 1014j
 _cached_reference = None
@@ -138,22 +138,77 @@ def _centroid(data, position, *, smooth=False):
     return point if abs(point - position) <= 10. else None
 
 
-def _anchors(data):
+def _faint_peak(data, position):
+    """find isolated dim peaks within one amplifier"""
+    import sep
+    from scipy.ndimage import gaussian_filter, maximum_filter
+
+    x, y = round(position.real), round(position.imag)
+    if not (0 <= x < 2048 and 8 <= x % 512 < 504 and 8 <= y < 2020):
+        return None
+    start = (x // 512) * 512
+    left, right = max(start, x - 30), min(start + 512, x + 31)
+    top, bottom = max(0, y - 30), min(2028, y + 31)
+    patch = np.array(data[top:bottom, left:right], dtype=float, order="C", copy=True)
+    if not np.isfinite(patch).all():
+        return None
+    patch -= np.median(patch)
+    noise = max(.01, 1.4826 * np.median(abs(patch)))
+    sigma = 2.75
+    filtered = gaussian_filter(patch, sigma)
+    spread = max(1.4826 * np.median(abs(filtered - np.median(filtered))), noise / (2 * np.sqrt(np.pi) * sigma))
+    yy, xx = np.where((filtered == maximum_filter(filtered, size=5)) & (filtered > 5 * spread))
+    nearby = np.hypot(xx + left - position.real, yy + top - position.imag) < 8.
+    if nearby.sum() != 1:
+        return None
+    i, j = int(xx[nearby][0]), int(yy[nearby][0])
+    if min(i, j, patch.shape[1] - i, patch.shape[0] - j) < 9:
+        return None
+    #reject isolated hot pixels and streaks
+    core = patch[j-6:j+7, i-6:i+7]
+    significant = core > 1.5 * noise
+    if (np.max(core) > 8 * filtered[j, i] or np.count_nonzero(significant) < 12
+            or min(significant.any(axis=0).sum(), significant.any(axis=1).sum()) < 4):
+        return None
+    px, py, flags = sep.winpos(patch, [i], [j], sigma)
+    if flags[0] or np.hypot(px[0] - i, py[0] - j) > 2.5:
+        return None
+    point = complex(left + px[0], top + py[0])
+    return point if abs(point - position) <= 10. else None
+
+
+def _anchors(data, *, faint=False):
     points = []
-    for seed in _reference(data, _leveled):
-        point = _centroid(data, seed)
+    locate = _faint_peak if faint else _centroid
+    for seed in _reference(data, _binned_reference if faint else _leveled):
+        point = locate(data, seed)
         if point is not None and all(abs(point - other) >= 24. for other in points):
             points.append(point)
     return np.asarray(points, dtype=complex)
 
 
-def _rigid(source, current, target, measured):
-    """fit small rotations without using the target"""
+_faint_anchors = partial(_anchors, faint=True)
+
+
+def _independent(source, current, target, measured):
     if len(source) < 9 or len(source) != len(current) or np.any((source.real >= 1024) != (current.real >= 1024)):
-        return None
+        return False
     for points, host in ((source, target), (current, measured)):
         if np.any(np.triu(np.abs(points[:, None] - points) < 24., 1)) or np.any(np.abs(points - host) < 24.):
-            return None
+            return False
+    return True
+
+
+def _distributed(points):
+    right = points.real >= 1024
+    return (min(right.sum(), (~right).sum()) >= 3 and min(np.ptp(points.real), np.ptp(points.imag)) >= 700
+            and np.linalg.svd(_xy(points - points.mean()), compute_uv=False).min() >= 350)
+
+
+def _rigid(source, current, target, measured):
+    """fit small rotations without using the target"""
+    if not _independent(source, current, target, measured):
+        return None
     source, current = _mosaic(source, 52., 0.), _mosaic(current, 52., 0.)
     keep = np.ones(len(source), dtype=bool)
     for radius in (1.5, 1., 1.):
@@ -168,11 +223,8 @@ def _rigid(source, current, target, measured):
             return None
     if abs(rotation - 1) > .005:
         return None
-    for points in (before, after):
-        right = points.real >= 1024
-        if (min(right.sum(), (~right).sum()) < 3 or min(np.ptp(points.real), np.ptp(points.imag)) < 700
-                or np.linalg.svd(_xy(points - points.mean()), compute_uv=False).min() < 350):
-            return None
+    if not _distributed(before) or not _distributed(after):
+        return None
     errors = np.abs(before * rotation + offset - after)
     target_error = abs(_project(target, rotation, offset, 52., 0.) - measured)
     if not (errors.max() <= 1. and np.mean(errors**2) <= .25 and target_error <= .5):
@@ -187,20 +239,66 @@ def _rigid(source, current, target, measured):
                        "target_residual_pixels": float(target_error), "rotation_degrees": float(np.angle(rotation, deg=True))}
 
 
-def _short_shift(source, current, target):
-    host = _centroid(source, target)
+def _small_affine(source, current, target, measured):
+    """verify a small position-dependent drift"""
+    if (len(source) < 12 or not _independent(source, current, target, measured)
+            or (target.real >= 1024) != (measured.real >= 1024)):
+        return None
+    before, after = _mosaic(source, 52., 0.), _mosaic(current, 52., 0.)
+    for stars, host in ((before, target), (after, measured)):
+        if not _distributed(stars) or np.count_nonzero(abs(stars - _mosaic(host, 52., 0.)) < 650.) < 3:
+            return None
+    #fit displacement in physical detector coordinates
+    design = np.column_stack((_xy((before - _CENTER) / 1024), np.ones(len(before))))
+    motion = _xy(after - before)
+    fit, _, rank, _ = np.linalg.lstsq(design, motion, rcond=None)
+    if rank != 3 or np.linalg.norm(fit[:2] / 1024, ord=2) >= .0015:
+        return None
+    #exact leave one out residuals
+    leverage = np.diag(design @ np.linalg.pinv(design))
+    if np.any(leverage >= .8):
+        return None
+    errors = np.linalg.norm(motion - design @ fit, axis=1) / (1. - leverage)
+    if not (errors.max() <= 1. and np.mean(errors**2) <= .25):
+        return None
+
+    def transform(positions):
+        points = np.atleast_2d(positions)
+        pixels = points[:, 0] + 1j * points[:, 1]
+        physical = _mosaic(pixels, 52., 0.)
+        offset = _xy((physical - _CENTER) / 1024) @ fit[:2] + fit[2]
+        return _xy(_project(pixels, 1., offset[:, 0] + 1j * offset[:, 1], 52., 0.))
+
+    error = abs(complex(*transform([target.real, target.imag])[0]) - measured)
+    if not error <= .5:
+        return None
+    return transform, {"method": METHOD, "matched_anchors": len(before), "affine": True,
+                       "anchor_rms_pixels": float(np.sqrt(np.mean(errors**2))), "target_residual_pixels": float(error)}
+
+
+def _short_shift(source, current, target, *, faint=False, affine=False):
+    locate = _faint_peak if faint else _centroid
+    host = locate(source, target)
     if host is None or abs(host - target) > 3.:
         return None
-    measured = _centroid(current, host)
+    measured = locate(current, host)
     if measured is None:
         return None
-    anchors = _reference(source, _anchors)
+    anchors = _reference(source, _faint_anchors if faint else _anchors)
     anchors = anchors[np.abs(anchors - host) >= 24.]
-    pairs = [(seed, point) for seed in anchors if (point := _centroid(current, seed)) is not None]
+    if faint:
+        #brightest anchors survive shared dimming
+        anchors = anchors[:18]
+    pairs = [(seed, point) for seed in anchors if (point := locate(current, seed)) is not None]
     if len(pairs) < max(9, .5 * len(anchors)):
         return None
     before, after = np.asarray(pairs).T
-    return _rigid(before, after, host, measured)
+    result = _rigid(before, after, host, measured)
+    if result is None and affine:
+        return _small_affine(before, after, host, measured)
+    if faint and result is not None:
+        result[1]["faint_detection"] = True
+    return result
 
 
 def _seed_offsets(source, current, turn):
@@ -335,12 +433,15 @@ def mosaic_registration(source, current, first_header, header, target, compariso
         if not verified and not legacy:
             return None
         position = complex(*target)
-        match = _short_shift(source, current, position) if verified else None
-        if match is None:
+        try:
             #mechanical rotator also tracks the sky
             angle = (float(header["ROTATOR"]) - float(first_header["ROTATOR"]) + 180) % 360 - 180
-            if not abs(angle) > 60:
-                return None
+        except (KeyError, TypeError, ValueError, OverflowError):
+            angle = np.nan
+        match = _short_shift(source, current, position, affine=abs(angle) <= 60) if verified else None
+        if match is None and verified and abs(angle) <= 60:
+            match = _short_shift(source, current, position, faint=True)
+        if match is None and abs(angle) > 60:
             for extract in ((_stars, _leveled) if verified else (_stars,)):
                 before, after = _reference(source, extract), extract(current)
                 solutions = [found for turn in (1j, -1j)
