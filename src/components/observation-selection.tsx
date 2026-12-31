@@ -1127,7 +1127,16 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
 
   //auto takes default steps until input needed
   const autoPublished = forecastTransit && (forecastTransit.period !== undefined ? Boolean(pairedTransit) : forecastOffset !== null && Math.abs(forecastOffset) >= 5) ? forecastTransit : null;
-  const alternateReference = realign && reference && step === "frames" && !frameChecksIncomplete
+  //retry only a completed empty projection
+  const missingLcoTarget = auto && headless && execution === "browser" && job.sourceName?.startsWith("LCO-")
+    && canSelect && !recovery && !autoStarts && job.reviewedBy !== "person" && !manualParameters
+    && !targetInputs.some(Boolean) && !comparisonInputs.some(Boolean) && !comparisons.length
+    && !frameReviewError && !frameChecksIncomplete && !referenceActivity?.blocking && aidReference
+    && (realigned || referencePath === retained[0]?.path) && useSolvedOrientation && solution?.solver && !solution.superseded
+    && solution.width === aidReference.width && solution.height === aidReference.height
+    && solution.catalog_state === "ready" && !solution.catalog_retry_at
+    && solution.markers && !solution.markers.some(marker => marker.kind === "catalog-target");
+  const alternateReference = reference && !frameChecksIncomplete && (realign && step === "frames" || missingLcoTarget && !realigned)
     ? preferredCentralReference(reviewedFrames, [...excluded, reference.path, ...retainedWarnings.map(item => item.path)]) : null;
   const masks = verifyMasks ? targetMaskSelection(retained.map(frame => frame.path), currentTargetCheck?.sequence) : null;
   const matchedFiles = new Set(alignmentFiles.filter(path => currentTargetCheck?.aligned?.includes(path)));
@@ -1263,7 +1272,13 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     if (!target && (solution.catalog_state === "unavailable" || solution.catalog_retry_at)) {
       return wait("Retrying target catalog lookup", 2 * 60_000, "Target catalog unavailable. Try again shortly.");
     }
-    if (!target) return wait("Locating the target star", 90_000, "The target star was not located on the solved image. Select it yourself.");
+    if (!target) {
+      const missing = "The target star was not located on the solved image. Select it yourself.";
+      if (missingLcoTarget) return alternateReference
+        ? { kind: "act", step: "realign", key: "realign", message: "Trying a different reference frame" }
+        : stop(missing);
+      return wait("Locating the target star", 90_000, missing);
+    }
     if (verifyMasks) {
       if (checkingTarget) return wait("Checking target pixels across the night", 10 * 60_000, "The target check did not finish.");
       if (!masks) return unusable("Target not measurable", "Could not verify the target pixels in every retained frame.");

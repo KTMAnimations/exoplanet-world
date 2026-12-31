@@ -636,6 +636,77 @@ test('Liverpool retries a timed out first reference once only during unattended 
   }
 });
 
+test('LCO missing target tries one clean reference after a completed catalog lookup', async () => {
+  const options = { auto: true, headless: true, execution: 'browser', jobSourceName: 'LCO-night.zip',
+    planetResponse: () => Response.json({ planets: [{ name: 'K2-31 b' }] }) };
+  const empty = { ...selectionDraft, targetInputs: ['', ''], comparisonInputs: ['', ''], comparisons: [], comparisonLabels: {} };
+  const open = async (changes = {}, draft = empty) => {
+    const ui = selectionHarness(new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(draft)]]), { ...options, ...changes });
+    await ui.settle();
+    await ui.tick(250);
+    return ui;
+  };
+  const report = async (ui, changes = {}) => {
+    const aids = ui.node('ReferenceAids').props;
+    aids.onSolution({ ...aids.reference, state: 'succeeded', solver: 'local-astrometry.net', planet_name: 'K2-31 b',
+      catalog_state: 'ready', markers: [], ...changes });
+    await ui.settle();
+    return ui.node('AutoReview').props.decision;
+  };
+  const ui = await open();
+  try {
+    for (const changes of [{ catalog_state: 'pending' }, { catalog_state: 'partial' }, { catalog_state: 'unavailable' },
+      { catalog_retry_at: 1234 }, { width: 12 }, { solver: 'header' }, { superseded: true }, { calibrated: true },
+      { markers: [{ kind: 'catalog-target', pixel: [2, 3] }] }]) {
+      assert.equal((await report(ui, changes)).kind, 'wait');
+    }
+    const retry = await report(ui);
+    assert.equal(retry.step, 'realign', JSON.stringify(retry));
+    ui.node('AutoReview').props.onStep(retry.step);
+    await ui.settle();
+    assert.equal(ui.node('ReferenceAids').props.reference.reference_file, 'b');
+    assert.equal(ui.node('ReferenceAids').props.autoStart, true);
+    assert.equal((await report(ui, { reference_file: 'a' })).kind, 'wait');
+    const second = await report(ui);
+    assert.equal(second.kind, 'blocked');
+    assert.match(second.message, /target star was not located/);
+    assert.deepEqual(ui.starts, []);
+    assert.deepEqual(ui.confirmations, []);
+  } finally { ui.cleanup(); }
+  for (const clean of [true, false]) {
+    const review = { ...selectionReview, frames: selectionReview.frames.map(frame =>
+      frame.path === 'a' || clean && frame.path === 'c' ? frame : { ...frame, warning: 'Clouds' }) };
+    const next = await open({ review });
+    try {
+      const decision = await report(next);
+      if (!clean) {
+        assert.equal(decision.kind, 'blocked');
+        assert.equal(next.node('ReferenceAids').props.reference.reference_file, 'a');
+        continue;
+      }
+      assert.equal(decision.step, 'realign');
+      next.node('AutoReview').props.onStep(decision.step);
+      await next.settle();
+      const aids = next.node('ReferenceAids').props;
+      assert.equal(aids.reference.reference_file, 'c');
+      await report(next, { markers: [{ kind: 'catalog-target', pixel: [4, 6] }] });
+      next.node('ReferenceAids').props.onApplyTarget([4, 6]);
+      await next.settle();
+      assert.deepEqual(next.draft().targetInputs, ['4', '6']);
+      assert.deepEqual(next.starts, []);
+    } finally { next.cleanup(); }
+  }
+  for (const [changes, draft] of [[{ reviewedBy: 'person' }], [{ headless: false }], [{ execution: 'server' }],
+    [{ jobSourceName: 'NOIRLab-night.zip' }], [{}, { ...empty, comparisonInputs: ['4', ''] }],
+    [{}, { ...empty, comparisons: [[3, 4]] }]]) {
+    const kept = await open(changes, draft);
+    try {
+      assert.equal((await report(kept)).kind, 'wait');
+      assert.equal(kept.node('ReferenceAids').props.reference.reference_file, 'a');
+    } finally { kept.cleanup(); }
+  }
+});
+
 test('LCO target recovery solves once on a different clean reference and clears obsolete pixels', async () => {
   const options = { auto: true, headless: true, execution: 'browser', jobSourceName: 'LCO-night.zip', reviewedBy: 'auto',
     recovery: 'reference', planetResponse: () => Response.json({ planets: [{ name: 'K2-31 b' }] }) };
