@@ -2043,3 +2043,35 @@ test("confirmed missing parameters fail after a fresh lookup while temporary out
   assert.equal(recheckImports(spent, Number.MAX_SAFE_INTEGER), spent);
   assert.equal(retryFailedImports(spent), spent);
 });
+
+test("a completed browser inspection can recover when its account heartbeat stopped during FITS inspection", () => {
+  const now = Date.parse("2027-01-01T00:00:00Z");
+  const sourceName = "LCO-night.zip";
+  const account = { state: "running", progress: 13, sourceName, telescope: null, inputs: { expired: false, restore: "archive" },
+    execution: { runtime: "browser", deviceId: "here", attempt: "same", lastSeenAt: new Date(now - AUTO_RUNNING_SILENT_MS).toISOString() } };
+  const saved = { sourceName, state: "ready", progress: 18, telescope: "LCO ELP 1m0a", attempt: "same" };
+  for (const old of [item("local", { state: "review", reviewReason: "Too few usable frames" }),
+    item("local", { state: "failed", exhausted: true, reviewReason: "Too short for a transit" })]) {
+    const run = (facts, device = "here") => resolveAutoQueue([old], () => facts, now, device)[0];
+    for (const facts of [{ account, stored: true, saved }, { account, stored: true, local: saved }]) {
+      const next = run(facts);
+      assert.deepEqual([next.state, next.recovery, next.exhausted], ["waiting", "registration", undefined]);
+      assert.equal(autoStep(next, facts.local, account, true, "here", now).kind, facts.local ? "review" : "open");
+      assert.notEqual(run(facts, "other").state, "waiting");
+      const spent = { ...next, state: "failed", bad: "Too few usable frames" };
+      assert.equal(resolveAutoQueue([spent], () => facts, now, "here")[0].exhausted, true);
+    }
+    for (const change of [{ state: "running" }, { reviewedBy: "person" }, { attempt: "other" }, { submission: {} },
+      { sourceName: "LCO-another.zip" }, { telescope: "Another telescope" }]) {
+      assert.notEqual(run({ account, stored: true, saved: { ...saved, ...change } }).state, "waiting");
+    }
+    const missing = run({ account, stored: false });
+    assert.equal(autoStep(missing, undefined, account, false, "here", now).kind, "reclaim");
+    const fitting = run({ account: { ...account, progress: 19 }, stored: false });
+    assert.equal(fitting, old.exhausted ? old : undefined);
+    for (const change of [{ submission: {} }, { reviewedBy: "person" }, { state: "cancelled" },
+      { execution: { ...account.execution, lastSeenAt: new Date(now).toISOString() } }]) {
+      assert.notEqual(run({ account: { ...account, ...change }, stored: false }).state, "waiting");
+    }
+  }
+});

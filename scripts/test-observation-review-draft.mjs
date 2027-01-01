@@ -2315,10 +2315,13 @@ async function takeNightStep(ui, step) {
 }
 
 test('all failed LCO headers require independent target and field matches through the start of the fit', async () => {
-  for (const mode of ['matched', 'partial', 'different', 'missing', 'manual']) {
+  for (const mode of ['matched', 'leading', 'leading-unmatched', 'partial', 'different', 'missing', 'manual']) {
     const options = automaticNight('registration');
     const frames = options.review.frames;
     for (const frame of frames) frame.warning = "LCO's astrometry failed for this frame.";
+    if (mode.startsWith('leading')) {
+      options.review.excluded_frames = frames.slice(0, 20).map(frame => frame.path);
+    }
     frames[21].screening = { star_warning: 'Cloud' };
     frames[34].calibration_error = 'Invalid';
     options.frameResponse = index => Response.json({ index, file: frames[index].path, frame_review_revision: 'rev',
@@ -2349,6 +2352,11 @@ test('all failed LCO headers require independent target and field matches throug
         continue;
       }
       assert.equal(check.registrationPlanet, 'K2-31 b');
+      assert.equal(check.reference, 'a');
+      if (mode.startsWith('leading')) {
+        assert.deepEqual(plain(check.excluded), options.review.excluded_frames);
+        assert.equal(ui.requests.filter(path => path.endsWith('/review')).length, 1);
+      }
       assert.equal(ui.node('ReferenceAids').props.onApplySuggestions, undefined);
       assert.equal(check.alignmentFiles.length, 59);
       assert.ok(!check.alignmentFiles.includes('s21') && !check.alignmentFiles.includes('s34'));
@@ -2356,12 +2364,13 @@ test('all failed LCO headers require independent target and field matches throug
       const identity = targetCheckIdentity(check.jobId, check.reference, check.revision, check.target);
       const aligned = check.alignmentFiles.filter(path => path !== 's57');
       check.onCheck({ identity, state: 'clear', message: 'Checked', aligned: mode === 'partial' ? aligned.slice(0, 30)
-        : mode === 'missing' ? aligned.slice(1) : aligned });
+        : mode === 'missing' || mode === 'leading-unmatched' ? aligned.slice(1) : aligned });
       await ui.settle();
       assert.deepEqual(ui.starts, []);
-      if (mode !== 'matched') {
+      if (mode !== 'matched' && mode !== 'leading') {
         assert.equal(decision().bad, 'Too few usable frames', JSON.stringify(decision()));
-        assert.deepEqual(plain(ui.node('ReferenceTargetCheck').props.excluded), []);
+        assert.deepEqual(plain(ui.node('ReferenceTargetCheck').props.excluded), options.review.excluded_frames);
+        assert.equal(ui.requests.filter(path => path.endsWith('/review')).length, 1);
         continue;
       }
       await takeNightStep(ui, 'verified');

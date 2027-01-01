@@ -20,7 +20,7 @@ test("only fresh automatic SOI 567 reviews prefer a clear central frame", () => 
   const job = { sourceName: "NOIRLab-sequence.zip" };
   const choose = (changes = {}) => {
     const context = { auto: true, job, review, reviewedFrames: frames, excluded: [], selectedReference: null,
-      useMemo: fn => fn(), ...changes };
+      registering: false, alignment: null, headless: true, execution: "browser", recovery: undefined, useMemo: fn => fn(), ...changes };
     vm.runInNewContext(code, context);
     return context.result;
   };
@@ -28,6 +28,12 @@ test("only fresh automatic SOI 567 reviews prefer a clear central frame", () => 
   assert.equal(choose({ excluded: ["3"] }), "4");
   assert.equal(choose({ reviewedFrames: frames.map((frame, i) => i === 3 ? { ...frame, warning: "Cloud" } : frame) }), "4");
   assert.equal(choose({ selectedReference: "6" }), "6");
+  const provisional = { selectedReference: "0", excluded: ["0"], registering: true, recovery: "registration" };
+  assert.equal(choose(provisional), "1");
+  const lco = { ...provisional, job: { sourceName: "LCO-night.zip" } };
+  assert.equal(choose(lco), "0");
+  assert.equal(choose({ ...lco, alignment: {} }), "1");
+  assert.equal(choose({ ...lco, headless: false }), "1");
   assert.equal(choose({ auto: false }), "0");
   assert.equal(choose({ job: { ...job, reviewedBy: "person" } }), "0");
   assert.equal(choose({ job: { sourceName: "upload.zip" } }), "0");

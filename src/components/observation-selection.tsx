@@ -405,7 +405,9 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const centralSoi = auto && job.reviewedBy !== "person" && job.sourceName?.startsWith("NOIRLab-") && review?.noirlab_layout === "soi-567";
   const automaticReference = useMemo(() => !selectedReference && (centralSoi || job.sourceName?.startsWith("MicroObservatory-"))
     ? preferredCentralReference(reviewedFrames, excluded) : null, [selectedReference, centralSoi, job.sourceName, reviewedFrames, excluded]);
-  const referencePath = review?.frames.find((item) => item.path === (selectedReference ?? automaticReference) && !excluded.includes(item.path))?.path
+  const provisionalReference = registering && !alignment && auto && headless && execution === "browser"
+    && recovery === "registration" && job.sourceName?.startsWith("LCO-") && job.reviewedBy !== "person";
+  const referencePath = review?.frames.find((item) => item.path === (selectedReference ?? automaticReference) && (provisionalReference || !excluded.includes(item.path)))?.path
     ?? review?.frames.find((item) => !excluded.includes(item.path))?.path;
   const referenceIndex = review?.frames.findIndex(item => item.path === referencePath) ?? -1;
   const referenceKey = review && referenceIndex >= 0 ? framePreviewKey(job.id, review.revision, loadAttempt, referenceIndex, "uploaded", referenceResolution) : "";
@@ -773,14 +775,14 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   }, [job.id, playbackActive]);
 
   useLayoutEffect(() => {
-    if (!review || !settings || !referencePath) return;
+    if (!review || !settings || !referencePath || provisionalReference) return;
     const save = () => saveReviewSession(job.id, review, {
       step, mode, reference: referencePath, index, targetInputs, comparisonInputs, comparisons, comparisonLabels, settings, planetChoice, frameFilter, frameView, framesReviewed,
     }, excluded, execution);
     if (playbackActive && automaticFrame.current === index) pendingPlaybackSave.current = save;
     else { pendingPlaybackSave.current = null; save(); }
     automaticFrame.current = null;
-  }, [job.id, review, settings, planetChoice, referencePath, step, mode, index, targetInputs, comparisonInputs, comparisons, comparisonLabels, frameFilter, frameView, framesReviewed, excluded, execution, playbackActive]);
+  }, [job.id, review, settings, planetChoice, referencePath, provisionalReference, step, mode, index, targetInputs, comparisonInputs, comparisons, comparisonLabels, frameFilter, frameView, framesReviewed, excluded, execution, playbackActive]);
 
   const moveToFrame = useCallback((next: number) => {
     const nextFrame = review?.frames[next];
@@ -860,7 +862,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const siblingNote = siblings ? siblingSummary(siblings, planetName, excluded) : "";
   const preparingFrames = Boolean(framePreparation && ["queued", "preparing"].includes(framePreparation.state));
   const frameChecksIncomplete = Boolean(review?.frame_preparation && framePreparation?.state !== "succeeded");
-  const reference = retained.find(item => item.path === referencePath);
+  const reference = (provisionalReference ? reviewedFrames : retained).find(item => item.path === referencePath);
   const automaticLco = auto && headless && execution === "browser" && job.sourceName?.startsWith("LCO-") && job.reviewedBy !== "person";
   //archive target names can be prefilled
   const archiveName = planetCatalogKey(review?.settings.planet_name ?? "");
@@ -874,11 +876,9 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const register = recovering && recovery === "registration" && !alignment;
   const registrationFiles = useMemo(() => {
     if (!register || !reference || frameChecksIncomplete || pairedTransit || ownParameters || chosenMidTransit) return [];
-    const files = reviewedFrames.filter(item => !item.calibration_error && !item.screening?.unavailable && !item.screening?.sequence_warning
+    return reviewedFrames.filter(item => !item.calibration_error && !item.screening?.unavailable && !item.screening?.sequence_warning
       && !item.screening?.rise_warning && (failedLcoAstrometry(item, reference, transitWarnings[item.path])
         || !excludedSet.has(item.path) && !frameWarnings(item, reference, transitWarnings[item.path]).length)).map(item => item.path);
-    const first = files.findIndex(path => !excludedSet.has(path));
-    return first < 0 ? [] : files.slice(first);
   }, [register, reference, frameChecksIncomplete, pairedTransit, ownParameters, chosenMidTransit, reviewedFrames, transitWarnings, excludedSet]);
   const restoredClouds = useMemo(() => {
     if (!recovering || recovery !== "coverage" || !reference || frameChecksIncomplete || pairedTransit || !searchEphemeris?.duration)
@@ -1237,7 +1237,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         return stop("Left for you to review. Check the saved selection before retrying.");
       if (step !== "frames") return { kind: "act", step: "frames", key: "registration-frames", message: "Rechecking frames" };
       if (mixedGain) return stop(detectorGainReview);
-      if (!fullTransit?.inside || !searchEphemeris?.duration || registrationFiles.length > 320 || excludedSet.has(registrationFiles[0])
+      if (!fullTransit?.inside || !searchEphemeris?.duration || registrationFiles.length > 320
           || !sampledTransit(timedFrames, new Set(registrationFiles), fullTransit.nearest, searchEphemeris.duration, review.minimum_fit_frames ?? 5))
         return unusable("Too few usable frames", "The usable frames do not establish transit coverage for independent alignment.");
       return { kind: "act", step: "register", key: "registration", message: "Solving the first usable frame" };

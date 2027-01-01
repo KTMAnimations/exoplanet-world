@@ -109,7 +109,8 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   const facts = (jobId: string): AutoFacts | undefined => {
     const saved = browserJobs.filter(job => job.id === jobId && !job.serverMode);
     const account = jobs.find(job => job.id === jobId);
-    return saved.length || account ? { local: saved.find(job => job.controlledHere), account, stored: saved.length > 0, unsaved: saved.some(autoSavePending) } : undefined;
+    return saved.length || account ? { local: saved.find(job => job.controlledHere), account, stored: saved.length > 0,
+      saved: saved.find(job => job.attempt === account?.execution?.attempt), unsaved: saved.some(autoSavePending) } : undefined;
   };
   //retry pauses use this ticking clock
   const [now, setNow] = useState(() => Date.now());

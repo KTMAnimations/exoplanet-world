@@ -497,7 +497,7 @@ const takeBack = (account: JobFacts | undefined, device: string | null | undefin
   return Number.isFinite(seen) && now - seen >= (idle ? AUTO_HOLDER_SILENT_MS : AUTO_RUNNING_SILENT_MS);
 };
 //known facts about a queued observation
-export type AutoFacts = { local?: JobFacts; account?: JobFacts; stored: boolean; unsaved?: boolean };
+export type AutoFacts = { local?: JobFacts; saved?: JobFacts; account?: JobFacts; stored: boolean; unsaved?: boolean };
 export const autoSavePending = (job: JobFacts) => job.state === "succeeded" && job.synced === false && !job.accountResults;
 
 //account dropped unused frames
@@ -804,12 +804,26 @@ function failureNote(item: AutoQueueItem) {
   return item.note || item.reviewReason;
 }
 
+//browser finished before its last heartbeat
+function unfinishedInspection(known: AutoFacts, device: string | null | undefined, now: number) {
+  const account = known.account;
+  if (!account || !opening(account) || account.progress === undefined || account.state === "uploading" || !device
+      || account.execution?.runtime !== "browser" || !account.execution.attempt || account.execution.deviceId !== device
+      || account.reviewedBy || account.submission || archiveProviderOf(account.sourceName) !== "lco") return false;
+  const saved = known.local ?? known.saved;
+  if (saved) return saved.state === "ready" && saved.attempt === account.execution.attempt && saved.sourceName === account.sourceName
+    && !!saved.telescope?.startsWith("LCO ") && !saved.submission && saved.reviewedBy !== "person";
+  return !known.stored && account.inputs?.restore === "archive" && takeBack(account, device, now);
+}
+
 //resolve stops after normal queue recovery
 export function resolveAutoQueue(items: AutoQueueItem[], facts: (id: string) => AutoFacts | undefined, now: number, device?: string | null) {
   const current = reconcileAuto(items, facts, now, device);
   let changed = false;
   const resolved = current.map((item): AutoQueueItem => {
-    if (item.state !== "review") return item;
+    const missed = item.state === "failed" && item.exhausted && !item.recovery
+      && ["Too few usable frames", "Too short for a transit", "Target star not found"].includes(item.reviewReason ?? "");
+    if (item.state !== "review" && !missed) return item;
     if (item.catalogChecked && (item.candidate || CANDIDATE_STOP.test(item.note ?? ""))) {
       changed = true;
       return { ...item, state: "waiting", checkAt: item.checkAt ?? 0 };
@@ -818,6 +832,8 @@ export function resolveAutoQueue(items: AutoQueueItem[], facts: (id: string) => 
     const account = known?.account;
     const job = known?.local ?? account;
     if (!known || !job) return item;
+    const inspected = unfinishedInspection(known, device, now);
+    if (missed && !inspected) return item;
     if (account?.state === "succeeded") {
       changed = true;
       return { ...item, state: "done", note: undefined, reviewReason: undefined };
@@ -842,8 +858,9 @@ export function resolveAutoQueue(items: AutoQueueItem[], facts: (id: string) => 
         && (gain ? fitIssue(account)?.kind === "gain" && (job.state === "ready" || fitIssue(job)?.kind === "gain")
           : tracking && badDataReason(account) === reason && (job.state === "ready" || badDataReason(job) === reason));
       const ready = account.state === "ready" && job.state === "ready" && (stoppedFrames || locate || gain);
-      if (consistent && (failed || ready) && account.telescope?.startsWith("LCO ") && !account.submission && account.reviewedBy !== "person"
-          && (!account.execution || account.execution.runtime === "browser") && ["ready", "failed"].includes(job.state)) {
+      const retryInspection = inspected && (stoppedFrames || locate);
+      if (consistent && (retryInspection || (failed || ready) && account.telescope?.startsWith("LCO ") && ["ready", "failed"].includes(job.state))
+          && !account.submission && account.reviewedBy !== "person" && (!account.execution || account.execution.runtime === "browser")) {
         if (!known.stored && !known.local && !account.inputs) return item;
         const local = known.stored || known.local;
         if (account.execution?.deviceId && account.execution.deviceId !== device && !takeBack(account, device, now)) return item;
@@ -851,12 +868,13 @@ export function resolveAutoQueue(items: AutoQueueItem[], facts: (id: string) => 
           && (!account.execution || autoReclaims(item) < AUTO_RECLAIMS && takeBack(account, device, now));
         if (available) {
           changed = true;
-          return { ...item, state: "waiting", note: undefined, bad: undefined, reviewReason: undefined, stops: undefined,
+          return { ...item, state: "waiting", note: undefined, bad: undefined, reviewReason: undefined, stops: undefined, exhausted: undefined,
             attempts: 0, retriedAt: undefined, recovery: gain ? "gain" : locate ? "locate" : "registration",
             lcoMaskRecovery: failed ? "pending" : undefined };
         }
       }
     }
+    if (missed) return item;
     changed = true;
     return { ...item, state: "failed", note: failureNote(item), exhausted: true, bad: undefined, checkAt: undefined };
   });
