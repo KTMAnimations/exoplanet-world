@@ -829,6 +829,20 @@ class SubmissionHardeningTests(unittest.IsolatedAsyncioTestCase):
                 completed = max((call.kwargs.get("completed", ()) for call in snapshots.call_args_list), key=len)
                 self.assertEqual(completed.count('Verified observer code REAL'), 1)
 
+    async def test_cached_account_never_replays_an_unverified_setup_save(self):
+        from contextlib import ExitStack
+        from app.setup import UnverifiedSave
+        self.recently_checked(setup=False)
+        with ExitStack() as stack:
+            for item in self.flow(find=[None]):
+                stack.enter_context(item)
+            setup = self.main.ensure_observing_setup
+            setup.side_effect = UnverifiedSave(SubmissionStatus.SETUP_MISMATCH, "Could not verify the saved equipment.")
+            result = await self.main.submit(self.req)
+        self.assertEqual(result.status, SubmissionStatus.SETUP_MISMATCH)
+        setup.assert_awaited_once()
+        self.form.assert_not_awaited()
+
     async def test_only_a_refused_reuse_is_checked_again_and_never_after_the_upload_started(self):
         refused = SubmissionError(SubmissionStatus.SETUP_MISMATCH, 'Exoplanet World could not identify the matching AAVSO site.')
         #nothing reused so failure stands

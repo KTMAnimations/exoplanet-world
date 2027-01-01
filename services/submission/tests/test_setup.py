@@ -3,7 +3,7 @@ import json
 from unittest.mock import AsyncMock, MagicMock, patch
 import tempfile
 import unittest
-from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeoutError
 from pathlib import Path
 from uuid import uuid4
 
@@ -125,6 +125,53 @@ class SetupTests(unittest.TestCase):
 
 
 class SetupNavigationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_slow_direct_site_read_falls_back_to_inventory_with_more_time(self):
+        from app.setup import SETTINGS, open_inventory, remember_match, saved_matches
+        page = MagicMock()
+        key = ("sites", "microobservatory", "31", "-110", "1268")
+        page.url = SETTINGS + "sites/42/"
+        remember_match(page, key, "42")
+
+        async def goto(_page, url, **kwargs):
+            if url.endswith("/42/"):
+                raise PlaywrightTimeoutError("slow detail")
+            self.assertEqual(url, SETTINGS + "sites/")
+            self.assertEqual(kwargs["timeout"], 60_000)
+            page.url = url
+
+        with patch("app.setup.goto_aavso", side_effect=goto) as navigate, \
+                patch("app.setup.require_aavso_navigation", new_callable=AsyncMock):
+            self.assertIsNone(await open_inventory(page, key))
+        self.assertEqual(navigate.await_count, 2)
+        self.assertEqual(saved_matches(page), {})
+
+    async def test_timeout_during_confirmation_only_retries_the_read(self):
+        page = MagicMock()
+        page.is_closed.return_value = False
+        with patch("app.setup.open_settings", side_effect=[PlaywrightTimeoutError("slow"), None]) as read, \
+                patch("app.setup.matching_equipment", new=AsyncMock(return_value="84")), \
+                patch("app.setup.asyncio.sleep", new_callable=AsyncMock), \
+                patch("app.setup.save_form", new_callable=AsyncMock) as save:
+            self.assertEqual(await confirm_saved_entry(page, "equipment", {}, "42"), "84")
+        self.assertEqual(read.await_count, 2)
+        save.assert_not_awaited()
+
+    async def test_save_timeout_can_only_recover_through_verified_readback(self):
+        from app.setup import save_and_verify, UnverifiedSave
+        from app.models import SubmissionStatus
+        page = MagicMock()
+        page.is_closed.return_value = False
+        with patch("app.setup.save_form", side_effect=PlaywrightTimeoutError("slow")) as save, \
+                patch("app.setup.confirm_saved_entry", return_value="84") as verify:
+            self.assertEqual(await save_and_verify(page, "equipment", {}, None, "unknown", site_id="42"), "84")
+            save.assert_awaited_once()
+            verify.assert_awaited_once()
+        error = SubmissionError(SubmissionStatus.SETUP_MISMATCH, "Check Gain")
+        with patch("app.setup.save_form", side_effect=error), patch("app.setup.confirm_saved_entry") as verify:
+            with self.assertRaisesRegex(UnverifiedSave, "Check Gain"):
+                await save_and_verify(page, "equipment", {}, None, "unknown", site_id="42")
+            verify.assert_not_awaited()
+
     async def test_saved_confirmation_is_bounded_and_never_repeats_save(self):
         for kind, matcher in (("sites", "matching_site"), ("equipment", "matching_equipment")):
             with self.subTest(kind=kind), patch("app.setup.open_settings", new_callable=AsyncMock) as open_page, \
@@ -132,9 +179,9 @@ class SetupNavigationTests(unittest.IsolatedAsyncioTestCase):
                  patch("app.setup.asyncio.sleep", new_callable=AsyncMock) as sleep, \
                  patch("app.setup.save_form", new_callable=AsyncMock) as save:
                 self.assertIsNone(await confirm_saved_entry(MagicMock(), kind, {}, "42"))
-                self.assertEqual(match.await_count, 3)
-                self.assertEqual(open_page.await_count, 3)
-                self.assertEqual(sleep.await_count, 2)
+                self.assertEqual(match.await_count, 7)
+                self.assertEqual(open_page.await_count, 7)
+                self.assertEqual([call.args[0] for call in sleep.await_args_list], [0.5, 1.5, 4, 8, 16, 30])
                 save.assert_not_awaited()
 
     async def test_site_matching_rejects_nearby_but_different_locations(self):

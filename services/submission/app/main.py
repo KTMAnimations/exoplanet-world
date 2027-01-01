@@ -24,7 +24,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .automation import SubmissionError, submission_package, submit_form
 from .browser import BrowserSessions
 from .connections import AavsoConnections
-from .setup import ensure_observing_setup, restore_matches, saved_matches, setup_for_job
+from .setup import UnverifiedSave, ensure_observing_setup, restore_matches, saved_matches, setup_for_job
 from .models import SubmissionProgress, SubmissionRequest, SubmissionResponse, SubmissionStatus
 from .outcomes import save_outcome
 from .portal_queue import PortalTurn, portal_idle
@@ -645,6 +645,8 @@ async def _submit(request: SubmissionRequest) -> SubmissionResponse:
                         try:
                             result = await send(*await prepared(reuse))
                             break
+                        except UnverifiedSave:
+                            raise
                         except SubmissionError as exc:
                             if upload_started:
                                 result = SubmissionResponse(status=SubmissionStatus.UNCERTAIN, message=exc.public_message)

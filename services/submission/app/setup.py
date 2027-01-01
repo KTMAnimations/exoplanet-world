@@ -13,7 +13,7 @@ from urllib.parse import urlparse
 from uuid import UUID
 from weakref import WeakKeyDictionary
 
-from playwright.async_api import Error as PlaywrightError, Page
+from playwright.async_api import Error as PlaywrightError, Page, TimeoutError as PlaywrightTimeoutError
 
 from .automation import ProgressReporter, SubmissionError, goto_aavso, invalid_field_labels, report_progress, require_aavso_navigation, validation_reason
 from .models import SubmissionStatus
@@ -287,11 +287,11 @@ async def fill_form(page: Page, specs: list[SetupField], on_field: Callable[[str
             await locator.select_option(option["value"])
         else:
             value = spec.value
-            if spec.key == "readout_noise" and value and field.get("thousandths"):
+            if spec.key in {"gain", "readout_noise"} and value and field.get("thousandths"):
                 #round only the portal input
-                noise = Decimal(value)
-                rounded = noise.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
-                if noise != rounded:
+                measurement = Decimal(value)
+                rounded = measurement.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+                if measurement != rounded:
                     value = str(rounded)
             await locator.fill(value)
         used.add(identity)
@@ -300,6 +300,12 @@ async def fill_form(page: Page, specs: list[SetupField], on_field: Callable[[str
 
 
 SIGN_IN_SETTLE_MS = 12_000
+SETTINGS_READ_MS = 60_000
+SAVED_ENTRY_DELAYS = (0, 0.5, 1.5, 4, 8, 16, 30)
+
+
+class UnverifiedSave(SubmissionError):
+    """avoid replaying an ambiguous save"""
 
 
 def _signing_in(url: str) -> bool:
@@ -308,7 +314,7 @@ def _signing_in(url: str) -> bool:
 
 
 async def open_settings(page: Page, kind: str) -> None:
-    await goto_aavso(page, f"{SETTINGS}{kind}/", wait_until="domcontentloaded")
+    await goto_aavso(page, f"{SETTINGS}{kind}/", wait_until="domcontentloaded", timeout=SETTINGS_READ_MS)
     if _signing_in(page.url):
         #give sign in redirect time
         try:
@@ -333,7 +339,7 @@ Inventory = list[tuple[str, str, str]]
 
 async def existing_entries(page: Page, kind: str) -> Inventory:
     selector = entry_selector(page, kind)
-    await selector.wait_for(state="visible")
+    await selector.wait_for(state="visible", timeout=SETTINGS_READ_MS)
     options = await selector.locator("option").evaluate_all(
         "els => els.filter(el => !el.disabled).map(el => ({value:el.value,text:el.textContent.trim()}))"
     )
@@ -389,7 +395,7 @@ async def open_inventory(page: Page, key: tuple) -> str | None:
         try:
             await settle_form_change(page, load, kind, option)
             return entry_id
-        except StaleSelection:
+        except (StaleSelection, PlaywrightTimeoutError):
             _last_matches[page].pop(key, None)
     await open_settings(page, kind)
     return None
@@ -586,27 +592,59 @@ async def matching_equipment(page: Page, setup: dict, site_id: str,
 
 async def confirm_saved_entry(page: Page, kind: str, setup: dict, site_id: str | None = None,
                               progress: ProgressReporter | None = None, *, before: Inventory | None = None) -> str | None:
-    #save may persist before it shows
     label = "observing site" if kind == "sites" else "equipment"
     previous = {entry[0] for entry in before or ()}
-    for attempt, delay in enumerate((0, 0.5, 1.5), start=1):
-        report_progress(progress, (36 if kind == "sites" else 53) + attempt,
-                        f"Verifying saved {label} in AAVSO (check {attempt} of 3)")
+
+    async def match(entries: Inventory | None) -> str | None:
+        if kind == "sites":
+            return await matching_site(page, setup, entries=entries)
+        return await matching_equipment(page, setup, site_id, entries=entries)
+
+    for attempt, delay in enumerate(SAVED_ENTRY_DELAYS, start=1):
+        report_progress(progress, (36 if kind == "sites" else 53) + min(attempt, 3),
+                        f"Verifying saved {label} in AAVSO (check {attempt} of {len(SAVED_ENTRY_DELAYS)})")
         if delay:
             async with portal_idle():
                 await asyncio.sleep(delay)
-        await open_settings(page, kind)
-        #skip nonmatches from before creation
-        entries = None
-        if previous:
-            entries = [entry for entry in await existing_entries(page, kind) if entry[0] not in previous]
-        if kind == "sites":
-            entry_id = await matching_site(page, setup, entries=entries)
-        else:
-            entry_id = await matching_equipment(page, setup, site_id, entries=entries)
+        try:
+            await open_settings(page, kind)
+            if previous:
+                entries = await existing_entries(page, kind)
+                entry_id = await match([entry for entry in entries if entry[0] not in previous])
+                if entry_id is None and attempt >= 3:
+                    #recheck same label for reused ids
+                    name = normalized(setup["site_name" if kind == "sites" else "equipment_name"])
+                    entry_id = await match([entry for entry in entries
+                                            if entry[0] in previous and normalized(entry[1]) == name])
+            else:
+                entry_id = await match(None)
+        except PlaywrightError:
+            #retry only the read after saving
+            if page.is_closed():
+                break
+            continue
         if entry_id is not None:
             return entry_id
     return None
+
+
+async def save_and_verify(page: Page, kind: str, setup: dict, progress: ProgressReporter | None,
+                          failure: str, *, site_id: str | None = None, before: Inventory | None = None) -> str:
+    try:
+        try:
+            await save_form(page)
+        except PlaywrightTimeoutError:
+            #a timed out save may persist
+            if page.is_closed():
+                raise
+        entry_id = await confirm_saved_entry(page, kind, setup, site_id, progress, before=before)
+    except SubmissionError as exc:
+        raise UnverifiedSave(exc.status, exc.public_message) from exc
+    except PlaywrightError as exc:
+        raise UnverifiedSave(SubmissionStatus.SETUP_MISMATCH, failure) from exc
+    if entry_id is None:
+        raise UnverifiedSave(SubmissionStatus.SETUP_MISMATCH, failure)
+    return entry_id
 
 
 @stage("site")
@@ -620,10 +658,8 @@ async def ensure_site(page: Page, setup: dict, progress: ProgressReporter | None
         await fill_form(page, site_fields(setup), lambda field, count: report_progress(
             progress, 35, f"Setting site {field} · {count} fields filled"))
         report_progress(progress, 36, "Saving observing site in AAVSO")
-        await save_form(page)
-        site_id = await confirm_saved_entry(page, "sites", setup, progress=progress, before=sites)
-        if site_id is None:
-            raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, "AAVSO site location could not be verified. Review account settings. No results were submitted.")
+        site_id = await save_and_verify(page, "sites", setup, progress,
+            "AAVSO site location could not be verified. Review account settings. No results were submitted.", before=sites)
 
     return site_id
 
@@ -647,20 +683,16 @@ async def ensure_observing_setup(page: Page, setup: dict, progress: ProgressRepo
         await select_entry(page, "equipment", entry_id, option_value)
         await fill_form(page, [field for field in equipment_fields(setup, site_id) if field.key == "comments"])
         report_progress(progress, 53, "Saving equipment in AAVSO")
-        await save_form(page)
-        equipment_id = await confirm_saved_entry(page, "equipment", setup, site_id, progress)
-        if equipment_id is None:
-            raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, "Could not verify the shortened equipment description. Retry to check it again.")
+        equipment_id = await save_and_verify(page, "equipment", setup, progress,
+            "Could not verify the shortened equipment description. Retry to check it again.", site_id=site_id)
     if equipment_id is None:
         report_progress(progress, 50, "Preparing new equipment in AAVSO")
         await open_create(page, "equipment")
         await fill_form(page, equipment_fields(setup, site_id), lambda field, count: report_progress(
             progress, 51, f"Setting equipment {field} · {count} fields filled"))
         report_progress(progress, 53, "Saving equipment in AAVSO")
-        await save_form(page)
-        equipment_id = await confirm_saved_entry(page, "equipment", setup, site_id, progress, before=equipment)
-        if equipment_id is None:
-            raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, "Could not verify the saved equipment. Retry to check it again.")
+        equipment_id = await save_and_verify(page, "equipment", setup, progress,
+            "Could not verify the saved equipment. Retry to check it again.", site_id=site_id, before=equipment)
     if on_complete:
         on_complete(f"Verified equipment: {setup['equipment_name']}")
     return {"siteId": site_id, "equipmentId": equipment_id, "siteName": setup["site_name"], "equipmentName": setup["equipment_name"], "source": setup["source"]}

@@ -5,12 +5,13 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 from uuid import uuid4
 
 from playwright.async_api import async_playwright
 
-from app.setup import SETTINGS, ensure_observing_setup, existing_entries, matching_equipment, setup_for_job
+from app.setup import SETTINGS, confirm_saved_entry, ensure_observing_setup, existing_entries, matching_equipment, setup_for_job
 
 
 def input_field(name, label, value="", *, field_type="text", required=False, step="any", maxlength=None):
@@ -258,7 +259,7 @@ class SetupPortalTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_saved_equipment_is_rechecked_when_aavso_initially_omits_it(self):
         self.sites["42"] = self.saved_site()
-        self.equipment_visibility_delay = 2
+        self.equipment_visibility_delay = 3
         result = await ensure_observing_setup(self.page, self.setup)
         self.assertEqual(result["equipmentId"], "84")
         self.assertEqual([(kind, entry_id) for kind, entry_id, _ in self.posts], [("equipment", "")])
@@ -270,11 +271,23 @@ class SetupPortalTests(unittest.IsolatedAsyncioTestCase):
         from app.automation import SubmissionError
         self.sites["42"] = self.saved_site()
         self.equipment_visibility_delay = 3
-        with self.assertRaisesRegex(SubmissionError, "Could not verify the saved equipment"):
+        with patch("app.setup.SAVED_ENTRY_DELAYS", (0, 0, 0)), \
+                self.assertRaisesRegex(SubmissionError, "Could not verify the saved equipment"):
             await ensure_observing_setup(self.page, self.setup)
         self.assertEqual(len(self.posts), 1)
         self.assertEqual((await ensure_observing_setup(self.page, self.setup))["equipmentId"], "84")
         self.assertEqual(len(self.posts), 1)
+
+    async def test_reused_id_requires_a_matching_live_configuration(self):
+        self.sites["42"] = self.saved_site()
+        self.equipment["84"] = {**self.saved_equipment(), "aperture": "9999"}
+        await self.page.goto(SETTINGS + "equipment/")
+        before = await existing_entries(self.page, "equipment")
+        with patch("app.setup.SAVED_ENTRY_DELAYS", (0, 0, 0)):
+            self.assertIsNone(await confirm_saved_entry(self.page, "equipment", self.setup, "42", before=before))
+            self.equipment["84"] = self.saved_equipment()
+            self.assertEqual(await confirm_saved_entry(self.page, "equipment", self.setup, "42", before=before), "84")
+        self.assertFalse(self.posts)
 
     async def test_four_decimal_noise_is_rounded_only_on_the_equipment_form_and_reused(self):
         self.setup.update(readout_noise="9.2589", equipment_name="LCO LSC 1m0a fl15 Sloan i")
@@ -290,6 +303,20 @@ class SetupPortalTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reads.count(SETTINGS + "equipment/83/"), 1)
         self.assertEqual((await ensure_observing_setup(self.page, self.setup))["equipmentId"], "85")
         self.assertEqual(len(self.posts), 1)
+
+    async def test_gain_respects_live_precision_without_changing_source(self):
+        from app.setup import equipment_fields, fill_form
+        self.sites["42"] = self.saved_site()
+        self.setup["gain"] = "10.75935"
+        result = await ensure_observing_setup(self.page, self.setup)
+        self.assertEqual(self.equipment[result["equipmentId"]]["gain"], "10.759")
+        self.assertEqual(self.setup["gain"], "10.75935")
+        self.assertEqual(await ensure_observing_setup(self.page, self.setup), result)
+        self.assertEqual(len(self.posts), 1)
+        gain = self.page.get_by_label("Gain", exact=True)
+        await gain.evaluate("el => el.step = '0.00001'")
+        await fill_form(self.page, [spec for spec in equipment_fields(self.setup, "42") if spec.key == "gain"])
+        self.assertEqual(await gain.input_value(), "10.75935")
 
     async def test_filter_control_disappears_after_selecting_exoplanet(self):
         self.sites["42"] = self.saved_site()
