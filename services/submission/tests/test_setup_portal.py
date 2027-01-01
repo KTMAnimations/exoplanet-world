@@ -276,6 +276,33 @@ class SetupPortalTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await ensure_observing_setup(self.page, self.setup))["equipmentId"], "84")
         self.assertEqual(len(self.posts), 1)
 
+    async def test_four_decimal_noise_is_rounded_only_on_the_equipment_form_and_reused(self):
+        self.setup.update(readout_noise="9.2589", equipment_name="LCO LSC 1m0a fl15 Sloan i")
+        self.sites["42"] = self.saved_site()
+        self.equipment["83"] = {**self.saved_equipment(), "readout_noise": "8.76"}
+        self.equipment_visibility_delay = 2
+        reads = []
+        self.page.on("request", lambda req: reads.append(req.url))
+        result = await ensure_observing_setup(self.page, self.setup)
+        self.assertEqual(result["equipmentId"], "85")
+        self.assertEqual(self.equipment["85"]["readout_noise"], "9.259")
+        self.assertEqual(self.setup["readout_noise"], "9.2589")
+        self.assertEqual(reads.count(SETTINGS + "equipment/83/"), 1)
+        self.assertEqual((await ensure_observing_setup(self.page, self.setup))["equipmentId"], "85")
+        self.assertEqual(len(self.posts), 1)
+
+    async def test_confirmation_only_reopens_new_sites_and_still_verifies_coordinates(self):
+        self.sites["30"] = {**self.saved_site(), "site_lat": "35.12"}
+        self.sites["31"] = {**self.saved_site(), "site_name": "Other", "site_long": "-110.4"}
+        self.equipment["84"] = self.saved_equipment()
+        reads = []
+        self.page.on("request", lambda req: reads.append(req.url))
+        result = await ensure_observing_setup(self.page, self.setup)
+        self.assertEqual(result["siteId"], "44")
+        for record in ("30", "31", "44"):
+            self.assertEqual(reads.count(SETTINGS + "sites/" + record + "/"), 1)
+        self.assertEqual(len(self.posts), 1)
+
     async def test_lco_fractional_altitude_is_rounded_only_for_the_site_form_and_reused(self):
         from app.lco_setup import setup_from_metadata
         from test_lco_setup import metadata

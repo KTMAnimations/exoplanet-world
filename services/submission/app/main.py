@@ -60,7 +60,8 @@ app.add_middleware(
     allowed_hosts=["submission", "localhost", "127.0.0.1"],
 )
 
-submission_lock = asyncio.Semaphore(1)
+#portal turns still reserve each observer
+submission_lock = asyncio.BoundedSemaphore(2)
 STATUS_SAVE_INTERVAL = 30
 submission_progress = ProgressStore()
 submission_tasks: dict[str, asyncio.Task] = {}

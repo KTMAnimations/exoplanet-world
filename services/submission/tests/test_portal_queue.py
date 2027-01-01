@@ -29,6 +29,30 @@ class PortalQueueTests(IsolatedAsyncioTestCase):
         async with self.turn(owner, code):
             self.assertTrue(self.slot.locked())
 
+    async def test_two_observers_overlap_but_neither_identity_can_overlap_itself(self):
+        from app.main import submission_lock
+        self.slot = submission_lock
+        entered = asyncio.Event()
+
+        async def concurrent(owner, code):
+            async with self.turn(owner, code):
+                entered.set()
+
+        async with self.turn():
+            self.assertFalse(self.slot.locked())
+            same_owner = asyncio.create_task(concurrent(self.owner, "OB2"))
+            same_code = asyncio.create_task(concurrent(uuid4(), "ob1"))
+            await asyncio.sleep(0)
+            self.assertFalse(entered.is_set())
+            async with asyncio.timeout(1):
+                async with self.turn(uuid4(), "OB3"):
+                    self.assertTrue(self.slot.locked())
+                    self.assertFalse(entered.is_set())
+            self.assertFalse(self.slot.locked())
+        await asyncio.wait_for(asyncio.gather(same_owner, same_code), 1)
+        self.assertTrue(entered.is_set())
+        self.assertFalse(self.slot.locked())
+
     async def test_observer_and_owner_stay_reserved_while_others_can_work(self):
         async with self.turn():
             async with portal_idle():

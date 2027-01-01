@@ -7,6 +7,7 @@ import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from urllib.parse import urlparse
 from uuid import UUID
@@ -215,6 +216,7 @@ async def read_form_fields(page: Page) -> list[dict]:
       const headings = Array.from(document.querySelectorAll('legend,h2,h3,h4,h5'));
       const prior = headings.filter(h => h.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING).at(-1);
       return { id: el.id, name: el.name, label, section: prior?.textContent.trim() || '', tag: el.tagName.toLowerCase(), type: el.type, value: el.value,
+        thousandths: el.type === 'number' && Number(el.step) === 0.001,
         options: el.tagName === 'SELECT' ? Array.from(el.options).map(o => ({value:o.value,label:o.textContent.trim()})) : [] };
     })""")
 
@@ -280,7 +282,14 @@ async def fill_form(page: Page, specs: list[SetupField], on_field: Callable[[str
                 continue
             await locator.select_option(option["value"])
         else:
-            await locator.fill(spec.value)
+            value = spec.value
+            if spec.key == "readout_noise" and value and field.get("thousandths"):
+                #round only the portal input
+                noise = Decimal(value)
+                rounded = noise.quantize(Decimal("0.001"), rounding=ROUND_HALF_UP)
+                if noise != rounded:
+                    value = str(rounded)
+            await locator.fill(value)
         used.add(identity)
         applied[spec.key] = identity
     return applied
@@ -315,7 +324,10 @@ def entry_selector(page: Page, kind: str):
     return page.get_by_label(label, exact=True)
 
 
-async def existing_entries(page: Page, kind: str) -> list[tuple[str, str, str]]:
+Inventory = list[tuple[str, str, str]]
+
+
+async def existing_entries(page: Page, kind: str) -> Inventory:
     selector = entry_selector(page, kind)
     await selector.wait_for(state="visible")
     options = await selector.locator("option").evaluate_all(
@@ -484,8 +496,8 @@ def numeric_match(value: str, expected: str, tolerance: float) -> bool:
 
 
 async def matching_site(page: Page, setup: dict, progress: ProgressReporter | None = None, *,
-                        selected: str | None = None) -> str | None:
-    candidates = await existing_entries(page, "sites")
+                        selected: str | None = None, entries: Inventory | None = None) -> str | None:
+    candidates = await existing_entries(page, "sites") if entries is None else entries
     #label is only a search hint
     expected_name = normalized(setup["site_name"])
     key = match_key(setup)
@@ -511,9 +523,10 @@ async def matching_site(page: Page, setup: dict, progress: ProgressReporter | No
 
 async def matching_equipment(page: Page, setup: dict, site_id: str,
                              outdated: list[tuple[str, str]] | None = None,
-                             progress: ProgressReporter | None = None, *, selected: str | None = None) -> str | None:
+                             progress: ProgressReporter | None = None, *, selected: str | None = None,
+                             entries: Inventory | None = None) -> str | None:
     """saved equipment entry for this setup"""
-    candidates = await existing_entries(page, "equipment")
+    candidates = await existing_entries(page, "equipment") if entries is None else entries
     expected_name = normalized(setup["equipment_name"])
     matches_by_name = [entry for entry in candidates if normalized(entry[1]) == expected_name]
     key = match_key(setup, site_id)
@@ -568,9 +581,10 @@ async def matching_equipment(page: Page, setup: dict, site_id: str,
 
 
 async def confirm_saved_entry(page: Page, kind: str, setup: dict, site_id: str | None = None,
-                              progress: ProgressReporter | None = None) -> str | None:
+                              progress: ProgressReporter | None = None, *, before: Inventory | None = None) -> str | None:
     #save may persist before it shows
     label = "observing site" if kind == "sites" else "equipment"
+    previous = {entry[0] for entry in before or ()}
     for attempt, delay in enumerate((0, 0.5, 1.5), start=1):
         report_progress(progress, (36 if kind == "sites" else 53) + attempt,
                         f"Verifying saved {label} in AAVSO (check {attempt} of 3)")
@@ -578,7 +592,14 @@ async def confirm_saved_entry(page: Page, kind: str, setup: dict, site_id: str |
             async with portal_idle():
                 await asyncio.sleep(delay)
         await open_settings(page, kind)
-        entry_id = await matching_site(page, setup) if kind == "sites" else await matching_equipment(page, setup, site_id)
+        #skip nonmatches from before creation
+        entries = None
+        if previous:
+            entries = [entry for entry in await existing_entries(page, kind) if entry[0] not in previous]
+        if kind == "sites":
+            entry_id = await matching_site(page, setup, entries=entries)
+        else:
+            entry_id = await matching_equipment(page, setup, site_id, entries=entries)
         if entry_id is not None:
             return entry_id
     return None
@@ -587,7 +608,8 @@ async def confirm_saved_entry(page: Page, kind: str, setup: dict, site_id: str |
 @stage("site")
 async def ensure_site(page: Page, setup: dict, progress: ProgressReporter | None) -> str:
     selected = await open_inventory(page, match_key(setup))
-    site_id = await matching_site(page, setup, progress, selected=selected)
+    sites = await existing_entries(page, "sites")
+    site_id = await matching_site(page, setup, progress, selected=selected, entries=sites)
     if site_id is None:
         report_progress(progress, 34, "Preparing a new observing site in AAVSO")
         await open_create(page, "sites")
@@ -595,7 +617,7 @@ async def ensure_site(page: Page, setup: dict, progress: ProgressReporter | None
             progress, 35, f"Setting site {field} · {count} fields filled"))
         report_progress(progress, 36, "Saving observing site in AAVSO")
         await save_form(page)
-        site_id = await confirm_saved_entry(page, "sites", setup, progress=progress)
+        site_id = await confirm_saved_entry(page, "sites", setup, progress=progress, before=sites)
         if site_id is None:
             raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, "AAVSO site location could not be verified. Review account settings. No results were submitted.")
 
@@ -611,7 +633,8 @@ async def ensure_observing_setup(page: Page, setup: dict, progress: ProgressRepo
     report_progress(progress, 40, "Loading saved equipment from AAVSO")
     selected = await open_inventory(page, match_key(setup, site_id))
     outdated: list[tuple[str, str]] = []
-    equipment_id = await matching_equipment(page, setup, site_id, outdated, progress, selected=selected)
+    equipment = await existing_entries(page, "equipment")
+    equipment_id = await matching_equipment(page, setup, site_id, outdated, progress, selected=selected, entries=equipment)
     if equipment_id is None and outdated:
         #shorten old over long descriptions
         report_progress(progress, 50, "Updating equipment description in AAVSO")
@@ -631,7 +654,7 @@ async def ensure_observing_setup(page: Page, setup: dict, progress: ProgressRepo
             progress, 51, f"Setting equipment {field} · {count} fields filled"))
         report_progress(progress, 53, "Saving equipment in AAVSO")
         await save_form(page)
-        equipment_id = await confirm_saved_entry(page, "equipment", setup, site_id, progress)
+        equipment_id = await confirm_saved_entry(page, "equipment", setup, site_id, progress, before=equipment)
         if equipment_id is None:
             raise SubmissionError(SubmissionStatus.SETUP_MISMATCH, "Could not verify the saved equipment. Retry to check it again.")
     if on_complete:
