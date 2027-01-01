@@ -42,7 +42,6 @@ export function ObserverLeaderboard({ ownCode }: { ownCode?: string | null }) {
   const rows = rankObservers(data.periods[period], metric);
   const highest = rows[0]?.[metric] ?? 0;
   const submitted = rows.reduce((sum, row) => sum + row.submissions, 0);
-  const incomplete = rows.some(row => row.missingFrames > 0);
   return <section className={styles.board} aria-label="Observer rankings">
     {data.partial && <p role="alert">Some submissions could not be verified. Rankings may be incomplete. {retry}</p>}
     {data.stale && <p role="status">Showing the last verified rankings from {new Date(data.asOf).toLocaleString()}. {retry}</p>}
@@ -88,7 +87,6 @@ export function ObserverLeaderboard({ ownCode }: { ownCode?: string | null }) {
         </table>
       </div>}
     <div className={styles.notes}>
-      {incomplete && <p>Frame totals marked + are partial. A dash means no frame count is available.</p>}
       {period !== "all" && <p>Periods use submission dates in UTC.{period === "week" && " Weeks start on Monday."}
         {data.undated > 0 && ` Only all-time totals include the ${count(data.undated, "submission")} without a submission date.`}</p>}
     </div>
