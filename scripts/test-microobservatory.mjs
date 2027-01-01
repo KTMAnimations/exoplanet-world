@@ -781,7 +781,7 @@ test('auto mode adds a dataset to the queue at once, with no import request, and
     assert.equal(render().some(node => node.type === 'ImportConfirmation'), true);
     //failed import says why and can retry
     held.set(`${provider}:first`, { state: 'failed', note: 'At least five frames are needed for a reduction.' });
-    assert.ok(render().some(node => node.type === 'small' && [node.props.children].flat().join('') === 'Not imported: At least five frames are needed for a reduction.'));
+    assert.ok(render().some(node => node.type === 'small' && node.props.role === 'alert' && [node.props.children].flat().join('') === 'Failed · At least five frames are needed for a reduction.'));
     assert.equal(label(buttons()[0]), 'Add to queue');
     assert.equal(imported.length, 0);
     //imported dataset becomes the queue entry

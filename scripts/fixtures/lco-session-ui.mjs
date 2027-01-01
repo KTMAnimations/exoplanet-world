@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import ts from "typescript";
 import { lcoBandLabel, lcoSessions } from "../../src/lib/lco-sessions.ts";
+import { autoOutcome } from "../../src/lib/auto-outcome.ts";
 
 //expand shared stateless controls in harnesses
 const components = new Set();
@@ -11,7 +12,7 @@ function renderModule(name) {
   const exports = {};
   const jsx = { jsx: archiveJsx, jsxs: archiveJsx };
   vm.runInNewContext(ts.transpileModule(source, { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText,
-    { exports, require: id => id === "react/jsx-runtime" ? jsx : {} });
+    { exports, require: id => id === "react/jsx-runtime" ? jsx : id === "@/lib/auto-outcome" ? { autoOutcome } : {} });
   return exports;
 }
 const sessions = renderModule("lco-session-list");
