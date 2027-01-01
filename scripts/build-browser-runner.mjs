@@ -114,7 +114,8 @@ await writeFile("public/browser/bootstrap.json", JSON.stringify({ worker: worker
 await build({ entryPoints: ["services/browser_runner/web.tsx"], bundle: true, minify: true,
   outfile: "public/browser/workspace.js", platform: "browser", target: ["es2022"], jsx: "automatic",
   alias: { "next/link": path.resolve("services/local_runner/link-shim.tsx"), "next/image": path.resolve("services/local_runner/image-shim.tsx") },
-  define: { "process.env.NODE_ENV": '"production"', __BROWSER_WORKER_URL__: JSON.stringify(workerUrl) }, legalComments: "eof" });
+  define: { "process.env.NODE_ENV": '"production"', "process.env.EXOPLANET_WORLD_BUILD": JSON.stringify(process.env.EXOPLANET_WORLD_BUILD ?? null),
+    __BROWSER_WORKER_URL__: JSON.stringify(workerUrl) }, legalComments: "eof" });
 const scriptUrl = await asset("workspace", "js", await readFile("public/browser/workspace.js"));
 const cssUrl = await asset("workspace", "css", await readFile("public/browser/workspace.css"));
 await writeFile("public/browser/index.html", `<!doctype html><html lang="en" data-execution="browser"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Browser workspace | Exoplanet World</title><link rel="icon" href="/icon.svg"><link rel="stylesheet" href="${cssUrl}"></head><body><div id="root"></div><script src="${scriptUrl}" defer></script></body></html>`);

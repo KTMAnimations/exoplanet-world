@@ -44,7 +44,7 @@ try:
     from .exotic_startup import startup_progress, report as report_startup
     from .exotic_wcs_grid import banded_wcs_grid, comparison_coordinates
     from .exotic_fitting import guarded_entry, guarded_fitting
-    from .exotic_diagnostics import optional_diagnostics
+    from .exotic_diagnostics import final_lightcurve, optional_diagnostics
     from .exotic_sampling import reproducible_sampling
     from .exotic_transit_cache import cached_transit_models
     from .quick_look import quick_look
@@ -62,7 +62,7 @@ except ImportError:  #production runner invokes this as child script
     from exotic_startup import startup_progress, report as report_startup
     from exotic_wcs_grid import banded_wcs_grid, comparison_coordinates
     from exotic_fitting import guarded_entry, guarded_fitting
-    from exotic_diagnostics import optional_diagnostics
+    from exotic_diagnostics import final_lightcurve, optional_diagnostics
     from exotic_sampling import reproducible_sampling
     from exotic_transit_cache import cached_transit_models
     from quick_look import quick_look
@@ -357,7 +357,8 @@ def run_exotic():
     entry = guarded_entry(namespace["main"])
     globals_ = entry.__globals__
     original = globals_["fit_centroid"]
-    guarded = guarded_centroid(original, globals_["mesh_box"], globals_["plateStatus"])
+    status = globals_["plateStatus"]
+    guarded = guarded_centroid(original, globals_["mesh_box"], status)
     initialization = {"skipped_leading_targets": [], "omitted_comparisons": [], "wcs_target_disagreements": []}
     target_validity = {}
     #last target fit per frame
@@ -373,17 +374,24 @@ def run_exotic():
             frame = frame.f_back
         local = frame.f_locals if frame is not None else {}
         initializing = starIndex == 0 and "ifile" in local and "psf_data" not in local
+        filename = str(status.filename)
+        plate = status.statusByFilename.get(filename, {})
         if initializing:
             current = len(initialization["skipped_leading_targets"]) + 1
             report_startup(29, f"Checking target frame {current} of {len(local['inputfiles'])}")
         try:
-            parameters = initial_target_measurement(guarded, data, pos, *args, **kwargs) if initializing else guarded(data, pos, starIndex, *args, **kwargs)
+            if "psf_data" in local and plate.get("alignment_error"):
+                #reject identity fallback before aperture photometry
+                parameters = np.full(7, np.nan)
+            elif initializing:
+                parameters = initial_target_measurement(guarded, data, pos, *args, **kwargs)
+            else:
+                parameters = guarded(data, pos, starIndex, *args, **kwargs)
         except (ValueError, RuntimeError, FloatingPointError) as error:
             if isinstance(error, NonFiniteReferenceStar):
                 raise _ReferenceStarAbort(error) from None
             raise
         if starIndex == 0 and frame is not None:
-            filename = str(globals_["plateStatus"].filename)
             target_validity[filename] = target_measurement_available(parameters)
             if not initializing and "psf_data" in local and starting_peak:
                 if filename not in target_found:
@@ -395,7 +403,7 @@ def run_exotic():
                 confirmed_dimming.discard(filename)
                 if (not target_validity[filename] and np.isnan(parameters[0])
                         and is_banzai(local.get("image_header") or {})
-                        and globals_["plateStatus"].statusByFilename.get(filename, {}).get("masked_target")):
+                        and plate.get("masked_target")):
                     target_found[filename] = None
                 else:
                     peak = float(parameters[2]) if target_validity[filename] else float("nan")
@@ -410,7 +418,6 @@ def run_exotic():
             if note not in (info.get("notes") or ""):
                 info["notes"] = (info.get("notes") or "") + " " + note
         if initializing:
-            filename = str(globals_["plateStatus"].filename)
             if not target_measurement_available(parameters):
                 initialization["skipped_leading_targets"].append(Path(filename).name)
                 if filename == str(local["inputfiles"][-1]):
@@ -442,6 +449,9 @@ def run_exotic():
         return parameters
 
     globals_["fit_centroid"] = fit_centroid
+    original_plot = globals_.get("plot_final_lightcurve")
+    if callable(original_plot):
+        globals_["plot_final_lightcurve"] = final_lightcurve
     original_prompt = globals_.get("prompt_user_for_coordinates")
     if callable(original_prompt):
         @wraps(original_prompt)
@@ -481,6 +491,8 @@ def run_exotic():
             except OSError:
                 log.warning("Could not save the masked-photometry audit summary.")
         globals_["fit_centroid"] = original
+        if callable(original_plot):
+            globals_["plot_final_lightcurve"] = original_plot
         if callable(original_prompt):
             globals_["prompt_user_for_coordinates"] = original_prompt
         log.removeHandler(handler)

@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from bisect import bisect_left
+import csv
+from glob import escape
 import hashlib
 import os
 import json
@@ -97,6 +100,10 @@ def exotic_failure_message(output: str, root: Path | None = None) -> str | None:
 
 class ExoticRunError(RuntimeError):
     """raised when exotic fails"""
+
+
+class ReportAlignmentError(ValueError):
+    """report contains unverified image positions"""
 
 
 ProgressCallback = Callable[[int, str, ObservationMetadata | None], None]
@@ -280,7 +287,37 @@ def quality_from_output(output: Path) -> QualityMetrics:
     )
 
 
-def _validate_exotic_output(output: Path, *, for_submission: bool = False) -> None:
+def validate_report_alignment(output: Path, report: Path, rows) -> None:
+    """check ordered report times against failed registrations"""
+    suffix = report.name.removeprefix("AAVSO_").removesuffix(".txt")
+    status = _native_output(output, f"PlateStatus_{escape(suffix)}.csv", prefer_temp=True)
+    if status is None:
+        return
+    times = [row[0] for row in rows]
+    failed = set()
+    #exotic rounds bjd to eight decimals
+    tolerance = 5.5e-9
+    with status.open(encoding="utf-8-sig", newline="") as stream:
+        for plate in csv.DictReader(stream):
+            if (plate.get("alignment_error") or "").strip().lower() not in {"true", "1"}:
+                continue
+            try:
+                bjd = float(plate.get("time") or "nan")
+            except ValueError:
+                bjd = math.nan
+            if not math.isfinite(bjd) or bjd <= 0:
+                raise ReportAlignmentError("A failed alignment lacks a valid exposure time. Reduce the original images again.")
+            index = bisect_left(times, bjd - tolerance)
+            if index < len(times) and abs(times[index] - bjd) <= tolerance:
+                failed.add(index)
+    if failed:
+        count = len(failed)
+        noun = "measurement" if count == 1 else "measurements"
+        raise ReportAlignmentError(f"The report includes {count} {noun} from images that failed to align. "
+                                   "Reduce the original images again before submitting.")
+
+
+def _validate_exotic_output(output: Path, *, for_submission: bool = False, check_alignment: bool = True) -> None:
     from .result_storage import restore_results
     restore_results(output.parent)
     report = _native_output(output, "AAVSO_*.txt")
@@ -308,6 +345,8 @@ def _validate_exotic_output(output: Path, *, for_submission: bool = False) -> No
                 or headers.get("MEASUREMENT_TYPE") != "Rnflux" or len(rows) < 2
                 or any(second[0] <= first[0] for first, second in zip(rows, rows[1:]))):
             raise ValueError("The report lacks complete, ordered BJD_TDB measurements.")
+        if for_submission or check_alignment:
+            validate_report_alignment(output, report, rows)
         protocol_path = output.parent / "sampling-protocol.json"
         protocol = json.loads(protocol_path.read_text()) if protocol_path.is_file() else {}
         if not isinstance(protocol, dict):
@@ -326,7 +365,9 @@ def _validate_exotic_output(output: Path, *, for_submission: bool = False) -> No
             from .exotic_baseline import validate_export
             curve = _native_output(output, "FinalLightCurve_*.csv", prefer_temp=True)
             validate_export(curve, rows, profiled=profiled)
-    except (OSError, ValueError, UnicodeError, SyntaxError) as error:
+    except ReportAlignmentError as error:
+        raise ExoticRunError(str(error)) from error
+    except (OSError, ValueError, UnicodeError, SyntaxError, csv.Error) as error:
         raise ExoticRunError(f"EXOTIC produced incomplete output: {error} The original observation is retained for retry.") from error
 
 

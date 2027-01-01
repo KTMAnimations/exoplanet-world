@@ -286,6 +286,32 @@ class ValidateExoticOutputTests(unittest.TestCase):
             Image.new("RGB", (2, 2)).save(output / "FinalLightCurve_test.png")
             _validate_exotic_output(output)
 
+    def test_only_failed_alignments_matching_report_times_block_results(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "output"
+            (output / "temp").mkdir(parents=True)
+            (output / "AAVSO_K2-22 b_2023-04-07.txt").write_text(
+                "#TYPE=EXOPLANET\n#DATE_TYPE=BJD_TDB\n#MEASUREMENT_TYPE=Rnflux\n"
+                "2460041.92336614,1.0,.01,1.1\n2460041.95694982,.99,.01,1.2\n")
+            Image.new("RGB", (2, 2)).save(output / "FinalLightCurve_K2-22 b_2023-04-07.png")
+            status = output / "temp/PlateStatus_K2-22 b_2023-04-07.csv"
+            header = "# filename,time,alignment_error,outofframe_comp5\n"
+            failures = '"frame,244",2460041.9233661364,True,True\n"frame324",2460041.956949823,True,False\n'
+            (output / "temp/PlateStatus_other.csv").write_text(header + failures)
+            (output / "comp1").mkdir()
+            (output / "comp1" / status.name).write_text(header + failures)
+            status.write_text(header + "frame243,2460041.9233661364,False,True\n"
+                              "frame245,2460041.92336615,True,True\nframe249,,False,False\n")
+            for submission in (False, True):
+                _validate_exotic_output(output, for_submission=submission)
+            status.write_text(header + failures)
+            for submission in (False, True):
+                with self.assertRaisesRegex(ExoticRunError, "2 measurements from images that failed to align"):
+                    _validate_exotic_output(output, for_submission=submission)
+            status.write_text(header + "frame244,,True,False\n")
+            with self.assertRaisesRegex(ExoticRunError, "lacks a valid exposure time"):
+                _validate_exotic_output(output)
+
     def test_legacy_rise_submission_requires_per_exposure_airmass(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

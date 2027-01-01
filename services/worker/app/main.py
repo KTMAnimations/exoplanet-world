@@ -1650,7 +1650,8 @@ def prepare_result_files(job_id: UUID, *, create_zip: bool, for_submission: bool
         root = _safe_child(store.path.parent.resolve(), job)
         from .runner import _create_submission_package, _validate_exotic_output, _artifacts
         try:
-            _validate_exotic_output(root / "output", for_submission=for_submission)  #also restores archived results
+            #preserve downloads and receipt checks
+            _validate_exotic_output(root / "output", for_submission=for_submission, check_alignment=for_submission)
             if not create_zip:
                 return {"ready": True}
             _create_submission_package(root / "output")

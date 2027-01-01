@@ -235,6 +235,30 @@ class LcoAuditTests(unittest.TestCase):
                 main.prepare_submission_files(job, None)
             self.assertEqual(exc.exception.status_code, 422)
 
+    def test_old_failed_alignment_blocks_submission_but_preserves_receipts_and_downloads(self):
+        from app import main, result_storage
+        from app.models import JobState
+        from fastapi import HTTPException
+        job = uuid4()
+        self.root = self.root / str(job)
+        self.root.mkdir()
+        output = self.completed()
+        (output / "temp/PlateStatus_WASP52.csv").write_text(
+            "# filename,time,alignment_error\nframe1,2461320.1,True\nframe2,2461320.2,False\n")
+        (output / "extra-table.csv").write_text("1,2,3\n" * 20000)
+        self.assertIsNotNone(result_storage.compact_results(self.root))
+        with patch.object(main, "store") as store, patch.object(main.executions, "active", return_value=False):
+            store.path = self.root.parent / "jobs.sqlite3"
+            store.get.return_value = SimpleNamespace(state=JobState.SUCCEEDED)
+            with self.assertRaises(HTTPException) as exc:
+                main.prepare_submission_files(job, None)
+            self.assertEqual(exc.exception.status_code, 422)
+            self.assertIn("1 measurement from images that failed to align", exc.exception.detail)
+            self.assertLessEqual(len(exc.exception.detail), 200)
+            self.assertEqual(main.prepare_submission_files(job, None, receipt_check=True), {"ready": True})
+            self.assertGreater(main.refresh_package(job, None)["bytes"], 0)
+            self.assertEqual((output / "AAVSO_WASP52.txt").read_text(), REPORT)
+
     def test_profile_data_changes_update_the_portable_worker_identity(self):
         source=self.root/"app";source.mkdir()
         (source/"worker.py").write_text("# unchanged code")

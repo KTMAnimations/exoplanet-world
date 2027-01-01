@@ -56,6 +56,16 @@ class FilterRefitTests(unittest.TestCase):
         _create_submission_package(workspace / "output")
         return ReductionResult(metadata=metadata, artifacts=[], quality=QualityMetrics(radius_ratio=.16))
 
+    def test_filter_refit_cannot_reuse_a_failed_alignment(self):
+        before = self.snapshot()
+        time = parse_report(self.report)["rows"][2][0]
+        (self.report.parent / "PlateStatus_fixture.csv").write_text(
+            f"# filename,time,alignment_error\nframe3,{time},True\n")
+        with self.assertRaisesRegex(ValueError, "1 measurement from images that failed to align"):
+            prepare_filter_refit(self.root, "TEST", self.revision)
+        self.assertEqual(before, self.snapshot())
+        self.assertFalse((self.root / "filter-refits").exists())
+
     def test_preparation_keeps_original_priors_and_every_measurement_without_network(self):
         before = self.snapshot()
         with patch("requests.get", side_effect=AssertionError("No catalog lookup")):

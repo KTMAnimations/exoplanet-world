@@ -16,7 +16,7 @@ from .models import ObservationMetadata, ReductionResult
 from .observing_setup import refresh_lco_setup
 from .lco_filters import filter_profile
 from .report_refit import parse_report
-from .runner import _native_output, _artifacts, _create_submission_package, run_initialized
+from .runner import _native_output, _artifacts, _create_submission_package, run_initialized, validate_report_alignment
 from .mid_transit_choice import labelled_parameters
 
 
@@ -115,6 +115,7 @@ def prepare_filter_refit(root: Path, observer_code: str, expected_revision: str)
         raise ValueError("The saved result changed. Reload before refitting.")
     report = _native_output(root / "output", "AAVSO_*.txt")
     parsed = parse_report(report)
+    validate_report_alignment(root / "output", report, parsed["rows"])
     initialization = json.loads((root / "inits.json").read_text())
     if initialization["user_info"]["AAVSO Observer Code (blank if none)"] != observer_code:
         raise ValueError("The original settings belong to a different AAVSO account.")

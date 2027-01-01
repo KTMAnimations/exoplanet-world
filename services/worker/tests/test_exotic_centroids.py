@@ -328,7 +328,7 @@ class LostTargetTests(unittest.TestCase):
         self.assertIsNone(lost_target([False] * 18, 20))
         self.assertIn("19 of 19", lost_target([False] * 19, 20))
 
-    def photometry_main(self, peaks, header=None):
+    def photometry_main(self, peaks, header=None, failures=()):
         """exotic start search then per frame fits"""
         namespace, status, _ = image_helpers()
         names = [f"{index:06d}.fits" for index in range(len(peaks))]
@@ -347,11 +347,30 @@ class LostTargetTests(unittest.TestCase):
              "        plateStatus.setCurrentFilename(fileName)\n"
              "        image_header = header\n"
              "        psf_data['target'][i] = fit_centroid(images[i], [40, 35], 0)\n"
+             "        if i in failures:\n"
+             "            plateStatus.alignmentError()\n"
+             "            psf_data['target'][i] = fit_centroid(images[i], [40, 35], 0)\n"
+             "            fallback_comparisons.append(fit_centroid(images[i], [40, 35], 1))\n"
              "        fitted.append(psf_data['target'][i].copy())\n"
              "        measured.append(fileName)\n", namespace)
         namespace.update(names=names, images=images, measured=measured, fitted=[], header=header or {})
+        namespace.update(failures=failures, fallback_comparisons=[])
         main = namespace["main"]
         return namespace, main, measured
+
+    def test_failed_alignment_invalidates_even_bright_fallback_pixels(self):
+        failed = [21, 22, 39]
+        namespace, _, measured = self.photometry_main([800.] * 40, failures=failed)
+        status = namespace["plateStatus"]
+        status.setCurrentFilename(namespace["names"][20]).outOfFrameWarning(5)
+        with tempfile.TemporaryDirectory() as root, patch.dict(os.environ, {"EXOPLANET_WORLD_JOB_ROOT": root}), \
+                patch("app.exotic_process.runpy.run_module", return_value=namespace), patch("app.exotic_process.report_startup"):
+            run_exotic()
+            audit = json.loads((Path(root) / "photometry-review.json").read_text())
+        self.assertEqual(len(measured), 40)
+        self.assertEqual(audit["unavailable_target_frames"], [measured[i] for i in failed])
+        self.assertEqual(np.where(np.isnan(np.asarray(namespace["fitted"])[:, 0]))[0].tolist(), failed)
+        self.assertTrue(np.isnan(namespace["fallback_comparisons"]).all())
 
     def test_a_night_measuring_empty_sky_stops_once_most_frames_are_lost(self):
         from app.exotic_process import LostTarget

@@ -4,14 +4,14 @@ import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 import numpy as np
 
-from app.exotic_diagnostics import optional_diagnostics
+from app.exotic_diagnostics import final_lightcurve, optional_diagnostics
 from app.exotic_fit_rows import capture_fit_rows,align_selected_fit
 from app.exotic_fit_validation import CandidateFitError,FitSetupError,guarded_fitter,validate_series,validate_frame_count
 from app.exotic_fitting import guarded_lightcurve
@@ -94,6 +94,42 @@ class FitBoundaryTests(unittest.TestCase):
         #non finite bound reported as missing
         with self.assertRaisesRegex(FitSetupError,'missing or invalid'):
             guarded_fitter(original)(time,data,errors,airmass,prior,{'rprs':[0.,np.inf]})
+
+    def test_final_plot_uses_one_model_and_preserves_export_phases(self):
+        from exotic.api.elca import get_phase, lc_fitter
+        mid, period = 2460041.95445, .381073
+        for start, end in [(-.31, .008), (-.08, .06), (2.68, 3.05), (-.8, .8)]:
+            with self.subTest(start=start), tempfile.TemporaryDirectory() as directory:
+                fit = lc_fitter.__new__(lc_fitter)
+                fit.parameters = dict(tmid=mid, per=period, rprs=.1)
+                fit.errors = dict(tmid=.052, rprs=.02)
+                fit.time = mid + period * np.linspace(start, end, 311)
+                fit.time_upsample = np.linspace(fit.time[0], fit.time[-1], 1000)
+                fit.phase = get_phase(fit.time, period, mid)
+                fit.phase_upsample = get_phase(fit.time_upsample, period, mid)
+                fit.residuals = .01 * np.sin(np.arange(len(fit.time)))
+                fit.data = fit.detrended = 1 + fit.residuals
+                fit.transit_upsample = np.linspace(1, .99, 1000)
+                original = fit.phase.copy(), fit.phase_upsample.copy()
+                with patch.object(plt, "close", wraps=plt.close) as close:
+                    final_lightcurve(fit, fit.transit_upsample, "K2-22 b", directory, "2023-04-07")
+                figure = close.call_args.args[0]
+                self.assertFalse(plt.fignum_exists(figure.number))
+                light, residuals = figure.axes
+                models = [line for line in light.lines if line.get_color() == "r"]
+                self.assertEqual(len(models), 1)
+                np.testing.assert_array_equal(models[0].get_ydata(), fit.transit_upsample)
+                shift = round((start + end) / 2)
+                expected = np.linspace(start - shift, end - shift, len(fit.time))
+                np.testing.assert_allclose(models[0].get_xdata(), np.linspace(*expected[[0, -1]], 1000), atol=2e-9)
+                for panel in (light, residuals):
+                    points = next(line for line in panel.lines if line.get_marker() == ".")
+                    np.testing.assert_allclose(points.get_xdata(), expected, atol=2e-9)
+                np.testing.assert_array_equal(fit.phase, original[0])
+                np.testing.assert_array_equal(fit.phase_upsample, original[1])
+                for extension in ("png", "pdf"):
+                    path = Path(directory) / f"FinalLightCurve_K2-22 b_2023-04-07.{extension}"
+                    self.assertGreater(path.stat().st_size, 0)
 
     def test_optional_plot_failure_keeps_science_running_and_closes_its_figures(self):
         def broken():

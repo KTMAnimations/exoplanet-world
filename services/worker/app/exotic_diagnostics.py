@@ -1,8 +1,35 @@
-"""diagnostic renderers cannot discard reduction"""
+"""final light curve and optional diagnostics"""
 from contextlib import contextmanager
+from copy import copy
 from functools import wraps
+from pathlib import Path
 import sys
 from types import FunctionType, SimpleNamespace
+
+
+def final_lightcurve(fit, high_res, targ_name, save, date):
+    """plot one model in observation order"""
+    import matplotlib.pyplot as plt
+    import numpy as np
+
+    view = copy(fit)
+    if np.any(np.diff(fit.phase_upsample) < 0):
+        #keep both panels on one timeline
+        period, mid = fit.parameters["per"], fit.parameters["tmid"]
+        phases = (fit.time_upsample - mid) / period
+        cycle = np.rint((phases[0] + phases[-1]) / 2)
+        view.phase = (fit.time - mid) / period - cycle
+        view.phase_upsample = phases - cycle
+
+    #exotic already draws the sampled model
+    figure, _ = view.plot_bestfit(title=targ_name)
+    try:
+        directory = Path(save)
+        directory.mkdir(parents=True, exist_ok=True)
+        for extension in ("png", "pdf"):
+            figure.savefig(directory / f"FinalLightCurve_{targ_name}_{date}.{extension}", bbox_inches="tight")
+    finally:
+        plt.close(figure)
 
 
 class _StaticTicks:

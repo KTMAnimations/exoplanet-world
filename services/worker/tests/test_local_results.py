@@ -97,6 +97,17 @@ class LocalResultTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Unsupported result format|engine identifier"):
                     validate_bundle(self.bundle, Path(staging), **self.expected)
 
+    def test_older_browser_cannot_publish_measurements_from_failed_alignments(self):
+        report = self.source / "output/AAVSO_WASP12.txt"
+        time = next(line.split(",")[0] for line in report.read_text().splitlines() if line and not line.startswith("#"))
+        temp = self.source / "output/temp"
+        temp.mkdir()
+        (temp / "PlateStatus_WASP12.csv").write_text(f"# filename,time,alignment_error\nframe1,{time},True\n")
+        self.export()
+        self.rewrite_manifest(worker_sha256="1" * 64)
+        with tempfile.TemporaryDirectory() as staging, self.assertRaisesRegex(ValueError, "images that failed to align"):
+            validate_bundle(self.bundle, Path(staging), **self.expected)
+
     def test_checksum_is_still_verified_for_an_older_worker(self):
         self.rewrite_manifest(worker_sha256="1" * 64)
         with zipfile.ZipFile(self.bundle) as archive:
