@@ -11,7 +11,7 @@ import { type JobRow, serializeJob } from "@/lib/jobs";
 import { withImportQueuePosition } from "@/lib/import-queue";
 import { assertSameOrigin, requireUser } from "@/lib/session";
 import { createWorkerJob, observationInputStatuses } from "@/lib/worker";
-import { showsInputExpiry } from "@/lib/observation-inputs";
+import { needsInputStatus } from "@/lib/observation-inputs";
 import type { ObservationInputs } from "@/lib/observation-inputs";
 import { requireStorageSpace } from "@/lib/storage";
 import { pendingCorrections } from "@/lib/noirlab-delivery";
@@ -57,10 +57,7 @@ export async function GET(request?: Request) {
       return { ...serializeJob(await withImportQueuePosition(current)), ...(status ? { logTail: status.logTail } : {}) };
     }));
     //lost browser copies need archive availability
-    const expiring = new Set(jobs.filter(job => showsInputExpiry(job)
-      || job.execution?.runtime === "browser" && job.sourceName?.startsWith("LCO-") && !job.submission
-        && job.reviewedBy !== "person" && (job.state === "ready" || job.state === "failed"))
-      .map(job => job.id));
+    const expiring = new Set(jobs.filter(needsInputStatus).map(job => job.id));
     //one bounded read per owner list
     const inputs: Record<string, ObservationInputs> = expiring.size
       ? await observationInputStatuses(Array.from(expiring)).catch(() => ({})) : {};

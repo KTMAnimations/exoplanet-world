@@ -39,6 +39,64 @@ def _target(hdus, points, predicted, radius):
     return center
 
 
+def _annular_target(hdus, predicted, tolerance):
+    """Measure a single defocused star split by the source extractor."""
+    image = hdus["SCI"]
+    x, y = np.rint(predicted).astype(int)
+    if min(x, y, image.shape[1]-1-x, image.shape[0]-1-y) < 28:
+        return None
+    box = np.s_[y-28:y+29, x-28:x+29]
+    pixels = image.section[box].astype(float)
+    limits = [float(image.header[key]) for key in ("SATURATE", "MAXLIN")]
+    if (pixels.shape != (57, 57) or not np.isfinite(pixels).all()
+            or not np.isfinite(limits).all() or min(limits) <= 0 or pixels.max() >= min(limits)):
+        return None
+    v, u = np.mgrid[-28:29, -28:29]
+    r = np.hypot(u, v)
+    sky = pixels[r >= 22]
+    level = np.median(sky)
+    noise = max(1., 1.4826 * np.median(np.abs(sky - level)))
+    signal = pixels - level
+    weights = np.maximum(signal - 4 * noise, 0.) * (r < 19)
+    total = weights.sum()
+    if total <= 0:
+        return None
+    cx, cy = (weights * u).sum() / total, (weights * v).sum() / total
+    center = np.array([x + cx, y + cy])
+    if np.linalg.norm(center - predicted) > tolerance:
+        return None
+    #exclude nearby stars and damaged pixels
+    cat = hdus["CAT"].data
+    distances = np.hypot(cat["xwin"] - 1 - center[0], cat["ywin"] - 1 - center[1])
+    near = distances < 24
+    if (not 1 <= near.sum() <= 3 or np.any(distances[near] > 4)
+            or not np.isfinite(distances).all()
+            or not np.isin(cat["flag"][near], (0, 1)).all()
+            or near.sum() > 1 and np.any(cat["flag"][near] != 1)):
+        return None
+    distance = np.hypot(u - cx, v - cy)
+    if hdus["BPM"].section[box][distance < 18].any():
+        return None
+    #require a closed bright ring
+    bins = distance.astype(int).ravel()
+    profile = np.bincount(bins, weights=signal.ravel())[:16] / np.bincount(bins)[:16]
+    peak = profile.argmax()
+    if (not 4 <= peak <= 9 or profile[peak] < 25 * noise
+            or signal[distance < 2].mean() > .5 * profile[peak]
+            or weights[distance > peak + 6].sum() > .1 * total):
+        return None
+    ring = (distance >= peak - 1) & (distance < peak + 2)
+    angles = np.arctan2(v[ring] - cy, u[ring] - cx)
+    sectors = np.floor((angles + np.pi) * (6 / np.pi)).astype(int) % 12
+    counts = np.bincount(sectors, minlength=12)
+    if not counts.all():
+        return None
+    means = np.bincount(sectors, weights=signal[ring]) / counts
+    if means.min() < max(12 * noise, .25 * means.max()) or signal.max() > 3.5 * profile[peak]:
+        return None
+    return center, profile / np.linalg.norm(profile)
+
+
 def _field_shift(original, current):
     #vote for a common translation
     differences = current[None, :100, :] - original[:100, None, :]
@@ -92,8 +150,12 @@ def catalog_motion(dataset, files, reference, target):
             if points is None:
                 return {}
             origin = _target(hdus, points, target, 4)
+            ring = None
             if origin is None:
-                return {}
+                ring = _annular_target(hdus, target, 4)
+                if ring is None:
+                    return {}
+                origin = ring[0]
             field = points[np.linalg.norm(points - origin, axis=1) > 150]
     except invalid:
         return {}
@@ -112,8 +174,15 @@ def catalog_motion(dataset, files, reference, target):
                     continue
                 #exclude target from motion estimate
                 shift = _field_shift(field, points[np.linalg.norm(points - origin, axis=1) > 125])
-                if shift is not None and _target(hdus, points, origin + shift, 1.5) is not None:
-                    shifts[name] = tuple(map(float, shift))
+                if shift is None:
+                    continue
+                if ring is not None:
+                    measured = _annular_target(hdus, origin + shift, 1.5)
+                    if measured is None or measured[1] @ ring[1] < .9:
+                        continue
+                elif _target(hdus, points, origin + shift, 1.5) is None:
+                    continue
+                shifts[name] = tuple(map(float, shift))
         except invalid:
             continue
     if shifts:

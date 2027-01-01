@@ -8,7 +8,7 @@ import { type JobRow, serializeJob } from "@/lib/jobs";
 import { withImportQueuePosition } from "@/lib/import-queue";
 import { assertSameOrigin, requireUser } from "@/lib/session";
 import { cancelWorkerJob, getWorkerJob, observationInputStatuses, removeWorkerUpload } from "@/lib/worker";
-import { showsInputExpiry } from "@/lib/observation-inputs";
+import { needsInputStatus } from "@/lib/observation-inputs";
 import { flagArchiveDataset, forgetArchiveImport, importedArchiveDataset } from "@/lib/archive-flags";
 import { isArchiveSource } from "@/lib/archive-providers";
 
@@ -34,7 +34,7 @@ export async function GET(_request: Request, context: Context) {
     const job = await reconcileAavsoSubmission(current, user.id, undefined, user.observerCode);
     const serialized = serializeJob(await withImportQueuePosition(job));
     //keep expiry status so countdown survives
-    const inputs = showsInputExpiry(serialized)
+    const inputs = needsInputStatus(serialized)
       ? { inputs: await observationInputStatuses([id]).then(items => items[id] ?? null, () => null) } : {};
     return NextResponse.json({ job: { ...serialized, ...inputs, logTail } }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (error) {

@@ -1,5 +1,5 @@
 import test from "node:test";
-import { showsInputExpiry } from "../src/lib/observation-inputs.ts";
+import { needsInputStatus } from "../src/lib/observation-inputs.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
@@ -57,7 +57,7 @@ function fixture({ unavailable = false, missing = false, concurrent = false } = 
     "@/lib/db": db, "@/lib/job-status": status,
     "@/lib/jobs": { serializeJob: row => row },
     "@/lib/aavso-submission-state": { reconcileAavsoSubmission: async row => row },
-    "@/lib/observation-inputs": { showsInputExpiry },
+    "@/lib/observation-inputs": { needsInputStatus },
     "@/lib/worker": { observationInputStatuses: async () => ({}) },
   }, { Response, URL });
   return { route, status, rows, checked };

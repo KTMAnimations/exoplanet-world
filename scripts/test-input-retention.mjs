@@ -8,10 +8,10 @@ import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import vm from 'node:vm';
 import ts from 'typescript';
-import { inputExpiryLabel, showsInputExpiry } from '../src/lib/observation-inputs.ts';
+import { inputExpiryLabel, needsInputStatus } from '../src/lib/observation-inputs.ts';
 import { reductionProgress } from '../src/lib/reduction-progress.ts';
 import { fitIssue } from '../src/lib/api-response.ts';
-import { autoSavePending, bulkBadData } from '../src/lib/auto-queue.ts';
+import { AUTO_RUNNING_SILENT_MS, autoSavePending, autoStep, bulkBadData, resolveAutoQueue } from '../src/lib/auto-queue.ts';
 
 const nativeRequire = createRequire(import.meta.url);
 const id = '11111111-1111-4111-8111-111111111111';
@@ -190,8 +190,8 @@ test('observation lists batch expiry checks for this owner without changing sour
     "@/lib/source-allowance": { sourceAllowanceRefusal: async () => null },
     '@/lib/session':{requireUser:async()=>({id:'owner'})},
     '@/lib/db':{query:async(sql,values)=>{assert.deepEqual(Array.from(values),['owner']);assert.match(sql,/WHERE user_id = \$1/);return{rows:owner?jobs:[]};}},
-    '@/lib/jobs':{serializeJob:job=>job},'@/lib/job-status':{},
-    '@/lib/observation-inputs':{showsInputExpiry},
+    '@/lib/jobs':{serializeJob:job=>job},'@/lib/job-status':{refreshWorkerJob:async job=>({job})},
+    '@/lib/observation-inputs':{needsInputStatus},
     '@/lib/aavso-submission-state':{reconcileAavsoSubmission:async job=>job},
     '@/lib/worker':{observationInputStatuses:async ids=>{calls.push([...ids]);if(unavailable) throw Error('offline');return{ready:{expired:false,expires_at:123},failed:{expired:true,expires_at:1},lost:{expired:true,restore:'archive'}};}},
   });
@@ -208,9 +208,33 @@ test('observation lists batch expiry checks for this owner without changing sour
   assert.equal(data.jobs[5].inputs.restore,'archive');
   assert.equal(inputExpiryLabel(data.jobs[5]),null);
   assert.ok(data.jobs.slice(6).every(job=>!('inputs' in job)));
+  const execution = { ...browser.execution, deviceId: 'here', attempt: 'same', lastSeenAt: new Date(Date.now() - AUTO_RUNNING_SILENT_MS - 1).toISOString() };
+  jobs[5] = { ...jobs[5], state: 'running', progress: 13, execution, reviewedBy: undefined };
+  data = await (await route.GET()).json();
+  assert.deepEqual(calls.at(-1), ['ready', 'failed', 'lost']);
+  const account = data.jobs[5];
+  const stopped = { id: account.id, name: 'WASP-1', state: 'failed', exhausted: true, execution: 'browser',
+    addedAt: Date.now() - AUTO_RUNNING_SILENT_MS, reviewReason: 'Too few usable frames' };
+  const [retry] = resolveAutoQueue([stopped], () => ({ account, stored: false }), Date.now(), 'here');
+  assert.deepEqual([retry.state, retry.recovery], ['waiting', 'registration']);
+  assert.equal(autoStep(retry, undefined, account, false, 'here').kind, 'reclaim');
+  assert.equal(inputExpiryLabel(account), null);
   unavailable=true; data=await (await route.GET()).json();
   assert.equal(data.jobs.length,8);assert.equal(data.jobs[0].inputs,null,'An unavailable worker preserves the list without inventing a timer');
-  owner=false;await route.GET();assert.equal(calls.length,3,'No jobs means no worker request');
+  owner=false;await route.GET();assert.equal(calls.length,4,'No jobs means no worker request');
+});
+
+test('only interrupted unreviewed LCO browser inspections request originals before a fit', () => {
+  const execution = { kind: 'local', runtime: 'browser', deviceId: 'here', attempt: 'same',
+    lastSeenAt: new Date(Date.now() - AUTO_RUNNING_SILENT_MS - 1).toISOString() };
+  const job = { execution, sourceName: 'LCO-night.zip', state: 'running', progress: 16 };
+  assert.equal(needsInputStatus(job), true);
+  assert.equal(needsInputStatus({ ...job, state: 'queued' }), true);
+  for (const change of [{ progress: 19 }, { state: 'uploading' }, { state: 'succeeded' }, { state: 'cancelled' }, { reviewedBy: 'person' },
+    { reviewedBy: 'auto' }, { submission: {} }, { sourceName: 'night.zip' }, { execution: null },
+    ...[{ lastSeenAt: new Date().toISOString() }, { lastSeenAt: null }, { attempt: null }, { deviceId: null }].map(held => ({ execution: { ...execution, ...held } }))]) {
+    assert.equal(needsInputStatus({ ...job, ...change }), false);
+  }
 });
 
 test('opening and final status polling preserve the authoritative expiry in the observation list', async () => {
@@ -229,7 +253,7 @@ test('opening and final status polling preserve the authoritative expiry in the 
     '@/lib/jobs': { serializeJob: row => row },
     '@/lib/job-status': { refreshWorkerJob: async () => ({ logTail: 'Saved output' }) },
     '@/lib/aavso-submission-state': { reconcileAavsoSubmission: async row => row },
-    '@/lib/observation-inputs': { showsInputExpiry },
+    '@/lib/observation-inputs': { needsInputStatus },
     '@/lib/worker': { observationInputStatuses: async ids => {
       calls.push([...ids]);
       if (unavailable) throw Error('Restarting');
@@ -255,9 +279,15 @@ test('opening and final status polling preserve the authoritative expiry in the 
   for (const state of ['succeeded', 'running', 'cancelled']) { job.state = state; await get(); }
   job.state = 'ready'; job.execution = { kind: 'local', runtime: 'browser' }; await get();
   assert.equal(calls.length, count, 'Local/completed runs need no server expiry check');
+  unavailable = false;
+  Object.assign(job, { sourceName: 'LCO-night.zip', state: 'running', progress: 16 });
+  Object.assign(job.execution, { deviceId: 'here', attempt: 'same', lastSeenAt: new Date(Date.now() - AUTO_RUNNING_SILENT_MS - 1).toISOString() });
+  const polled = (await (await get()).json()).job;
+  assert.deepEqual(polled.inputs, inputs);
+  assert.equal(inputExpiryLabel(polled), null);
   owned = false;
   assert.equal((await get()).status, 404);
-  assert.equal(calls.length, count, 'Ownership is checked before reading expiry');
+  assert.equal(calls.length, count + 1, 'Ownership is checked before reading expiry');
 });
 
 test('a temporary worker restart retries the read-only expiry batch without touching source activity', async () => {

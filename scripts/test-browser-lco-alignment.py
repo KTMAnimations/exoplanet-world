@@ -171,6 +171,62 @@ class LcoAlignment(unittest.TestCase):
             with self.assertRaises(ValueError):
                 staged_lco_motion(root, selection, catalog=True)
 
+    def test_defocused_target(self):
+        from app.lco_registration import catalog_motion
+        stars = np.array([(72, 81), (337, 78), (580, 74), (115, 361), (552, 365),
+                          (72, 584), (307, 550), (546, 575)])
+        target = np.array([325, 329])
+        yy, xx = np.mgrid[-25:26, -25:26]
+
+        with TemporaryDirectory() as directory:
+            data = Path(directory)
+
+            def make(name, shift=(3, 5), offset=0, radius=6, anchors=8):
+                x, y = target + shift + np.array([offset, 0])
+                mask = np.zeros((650, 650), dtype="u1")
+                values = np.random.default_rng(3).normal(400, 2, (650, 650)).astype("f4")
+                profile = 450 * np.exp(-((np.hypot(xx, yy) - radius) ** 2) / 5)
+                if name == "masked":
+                    mask[y + 6, x] = 2
+                if name == "incomplete":
+                    profile[yy > 1] = 0
+                if name == "blend":
+                    profile = sum(500 * np.exp(-((xx - i) ** 2 + yy**2) / 6) for i in (-5, 5))
+                if name == "flat":
+                    profile *= 0
+                if name == "faint":
+                    profile *= .02
+                if name == "point":
+                    profile = 400 * np.exp(-(xx**2 + yy**2) / 8)
+                values[y-25:y+26, x-25:x+26] += profile
+                science = fits.ImageHDU(values, name="SCI")
+                science.header.update(ORIGIN="LCOGT", RLEVEL=91, WCSERR=0, EXPTIME=60,
+                                      SATURATE=700 if name == "saturated" else 50000, MAXLIN=45000,
+                                      GAIN=1., FILTER="r", TELESCOP="0m4", INSTRUME="camera", L1IDBIAS="b", L1IDFLAT="f")
+                if name == "no-limit":
+                    del science.header["MAXLIN"]
+                points = np.vstack((stars[:anchors] + shift, [x-1, y], [x+1, y]))
+                flags = np.array([0] * anchors + [1, 1])
+                if name == "neighbor":
+                    points[-1, 0] += 10
+                if name == "separate":
+                    flags[-2:] = 0
+                columns = dict(xwin=points[:, 0]+1, ywin=points[:, 1]+1, flux=120, fluxerr=2, flag=flags, a=2., b=1.7)
+                catalog = fits.BinTableHDU.from_columns([
+                    fits.Column(name=key, format="D", array=np.broadcast_to(value, len(points)))
+                    for key, value in columns.items()], name="CAT")
+                fits.HDUList([fits.PrimaryHDU(), science, fits.ImageHDU(mask, name="BPM"), catalog]).writeto(data / name)
+                return name
+
+            reference = make("reference", (0, 0))
+            other = make("other", (-7, 5))
+            reject = [make(name) for name in ("masked", "saturated", "no-limit", "blend", "neighbor", "separate",
+                                               "incomplete", "flat", "point", "faint")]
+            files = [reference, other, *reject, make("moved", offset=4), make("sparse", anchors=5), make("different", radius=9)]
+            self.assertEqual(catalog_motion(data, files, reference, target), {reference: (0., 0.), other: (-7., 5.)})
+            self.assertEqual(catalog_motion(data, files, reference, target + 5), {})
+            self.assertEqual(catalog_motion(data, files, "masked", target + (3, 5)), {})
+
     def test_reduction_adapter(self):
         from app import exotic_fitting, exotic_process
         old = exotic_fitting.register

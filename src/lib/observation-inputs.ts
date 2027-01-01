@@ -1,3 +1,5 @@
+import type { JobRecord } from "./jobs.ts";
+
 export type ObservationInputs = {
   expired: boolean;
   restore: "archive" | "upload";
@@ -10,6 +12,17 @@ type ExpiringObservation = { state: string; execution?: { kind: string } | null;
 
 export function showsInputExpiry(job: ExpiringObservation) {
   return ["ready", "failed"].includes(job.state) && job.execution?.kind !== "local" && job.submission?.state !== "submitted";
+}
+
+//include recoverable browser copies without countdowns
+export function needsInputStatus(job: JobRecord) {
+  if (showsInputExpiry(job)) return true;
+  const held = job.execution;
+  if (held?.runtime !== "browser" || !job.sourceName?.startsWith("LCO-") || job.submission || job.reviewedBy === "person") return false;
+  if (job.state === "ready" || job.state === "failed") return true;
+  //match the browser handoff timeout
+  return !job.reviewedBy && (job.state === "queued" || job.state === "running") && job.progress < 19
+    && Boolean(held.attempt && held.deviceId) && Date.now() - Date.parse(held.lastSeenAt ?? "") >= 30 * 60_000;
 }
 
 export function inputExpiryLabel(job: ExpiringObservation, now: number, browserOwns = false) {

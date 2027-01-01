@@ -2004,6 +2004,52 @@ test("only matching automatic failures restore once for detector grouping or fie
   }
 });
 
+test("old generic alignment errors use the new field check once for the matching automatic run", () => {
+  const error = "Could not align the star-selection frame with the earliest retained frame. Choose another frame or exclude the earliest frame.";
+  const account = { state: "failed", progress: 19, sourceName: "LCO-night.zip", telescope: "LCO TFN 0m4b", error, reviewedBy: "auto",
+    execution: { runtime: "browser", deviceId: "here", attempt: "same" }, inputs: { expired: true, restore: "archive" } };
+  for (const note of [error, `${error} Tried 3 times.`]) {
+    const old = item("old", { state: "failed", attempts: 2, recovery: "reference", note });
+    const run = (entry, account, local) => resolveAutoQueue([entry], () => ({ account, local, stored: !!local }), 500, "here")[0];
+    const snapshot = run(old, { ...account, inputs: undefined });
+    assert.equal(snapshot.exhausted, undefined);
+    const next = run(snapshot, account);
+    assert.deepEqual([next.state, next.recovery, next.attempts], ["waiting", "registration", 0]);
+    assert.equal(autoStep(next, undefined, account, false, "here").kind, "reclaim");
+    const local = { ...account, attempt: "same" };
+    assert.equal(autoStep(run(old, account, local), local, account, true, "here").kind, "restore");
+    const repeat = { ...next, lcoMaskRecovery: "tried" };
+    const step = autoStep(repeat, local, account, true, "here");
+    const stopped = run({ ...repeat, ...step, state: step.state }, account, local);
+    assert.equal(stopped.exhausted, true);
+    assert.equal(run(stopped, account, local), stopped);
+    for (const change of [{ error: "Another failure" }, { reviewedBy: "person" }, { sourceName: "ESO-night.zip" },
+      { execution: null }, { submission: {} }]) assert.equal(run(old, { ...account, ...change }).state, "failed");
+    assert.equal(run(old, account, { ...local, attempt: "different" }).state, "failed");
+    assert.equal(run({ ...old, note: "Other issue" }, account).state, "failed");
+  }
+});
+
+test("only a previous zero-match alignment can retry with defocused target measurements", () => {
+  const job = { sourceName: "LCO-night.zip", state: "ready", telescope: "LCO TFN 0m4b", reviewedBy: "auto",
+    execution: { runtime: "browser", deviceId: "here", attempt: "same" }, inputs: { expired: true, restore: "archive" } };
+  const reason = "Too few usable frames", note = "Verified alignment in 0 of 296 frames. Insufficient transit coverage.";
+  const old = item("old", { state: "failed", exhausted: true, recovery: "registration", reviewReason: reason, note });
+  const run = (entry, account = job) => resolveAutoQueue([entry], () => ({ account, stored: false }), 500, "here")[0];
+  const next = run(old);
+  assert.deepEqual([next.state, next.recovery, next.annularChecked, next.exhausted], ["waiting", "registration", true, undefined]);
+  assert.equal(autoStep(next, undefined, job, false, "here").kind, "reclaim");
+  const stopped = run({ ...next, ...autoReviewStop({ message: note, bad: reason }, next) });
+  assert.equal(stopped.exhausted, true);
+  assert.equal(run(stopped), stopped);
+  const inflight = { ...next, annularChecked: undefined };
+  assert.equal(run({ ...inflight, ...autoReviewStop({ message: note, bad: reason }, inflight) }).annularChecked, true);
+  for (const change of [{ annularChecked: true }, { note: note.replace("0 of", "34 of") }, { note: "No transit." }])
+    assert.equal(run({ ...old, ...change }).state, "failed");
+  for (const change of [{ submission: {} }, { reviewedBy: "person" }, { state: "cancelled" }, { inputs: undefined },
+    { inputs: { expired: true, restore: "upload" } }]) assert.equal(run(old, { ...job, ...change }).state, "failed");
+});
+
 test("unrecoverable science failures keep the reason and delayed catalog checks stay queued", () => {
   const known = () => ({ account: { state: "ready", sourceName: "ESO-night.zip" }, stored: false });
   const list = [item("limb", { state: "review", note: "Limb darkening could not be calculated. Review the stellar parameters." }),
