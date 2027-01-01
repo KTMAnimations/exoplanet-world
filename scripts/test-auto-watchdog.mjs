@@ -313,7 +313,7 @@ test("only a fit this tab runs holds the page back", () => {
 
 test("the queue's summary line counts every state", () => {
   const items = [{ state: "working" }, { state: "waiting" }, { state: "waiting" }, { state: "done" }, { state: "review" }, { state: "failed" }, { state: "failed", bad: "Too short for a transit" }];
-  assert.equal(autoStatusLine(items, [{ state: "waiting" }, { state: "failed" }]), "1 running, 2 waiting, 1 to import, 1 done, 1 need review, 1 failed, 1 bad data, 1 not imported");
+  assert.equal(autoStatusLine(items, [{ state: "waiting" }, { state: "failed" }]), "1 running, 2 waiting, 1 to import, 1 done, 2 failed, 1 bad data, 1 not imported");
 });
 
 test("a queue stopped on failures still reports, with why, so it can be seen remotely", () => {
@@ -341,7 +341,7 @@ test("auto mode decides nothing past the frame checks before the transit's lengt
   //steps wait for transit window lookup first
   const source = readFileSync(new URL("../src/components/observation-selection.tsx", import.meta.url), "utf8");
   const decision = source.slice(source.indexOf("const autoDecision = "), source.indexOf("const takeAutoStep = "));
-  const gate = decision.indexOf("siblingsChecked !== siblingKey"), short = decision.indexOf("if (tooShort && transitUnusable)");
+  const gate = decision.indexOf("siblingsChecked !== siblingKey"), short = decision.indexOf("tooShort && transitUnusable");
   assert.ok(gate > 0 && short > gate, "the lookup is waited for before the too-short check");
   for (const later of ['if (step === "frames")', 'step: "stars"', 'step: "confirm"', 'step: "start"']) assert.ok(decision.indexOf(later) > gate, later);
   assert.equal(decision.split("siblingsChecked !== siblingKey").length, 2, "one wait, outside any one step");

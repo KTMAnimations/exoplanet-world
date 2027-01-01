@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { autoRetryLater, recheckImports, catalogRetryAt, AUTO_STALL_NOTE, withoutStallNote, autoOpeningMessage, autoQueueSummary, autoReviewStop, autoStopPaused, retryFailedAuto, retryFailedImports, AUTO_ELSEWHERE_NOTE, AUTO_RUNNING_SILENT_MS, AUTO_HELD_NOTE, AUTO_INTERRUPTIONS, AUTO_RECLAIMS, AUTO_RETRIES, autoFailure, badDataReason, bulkBadData, AUTO_IMPORT_LIMIT, addAutoImport, autoImportKey, autoImportOutcome, parseAutoImports, removeAutoImport, settleAutoImport, AUTO_QUEUE_LIMIT, autoCandidate, autoQueueCounts, autoReady, autoStep, currentAutoItem, enqueueAuto, parseAutoQueue, reconcileAuto, retryStoppedAuto, updateAutoItem } from "../src/lib/auto-queue.ts";
+import { autoRetryLater, recheckImports, catalogRetryAt, AUTO_STALL_NOTE, withoutStallNote, autoOpeningMessage, autoQueueSummary, autoReviewStop, autoStopPaused, retryFailedAuto, retryFailedImports, AUTO_ELSEWHERE_NOTE, AUTO_RUNNING_SILENT_MS, AUTO_HELD_NOTE, AUTO_INTERRUPTIONS, AUTO_RECLAIMS, AUTO_RETRIES, autoFailure, badDataReason, bulkBadData, AUTO_IMPORT_LIMIT, addAutoImport, autoImportKey, autoImportOutcome, parseAutoImports, removeAutoImport, settleAutoImport, AUTO_QUEUE_LIMIT, autoCandidate, autoQueueCounts, autoReady, autoStep, currentAutoItem, enqueueAuto, parseAutoQueue, reconcileAuto, resolveAutoQueue, retryStoppedAuto, updateAutoItem } from "../src/lib/auto-queue.ts";
 
 const item = (id, changes = {}) => ({ id, name: `${id}.zip`, addedAt: 1, state: "waiting", execution: "browser", ...changes });
 
@@ -137,7 +137,7 @@ test("older missing-file failures recheck the local original once before recover
   }
 });
 
-test("mixed detector gains need review without retrying the fit or marking frames as bad", () => {
+test("mixed detector gains stop the current fit without marking frames as bad", () => {
   const current = item("night", { state: "working" });
   const note = "Select frames with the same detector gain before retrying.";
   assert.equal(autoReviewStop({ message: note }).state, "review");
@@ -193,7 +193,7 @@ test("legacy orbit failures get one automatic retry with the new solver", () => 
   assert.equal(autoStep(item("other"), { ...failed, error: "NetworkError" }, failed, true).kind, "restore");
 });
 
-test("older exhausted gain and limb-darkening failures return to review", () => {
+test("older exhausted gain and limb-darkening failures retain their specific cause", () => {
   for (const [progress, error] of [[24, "QhullError: QH6154 Qhull precision error: Initial simplex is flat"],
     [19, "Retained science frames have different GAIN; reduce each detector/filter group separately."]]) {
     const account = { state: "failed", progress, error, reviewedBy: "auto", sourceName: "LCO-night.zip",
@@ -283,8 +283,8 @@ test("the queue works on one observation at a time, oldest first", () => {
   assert.equal(currentAutoItem(items).id, "b");
   items = updateAutoItem(updateAutoItem(items, "b", { state: "review", note: "Plate solving failed." }), "c", { state: "failed" });
   assert.equal(currentAutoItem(items), null);
-  assert.deepEqual(autoQueueCounts(items), { waiting: 0, working: 0, done: 1, review: 1, failed: 1, bad: 0 });
-  assert.deepEqual(autoQueueCounts([...items, { ...items[2], id: "d", bad: "Target saturated" }]), { waiting: 0, working: 0, done: 1, review: 1, failed: 1, bad: 1 });
+  assert.deepEqual(autoQueueCounts(items), { waiting: 0, working: 0, done: 1, failed: 2, bad: 0 });
+  assert.deepEqual(autoQueueCounts([...items, { ...items[2], id: "d", bad: "Target saturated" }]), { waiting: 0, working: 0, done: 1, failed: 2, bad: 1 });
 });
 
 test("an observation is queued once, and a finished one can be queued again", () => {
@@ -540,7 +540,7 @@ test("a review that finds no transit ends the queue entry as bad data, and any o
   assert.deepEqual(autoReviewStop({ message: "", bad: "No transit in these frames" }), { state: "failed", bad: "No transit in these frames" });
   assert.deepEqual(autoReviewStop({ message: "Choose the observation filter." }), { state: "review", note: "Choose the observation filter.", rechecked: true });
   const items = [{ id: "a", name: "TRAPPIST-1", addedAt: 1, execution: "browser", ...none }, { id: "b", name: "B", addedAt: 2, state: "review", execution: "browser", note: "Choose the observation filter." }];
-  assert.deepEqual(autoQueueCounts(items), { waiting: 0, working: 0, done: 0, review: 1, failed: 0, bad: 1 });
+  assert.deepEqual(autoQueueCounts(items), { waiting: 0, working: 0, done: 0, failed: 1, bad: 1 });
   assert.equal(retryFailedAuto(items), items, "Try failed again does not run a night with no transit a second time");
 });
 
@@ -1147,12 +1147,16 @@ test("LCO timing reviews run once with available originals and keep all other st
   }
 });
 
-test("ambiguous imports keep their review label after reload", () => {
+test("unrecoverable imports stay failed after reload and are protected from clearing bad data", () => {
   const pick = { key: "lco:one", runId: "one", provider: "lco", name: "WASP-1", addedAt: 3, state: "waiting" };
   const [stop] = settleAutoImport([pick], pick.key, { kind: "failed", message: "No comparison stars were suggested." });
-  assert.equal(stop.state, "review");
+  assert.equal(stop.state, "failed");
+  assert.equal(stop.exhausted, true);
   assert.equal(stop.bad, undefined);
-  assert.equal(parseAutoImports(JSON.stringify([stop]))[0].state, "review");
+  const saved = parseAutoImports(JSON.stringify([stop]));
+  assert.equal(saved[0].state, "failed");
+  assert.equal(retryFailedImports(saved), saved);
+  assert.equal(autoQueueSummary([], saved), "1 failed");
 });
 
 test("restored MicroObservatory target losses recheck cloud flags only once in Auto", () => {
@@ -1573,6 +1577,13 @@ test("turning auto mode off keeps every queued dataset and observation listed, o
   assert.deepEqual(view(), { rows: 100, count: 100, retrying: ["waits", "runs"], waits: "In the auto queue", runs: "Auto mode: running" });
   enabled = false;
   assert.deepEqual(view(), { rows: 100, count: 100, retrying: ["waits", "runs"], waits: "In the auto queue", runs: "Auto mode paused" });
+  for (const stop of [{ state: "review" }, { state: "failed", exhausted: true }]) {
+    picks.push({ ...picks[0], ...stop, key: "lco:old" });
+    const pill = exports.rows({ userId: "owner" }).props.children[0].props.children[0];
+    assert.equal(pill.props.className, "job-state job-state--failed");
+    assert.equal(words(pill), "failed");
+    picks.pop();
+  }
 });
 
 test("extra browser nights wait while browser storage is over its cap", async () => {
@@ -1781,9 +1792,9 @@ test("older missing stellar measurements get one immediate catalog check", () =>
   assert.deepEqual(restored.query, pick.query);
   const checked = settleAutoImport([restored], pick.key, { kind: "review", message: note, temporary: false }, 120);
   const [again] = parseAutoImports(JSON.stringify(checked));
-  assert.equal(again.state, "review");
+  assert.equal(again.state, "waiting");
   assert.equal(again.checkAt, catalogRetryAt(false, 120));
-  assert.equal(parseAutoImports(JSON.stringify([{ ...pick, state: "review", note: "Stopped.", checkAt: 200 }]))[0].state, "review");
+  assert.equal(parseAutoImports(JSON.stringify([{ ...pick, state: "review", note: "Stopped.", checkAt: 200 }]))[0].state, "waiting");
 });
 
 test("catalog checks survive reload and go behind new picks without blocking the queue", async () => {
@@ -1792,10 +1803,10 @@ test("catalog checks survive reload and go behind new picks without blocking the
   const picks = addAutoImport(addAutoImport([], pick), { ...pick, runId: "next" });
   const decision = autoImportOutcome(409, { review: true, error: "Missing stellar parameters.", temporary: false });
   const saved = parseAutoImports(JSON.stringify(settleAutoImport(picks, picks[0].key, decision)));
-  assert.equal(saved[0].state, "review");
+  assert.equal(saved[0].state, "waiting");
   assert.deepEqual(saved[0].query, pick.query);
-  assert.equal(saved.find(item => item.state === "waiting").runId, "next");
-  assert.equal(autoQueueSummary([], saved), "1 waiting · 1 needs review");
+  assert.equal(saved.find(autoImportReady).runId, "next");
+  assert.equal(autoQueueSummary([], saved), "2 waiting");
   assert.equal(recheckImports(saved, saved[0].checkAt - 1), saved);
   const due = recheckImports(saved, saved[0].checkAt);
   assert.deepEqual(due.map(item => item.runId), ["next", "night"]);
@@ -1919,4 +1930,116 @@ test("a lost target after restoring coverage gets one verified motion retry", ()
   assert.equal(reconcileAuto([{ ...retry, ...old }], () => facts)[0].state, "review");
   for (const patch of [{ reviewedBy: "person" }, { error: "Stopped." }, { submission: {} }, { state: "cancelled" }])
     assert.notEqual(reconcileAuto([old], () => ({ ...facts, account: { ...account, ...patch } }))[0].state, "waiting");
+});
+
+test("saved LCO stops try a distinct recovery once, including offloaded archive inputs", () => {
+  const account = { state: "ready", sourceName: "LCO-night.zip", telescope: "LCO ELP 1m0a", inputs: { expired: true, restore: "archive" } };
+  const known = () => ({ account, stored: false });
+  const at = 5000;
+  for (const [reason, recovery, expected] of [
+    ["Too few usable frames", "coverage", "registration"], ["Too short for a transit", undefined, "registration"],
+    ["Target star not found", undefined, "locate"], [undefined, "coverage", "registration"],
+  ]) {
+    const old = item("night", { state: "review", recovery, reviewReason: reason,
+      note: reason || "Left for you to review. Check the saved selection before retrying." });
+    const [next] = resolveAutoQueue(parseAutoQueue(JSON.stringify([old])), known, at, "here");
+    assert.deepEqual([next.state, next.recovery, next.bad], ["waiting", expected, undefined]);
+    assert.equal(autoReady(next, known(), "here", at), true);
+    assert.equal(autoStep(next, undefined, account, false, "here", at).kind, "fetch");
+    const [stop] = resolveAutoQueue([{ ...next, state: "failed", bad: "Too few usable frames" }], known, at, "here");
+    assert.deepEqual([stop.state, stop.exhausted, stop.bad], ["failed", true, undefined]);
+    const saved = parseAutoQueue(JSON.stringify([stop, item("next")]));
+    assert.equal(resolveAutoQueue(saved, known, at, "here"), saved);
+    assert.equal(retryFailedAuto(saved), saved);
+    assert.equal(retryStoppedAuto(saved), saved);
+    assert.equal(currentAutoItem(saved).id, "next");
+    assert.equal(autoQueueSummary(saved, []), "1 waiting · 1 failed");
+    assert.equal(resolveAutoQueue(saved, () => ({ account: { ...account, state: "succeeded" }, stored: false }), at)[0].state, "done");
+    for (const change of [{ reviewedBy: "person" }, { submission: { state: "submitted" } }, { state: "cancelled" },
+      { sourceName: "ESO-night.zip" }, { inputs: { expired: true, restore: "upload" } }]) {
+      const [closed] = resolveAutoQueue([old], () => ({ account: { ...account, ...change }, stored: false }), at);
+      assert.deepEqual([closed.state, closed.exhausted, closed.bad], ["failed", true, undefined]);
+    }
+    const snapshot = () => ({ account: { ...account, inputs: undefined }, stored: false });
+    assert.equal(resolveAutoQueue([old], snapshot, at)[0].exhausted, undefined);
+  }
+});
+
+test("only matching automatic failures restore once for detector grouping or field registration", () => {
+  const now = Date.parse("2026-12-31T12:00:00Z");
+  for (const [error, reason, expected] of [
+    ["Retained science frames have different GAIN; reduce each detector/filter group separately.", undefined, "gain"],
+    ["EXOTIC lost the target star in 8 of 60 frames.", "Target lost", "registration"],
+    ["EXOTIC reduction failed: Could not align the star-selection frame with the earliest retained frame. Choose another frame or exclude the earliest frame.", "Reference alignment failed", "registration"],
+  ]) {
+    const account = { state: "failed", sourceName: "LCO-night.zip", telescope: "LCO ELP 1m0a", reviewedBy: "auto", progress: 19,
+      error, execution: { runtime: "browser", attempt: "one", deviceId: "here", lastSeenAt: new Date(now).toISOString() },
+      inputs: { expired: true, restore: "archive" } };
+    const old = item("night", { state: "review", recovery: reason ? "reference" : undefined, reviewReason: reason,
+      note: reason ? error : "Select frames with the same detector gain before retrying." });
+    const remote = () => ({ account, stored: false });
+    if (expected === "gain") {
+      assert.equal(autoCandidate(account, false, "here", now, account), true);
+      assert.equal(autoCandidate(account, false, "other", now, account), false);
+      assert.equal(autoCandidate(account, true, "here", now, { ...account, reviewedBy: "person" }), false);
+    }
+    const reporting = () => ({ stored: true, local: { ...account, attempt: "one" }, account: { ...account, state: "running" } });
+    assert.equal(resolveAutoQueue([old], reporting, now, "here")[0].exhausted, undefined);
+    const [next] = resolveAutoQueue([old], remote, now, "here");
+    assert.deepEqual([next.state, next.recovery, next.lcoMaskRecovery], ["waiting", expected, "pending"]);
+    assert.deepEqual(autoStep(next, undefined, account, false, "here", now), { kind: "reclaim", attempt: "one" });
+    assert.equal(autoStep(next, account, account, true, "here", now).kind, "restore");
+    const again = { ...next, lcoMaskRecovery: "tried" };
+    const step = autoStep(again, account, account, true, "here", now);
+    assert.equal(step.kind, "settle");
+    const [spent] = resolveAutoQueue([{ ...again, ...step }], remote, now, "here");
+    assert.deepEqual([spent.state, spent.exhausted, spent.bad], ["failed", true, undefined]);
+    assert.equal(resolveAutoQueue([old], remote, now, "other")[0], old);
+    const available = () => ({ account, stored: true, local: account });
+    assert.equal(resolveAutoQueue([old], available, now, "here")[0].recovery, expected);
+    for (const change of [{ error: "Another error" }, { reviewedBy: "person" }, { submission: {} }, { attempt: "two" }]) {
+      const [closed] = resolveAutoQueue([old], () => ({ ...available(), local: { ...account, ...change } }), now, "here");
+      assert.equal(closed.state, "failed");
+    }
+  }
+});
+
+test("unrecoverable science failures keep the reason and delayed catalog checks stay queued", () => {
+  const known = () => ({ account: { state: "ready", sourceName: "ESO-night.zip" }, stored: false });
+  const list = [item("limb", { state: "review", note: "Limb darkening could not be calculated. Review the stellar parameters." }),
+    item("partial", { state: "failed", bad: "Too short for a transit" }),
+    item("catalog", { state: "review", catalogChecked: true, candidate: "TOI-10001.01", checkAt: 7000 }),
+    item("other")];
+  const saved = resolveAutoQueue(list, known, 1000);
+  assert.equal(saved[0].exhausted, true);
+  assert.match(saved[0].note, /Limb darkening could not be calculated/);
+  assert.equal(saved[1].reviewReason, "Too short for a transit");
+  assert.equal(saved[2].checkAt, 7000);
+  assert.equal(autoReady(saved[2], known(), "here", 8000), false);
+  assert.equal(autoQueueSummary(saved, []), "2 waiting · 2 failed");
+  assert.deepEqual(saved.map(x => x.state), ["failed", "failed", "waiting", "waiting"]);
+});
+
+test("confirmed missing parameters fail after a fresh lookup while temporary outages can recover", async () => {
+  const { settleCatalogCheck } = await import("../src/lib/auto-queue.ts");
+  const name = "TOI-10001.01", message = "Insufficient candidate information: stellar radius.";
+  const initial = item("night", autoReviewStop({ candidate: name, message, temporary: false }, {}, 100));
+  const outage = settleCatalogCheck([initial], initial.id, name, initial.checkAt, false, true, initial.checkAt);
+  assert.equal(outage[0].state, "waiting");
+  const success = settleCatalogCheck(outage, initial.id, name, outage[0].checkAt, true, false);
+  assert.equal(success[0].state, "waiting");
+  assert.equal(success[0].checkAt, undefined);
+  const failed = settleCatalogCheck(outage, initial.id, name, outage[0].checkAt, false, false);
+  assert.equal(failed[0].exhausted, true);
+  assert.equal(failed[0].checkAt, undefined);
+  assert.equal(autoQueueSummary(failed, []), "1 failed");
+  const picks = addAutoImport([], { name, provider: "lco", runId: "night" });
+  const decision = { kind: "review", message, temporary: false };
+  const pending = settleAutoImport(picks, picks[0].key, decision, 100);
+  const due = recheckImports(pending, pending[0].checkAt);
+  const spent = parseAutoImports(JSON.stringify(settleAutoImport(due, picks[0].key, decision, 200)));
+  assert.equal(spent[0].exhausted, true);
+  assert.equal(autoQueueSummary([], spent), "1 failed");
+  assert.equal(recheckImports(spent, Number.MAX_SAFE_INTEGER), spent);
+  assert.equal(retryFailedImports(spent), spent);
 });

@@ -39,12 +39,12 @@ export function autoMoveStep({ outdated, idle, fitting }: { outdated: boolean; i
 }
 
 //one line of counts for log
-export function autoStatusLine(items: { state: string; bad?: string }[], imports: { state: string; bad?: string }[]): string {
+export function autoStatusLine(items: { state: string; bad?: string }[], imports: { state: string; bad?: string; exhausted?: boolean }[]): string {
   const count = (state: string, bad = false) => items.filter(item => item.state === state && Boolean(item.bad) === bad).length;
   return [[count("working"), "running"], [count("waiting"), "waiting"], [imports.filter(pick => pick.state === "waiting").length, "to import"],
-    [count("done"), "done"], [count("review") + imports.filter(pick => pick.state === "review").length, "need review"], [count("failed"), "failed"],
+    [count("done"), "done"], [count("review") + count("failed") + imports.filter(pick => pick.state === "review" || pick.exhausted).length, "failed"],
     [count("failed", true) + imports.filter(pick => pick.state === "failed" && pick.bad).length, "bad data"],
-    [imports.filter(pick => pick.state === "failed" && !pick.bad).length, "not imported"]]
+    [imports.filter(pick => pick.state === "failed" && !pick.bad && !pick.exhausted).length, "not imported"]]
     .map(([n, label]) => `${n} ${label}`).join(", ");
 }
 

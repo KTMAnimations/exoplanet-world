@@ -136,7 +136,7 @@ class ReviewControl {
 
 //real review effects with image tools stubbed
 function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(selectionDraft)]]), { review = selectionReview, frameResponse, planetResponse, timingResponse, publishedResponse, jobTarget, jobSourceName, reviewedBy, execution = "server", autoTargetCheck = true, auto = false, headless = false, recoverLiverpool = false, recheckFrames = false, recovery, parallelSolve = false } = {}) {
-  const slots = [], effects = [], requests = [], starts = [], confirmations = [], timers = new Map();
+  const slots = [], effects = [], requests = [], starts = [], modes = [], confirmations = [], timers = new Map();
   let now = 0, nextTimer = 0;
   let cursor = 0, dirty = true, tree, acceptReferenceChange = false;
   let checkedTargetIdentity;
@@ -211,7 +211,7 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
         : Response.json({ planets: [] });
       if (url === '/api/planet-transit-window') return timingResponse ? timingResponse(JSON.parse(options.body),options) : Response.json({planet:null,reason:'Timing is incomplete.',candidates:[]});
       if (url.startsWith('/api/published-transit?')) return publishedResponse ? publishedResponse() : Response.json({ events: [] });
-      if (url.endsWith('/review')) return Response.json(review);
+      if (url.endsWith('/review') || url.endsWith('/review?check_gains=1')) return Response.json(review);
       if (url.includes('/review/preparation')) return Response.json(review.frame_preparation);
       const index = Number(url.match(/frames\/(\d+)/)[1]);
       if (frameResponse) return frameResponse(index, new URL(url, 'https://example.test').searchParams.get('view'), new URL(url, 'https://example.test').searchParams.get('resolution'));
@@ -233,9 +233,9 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
     mocks[`./${name}.ts`] = mocks[`@/lib/${name}`];
   }
   const Component = load('../src/components/observation-selection.tsx').ObservationSelection;
-  const props = { auto, headless, recoverLiverpool, recheckFrames, recovery, job: { id: 'job', target: jobTarget, sourceName: jobSourceName, reviewedBy }, connected: true, disabled: false, onConnect() {}, onStart: async selection => starts.push(plain(selection)) };
+  const props = { auto, headless, recoverLiverpool, recheckFrames, recovery, job: { id: 'job', target: jobTarget, sourceName: jobSourceName, reviewedBy }, connected: true, disabled: false, onConnect() {}, onStart: async (selection, mode) => { starts.push(plain(selection)); modes.push(mode); } };
   return {
-    values, requests, starts, confirmations,
+    values, requests, starts, modes, confirmations,
     pagehide() { globals.window.dispatchEvent(new Event("pagehide")); },
     acceptReferenceChange(value) { acceptReferenceChange = value; },
     async settle() {
@@ -641,7 +641,7 @@ test('mixed detector gains stop auto before star selection and respect exclusion
     for (const [groups, excluded, mixed] of [
       [[{ a: 0, b: 1, c: 0 }], [], true],
       [[{ a: 0, b: 1, c: 0 }], ['b'], false],
-      [[{ b: 0, c: 1 }], [], false],
+      [[{ b: 0, c: 1 }], [], true],
       [[{ b: 0, c: 1 }], ['a'], true],
       [undefined, [], false],
     ]) {
@@ -2292,5 +2292,119 @@ test('only matched LCO images that restore transit coverage can rejoin a fit', a
       assert.deepEqual(plain(ui.node('ReferenceTargetCheck').props.excluded), ['s31', 's33']);
     } else assert.equal(decision.bad, 'Mid-transit not in these frames', JSON.stringify(decision));
     ui.cleanup();
+  }
+});
+
+function automaticNight(recovery) {
+  const name = 'K2-31 b', center = Date.parse('2026-12-22T10:00:00Z'), mid = center / 86400000 + 2440587.5;
+  const frames = Array.from({ length: 61 }, (_, i) => ({ ...selectionReview.frames[0], path: i ? 's' + i : 'a',
+    width: 256, height: 256, observed_at: new Date(center + (i - 30) * 300000).toISOString() }));
+  return { auto: true, headless: true, execution: 'browser', jobSourceName: 'LCO-night.zip', autoTargetCheck: false,
+    review: { ...selectionReview, frames, minimum_fit_frames: 5 }, recovery,
+    planetResponse: () => Response.json({ planets: [{ name }] }),
+    timingResponse: () => Response.json({ planet: name, candidates: [{ name, status: 'overlap', windows: [[mid - .063, mid + .063]] }],
+      ephemerides: { [name]: { period: 1.09, tranmid: mid - 109, duration: 3 } } }) };
+}
+
+async function takeNightStep(ui, step) {
+  const driver = () => ui.node('AutoReview').props;
+  if (driver().decision.step === 'siblings') { driver().onStep('siblings'); await ui.settle(); }
+  assert.equal(driver().decision.step, step, JSON.stringify(driver().decision));
+  driver().onStep(step);
+  await ui.settle(); await ui.tick(1000);
+}
+
+test('all failed LCO headers require independent target and field matches through the start of the fit', async () => {
+  for (const mode of ['matched', 'partial', 'different', 'missing', 'manual']) {
+    const options = automaticNight('registration');
+    const frames = options.review.frames;
+    for (const frame of frames) frame.warning = "LCO's astrometry failed for this frame.";
+    frames[21].screening = { star_warning: 'Cloud' };
+    frames[34].calibration_error = 'Invalid';
+    options.frameResponse = index => Response.json({ index, file: frames[index].path, frame_review_revision: 'rev',
+      resolution: 'preview', width: 128, height: 128, source_width: 256, source_height: 256, calibration: {}, pixels: { data: 'pixels' } });
+    const ui = selectionHarness(mode === 'manual' ? undefined : new Map(), options);
+    try {
+      await ui.settle(); await ui.tick(1000);
+      const decision = () => ui.node('AutoReview').props.decision;
+      if (mode === 'manual') {
+        assert.equal(decision().kind, 'blocked');
+        ui.pagehide();
+        assert.deepEqual(JSON.parse(ui.values.get(reviewDraftKey('job', 'rev'))).targetInputs, ['2', '3']);
+        continue;
+      }
+      await takeNightStep(ui, 'register');
+      await takeNightStep(ui, 'stars');
+      const aids = ui.node('ReferenceAids').props;
+      const point = [32, 33];
+      aids.onSolution({ ...aids.reference, state: 'succeeded', solver: 'local-astrometry.net', planet_name: 'K2-31 b',
+        catalog_state: 'ready', markers: [{ kind: 'catalog-target', pixel: point }] });
+      await ui.settle();
+      ui.node('ReferenceAids').props.onApplyTarget(mode === 'different' ? [33, 31] : point);
+      await ui.settle();
+      const check = ui.node('ReferenceTargetCheck').props;
+      if (mode === 'different') {
+        assert.equal(check.registrationPlanet, undefined);
+        assert.equal(decision().bad, 'Target star not found');
+        continue;
+      }
+      assert.equal(check.registrationPlanet, 'K2-31 b');
+      assert.equal(ui.node('ReferenceAids').props.onApplySuggestions, undefined);
+      assert.equal(check.alignmentFiles.length, 59);
+      assert.ok(!check.alignmentFiles.includes('s21') && !check.alignmentFiles.includes('s34'));
+      assert.equal(decision().kind, 'wait');
+      const identity = targetCheckIdentity(check.jobId, check.reference, check.revision, check.target);
+      const aligned = check.alignmentFiles.filter(path => path !== 's57');
+      check.onCheck({ identity, state: 'clear', message: 'Checked', aligned: mode === 'partial' ? aligned.slice(0, 30)
+        : mode === 'missing' ? aligned.slice(1) : aligned });
+      await ui.settle();
+      assert.deepEqual(ui.starts, []);
+      if (mode !== 'matched') {
+        assert.equal(decision().bad, 'Too few usable frames', JSON.stringify(decision()));
+        assert.deepEqual(plain(ui.node('ReferenceTargetCheck').props.excluded), []);
+        continue;
+      }
+      await takeNightStep(ui, 'verified');
+      await takeNightStep(ui, 'stars');
+      const probe = ui.node('ReferenceTargetCheck').props;
+      assert.equal(probe.registrationPlanet, undefined);
+      assert.deepEqual(plain(probe.excluded), ['s21', 's34', 's57']);
+      assert.deepEqual(ui.starts, []);
+      probe.onCheck({ identity, state: 'clear', message: 'Checked' });
+      ui.node('ReferenceAids').props.onApplySuggestions([[82, 25], [80, 100]]);
+      await ui.settle(); await ui.tick(500);
+      await takeNightStep(ui, 'confirm');
+      await takeNightStep(ui, 'start');
+      assert.deepEqual(ui.modes, ['catalog']);
+      assert.deepEqual(ui.starts[0].excluded_frames, ['s21', 's34', 's57']);
+      assert.deepEqual(ui.starts[0].target, point);
+    } finally { ui.cleanup(); }
+  }
+});
+
+test('mixed LCO gains only keep one independently adequate group and preserve manual selections', async () => {
+  for (const mode of ['valid', 'ambiguous', 'unknown', 'short', 'saved', 'person', 'absent']) {
+    const options = automaticNight('gain');
+    if (mode === 'person') options.reviewedBy = 'person';
+    const frames = options.review.frames;
+    const labels = Object.fromEntries(frames.map(({ path }, i) => [path, mode === 'ambiguous' ? i % 2 : Number(i >= (mode === 'short' ? 31 : 57))]));
+    if (mode === 'unknown') delete labels.s20;
+    options.review.gain_groups = mode === 'absent' ? [] : [labels];
+    const ui = selectionHarness(mode === 'saved' ? undefined : new Map(), options);
+    try {
+      await ui.settle(); await ui.tick(1000);
+      assert.ok(ui.requests.includes('/api/jobs/job/review?check_gains=1'));
+      const driver = () => ui.node('AutoReview').props;
+      if (driver().decision.step === 'siblings') { driver().onStep('siblings'); await ui.settle(); }
+      if (mode === 'valid') {
+        await takeNightStep(ui, 'gain');
+        await takeNightStep(ui, 'stars');
+        assert.deepEqual(plain(ui.node('ReferenceTargetCheck').props.excluded), ['s57', 's58', 's59', 's60']);
+      } else {
+        assert.equal(driver().decision.kind, 'blocked', mode + JSON.stringify(driver().decision));
+        assert.equal(ui.requests.filter(path => path.endsWith('/review')).length, 0);
+      }
+      assert.deepEqual(ui.starts, []);
+    } finally { ui.cleanup(); }
   }
 });

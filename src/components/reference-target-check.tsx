@@ -14,11 +14,12 @@ const QUIET_RETRY = 15_000;       //retry spacing after decision shown
 
 const NONE: string[] = [];
 
-export function ReferenceTargetCheck({ jobId, reference, revision, target, excluded = NONE, paused, disabled, onCheck, verifySequence = false, alignmentFiles = NONE }: {
+export function ReferenceTargetCheck({ jobId, reference, revision, target, excluded = NONE, paused, disabled, onCheck, verifySequence = false, alignmentFiles = NONE, registrationPlanet }: {
   jobId: string; reference: string; revision: string; target: Pixel | null; excluded?: string[]; paused: boolean; disabled: boolean;
   onCheck: (notice: TargetCheckNotice) => void;
   verifySequence?: boolean;
   alignmentFiles?: string[];
+  registrationPlanet?: string;
 }) {
   const fetch = useObservationFetch();
   const identity = targetCheckIdentity(jobId, reference, revision, target);
@@ -49,7 +50,7 @@ export function ReferenceTargetCheck({ jobId, reference, revision, target, exclu
         const response = await fetch(`/api/jobs/${jobId}/selection/target-check`, { method: "POST",
           headers: { "Content-Type": "application/json" }, cache: "no-store",
           body: JSON.stringify({ reference_file: reference, revision, target, calibrated: false, ...(verifySequence ? { verify_sequence: true } : {}),
-            ...(alignmentFiles.length ? { check_alignment: alignmentFiles } : {}) }),
+            ...(alignmentFiles.length ? { check_alignment: alignmentFiles, registration_planet: registrationPlanet } : {}) }),
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(verifySequence || alignmentFiles.length ? 8 * 60_000 : REQUEST_TIMEOUT)]) });
         //wait quietly while worker finishes another aid
         if (response.status === 409 && (await response.clone().json().catch(() => null))?.retry === true) {
@@ -93,7 +94,7 @@ export function ReferenceTargetCheck({ jobId, reference, revision, target, exclu
     return () => { controller.abort(); cancel(); };
     //identity includes target coordinates
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fetch, identity, paused, disabled, attempt, onCheck, verifySequence, alignmentKey]);
+  }, [fetch, identity, paused, disabled, attempt, onCheck, verifySequence, alignmentKey, registrationPlanet]);
 
   const excludedKey = excluded.join("\n");
   useEffect(() => {

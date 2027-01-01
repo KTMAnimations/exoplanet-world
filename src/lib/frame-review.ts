@@ -60,17 +60,44 @@ export function failedLcoAstrometry(frame: ObservationFrame, reference: Observat
 
 export function alignedTransitCoverage(timed: { path: string; time: string }[], excluded: Set<string>, matched: Set<string>,
   midpoint: number, durationHours: number) {
-  if (!matched.size || !(durationHours > 0) || !Number.isFinite(midpoint)) return false;
+  const kept = new Set(timed.filter(frame => !excluded.has(frame.path)).map(frame => frame.path));
+  for (const path of matched) kept.add(path);
+  return matched.size > 0 && sampledTransit(timed, kept, midpoint, durationHours, 5);
+}
+
+//require both shoulders and the center
+export function sampledTransit(timed: { path: string; time: string }[], selected: Set<string>, midpoint: number,
+  duration: number, minimum: number, baseline = 3) {
+  if (!(duration > 0) || !Number.isFinite(midpoint) || selected.size < minimum) return false;
+  const seen = new Set<number>();
   const counts = [0, 0, 0, 0];
-  for (const frame of timed) {
-    if (excluded.has(frame.path) && !matched.has(frame.path)) continue;
-    const offset = (Date.parse(frame.time) / 86400000 + 2440587.5 - midpoint) * 24 / durationHours;
-    if (!Number.isFinite(offset)) return false;
-    if (offset < -.5) counts[0]++;
-    else if (offset > .5) counts[3]++;
-    else if (Math.abs(offset) <= .25) counts[offset < 0 ? 1 : 2]++;
+  for (const { path, time } of timed) {
+    if (!selected.has(path)) continue;
+    const ms = Date.parse(time);
+    if (!Number.isFinite(ms) || seen.has(ms)) return false;
+    seen.add(ms);
+    const phase = (ms / 86400000 + 2440587.5 - midpoint) * 24 / duration;
+    if (phase < -.5) counts[0]++;
+    else if (phase > .5) counts[3]++;
+    else if (Math.abs(phase) <= .25) counts[phase < 0 ? 1 : 2]++;
   }
-  return counts.every(count => count >= 3);
+  return seen.size === selected.size && counts[0] >= baseline && counts[3] >= baseline && counts[1] >= 3 && counts[2] >= 3;
+}
+
+//never mix or guess detector gains
+export function transitGainGroup(frames: ObservationFrame[], groups: Record<string, number>[], timed: { path: string; time: string }[],
+  midpoint: number, duration: number, minimum: number) {
+  const byGain = new Map<string, Set<string>>();
+  for (const frame of frames) {
+    const values = groups.map(group => group[frame.path]);
+    if (values.some(value => !Number.isInteger(value))) return null;
+    const key = values.join(",");
+    if (!byGain.has(key)) byGain.set(key, new Set());
+    byGain.get(key)!.add(frame.path);
+  }
+  if (byGain.size < 2) return null;
+  const viable = [...byGain.values()].filter(files => sampledTransit(timed, files, midpoint, duration, minimum, 2));
+  return viable.length === 1 ? viable[0] : null;
 }
 
 export function skyBackgroundNote(screening: ObservationFrame["screening"]): string | null {

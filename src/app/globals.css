@@ -115,7 +115,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .observation-row > svg { width: 14px; color: var(--green); }
 .job-state { width: max-content; padding: 5px 8px; border-radius: 999px; background: var(--soft); color: var(--muted); font: 9px var(--mono); text-transform: uppercase; }
 .job-state--succeeded { color: var(--green-dark); background: var(--green-pale); }
-.job-state--failed { color: var(--red); background: #fff0f1; }
+.job-state.job-state--failed { color: var(--red); background: #fff0f1; }
 .job-state--running { color: #7d6100; background: #fff8d8; }
 
 .task-page { width: min(720px, calc(100% - 40px)); padding-top: 42px; }

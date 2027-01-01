@@ -46,7 +46,8 @@ import { reviewerOf } from "@/lib/reviewed-by";
 import settingStyles from "./observation-settings.module.css";
 import { ExclusionSaver, readExclusionDraft, writeExclusionDraft } from "@/lib/frame-exclusion-draft";
 import { assignComparisonLabels, comparisonKey, loadReviewDraft, draftFromSelection, restoreReviewSession, saveReviewSession, reviewDraftKey } from "@/lib/observation-review-draft";
-import { alignedTransitCoverage, canShowReductionImages, failedLcoAstrometry, frameReviewIndices, frameWarnings, recoverCloudFrames } from "@/lib/frame-review";
+import { alignedTransitCoverage, canShowReductionImages, failedLcoAstrometry, frameReviewIndices, frameWarnings, recoverCloudFrames, sampledTransit, transitGainGroup } from "@/lib/frame-review";
+import type { AutoQueueItem } from "@/lib/auto-queue";
 import { CandidateParameters } from "@/components/candidate-parameters";
 import { candidateParametersRequired, isCandidate, validatePlanetParameters } from "@/lib/planet-parameters";
 import { EclipsingBinaryNote } from "@/components/result-caution";
@@ -59,14 +60,14 @@ type Props = {
   connected: boolean;
   disabled: boolean;
   onConnect: () => void;
-  onStart: (selection: ReductionSelection, verifyLcoMotion?: boolean) => Promise<void>;
+  onStart: (selection: ReductionSelection, verifyLcoMotion?: boolean | "catalog") => Promise<void>;
   //auto review takes each step itself
   auto?: boolean;
   //auto queue runs hidden review
   headless?: boolean;
   recoverLiverpool?: boolean;
   recheckFrames?: boolean;
-  recovery?: "reference" | "coverage" | "mask";
+  recovery?: AutoQueueItem["recovery"];
   onAuto?: (status: AutoReviewStatus) => void;
 };
 
@@ -156,6 +157,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const pendingPlaybackSave = useRef<(() => void) | null>(null);
   const [selectedReference, setSelectedReference] = useState<string | null>(null);
   const [realigned, setRealigned] = useState(false);
+  const [registering, setRegistering] = useState(false);
   const [maskApplied, setMaskApplied] = useState(false);
   const [alignment, setAlignment] = useState<{ identity: string; files: Set<string> } | null>(null);
   const exclusionSaver = useRef<ExclusionSaver | null>(null);
@@ -685,7 +687,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
 
   useEffect(() => {
     const controller = new AbortController();
-    void fetch(`/api/jobs/${job.id}/review`, { cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(execution === "browser" ? 210_000 : 65_000)]) })
+    const gains = recovery === "gain" && execution === "browser" ? "?check_gains=1" : "";
+    void fetch(`/api/jobs/${job.id}/review${gains}`, { cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(execution === "browser" ? 210_000 : 65_000)]) })
       .then(async (response) => {
         const payload = await readApiResponse<ObservationReview>(response, "Could not load observation images");
         if (!controller.signal.aborted) {
@@ -756,7 +759,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         if (!controller.signal.aborted) setLoadError(apiErrorMessage(reason, "Could not load observation images"));
       });
     return () => controller.abort();
-  }, [fetch, execution, job.id, loadAttempt, choosePlanet]);
+  }, [fetch, execution, job.id, loadAttempt, choosePlanet, recovery]);
 
   useLayoutEffect(() => {
     if (!playbackActive) return;
@@ -858,11 +861,25 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const preparingFrames = Boolean(framePreparation && ["queued", "preparing"].includes(framePreparation.state));
   const frameChecksIncomplete = Boolean(review?.frame_preparation && framePreparation?.state !== "succeeded");
   const reference = retained.find(item => item.path === referencePath);
-  const recovering = auto && headless && execution === "browser" && recovery && job.sourceName?.startsWith("LCO-")
-    && job.reviewedBy !== "person" && (recovery === "reference" || !manualParameters && (!chosenMidTransit || settings?.mid_transit_source)
-      && (planetChoice?.source !== "manual" || recovery === "mask"));
-  const realign = recovering && recovery === "reference" && !realigned;
+  const automaticLco = auto && headless && execution === "browser" && job.sourceName?.startsWith("LCO-") && job.reviewedBy !== "person";
+  //archive target names can be prefilled
+  const archiveName = planetCatalogKey(review?.settings.planet_name ?? "");
+  const samePlanet = planetChoice?.source !== "manual" || archiveName === planetCatalogKey(planetName)
+    || planetCatalogKey(job.target ?? "") === planetCatalogKey(planetName)
+      && (!archiveName || archiveName === planetCatalogKey(catalogHost(planetName) ?? ""));
+  const recovering = automaticLco && recovery && (recovery === "reference" || !manualParameters && (!chosenMidTransit || settings?.mid_transit_source)
+    && (samePlanet || recovery === "mask"));
+  const realign = recovering && (recovery === "reference" || recovery === "locate") && !realigned;
   const verifyMasks = Boolean(recovering && (recovery === "mask" || recovery === "reference" && realigned));
+  const register = recovering && recovery === "registration" && !alignment;
+  const registrationFiles = useMemo(() => {
+    if (!register || !reference || frameChecksIncomplete || pairedTransit || ownParameters || chosenMidTransit) return [];
+    const files = reviewedFrames.filter(item => !item.calibration_error && !item.screening?.unavailable && !item.screening?.sequence_warning
+      && !item.screening?.rise_warning && (failedLcoAstrometry(item, reference, transitWarnings[item.path])
+        || !excludedSet.has(item.path) && !frameWarnings(item, reference, transitWarnings[item.path]).length)).map(item => item.path);
+    const first = files.findIndex(path => !excludedSet.has(path));
+    return first < 0 ? [] : files.slice(first);
+  }, [register, reference, frameChecksIncomplete, pairedTransit, ownParameters, chosenMidTransit, reviewedFrames, transitWarnings, excludedSet]);
   const restoredClouds = useMemo(() => {
     if (!recovering || recovery !== "coverage" || !reference || frameChecksIncomplete || pairedTransit || !searchEphemeris?.duration)
       return new Set<string>();
@@ -915,15 +932,24 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       const first = groups[retained[0].path];
       return first !== undefined && groups[frame.path] !== undefined && groups[frame.path] !== first;
     }) ? [i + 1] : []) : [];
-  const mixedGain = auto && gainConflicts.length > 0;
-  const frameReviewError = retained.some((item) => item.error)
+  const mixedGain = auto && (gainConflicts.length > 0 || automaticLco && !!review.gain_groups?.some(group =>
+    new Set(retained.map(frame => group[frame.path]).filter(Number.isInteger)).size > 1));
+  const fullTransit = (register || mixedGain) && searchEphemeris?.duration ? exoticMidpoint(planetTimingTimes, searchEphemeris) : null;
+  const savedStars = targetInputs.some(Boolean) || comparisonInputs.some(Boolean) || comparisons.length > 0;
+  const gainGroup = mixedGain && automaticLco && samePlanet && !ownParameters && !pairedTransit && !chosenMidTransit
+    && (job.reviewedBy === "auto" || !savedStars)
+    && fullTransit?.inside && searchEphemeris?.duration && review.gain_groups && !retainedWarnings.length && !frameChecksIncomplete
+    ? transitGainGroup(retained, review.gain_groups, timedFrames, fullTransit.nearest, searchEphemeris.duration, review.minimum_fit_frames ?? 5) : null;
+  const provisional = register ? new Set(registrationFiles) : null;
+  const checkedFrames = provisional ? reviewedFrames.filter(frame => provisional.has(frame.path)) : retained;
+  const frameReviewError = checkedFrames.some((item) => item.error)
     ? "Exclude frames with image or timing errors before continuing."
-    : retained.some(item => item.calibration_error) ? "Calibration failed for a retained frame. Review its warning, exclude it or retry preparation before continuing."
-    : retained.some((item) => item.width !== reference?.width || item.height !== reference?.height)
+    : checkedFrames.some(item => item.calibration_error) ? "Calibration failed for a retained frame. Review its warning, exclude it or retry preparation before continuing."
+    : checkedFrames.some((item) => item.width !== reference?.width || item.height !== reference?.height)
       ? "Retained science frames must have matching image dimensions. Exclude mismatched frames before continuing."
-      : review.minimum_fit_frames && retained.length < review.minimum_fit_frames
-        ? `EXOTIC needs at least ${review.minimum_fit_frames} retained science frames. You have ${retained.length} selected.`
-        : new Set(retained.map(item => item.bayer_pattern || "")).size > 1
+      : review.minimum_fit_frames && checkedFrames.length < review.minimum_fit_frames
+        ? `EXOTIC needs at least ${review.minimum_fit_frames} retained science frames. You have ${checkedFrames.length} selected.`
+        : new Set(checkedFrames.map(item => item.bayer_pattern || "")).size > 1
           ? "Retained frames mix detector color patterns. Keep frames with the same Bayer pattern or keep only monochrome frames."
           : "";
   const parsePixel = (values: [string, string]): Pixel | null => values.every((value) => /^\d+$/.test(value))
@@ -955,7 +981,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     setSelectedReference(path);
     setTargetInputs(["", ""]); setComparisonInputs(["", ""]); setComparisons([]);
     setComparisonLabels({}); setSuggestedMarkers([]);
-    setMode("target"); setConfirmed(false); setCalibrated(null); setSolution(null); setReferencePreview(image?.resolution === "preview" ? null : image);
+    setMode("target"); setConfirmed(false); setCalibrated(null); setSolution(null); setReferencePreview(image?.resolution === "preview" && !compactReference ? null : image);
     setReferenceActivity(null); setDiagnosticActivity(null); setError("");
   };
   const useFrameAsReference = () => {
@@ -1036,6 +1062,10 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     if (step !== "stars" || !framesReviewed) { blocked("Review the frames before starting EXOTIC."); return; }
     if (!target || !reference || !comparisons.length) { blocked("Select the target and at least one comparison star."); return; }
     if (checkingTarget) { blocked("Wait for the target check to finish."); return; }
+    if (recovery === "registration" && (!recovering || alignment?.identity !== checkIdentity || currentTargetCheck?.state !== "clear"
+        || alignment.files.size !== retained.length || retained.some(item => !alignment.files.has(item.path)))) {
+      blocked("The selected frames no longer match the verified alignment."); return;
+    }
     if (targetWarningUnaccepted) { blocked("Review the target warning before starting EXOTIC."); return; }
     if (comparisons.some((point) => same(point, target))) { blocked("The target cannot also be a comparison star."); return; }
     if (retained.some((item) => item.error)) { blocked("Exclude frames with image or timing errors before starting EXOTIC."); return; }
@@ -1056,7 +1086,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     try {
       const runSettings = { ...settings }; delete runSettings.candidate_parameter_draft;
       await onStart({ ...runSettings, reference_frame: reference.path, target, comparisons, excluded_frames: excluded, green_channel_confirmed: confirmed && retained.some((frame) => !!frame.bayer_pattern) },
-        Boolean(recovering && alignment?.identity === checkIdentity && alignment.files.size));
+        recovering && alignment?.identity === checkIdentity && alignment.files.size ? recovery === "registration" ? "catalog" : true : false);
       //record whether auto mode made choices
       void globalThis.fetch(`/api/jobs/${job.id}/reviewed-by`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ by: reviewerOf(auto) }) }).catch(() => {});
     } catch (reason) { setError(apiErrorMessage(reason, "Could not start EXOTIC")); }
@@ -1103,9 +1133,9 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const playback = step === "frames" ? <FramePlayback frames={review.frames} frameIndices={navigationIndices} index={index} ready={Boolean(rawPreview)} disabled={disabled}
     preloadable={effectiveFrameView === "calibrated" ? framePreparation?.frames ?? {} : undefined} pauseKey={playbackPauseKey} loadFrame={loadPlaybackFrame} onAdvance={advancePlayback} onFrame={moveToFrame} onPlayingChange={setPlaybackActive} onPreloadSettled={setPlaybackPreloaded} /> : null;
 
-  const referenceAids = aidReference && <div hidden={step !== "stars" || !isReference}><ReferenceAids key={`${job.id}:${referencePath}:${review.revision}`} jobId={job.id} reference={aidReference} planetName={settings.planet_name.trim()} auto={auto}
+  const referenceAids = aidReference && <div hidden={step !== "stars" || !isReference}><ReferenceAids key={`${job.id}:${referencePath}:${review.revision}:${registering}`} jobId={job.id} reference={aidReference} planetName={settings.planet_name.trim()} auto={auto}
           autoStart={startReferenceWork && !mixedGain} preparingDuringReview={step === "frames"} compactPreview={compactReference}
-          suggestDuringReview={step === "frames" && !mixedGain && !frameChecksPending && !frameReviewError && !exclusionSaving && !exclusionError
+          suggestDuringReview={step === "frames" && !register && !mixedGain && !frameChecksPending && !frameReviewError && !exclusionSaving && !exclusionError
             && (execution !== "browser" || playbackPreloaded)} excludedFrames={excluded} pixelScale={settings.pixel_scale}
           preparedPreview={preparedReference && preparedReference.file === referencePath && preparedReference.frame_review_revision === review.revision ? preparedReference : null}
           onActivity={receiveReferenceActivity}
@@ -1118,7 +1148,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           } : undefined}
           target={target} selectedComparisons={comparisons} comparisonLabels={selectedLabels} filterName={settings.filter_name} onSuggestedMarkers={receiveSuggestedMarkers}
           onRemoveComparison={(point) => { setComparisons(comparisons.filter(existing => Math.hypot(existing[0] - point[0], existing[1] - point[1]) >= 6)); setConfirmed(false); setError(""); }}
-          onApplySuggestions={exclusionSaving || exclusionError ? undefined : (pixels) => {
+          onApplySuggestions={register || exclusionSaving || exclusionError ? undefined : (pixels) => {
             const next = [...comparisons];
             for (const point of pixels) {
               if (next.length >= 10) break;
@@ -1129,8 +1159,12 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
             setComparisonLabels(assignComparisonLabels(next, comparisonLabels));
             setError(next.length === comparisons.length ? "No additional suggestions fit. EXOTIC accepts up to ten distinct comparison stars." : "");
           }} /></div>;
-  const targetCheckProbe = referencePath && <ReferenceTargetCheck jobId={job.id} reference={referencePath} revision={review.revision} target={target} excluded={excluded}
-    paused={exclusionSaving} disabled={disabled} onCheck={receiveTargetCheck} verifySequence={verifyMasks} alignmentFiles={alignmentFiles} />;
+  const catalogPixel = register && registering && aidReference && solution?.solver && !solution.superseded
+    && solution.catalog_state === "ready" && solvedTargetPixel(solution, aidReference, planetName);
+  const verifyField = catalogPixel && target && same(catalogPixel, target);
+  const targetCheckProbe = referencePath && <ReferenceTargetCheck jobId={job.id} reference={referencePath} revision={review.revision}
+    target={register && !verifyField ? null : target} excluded={excluded} paused={exclusionSaving} disabled={disabled} onCheck={receiveTargetCheck}
+    verifySequence={verifyMasks} alignmentFiles={verifyField ? registrationFiles : alignmentFiles} registrationPlanet={verifyField ? planetName : undefined} />;
 
   //auto takes default steps until input needed
   const autoPublished = forecastTransit && (forecastTransit.period !== undefined ? Boolean(pairedTransit) : forecastOffset !== null && Math.abs(forecastOffset) >= 5) ? forecastTransit : null;
@@ -1147,7 +1181,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     ? preferredCentralReference(reviewedFrames, [...excluded, reference.path, ...retainedWarnings.map(item => item.path)]) : null;
   const masks = verifyMasks ? targetMaskSelection(retained.map(frame => frame.path), currentTargetCheck?.sequence) : null;
   const matchedFiles = new Set(alignmentFiles.filter(path => currentTargetCheck?.aligned?.includes(path)));
-  type AutoStepName = "siblings" | "exclude" | "exclude-masked" | "restore-coverage" | "restore-aligned" | "realign" | "stars" | "frames" | "reference" | "published" | "warning" | "confirm" | "start";
+  type AutoStepName = "siblings" | "exclude" | "exclude-masked" | "gain" | "register" | "verified" | "restore-coverage" | "restore-aligned" | "realign" | "stars" | "frames" | "reference" | "published" | "warning" | "confirm" | "start";
   const autoDecision = ((): AutoDecision<AutoStepName> | null => {
     if (!auto) return null;
     const wait = (message: string, patience?: number, giveUp?: string): AutoDecision<AutoStepName> => ({ kind: "wait", message, patience, giveUp });
@@ -1194,12 +1228,26 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       return wait(framePreparation?.total ? `Checking frames ${framePreparation.completed} of ${framePreparation.total}` : "Checking frames", 20 * 60_000, "Frame checks stopped making progress.");
     };
     if (recovering && frameChecksIncomplete) return waitForFrames();
+    if (realign && recovery === "locate" && (savedStars || referencePath !== retained[0]?.path))
+      return stop("Left for you to review. Check the saved selection before retrying.");
+    if (recovery === "gain" && (!review.gain_groups?.length
+        || review.gain_groups.some(group => retained.some(frame => !Number.isInteger(group[frame.path]))))) return stop(detectorGainReview);
+    if (register && !registering) {
+      if (job.reviewedBy !== "auto" && savedStars)
+        return stop("Left for you to review. Check the saved selection before retrying.");
+      if (step !== "frames") return { kind: "act", step: "frames", key: "registration-frames", message: "Rechecking frames" };
+      if (mixedGain) return stop(detectorGainReview);
+      if (!fullTransit?.inside || !searchEphemeris?.duration || registrationFiles.length > 320 || excludedSet.has(registrationFiles[0])
+          || !sampledTransit(timedFrames, new Set(registrationFiles), fullTransit.nearest, searchEphemeris.duration, review.minimum_fit_frames ?? 5))
+        return unusable("Too few usable frames", "The usable frames do not establish transit coverage for independent alignment.");
+      return { kind: "act", step: "register", key: "registration", message: "Solving the first usable frame" };
+    }
     if (restoreCount) return { kind: "act", step: "restore-coverage", key: "restore-coverage", message: "Rechecking transit coverage",
       note: `Restored ${restoreCount} dim frames with measurable stars` };
-    if (tooShort && transitUnusable) return unusable(transitUnusable.bad, transitUnusable.note);
+    if (!register && tooShort && transitUnusable) return unusable(transitUnusable.bad, transitUnusable.note);
     const archiveTiming = headless && isArchiveSource(job.sourceName) && keptTimes.length === retained.length
       && !ownParameters && !chosenMidTransit && !pairedTransit && siblingTiming?.revision === review.revision ? siblingTiming : null;
-    if (archiveTiming) {
+    if (archiveTiming && !register) {
       const candidate = archiveTiming.match.candidates.find(candidate => planetCatalogKey(candidate.name) === planetCatalogKey(planetName));
       if (publishedKey && publishedTransit?.key === publishedKey && !forecastTransit
           && transitBetweenVisits(keptTimes, catalogEphemeris, candidate)) {
@@ -1246,7 +1294,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         if (savedReference && publishedTransit?.key !== publishedKey)
           return wait("Checking published transit times", 2 * 60_000, "Could not check published transit times.");
       }
-      if (flagged.length) {
+      if (flagged.length && !register) {
         if (savedReference)
           return stop("The saved reference frame is flagged. Review it before changing the selected stars.");
         const kept = retained.length - flagged.length;
@@ -1257,6 +1305,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           note: `${flagged.length} flagged ${flagged.length === 1 ? "frame" : "frames"} excluded` };
       }
       if (frameReviewError) return stop(frameReviewError);
+      if (gainGroup) return { kind: "act", step: "gain", key: "gain", message: "Selecting frames with matching detector gain",
+        note: `Kept ${gainGroup.size} of ${retained.length} frames with consistent detector gain and transit coverage` };
       if (mixedGain) return stop(detectorGainReview);
       if (!reference) return stop("No frame can serve as the reference image.");
       if (realign) return alternateReference
@@ -1265,6 +1315,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       return { kind: "act", step: "stars", key: `stars:${excluded.length}`, message: "Opening star selection" };
     }
     if (!framesReviewed) return { kind: "act", step: "frames", key: `frames:${excluded.length}`, message: "Rechecking frames" };
+    if (gainGroup) return { kind: "act", step: "frames", key: "gain-frames", message: "Checking detector gains" };
     if (mixedGain) return stop(detectorGainReview);
     if (referenceIndex >= 0 && index !== referenceIndex) return { kind: "act", step: "reference", key: `reference:${referenceIndex}`, message: "Opening the reference frame" };
     if (frame.error || frameError) return stop(frame.error || frameError);
@@ -1287,6 +1338,17 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         ? { kind: "act", step: "realign", key: "realign", message: "Trying a different reference frame" }
         : stop(missing);
       return wait("Locating the target star", 90_000, missing);
+    }
+    if (register) {
+      if (!verifyField || referencePath !== registrationFiles[0])
+        return unusable("Target star not found", "The independent plate solution did not verify the selected target.");
+      if (checkingTarget) return wait("Matching the target and field stars across the night", 10 * 60_000, "The target check did not finish.");
+      const checked = new Set(registrationFiles.filter(path => currentTargetCheck?.aligned?.includes(path)));
+      if (!fullTransit?.inside || !searchEphemeris?.duration || currentTargetCheck?.state !== "clear" || !checked.has(referencePath)
+          || !sampledTransit(timedFrames, checked, fullTransit.nearest, searchEphemeris.duration, review.minimum_fit_frames ?? 5))
+        return unusable("Too few usable frames", `Verified alignment in ${checked.size} of ${registrationFiles.length} frames. Insufficient transit coverage.`);
+      return { kind: "act", step: "verified", key: "verified", message: "Saving verified alignment",
+        note: `Matched the target and field stars in ${checked.size} of ${reviewedFrames.length} frames` };
     }
     if (verifyMasks) {
       if (checkingTarget) return wait("Checking target pixels across the night", 10 * 60_000, "The target check did not finish.");
@@ -1340,6 +1402,23 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   //each step matches a button press
   const takeAutoStep = (name: AutoStepName) => {
     if (name === "siblings") setAutoSiblings(`${review.revision}\n${planetName}`);
+    else if (name === "gain") {
+      if (gainGroup) changeExclusions(reviewedFrames.filter(item => !gainGroup.has(item.path)).map(item => item.path));
+    }
+    else if (name === "register") {
+      if (!registrationFiles.length) return;
+      selectReference(registrationFiles[0], referencePath === registrationFiles[0] ? referencePreview : null);
+      setTargetCheck(null);
+      setIndex(reviewedFrames.findIndex(frame => frame.path === registrationFiles[0]));
+      setRegistering(true);
+    }
+    else if (name === "verified") {
+      const files = new Set(registrationFiles.filter(path => currentTargetCheck?.aligned?.includes(path)));
+      setAlignment({ identity: checkIdentity, files });
+      setTargetCheck(null);
+      changeExclusions(reviewedFrames.filter(item => !files.has(item.path)).map(item => item.path));
+      returnToFrames();
+    }
     else if (name === "exclude-masked") {
       if (!masks) return;
       const next = [...excluded, ...masks.rejected];
@@ -1373,7 +1452,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         mid_transit_source: autoPublished.label, mid_transit_period: autoPublished.period, mid_transit_period_uncertainty: autoPublished.periodUncertainty });
     } else if (name === "warning") setAcceptedTargetWarning(targetWarningKey);
     else if (name === "confirm") setConfirmed(true);
-    else { setAutoStarts(count => count + 1); void start(); }
+    else if (name === "start") { setAutoStarts(count => count + 1); void start(); }
   };
   const autoDriver = autoDecision && <AutoReview decision={autoDecision} onStep={takeAutoStep} onStatus={status => {
     const missing = status.message === candidateParametersRequired || status.message.startsWith("Candidate catalog request timed out");

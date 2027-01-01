@@ -29,10 +29,11 @@ export type AutoQueueItem = {
   interruptions?: number;
   //short reason data failed
   bad?: string;
-  //retain ambiguous stops for review
+  //keep failures separate from bad frames
   reviewReason?: string;
+  exhausted?: boolean;
   //one fresh automatic selection
-  recovery?: "reference" | "coverage" | "mask";
+  recovery?: "reference" | "coverage" | "mask" | "registration" | "locate" | "gain";
   referenceRechecked?: boolean;
   orbitRecovery?: boolean;
   alignmentChecked?: boolean;
@@ -47,6 +48,7 @@ export type AutoQueueItem = {
   rechecked?: boolean;
   //checked candidate parameters during auto review
   catalogChecked?: boolean;
+  catalogMissing?: boolean;
   candidate?: string;
   checkAt?: number;
   //resynced entry sent round again
@@ -231,17 +233,18 @@ export const withoutStallNote = (note: string | undefined) => {
 export const appendAutoNote = (existing: string | undefined, note: string | undefined) => !note || existing?.includes(note) ? existing : existing ? `${existing} · ${note}` : note;
 
 //forget stops so they retry
-export const retryStoppedAuto = (items: AutoQueueItem[]) => items.some(item => item.state === "review" || item.state === "failed")
-  ? items.filter(item => item.state !== "review" && item.state !== "failed") : items;
+export const retryStoppedAuto = (items: AutoQueueItem[]) => items.some(item => !item.exhausted && (item.state === "review" || item.state === "failed"))
+  ? items.filter(item => item.exhausted || item.state !== "review" && item.state !== "failed") : items;
 
 //rerun failed items except bad data
-export const retryFailedAuto = (items: AutoQueueItem[]): AutoQueueItem[] => items.some(item => item.state === "failed" && !item.bad)
-  ? items.map(item => item.state === "failed" && !item.bad ? { id: item.id, name: item.name, addedAt: item.addedAt, execution: item.execution, state: "waiting" } : item) : items;
+export const retryableFailure = (item: AutoQueueItem | AutoImport) => item.state === "failed" && !item.bad && !item.exhausted;
+export const retryFailedAuto = (items: AutoQueueItem[]): AutoQueueItem[] => items.some(retryableFailure)
+  ? items.map(item => retryableFailure(item) ? { id: item.id, name: item.name, addedAt: item.addedAt, execution: item.execution, state: "waiting" } : item) : items;
 //same for datasets the server refused
 export function retryFailedImports(items: AutoImport[]): AutoImport[] {
-  if (!items.some(item => item.state === "failed" && !item.bad)) return items;
+  if (!items.some(retryableFailure)) return items;
   return items.map(item => {
-    if (item.state !== "failed" || item.bad) return item;
+    if (!retryableFailure(item)) return item;
     const retried = { ...item, state: "waiting" as const };
     delete retried.note;
     delete retried.refusals;
@@ -277,9 +280,9 @@ const stopPause = (stops: number) => PASSING_PAUSES[Math.min(stops, PASSING_PAUS
 export const autoStopPaused = (item: Pick<AutoQueueItem, "stops" | "retriedAt" | "openAfter" | "checkAt">, now = Date.now()) =>
   item.checkAt !== undefined || (item.openAfter ?? 0) > now || Boolean(item.stops && item.retriedAt && now - item.retriedAt < stopPause(item.stops));
 //where a stopped review leaves its entry
-export function autoReviewStop(status: { message: string; bad?: string; candidate?: string; temporary?: boolean }, item?: Pick<AutoQueueItem, "stops">, now = Date.now()): Pick<AutoQueueItem, "state" | "note" | "bad" | "rechecked" | "stops" | "retriedAt" | "catalogChecked" | "candidate" | "checkAt"> {
-  if (status.candidate) return { state: status.temporary ? "waiting" : "review", note: status.message, rechecked: true, catalogChecked: true,
-    candidate: status.candidate, checkAt: catalogRetryAt(status.temporary, now) };
+export function autoReviewStop(status: { message: string; bad?: string; candidate?: string; temporary?: boolean }, item?: Pick<AutoQueueItem, "stops">, now = Date.now()): Pick<AutoQueueItem, "state" | "note" | "bad" | "rechecked" | "stops" | "retriedAt" | "catalogChecked" | "catalogMissing" | "candidate" | "checkAt"> {
+  if (status.candidate) return { state: "waiting", note: status.message, rechecked: true, catalogChecked: true,
+    candidate: status.candidate, catalogMissing: !status.temporary, checkAt: catalogRetryAt(status.temporary, now) };
   if (status.bad) return { state: "failed", bad: status.bad, ...(status.message ? { note: status.message } : {}) };
   const bad = dataStop(status.message);
   if (bad) return { state: "failed", bad, note: status.message };
@@ -295,7 +298,7 @@ export function autoReviewStop(status: { message: string; bad?: string; candidat
 export function autoQueueCounts(items: AutoQueueItem[]) {
   const count = (state: AutoQueueState) => items.filter(item => item.state === state).length;
   const bad = items.filter(item => item.state === "failed" && item.bad).length;
-  return { waiting: count("waiting"), working: count("working"), done: count("done"), review: count("review"), failed: count("failed") - bad, bad };
+  return { waiting: count("waiting"), working: count("working"), done: count("done"), failed: count("failed") - bad + count("review"), bad };
 }
 
 //queue summary counts for banner
@@ -303,10 +306,10 @@ export function autoQueueSummary(items: AutoQueueItem[], imports: AutoImport[], 
   const counts = autoQueueCounts(items.filter(item => item.state !== "done" || !submitted.has(item.id)));
   //unimported dataset waits its turn
   const toImport = imports.filter(item => item.state === "waiting").length;
-  const notImported = imports.filter(item => item.state === "failed" && !item.bad).length;
-  counts.review += imports.filter(item => item.state === "review").length;
+  const notImported = imports.filter(retryableFailure).length;
+  counts.failed += imports.filter(item => item.state === "review" || item.exhausted).length;
   counts.bad += imports.filter(item => item.state === "failed" && item.bad).length;
-  const parts = ([[counts.waiting + toImport, "waiting"], [counts.review, counts.review === 1 ? "needs review" : "need review"],
+  const parts = ([[counts.waiting + toImport, "waiting"],
     [counts.failed, "failed"], [counts.bad, "bad data"], [notImported, "not imported"]] as const).filter(([count]) => count);
   return parts.map(([count, label]) => `${count} ${label}`).join(" · ");
 }
@@ -429,12 +432,13 @@ export function parseAutoQueue(text: string | null): AutoQueueItem[] {
       && (item.candidate === undefined || typeof item.candidate === "string") && (item.checkAt === undefined || Number.isFinite(item.checkAt))
       && (item.execution === "browser" || item.execution === "server")).slice(0, 600)
       //older tabs rewrite reviews as failures
-      .map(item => item.state === "failed" && !item.bad && reviewReasons.has(item.reviewReason ?? "")
+      .map(item => item.state === "failed" && item.exhausted ? item
+        : item.state === "failed" && !item.bad && reviewReasons.has(item.reviewReason ?? "")
           ? { ...item, state: "review" as const }
         : item.state === "review" && reviewReasons.has(item.reviewReason ?? "") ? item
         : item.state === "review" && item.note?.startsWith("NASA classifies this object as a false positive or false alarm.")
           ? { ...item, state: "failed" as const, bad: dataStop(item.note), checkAt: undefined }
-        : item.state === "review" && item.catalogChecked && item.candidate && item.checkAt && item.note?.startsWith("Candidate catalog request timed out")
+        : item.state === "review" && item.catalogChecked && item.candidate && item.checkAt !== undefined
           ? { ...item, state: "waiting" as const }
         : item.state === "review" && !item.rechecked && OLDER_STOP.test(item.note ?? "")
         ? { id: item.id, name: item.name, addedAt: item.addedAt, execution: item.execution, state: "waiting" as const, rechecked: true }
@@ -552,6 +556,12 @@ export function autoCandidate(job: JobFacts, stored: boolean, device?: string | 
   if (stored && autoSavePending(job)) return true;
   if (job.sourceName?.toLowerCase().endsWith(".txt")) return false;
   const issue = job.state === "failed" && fitIssue(job);
+  if (issue && issue.kind === "gain") return !!account && account.state === "failed" && fitIssue(account)?.kind === "gain"
+    && !account.submission && !job.submission && job.reviewedBy !== "person" && account.reviewedBy === "auto"
+    && account.execution?.runtime === "browser" && archiveProviderOf(account.sourceName) === "lco"
+    && Boolean(account.telescope?.startsWith("LCO ")) && (!job.attempt || job.attempt === account.execution.attempt)
+    && (stored && (!account.execution.deviceId || device === account.execution.deviceId)
+      || account.inputs?.restore === "archive" && takeBack(account, device, now));
   if (issue) return issue.kind === "orbit" && !job.submission && job.reviewedBy !== "person"
     && !!account && legacyOrbit(account) && (stored || account.inputs?.restore === "archive" && takeBack(account, device, now));
   //non data failures deserve another try
@@ -586,6 +596,7 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
       }
       return settle("done", item.state === "waiting" ? undefined : item.note);
     }
+    if (item.state === "failed" && item.exhausted) return [item];
     //keep silent automatic assignments until recovery
     if (reducing(job) && (item.state === "waiting" || known.local || !known.stored)) {
       const recoverable = item.execution === "browser" && !known.local && !known.stored
@@ -784,6 +795,74 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
   return changed ? next : items;
 }
 
+function failureNote(item: AutoQueueItem) {
+  if (item.note === detectorGainReview) return "No single detector gain could be verified for a complete transit.";
+  if (item.note === limbReview) return "Limb darkening could not be calculated with the available stellar parameters.";
+  if (item.note === orbitReview) return "The orbit fit did not converge.";
+  if (item.note?.startsWith("Left for you to review.")) return "Auto mode stopped to preserve the saved selection.";
+  if (item.note?.startsWith("The target star was not located on the solved image.")) return "The target star could not be verified.";
+  return item.note || item.reviewReason;
+}
+
+//resolve stops after normal queue recovery
+export function resolveAutoQueue(items: AutoQueueItem[], facts: (id: string) => AutoFacts | undefined, now: number, device?: string | null) {
+  const current = reconcileAuto(items, facts, now, device);
+  let changed = false;
+  const resolved = current.map((item): AutoQueueItem => {
+    if (item.state !== "review") return item;
+    if (item.catalogChecked && (item.candidate || CANDIDATE_STOP.test(item.note ?? ""))) {
+      changed = true;
+      return { ...item, state: "waiting", checkAt: item.checkAt ?? 0 };
+    }
+    const known = facts(item.id);
+    const account = known?.account;
+    const job = known?.local ?? account;
+    if (!known || !job) return item;
+    if (account?.state === "succeeded") {
+      changed = true;
+      return { ...item, state: "done", note: undefined, reviewReason: undefined };
+    }
+    const reason = item.reviewReason;
+    const tracking = reason === "Target lost" || reason === REFERENCE_ALIGNMENT;
+    const blockedCoverage = item.recovery === "coverage" && item.note === "Left for you to review. Check the saved selection before retrying.";
+    const stoppedFrames = reason === "Too few usable frames" || reason === "Too short for a transit" || blockedCoverage;
+    const gain = item.note === detectorGainReview;
+    const locate = reason === "Target star not found" && !item.recovery;
+    const eligible = item.execution === "browser" && archiveProviderOf(job.sourceName ?? account?.sourceName) === "lco"
+      && job.reviewedBy !== "person" && !job.submission && !["registration", "gain", "locate"].includes(item.recovery ?? "");
+    if (eligible && (stoppedFrames || tracking || gain || locate)) {
+      //wait for actual ownership and availability
+      if (!account || !account.telescope && !known.stored && !account.inputs) return item;
+      //allow browser failure reports to arrive
+      if (known.local?.state === "failed" && known.local.attempt && known.local.attempt === account.execution?.attempt
+          && ["queued", "running", "ready"].includes(account.state)) return item;
+      const consistent = (!job.attempt || !account.execution?.attempt || job.attempt === account.execution.attempt)
+        && (!job.sourceName || job.sourceName === account.sourceName);
+      const failed = account.state === "failed" && account.reviewedBy === "auto" && account.execution?.runtime === "browser"
+        && (gain ? fitIssue(account)?.kind === "gain" && (job.state === "ready" || fitIssue(job)?.kind === "gain")
+          : tracking && badDataReason(account) === reason && (job.state === "ready" || badDataReason(job) === reason));
+      const ready = account.state === "ready" && job.state === "ready" && (stoppedFrames || locate || gain);
+      if (consistent && (failed || ready) && account.telescope?.startsWith("LCO ") && !account.submission && account.reviewedBy !== "person"
+          && (!account.execution || account.execution.runtime === "browser") && ["ready", "failed"].includes(job.state)) {
+        if (!known.stored && !known.local && !account.inputs) return item;
+        const local = known.stored || known.local;
+        if (account.execution?.deviceId && account.execution.deviceId !== device && !takeBack(account, device, now)) return item;
+        const available = local || (account.inputs?.expired === false || account.inputs?.restore === "archive")
+          && (!account.execution || autoReclaims(item) < AUTO_RECLAIMS && takeBack(account, device, now));
+        if (available) {
+          changed = true;
+          return { ...item, state: "waiting", note: undefined, bad: undefined, reviewReason: undefined, stops: undefined,
+            attempts: 0, retriedAt: undefined, recovery: gain ? "gain" : locate ? "locate" : "registration",
+            lcoMaskRecovery: failed ? "pending" : undefined };
+        }
+      }
+    }
+    changed = true;
+    return { ...item, state: "failed", note: failureNote(item), exhausted: true, bad: undefined, checkAt: undefined };
+  });
+  return changed ? resolved : current;
+}
+
 //next queue step from observation status
 export type AutoStep =
   | { kind: "wait"; message: string; needsReload?: true }
@@ -814,8 +893,10 @@ function failedStep(item: AutoQueueItem, job: JobFacts, where: "local" | "accoun
       || item.microRecovery === "pending" || item.lcoMaskRecovery === "pending")
       && failure.kind === "data" && failure.reason === "Target lost")
     return { kind: "restore", count: "attempts" };
-  if (where === "local" && item.lcoMaskRecovery === "pending" && item.recovery === "reference"
+  if (where === "local" && item.lcoMaskRecovery === "pending" && (item.recovery === "reference" || item.recovery === "registration")
       && failure.kind === "data" && failure.reason === REFERENCE_ALIGNMENT)
+    return { kind: "restore", count: "attempts" };
+  if (where === "local" && item.lcoMaskRecovery === "pending" && item.recovery === "gain" && fitIssue(job)?.kind === "gain")
     return { kind: "restore", count: "attempts" };
   if (failure.kind === "data") return { kind: "settle", state: "failed", note, bad: failure.reason };
   if (failure.kind === "person") return { kind: "settle", state: "review", note: failure.note ?? note };
@@ -837,7 +918,8 @@ export function autoStep(item: AutoQueueItem, local: JobFacts | undefined, accou
   const job = item.execution === "browser" ? local : account;
   const recovering = item.recovery || item.orbitRecovery;
   const issue = !local && account?.state === "failed" && fitIssue(account);
-  if (issue && !legacyOrbit(account)) return { kind: "settle", state: "review", note: issue.message };
+  if (issue && !legacyOrbit(account) && !(issue.kind === "gain" && item.recovery === "gain" && item.lcoMaskRecovery === "pending"))
+    return { kind: "settle", state: "review", note: issue.message };
   if (recovering && account?.state === "succeeded") return { kind: "settle", state: "done" };
   if (recovering && (account?.state === "cancelled" || account?.submission || local?.submission
       || account?.reviewedBy === "person" || local?.reviewedBy === "person"))
@@ -896,10 +978,12 @@ export type AutoImport = {
   //why import failed
   note?: string;
   bad?: string;
+  exhausted?: boolean;
   //times server had no room
   refusals?: number;
   //checked supplementary stellar measurements
   stellarChecked?: boolean;
+  catalogMissing?: boolean;
 };
 //start imports only this far ahead
 export const AUTO_IMPORT_AHEAD = 3;
@@ -999,9 +1083,9 @@ export const removeAutoImport = (items: AutoImport[], key: string) => items.some
 
 const importReason = (note: string) => badDataReason({ state: "failed", error: note }) ?? dataStop(note);
 function classifyImport(item: AutoImport): AutoImport {
-  if (item.state === "waiting" || !item.note) return item;
+  if (!item.note || item.state === "waiting" && !item.stellarChecked) return item;
   const bad = importReason(item.note);
-  if (bad && reviewReasons.has(bad)) return { ...item, state: "review", bad: undefined, checkAt: undefined };
+  if (bad && reviewReasons.has(bad)) return { ...item, state: "failed", exhausted: true, bad: undefined, checkAt: undefined };
   return bad ? { ...item, state: "failed", bad, checkAt: undefined } : item;
 }
 
@@ -1017,7 +1101,7 @@ export function parseAutoImports(text: string | null): AutoImport[] {
       && !(item.state === "failed" && item.note === "Already in your workspace.")).slice(0, AUTO_IMPORT_LIMIT)
       .map(item => item.state === "review" && !item.stellarChecked && item.note === "Published transit timing or fit parameters are missing."
         ? { ...item, state: "waiting" as const, note: undefined, checkAt: undefined, stellarChecked: true }
-        : item.state === "review" && item.note === "Catalog lookup unavailable. Auto mode will retry."
+        : item.state === "review" && item.checkAt !== undefined
         ? { ...item, state: "waiting" as const }
         : item.state === "waiting" && !Number.isFinite(item.checkAt) && item.checkAt !== undefined
           ? { ...item, checkAt: undefined } : classifyImport(item));
@@ -1042,11 +1126,13 @@ export function settleCatalogCheck(items: AutoQueueItem[], id: string, candidate
   const item = items.find(entry => entry.id === id);
   if (!item?.catalogChecked || (item.checkAt ?? 0) !== due || item.state !== "review" && !(item.state === "waiting" && item.checkAt !== undefined)) return items;
   if (ready) {
-    if (item.state === "waiting") return updateAutoItem(items, id, { candidate: undefined, checkAt: undefined, note: undefined, stops: undefined, retriedAt: undefined });
+    if (item.state === "waiting") return updateAutoItem(items, id, { candidate: undefined, checkAt: undefined, note: undefined, catalogMissing: undefined, stops: undefined, retriedAt: undefined });
     const queued = enqueueAuto(items, { id, name: item.name, execution: item.execution }, now);
     if (queued !== items) return queued;
   }
-  return updateAutoItem(items, id, { state: temporary && item.state === "waiting" ? "waiting" : "review", candidate,
+  if (!ready && !temporary && item.catalogMissing) return updateAutoItem(items, id, { state: "failed", exhausted: true,
+    note: "Required catalog parameters are still missing.", candidate: undefined, checkAt: undefined });
+  return updateAutoItem(items, id, { state: "waiting", candidate, catalogMissing: item.catalogMissing || !temporary,
     checkAt: catalogRetryAt(ready || temporary, now) });
 }
 
@@ -1097,8 +1183,12 @@ export function settleAutoImport(items: AutoImport[], key: string, outcome: Cata
   if (outcome.kind === "later" && outcome.hold) return items;
   return items.map(item => {
     if (item.key !== key) return item;
-    if (outcome.kind === "review") return classifyImport({ ...item, state: outcome.temporary ? "waiting" : "review", note: outcome.message,
-      checkAt: catalogRetryAt(outcome.temporary, now), refusals: undefined, stellarChecked: true });
+    if (outcome.kind === "review") {
+      const exhausted = item.catalogMissing && !outcome.temporary;
+      return classifyImport({ ...item, state: exhausted ? "failed" : "waiting", note: outcome.message, exhausted,
+        catalogMissing: item.catalogMissing || !outcome.temporary,
+        checkAt: exhausted ? undefined : catalogRetryAt(outcome.temporary, now), refusals: undefined, stellarChecked: true });
+    }
     const refusals = Math.min(IMPORT_REFUSALS, (item.refusals ?? 0) + 1);
     if (outcome.kind === "later" && (outcome.outage || SERVICE_OUTAGE.test(outcome.message) || refusals < IMPORT_REFUSALS)) {
       //let other archives proceed between retries

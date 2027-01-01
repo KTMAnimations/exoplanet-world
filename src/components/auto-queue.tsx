@@ -15,7 +15,7 @@ import type { ReductionSelection } from "@/lib/reduction-selection";
 import { reductionProgress } from "@/lib/reduction-progress";
 import { saveExecutionChoice } from "@/lib/reduction-execution";
 import { navigateInPlace } from "@/lib/in-place-navigation";
-import { AUTO_IMPORT_ENDPOINT, NOIRLAB_RETRY_VERSION, autoOpenFailure, autoRetryLater, autoDiskBudget, autoDiskNeed, fitAutoDisk, autoDownloadAhead, appendAutoNote, autoOpeningMessage, withoutStallNote, autoQueueProgress, autoProgressTasks, autoCandidate, autoReclaims, autoImportOutcome, autoReady, autoStep, autoWeight, currentAutoItems, enqueueAuto, retryFailedAuto, retryFailedImports, reconcileAuto, removeAutoImport, retryStoppedAuto,
+import { AUTO_IMPORT_ENDPOINT, NOIRLAB_RETRY_VERSION, autoOpenFailure, autoRetryLater, autoDiskBudget, autoDiskNeed, fitAutoDisk, autoDownloadAhead, appendAutoNote, autoOpeningMessage, withoutStallNote, autoQueueProgress, autoProgressTasks, autoCandidate, autoReclaims, autoImportOutcome, autoReady, autoStep, autoWeight, currentAutoItems, enqueueAuto, retryFailedAuto, retryFailedImports, retryableFailure, resolveAutoQueue, removeAutoImport, retryStoppedAuto,
   autoDownloadTurn, autoRetryPause, autoSavePending, autoImportBody, autoImportReady, autoImportPause, heldSourceCount, remainingImportPause, settleCatalogCheck, recheckImports, settleAutoImport, updateAutoItem, type AutoFacts, type AutoImportProvider, type AutoQueueItem } from "@/lib/auto-queue";
 import { backgroundTimeout } from "@/lib/background-timer";
 import { noteAutoImported, reportAutoReview, useBrowserDevice, setAutoHost, setAutoImportStage, setAutoLaneStage, setAutoQueueStage, useAutoCapacity, useAutoHost, useAutoImports, useAutoLane, useAutoMode, useAutoQueue, useAutoMoving, useAutoReviewMessage, useAutoStage, useSiteUpdating } from "@/lib/auto-mode";
@@ -127,11 +127,11 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
     cancel = backgroundTimeout(tick, 0);
     return () => cancel();
   }, [pending]);
-  const settled = loaded ? reconcileAuto(items, facts, now, device) : items;
+  const settled = loaded ? resolveAutoQueue(items, facts, now, device) : items;
   const stale = settled !== items;
   useEffect(() => {
     if (!loaded || !enabled || !(stale || candidateKey)) return;
-    change(list => candidates.reduce((queue, job) => enqueueAuto(queue, { id: job.id, name: job.target ?? job.sourceName, execution: executionFor(job) }), reconcileAuto(list, facts, Date.now(), device)));
+    change(list => candidates.reduce((queue, job) => enqueueAuto(queue, { id: job.id, name: job.target ?? job.sourceName, execution: executionFor(job) }), resolveAutoQueue(list, facts, Date.now(), device)));
     //lists compared through stale and candidateKey
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded, enabled, stale, candidateKey, change]);
@@ -266,7 +266,7 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   }, [enabled, reviews, retryOffload]);
   useEffect(() => {
     for (const item of items) {
-      if (item.state === "waiting" || item.state === "working") { released.current.delete(item.id); offloading.current.delete(item.id); continue; }
+      if (item.state === "waiting" && item.checkAt === undefined || item.state === "working") { released.current.delete(item.id); offloading.current.delete(item.id); continue; }
       if (released.current.has(item.id) && !reviews.includes(item)) continue;
       const saved = browserJobs.find(job => job.id === item.id && !job.serverMode);
       if (saved?.state === "succeeded" && !saved.synced) continue;
@@ -497,7 +497,7 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
   //only one review copy takes steps
   if (!reviewJob || !headless || !lane?.reviewing || !lane.headless) return null;
   const receive = (status: AutoReviewStatus) => reportAutoReview(userId, id, status);
-  const start = async (selection: ReductionSelection, verifyLcoMotion?: boolean) => {
+  const start = async (selection: ReductionSelection, verifyLcoMotion?: boolean | "catalog") => {
     setStarting(true);
     track(current.execution === "browser" ? "run_local" : "run_server");
     followJob(id, "run");
@@ -505,12 +505,12 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
       if (current.execution === "browser") {
         if (!held) throw new Error("Observation workspace closed.");
         await readApiResponse(await held.fetch(`/api/jobs/${id}/run`, { method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ selection, ...(verifyLcoMotion ? { verifyLcoMotion: true } : {}) }) }), "Could not start EXOTIC");
+          body: JSON.stringify({ selection, ...(verifyLcoMotion ? { verifyLcoMotion } : {}) }) }), "Could not start EXOTIC");
       } else await startServer(reviewJob, selection);
     } catch (error) { stopFollowing(id); track("start_error"); throw error; }
     finally { setStarting(false); }
   };
-  const review = <ObservationSelection key={id} auto headless job={reviewJob} connected={connected} disabled={starting}
+  const review = <ObservationSelection key={id} auto headless job={reviewJob.reviewedBy || !account?.reviewedBy ? reviewJob : { ...reviewJob, reviewedBy: account.reviewedBy }} connected={connected} disabled={starting}
     recovery={current.recovery}
     recheckFrames={current.microRecovery === "review" || current.microRecovery === "pending" || account?.reviewedBy === "auto"}
     recoverLiverpool={current.iooRecovery === "review" || current.iooRecovery === "pending"} onConnect={nothing} onStart={start} onAuto={receive} />;
@@ -543,7 +543,7 @@ export function AutoQueueStatus({ userId, jobs, away = false }: { userId?: strin
   const updating = useSiteUpdating(), moving = useAutoMoving();
   if (!userId) return null;
   //bad data is not offered again
-  const failed = items.some(item => item.state === "failed" && !item.bad) || imports.some(item => item.state === "failed" && !item.bad);
+  const failed = items.some(retryableFailure) || imports.some(retryableFailure);
   //heading switch already shows auto mode
   if (!items.some(item => item.state !== "done") && !imports.length) return null;
   const { summary, activity } = autoQueueProgress({ items, imports, jobs, stage, updating, moving });
@@ -597,7 +597,7 @@ export function AutoPickRows({ userId, badOnly }: { userId: string; badOnly?: bo
   const { items, change } = useAutoImports(userId);
   //newest first like observations
   return <>{items.filter(item => badOnly === undefined || Boolean(item.bad) === badOnly).reverse().map(item => <div key={item.key} className="observation-row observation-row--pick">
-    <span className={`job-state job-state--${item.state === "failed" ? "failed" : "queued"}`}>{item.bad ? "bad data" : item.state === "review" ? "Needs review" : item.state === "failed" ? "not imported" : "queued"}</span>
+    <span className={`job-state job-state--${item.state === "waiting" ? "queued" : "failed"}`}>{item.bad ? "bad data" : item.state === "review" || item.exhausted ? "failed" : item.state === "failed" ? "not imported" : "queued"}</span>
     <div><strong>{item.name}</strong><small>{ARCHIVE_NAME[item.provider]}{item.night ? ` · ${item.night}` : ""}</small>
       {item.state !== "waiting" ? <small className="auto-queue-line auto-queue-line--stopped">{item.note}</small> : <small className="auto-queue-line">{item.checkAt ? "Waiting to retry import" : "In the auto queue"}</small>}</div>
     <span>{item.frames ? `${item.frames} frames` : ""}</span><time>{new Date(item.addedAt).toLocaleDateString()}</time>
@@ -624,7 +624,10 @@ export function AutoQueueRow({ userId, id, bad }: { userId: string; id: string; 
   </>;
   //row label says bad data already
   if (item.state === "failed" && item.bad) return <small className="auto-queue-line auto-queue-line--stopped">{item.bad}{item.note ? `: ${item.note}` : ""}</small>;
-  if (item.state === "review") return item.note ? <small className="auto-queue-line auto-queue-line--stopped">{item.note}</small> : null;
+  if (item.state === "review" || item.exhausted) {
+    const reason = item.note || item.reviewReason || bad;
+    return reason ? <small className="auto-queue-line auto-queue-line--stopped">{reason}</small> : null;
+  }
   return <small className="auto-queue-line auto-queue-line--stopped">Auto mode failed{item.note ? `: ${item.note}` : ""}</small>;
 }
 

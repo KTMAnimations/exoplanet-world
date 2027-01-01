@@ -61,6 +61,116 @@ class LcoAlignment(unittest.TestCase):
             with self.assertRaises(ValueError):
                 staged_lco_motion(dataset, selection)
 
+    def test_catalog_registration(self):
+        from app.reference_context import review_revision
+        from app.observation_settings import SETTINGS_VERSION
+        from app.lco_registration import catalog_motion, _field_shift
+        from astropy.wcs import WCS
+        from unittest.mock import patch
+        import engine
+        import hashlib
+
+        stars = np.array([(75, 59), (337, 78), (580, 74), (115, 361), (552, 365),
+                          (72, 584), (307, 550), (546, 575)])
+        target = (325, 329)
+        self.assertIsNone(_field_shift(stars, np.vstack((stars + 15, stars - 15))))
+        with TemporaryDirectory() as folder, patch.object(engine, "ROOT", Path(folder)), patch.object(engine, "_lco_motion", None):
+            root = engine.root_for("a" * 36)
+            data = root / "dataset"
+            data.mkdir()
+
+            def image(name, dx, *, dy=-5, offset=0, masked=False, band="r", gain=1., exposure=60.,
+                      count=8, duplicate=False, empty=False, without=False):
+                points = np.vstack((stars[:count], target)) + [dx, dy]
+                points[-1, 0] += offset
+                if duplicate:
+                    points = np.vstack((points, points[-1] + [2, 2]))
+                x, y = points[-1]
+                values = np.random.default_rng(1).normal(400, 2, (650, 650)).astype("f4")
+                mask = np.zeros_like(values, dtype="u1")
+                yy, xx = np.mgrid[-12:13, -12:13]
+                if not empty:
+                    values[y-12:y+13, x-12:x+13] += 500 * np.exp(-(xx**2 + yy**2) / 7)
+                else:
+                    values[y-6:y+7, x-6:x+7] = 400
+                if masked:
+                    mask[y, x] = 2
+                science = fits.ImageHDU(values, name="SCI")
+                science.header.update(ORIGIN="LCOGT", RLEVEL=91, WCSERR=4, EXPTIME=exposure, REQTIME=60,
+                                      GAIN=gain, FILTER=band, TELESCOP="1m0", INSTRUME="camera",
+                                      L1IDBIAS="b", L1IDFLAT="f")
+                columns = dict(xwin=points[:, 0]+1, ywin=points[:, 1]+1, flux=120, fluxerr=2, flag=0, a=2., b=1.7)
+                catalog = fits.BinTableHDU.from_columns([
+                    fits.Column(name=key, format="D", array=np.broadcast_to(value, len(points)))
+                    for key, value in columns.items()], name="CAT")
+                hdus = [fits.PrimaryHDU(), science, fits.ImageHDU(mask, name="BPM")]
+                fits.HDUList(hdus if without else hdus + [catalog]).writeto(data / name)
+                return name
+
+            first = image("first.fits", 0, dy=0)
+            good = [first, *[image(f"moved{i}.fits", i, exposure=60.04) for i in range(1, 6)]]
+            rejected = [image("wrong.fits", 7, offset=5), image("masked.fits", 3, masked=True),
+                        image("few.fits", 4, count=5), image("other.fits", 5, band="i"),
+                        image("gain.fits", 5, gain=3), image("long.fits", 3, exposure=90.),
+                        image("two.fits", 3, duplicate=True), image("no-star.fits", 4, empty=True),
+                        image("no-cat.fits", 3, without=True)]
+            files = good + rejected
+            expected = {path: (i, -5 if i else 0) for i, path in enumerate(good)}
+            self.assertEqual(catalog_motion(data, files, first, target), expected)
+            self.assertEqual(catalog_motion(data, files, first, (505, 495)), {})
+            self.assertEqual(catalog_motion(data, files * 25, first, target), {})
+            review = {"settings_version": SETTINGS_VERSION, "target_metadata": {}, "frames": [
+                {"path": name, "width": 650, "height": 650, "error": None} for name in files]}
+            (root / "observation-review.json").write_text(json.dumps(review))
+            with patch("app.inspector.calibration_review", return_value={"counts": {}}):
+                refreshed = engine.dispatch(dict(jobId=root.name, command="review", check_gains="1"))
+            self.assertEqual(refreshed["gain_groups"][0][first], 0)
+            self.assertEqual(refreshed["gain_groups"][0]["gain.fits"], 1)
+            self.assertNotIn("gain_groups", engine.read_json(root / "observation-review.json"))
+            revision = review_revision(review)
+            name = "K2-31 b"
+            request = dict(jobId=root.name, command="target-check", reference_file=first, target=target, revision=revision,
+                           calibrated=False, registration_planet=name, check_alignment=files)
+            wcs = WCS(naxis=2)
+            wcs.wcs.crpix = np.array(target) + 1
+            wcs.wcs.crval = [21, -17]
+            wcs.wcs.cdelt = [-.0001, .0001]
+            wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+            text = wcs.to_header().tostring()
+            solution = dict(width=650, height=650, state="succeeded", solver="astap", planet_name=name,
+                            reference_file=first, frame_review_revision=revision, wcs_header=text,
+                            wcs_sha256=hashlib.sha256(text.encode()).hexdigest())
+            path = engine._wcs_path(root, request, False)
+            for changes in [dict(solver="header"), dict(superseded=True), dict(planet_name="Wrong b"),
+                            dict(frame_review_revision="old"), dict(calibrated=True), dict(reference_file="other")]:
+                path.write_text(json.dumps({**solution, **changes}))
+                self.assertEqual(engine.checked_catalog_motion(root, files, first, revision, target, name)[0], {})
+            path.write_text(json.dumps(solution))
+            result = engine.dispatch(request)
+            self.assertEqual(result["state"], "clear")
+            self.assertEqual(set(result["aligned"]), set(good))
+            selection = SimpleNamespace(reference_frame=first, target=target, planet_name=name, excluded_frames=rejected)
+            inputs = root / "science-input"
+            inputs.mkdir()
+            staged = {f"{i:06d}.fits": {"source": "dataset/" + source} for i, source in enumerate(good)}
+            manifest = inputs / "lco-inputs.json"
+            manifest.write_text(json.dumps({"files": staged}))
+            verified = staged_lco_motion(root, selection, catalog=True)
+            self.assertEqual(verified["000005.fits"], (5, -5))
+            with patch.object(engine, "_lco_motion", None):
+                self.assertEqual(staged_lco_motion(root, selection, catalog=True), verified)
+                with patch("app.lco_registration.catalog_motion", return_value={first: (0, 0)}):
+                    with self.assertRaises(ValueError):
+                        staged_lco_motion(root, selection, catalog=True)
+            path.write_text(json.dumps({**solution, "wcs_sha256": "invalid"}))
+            with self.assertRaises(ValueError):
+                staged_lco_motion(root, selection, catalog=True)
+            path.write_text(json.dumps(solution))
+            staged.pop("000005.fits")
+            manifest.write_text(json.dumps({"files": staged}))
+            with self.assertRaises(ValueError):
+                staged_lco_motion(root, selection, catalog=True)
+
     def test_reduction_adapter(self):
         from app import exotic_fitting, exotic_process
         old = exotic_fitting.register
@@ -80,6 +190,13 @@ class LcoAlignment(unittest.TestCase):
                 self.assertEqual(apply("000002.fits", current), "original")
                 self.assertEqual(apply("000001.fits", first), "original")
             self.assertEqual(namespace["search_wcs"]("000001.fits"), "original")
+        with use_lco_motion({"000000.fits": (0, 0), "000001.fits": (12, -2)}):
+            with exotic_process.accelerated_alignment(namespace):
+                self.assertFalse(namespace["search_wcs"]("science-input/000000.fits").is_celestial)
+                self.assertFalse(namespace["search_wcs"]("science-input/000001.fits").is_celestial)
+                transform = exotic_fitting.register(lambda *_: None, images, "000001.fits", current, current, 5, 6, [])
+                np.testing.assert_allclose(transform([[67, 70]]), [[79, 68]])
+        self.assertEqual(namespace["search_wcs"]("000000.fits"), "original")
         self.assertIs(exotic_fitting.register, old)
         self.assertIs(exotic_process.accelerated_alignment, alignment)
 

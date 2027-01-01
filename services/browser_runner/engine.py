@@ -64,7 +64,7 @@ def read_json(path, default=None):
     return json.loads(path.read_text()) if path.is_file() else default
 
 
-def observation_review(root, *, change=None):
+def observation_review(root, *, change=None, check_gains=False):
     from app.exotic_fit_validation import MINIMUM_FIT_FRAMES
     from app.reference_context import review_revision
     from app.frame_exclusions import load_exclusions, normalize_exclusions, save_exclusions
@@ -76,6 +76,17 @@ def observation_review(root, *, change=None):
     if not review:
         raise ValueError("Inspect this observation first")
     review = refresh_review_settings(root / "dataset", review)
+    if check_gains and not review.get("gain_groups"):
+        from app.inspector import _gain_groups, _image_header
+        #older inspections omitted gain groups
+        dataset = (root / "dataset").resolve()
+        headers = {}
+        for frame in review["frames"]:
+            path = (dataset / frame["path"]).resolve()
+            if dataset not in path.parents or frame.get("error"):
+                continue
+            headers[frame["path"]] = _image_header(path)
+        review = {**review, "gain_groups": _gain_groups(headers)}
     revision = review_revision(review)
     if change is not None:
         if change.get("revision") != revision:
@@ -793,7 +804,8 @@ def reduce(root, request):
         os.chdir(root)
         from app.planet_parameters import catalog_mode
         sys.argv = ["exotic", "-pre" if refit else "-red", metadata.initialization_path, catalog_mode(metadata.initialization_path, refit=refit)]
-        motion = staged_lco_motion(root, parsed.selection) if not refit and request.get("verifyLcoMotion") is True else {}
+        mode = request.get("verifyLcoMotion")
+        motion = staged_lco_motion(root, parsed.selection, catalog=mode == "catalog") if not refit and (mode is True or mode == "catalog") else {}
         with redirect_stdout(log), redirect_stderr(log), captured_logging(), browser_progress(root, log.trial_progress), use_lco_motion(motion):
             result = reduction_main()
         if result:
@@ -916,7 +928,37 @@ def aligned_lco_frames(dataset, files, reference, target, motion=None):
 _lco_motion = None
 
 
-def staged_lco_motion(root, selection):
+def _catalog_solution(root, reference, revision, planet):
+    from app.execution_workspace import checked_wcs
+    from app.reference_context import review_revision
+    review = read_json(root / "observation-review.json")
+    frame = next((f for f in review["frames"] if f["path"] == reference), None)
+    if not frame or not planet or frame.get("error") or review_revision(review) != revision:
+        return None
+    #only accept independent plate solutions
+    for calibrated in (False, True):
+        path = _wcs_path(root, {"reference_file": reference, "revision": revision}, calibrated)
+        saved = read_json(path, {})
+        if (saved.get("state") != "succeeded" or saved.get("superseded")
+                or saved.get("solver") not in ("astap", "gaia-pattern", "local-astrometry.net", "astrometry.net")
+                or saved.get("reference_file") != reference or saved.get("frame_review_revision") != revision
+                or saved.get("planet_name") != planet or bool(saved.get("calibrated")) != calibrated
+                or (calibrated and not saved.get("geometry_preserved"))):
+            continue
+        checked_wcs(saved, frame)
+        return saved["wcs_sha256"]
+    return None
+
+
+def checked_catalog_motion(root, files, reference, revision, target, planet):
+    from app.lco_registration import catalog_motion
+    digest = _catalog_solution(root, reference, revision, planet)
+    if not digest or reference not in files:
+        return {}, None
+    return catalog_motion(root / "dataset", files, reference, target), digest
+
+
+def staged_lco_motion(root, selection, *, catalog=False):
     #match the reviewed selection exactly
     from app.reference_context import review_revision
     if not selection:
@@ -925,20 +967,38 @@ def staged_lco_motion(root, selection):
     files = read_json(root / "science-input/lco-inputs.json", {}).get("files", {})
     if files.get("000000.fits", {}).get("source") != "dataset/" + reference:
         raise ValueError("The first image must match the verified reference. Review the selected frames.")
-    identity = (root, review_revision(read_json(root / "observation-review.json")), reference, tuple(selection.target))
-    if _lco_motion and _lco_motion[:4] == identity:
-        shifts = _lco_motion[4]
+    review = read_json(root / "observation-review.json")
+    revision = review_revision(review)
+    sources = [item["source"].removeprefix("dataset/") for item in files.values()]
+    digest = None
+    if catalog:
+        from app.exotic_fit_validation import MINIMUM_FIT_FRAMES
+        retained = [f["path"] for f in review["frames"] if f["path"] not in selection.excluded_frames]
+        expected = {f"{i:06d}.fits": "dataset/" + path for i, path in enumerate(retained)}
+        if len(retained) < MINIMUM_FIT_FRAMES or expected != {name: item.get("source") for name, item in files.items()}:
+            raise ValueError("The staged images do not match the verified selection.")
+        digest = _catalog_solution(root, reference, revision, selection.planet_name)
+        if not digest:
+            raise ValueError("The independent reference solution is no longer available.")
+    identity = (root, revision, reference, tuple(selection.target), selection.planet_name if catalog else None)
+    if _lco_motion and _lco_motion[:5] == identity:
+        if digest != _lco_motion[5]:
+            raise ValueError("The reference solution changed after alignment.")
+        shifts = _lco_motion[6]
     else:
         #recheck after a browser worker restart
         shifts = {}
-        sources = [item["source"].removeprefix("dataset/") for item in files.values()]
-        aligned_lco_frames(root / "dataset", sources, reference, selection.target, shifts)
+        if catalog:
+            from app.lco_registration import catalog_motion
+            shifts = catalog_motion(root / "dataset", sources, reference, selection.target)
+        else:
+            aligned_lco_frames(root / "dataset", sources, reference, selection.target, shifts)
     matches = {}
     for name, item in files.items():
         source = item.get("source", "").removeprefix("dataset/")
         if source in shifts and source not in selection.excluded_frames:
             matches[name] = shifts[source]
-    if not matches:
+    if not matches or catalog and len(matches) != len(files):
         raise ValueError("The recovered images no longer match the reference. Review the selected frames.")
     print(f"Using independently verified field motion for {len(matches)} LCO images.")
     return matches
@@ -960,6 +1020,9 @@ def use_lco_motion(motion):
             search = namespace["search_wcs"]
             #failed headers can still appear celestial
             def search_wcs(file):
+                if "000000.fits" in motion and Path(file).name in motion:
+                    from astropy.wcs import WCS
+                    return WCS(naxis=2)
                 return None if Path(file).name in motion else search(file)
             namespace["search_wcs"] = search_wcs
             try:
@@ -970,7 +1033,7 @@ def use_lco_motion(motion):
     def verified_registration(ordinary, images, filename, first, current, x, y, comparisons):
         shift = motion.get(Path(filename).name)
         if (shift is not None and is_banzai(first) and is_banzai(current)
-                and str(first.get("WCSERR")) in ("0", "0.0") and str(current.get("WCSERR")) == "4"):
+                and ("000000.fits" in motion or str(first.get("WCSERR")) in ("0", "0.0") and str(current.get("WCSERR")) == "4")):
             #seed centroids without resampling pixels
             return SimilarityTransform(translation=shift)
         return register(ordinary, images, filename, first, current, x, y, comparisons)
@@ -1038,7 +1101,8 @@ def dispatch(request):
     if command == "inspect":
         return inspect(root, request)
     if command == "review":
-        return observation_review(root, change=request if "excluded_frames" in request else None)
+        return observation_review(root, change=request if "excluded_frames" in request else None,
+                                  check_gains=request.get("check_gains") == "1")
     if command == "review/preparation":
         review = observation_review(root)
         if request.get("revision") != review["revision"]:
@@ -1052,14 +1116,20 @@ def dispatch(request):
         payload = {**request, "revision": reference["revision"]}
         verify = payload.pop("verify_sequence", False) is True
         candidates = payload.pop("check_alignment", [])
+        planet = payload.pop("registration_planet", None)
         parsed = TargetCheckRequest.model_validate(payload)
         result = check_reference_target(root / "dataset", parsed.reference_file, parsed.target, parsed.revision)
         if candidates and result["state"] == "clear" and isinstance(candidates, list) and len(candidates) <= 320:
             requested = {name for name in candidates if isinstance(name, str)}
             files = [name for name in reference["files"] if name in requested]
-            shifts = {}
-            result["aligned"] = aligned_lco_frames(root / "dataset", files, parsed.reference_file, parsed.target, shifts)
-            _lco_motion = (root, parsed.revision, parsed.reference_file, tuple(parsed.target), shifts)
+            if planet:
+                shifts, digest = checked_catalog_motion(root, files, parsed.reference_file, parsed.revision, parsed.target, planet)
+                result["aligned"] = list(shifts)
+            else:
+                digest = None
+                shifts = {}
+                result["aligned"] = aligned_lco_frames(root / "dataset", files, parsed.reference_file, parsed.target, shifts)
+            _lco_motion = (root, parsed.revision, parsed.reference_file, tuple(parsed.target), planet, digest, shifts)
         if verify and result["state"] != "not_applicable" and len(reference["files"]) <= 1000:
             #reuse samples and check remaining masks
             flags = result["frames"]

@@ -2128,25 +2128,32 @@ test('a failed observation back in the auto queue is opened as waiting to run ag
   }
 });
 
-test('failed measurements need review, bad input times and runtime failures keep distinct labels', () => {
+test('failed measurements keep their diagnostics and invalid times stay separate', () => {
   const queue = {};
   const d = dashboard({}, async () => Response.json({}), queue);
   const row = job => {
     const tree = d.nodes(d.exports.index({ jobs: [job], browserJobIds: [], loading: false, user: { id: 'user' }, section: 'activity', onSection() {}, onNew() {}, onSignIn() {} }));
     const pill = tree.find(node => node.type === 'span' && String(node.props.className).startsWith('job-state'));
+    if (pill.props.children === 'failed') assert.equal(pill.props.className, 'job-state job-state--failed');
     return [pill.props.children, pill.props.title, tree.find(node => node.type === 'AutoQueueRow').props.bad];
   };
   const failed = error => ({ id: 'night', state: 'failed', progress: 60, sourceName: 'night.zip', target: 'TRAPPIST-1 e', createdAt: '2026-12-17T00:00:00Z', updatedAt: '2026-12-17T00:00:00Z', artifacts: [], message: 'EXOTIC stopped', error });
-  assert.deepEqual(row(failed('No usable target measurement was found in any retained frame.')), ['Needs review', 'Target not measurable', 'Target not measurable']);
-  assert.deepEqual(row(failed('EXOTIC lost the target star in 12 of 60 frames.')), ['Needs review', 'Target lost', 'Target lost']);
+  assert.deepEqual(row(failed('No usable target measurement was found in any retained frame.')), ['failed', 'Target not measurable', 'Target not measurable']);
+  assert.deepEqual(row(failed('EXOTIC lost the target star in 12 of 60 frames.')), ['failed', 'Target lost', 'Target lost']);
   for (const [error, progress, label] of [
     ['QhullError: QH6154 Qhull precision error: Initial simplex is flat', 24, 'Limb darkening unavailable'],
     ['Failed to find a solution in 10000 loops', 76, 'Orbit fit failed'],
     ['Retained science frames have different GAIN; reduce each detector/filter group separately.', 19, 'Mixed detector gains'],
-  ]) assert.deepEqual(row({ ...failed(error), progress }), ['Needs review', label, label]);
+  ]) assert.deepEqual(row({ ...failed(error), progress }), ['failed', label, label]);
   assert.deepEqual(row(failed('Frame has invalid exposure timing metadata.')), ['bad data', 'Frame times unusable', 'Frame times unusable']);
   assert.deepEqual(row(failed('The browser science worker stopped. Retry to restore the observation.')), ['failed', undefined, null]);
   assert.deepEqual(row({ ...failed(null), state: 'ready' }), ['ready', undefined, null]);
+  for (const stop of [{ state: 'review' }, { state: 'failed', exhausted: true }]) {
+    queue.autoQueue = [{ id: 'night', ...stop }];
+    assert.deepEqual(row({ ...failed(null), state: 'ready' }), ['failed', undefined, null]);
+    assert.deepEqual(row({ ...failed(null), state: 'succeeded' }), ['succeeded', undefined, null]);
+  }
+  queue.autoQueue = [];
   //back in queue so stops saying failed
   queue.autoRetrying = new Set(['night']);
   assert.deepEqual(row(failed('This complete sequence needs about 1.5 GB free for import, review and reduction; 1.4 GB is available.')), ['ready', undefined, null]);
