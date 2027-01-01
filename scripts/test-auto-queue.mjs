@@ -2100,8 +2100,26 @@ test("only untouched zero-match nights try a replacement reference once after an
   assert.equal(run(again), again);
   for (const change of [{ submission: {} }, { reviewedBy: "person" }, { state: "cancelled" }, { frameCount: 75 },
     { frameCount: null }, { inputs: undefined }]) assert.equal(run(old, { ...job, ...change }), old);
-  for (const change of [{ alternateChecked: true }, { note: note.replace("0 of", "60 of") }, { note: "Unrelated" }])
+  for (const change of [{ alternateChecked: true }, { note: note.replace("0 of", "74 of") }, { note: "Unrelated" }])
     assert.equal(run({ ...old, ...change }).state, "failed");
+});
+
+test("earlier partial registrations recheck broad stars once without reopening partial selections", () => {
+  const job = { state: "ready", sourceName: "LCO-night.zip", frameCount: 160, telescope: "LCO OGG 2m0a",
+    execution: { runtime: "browser", deviceId: "here", attempt: "same" }, inputs: { expired: true, restore: "archive" } };
+  const note = "Verified alignment in 60 of 160 frames. Insufficient transit coverage.";
+  const old = item("partial", { state: "failed", exhausted: true, recovery: "registration", annularChecked: true,
+    alternateChecked: true, reviewReason: "Too few usable frames", note });
+  const run = (entry, account = job) => resolveAutoQueue([entry], () => ({ account, stored: false }), 500, "here")[0];
+  const next = run(old);
+  assert.deepEqual([next.state, next.profileChecked, next.exhausted], ["waiting", true, undefined]);
+  const repeated = run({ ...next, ...autoReviewStop({ message: note, bad: old.reviewReason }, next) });
+  assert.equal(repeated.exhausted, true);
+  assert.equal(run(repeated), repeated);
+  for (const change of [{ frameCount: 161 }, { reviewedBy: "person" }, { submission: {} }, { state: "cancelled" },
+    { sourceName: "NOIRLab-night.zip" }]) assert.equal(run(old, { ...job, ...change }), old);
+  for (const change of [{ profileChecked: true }, { note: note.replace("60 of", "160 of") },
+    { note: note.replace("60 of", "0 of") }, { recovery: "coverage" }]) assert.equal(run({ ...old, ...change }).state, "failed");
 });
 
 test("a lost target after the old defocus check receives one width-aware fit", () => {

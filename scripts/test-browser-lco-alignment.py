@@ -248,6 +248,48 @@ class LcoAlignment(unittest.TestCase):
             self.assertEqual(catalog_motion(data, files, reference, target + 5), {})
             self.assertEqual(catalog_motion(data, files, "masked", target + (3, 5)), {})
 
+    def test_broad_target(self):
+        from app.lco_registration import _target, _broad_target
+        from io import BytesIO
+
+        v, u = np.mgrid[-40:41, -40:41]
+        sky = np.random.default_rng(19).normal(400, 4, v.shape)
+        gaussian = 3000 * np.exp(-.5 * ((u - .1)**2 + ((v - .28) / 1.2)**2) / 9)
+        image = sky + gaussian
+        coordinate = np.array([40.1, 40.28])
+        central = image[36:45, 36:45]
+        self.assertLess(central.max() - np.median(central), 3 * np.median(np.abs(central - np.median(central))))
+
+        def observation(signal=image, mask=None, neighbor=None, limit=45000):
+            science = fits.ImageHDU(signal, name="SCI")
+            science.header["SATURATE"] = 50000
+            if limit is not None:
+                science.header["MAXLIN"] = limit
+            points = [coordinate] if neighbor is None else [coordinate, neighbor]
+            catalog = fits.BinTableHDU.from_columns([fits.Column(name=key, format="D", array=np.asarray(points)[:,i]+1)
+                                                     for i, key in enumerate(["xwin", "ywin"])], name="CAT")
+            bpm = np.zeros(signal.shape, dtype="u1") if mask is None else mask.astype("u1")
+            buffer = BytesIO()
+            fits.HDUList([fits.PrimaryHDU(), science, fits.ImageHDU(bpm, name="BPM"), catalog]).writeto(buffer)
+            buffer.seek(0)
+            opened = fits.open(buffer, memmap=False)
+            self.addCleanup(opened.close)
+            return opened
+
+        good = observation()
+        self.assertTrue(_broad_target(good, coordinate))
+        points = np.array([coordinate])
+        np.testing.assert_array_equal(_target(good, points, [40, 40], 1.5), coordinate)
+        self.assertIsNone(_target(good, points, [43, 40], 1.5))
+        self.assertIsNone(_target(good, np.array([coordinate, [43, 40]]), [40, 40], 1.5))
+        self.assertFalse(_broad_target(good, [5, 20]))
+        for bad in (observation(mask=(u**2 + v**2 == 49)), observation(mask=(u**2 + v**2 > 250)),
+                    observation(neighbor=[55, 40]), observation(limit=3000), observation(limit=None),
+                    observation(sky), observation(sky + .005 * gaussian), observation(np.roll(image, 2, axis=1)),
+                    observation(image + 10000 * (u*u + v*v == 1)), observation(np.where(u == 5, np.nan, image)),
+                    observation(sky + 3000 * np.exp(-.5 * (u*u/16 + v*v)))):
+            self.assertFalse(_broad_target(bad, coordinate))
+
     def test_verified_ring_fit(self):
         from app import exotic_process
         from app.exotic_centroids import reference_target_fitter
