@@ -2029,3 +2029,19 @@ test('alignment answers are limited to the requested files and selection', async
   assert.deepEqual([...h.notifications.at(-1).aligned], ['b']);
   cleanup();
 });
+
+test('a proposed reference must be a later requested frame from an empty registration', async () => {
+  for (const [name, aligned, planet, expected] of [['b', [], 'K2-31 b', 'b'], ['b', [], undefined, undefined],
+    ['outside', [], 'K2-31 b', undefined], ['frame.fits.fz', [], 'K2-31 b', undefined], ['b', ['b'], 'K2-31 b', undefined]]) {
+    const h = targetCheckHarness(async () => Response.json({
+      state: 'clear', scope: 'reference', blocking: false, reference_file: 'frame.fits.fz', revision: 'a'.repeat(64),
+      target: [1112, 1209], aligned, alternate_reference: name,
+      measurement: { method: 'EXOTIC fit_centroid', runtime: 'wasm', available: true, parameters: [] },
+    }));
+    h.component({ ...h.props, alignmentFiles: ['frame.fits.fz', 'b'], registrationPlanet: planet });
+    const cleanup = h.effects[0](); h.timers.shift()();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(h.notifications.at(-1).alternateReference, expected);
+    cleanup();
+  }
+});

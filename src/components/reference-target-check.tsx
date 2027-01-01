@@ -77,7 +77,9 @@ export function ReferenceTargetCheck({ jobId, reference, revision, target, exclu
         const complete = verifySequence && result.sequence_checked === true;
         const aligned = Array.isArray(result.aligned) && alignmentFiles.length
           ? alignmentFiles.filter(path => result.aligned!.includes(path)) : undefined;
-        const answered = { identity, state: result.state, message, complete, aligned,
+        const alternateReference = registrationPlanet && result.aligned?.length === 0 && alignmentFiles[0] === reference
+          && result.alternate_reference && alignmentFiles.indexOf(result.alternate_reference) > 0 ? result.alternate_reference : undefined;
+        const answered = { identity, state: result.state, message, complete, aligned, alternateReference,
           saturatedReference: result.reason === "saturated", frames: targetFrameFlags(result.frames, complete) };
         setAnswer(answered);
         publish(nightTargetNotice(answered, excluded));

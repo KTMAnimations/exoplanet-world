@@ -2086,6 +2086,24 @@ test("only a previous zero-match alignment can retry with defocused target measu
     { inputs: { expired: true, restore: "upload" } }]) assert.equal(run(old, { ...job, ...change }).state, "failed");
 });
 
+test("only untouched zero-match nights try a replacement reference once after an older target check", () => {
+  const job = { sourceName: "LCO-night.zip", state: "ready", telescope: "LCO LSC 1m0a", frameCount: 74,
+    execution: { runtime: "browser", deviceId: "here", attempt: "same" }, inputs: { expired: true, restore: "archive" } };
+  const note = "Verified alignment in 0 of 74 frames. Insufficient transit coverage.";
+  const old = item("old", { state: "failed", exhausted: true, recovery: "registration", annularChecked: true,
+    reviewReason: "Too few usable frames", note });
+  const run = (entry, account = job) => resolveAutoQueue([entry], () => ({ account, stored: false }), 500, "here")[0];
+  const next = run(old);
+  assert.deepEqual([next.state, next.alternateChecked, next.exhausted], ["waiting", true, undefined]);
+  const again = run({ ...next, ...autoReviewStop({ message: note, bad: old.reviewReason }, next) });
+  assert.equal(again.exhausted, true);
+  assert.equal(run(again), again);
+  for (const change of [{ submission: {} }, { reviewedBy: "person" }, { state: "cancelled" }, { frameCount: 75 },
+    { frameCount: null }, { inputs: undefined }]) assert.equal(run(old, { ...job, ...change }), old);
+  for (const change of [{ alternateChecked: true }, { note: note.replace("0 of", "60 of") }, { note: "Unrelated" }])
+    assert.equal(run({ ...old, ...change }).state, "failed");
+});
+
 test("a lost target after the old defocus check receives one width-aware fit", () => {
   const error = "EXOTIC lost the target star in 16 of 60 frames. Check the target position and image alignment.";
   const job = { sourceName: "LCO-night.zip", state: "failed", telescope: "LCO TFN 0m4b", reviewedBy: "auto", error,

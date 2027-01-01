@@ -14,6 +14,7 @@ export type TargetCheckResult = {
   frames?: TargetFrameFlag[];
   sequence_checked?: boolean;
   aligned?: string[];
+  alternate_reference?: string;
 };
 export type TargetFrameFlag = { file: string; saturated: boolean; masked: boolean };
 
@@ -26,6 +27,7 @@ export type TargetCheckNotice = {
   saturatedReference?: boolean;
   sequence?: TargetFrameFlag[];
   aligned?: string[];
+  alternateReference?: string;
 };
 
 export function targetCheckIdentity(jobId: string, reference: string, revision: string, target: Pixel | null) {
@@ -47,14 +49,15 @@ export function targetMaskSelection(files: string[], flags?: TargetFrameFlag[]) 
 }
 
 //warn when masks hide target in half
-export function nightTargetNotice(answer: { identity: string; state: TargetCheckResult["state"]; message: string; frames: TargetFrameFlag[]; complete?: boolean; aligned?: string[]; saturatedReference?: boolean }, excluded: string[]): TargetCheckNotice {
+export function nightTargetNotice(answer: { identity: string; state: TargetCheckResult["state"]; message: string; frames: TargetFrameFlag[]; complete?: boolean; aligned?: string[]; alternateReference?: string; saturatedReference?: boolean }, excluded: string[]): TargetCheckNotice {
   const { identity, state, message } = answer;
   if (answer.complete) return { identity, state, message, sequence: answer.frames };
   if (state === "warning" && answer.saturatedReference) return { identity, state, message, saturatedReference: true };
   const kept = answer.frames.filter(frame => !excluded.includes(frame.file));
   const flagged = kept.filter(frame => frame.saturated || frame.masked).length, saturated = kept.filter(frame => frame.saturated).length;
   if (state === "not_applicable" || kept.length < 4 || flagged * 2 < kept.length)
-    return { identity, state, message, ...(answer.aligned && state === "clear" ? { aligned: answer.aligned } : {}) };
+    return { identity, state, message, ...(answer.aligned && state === "clear" ? { aligned: answer.aligned } : {}),
+      ...(state === "clear" && answer.alternateReference && answer.aligned?.length === 0 ? { alternateReference: answer.alternateReference } : {}) };
   return { identity, state: "warning", message: `${saturated * 2 >= flagged ? "LCO flags the target as saturated" : "LCO flags invalid pixels at the target"} in ${flagged} of ${kept.length} frames sampled across the night. EXOTIC cannot measure the target in those frames, so the light curve will have few points.`,
     unmeasurable: { flagged, sampled: kept.length, saturated: saturated * 2 >= flagged } };
 }

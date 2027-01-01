@@ -37,6 +37,7 @@ export type AutoQueueItem = {
   recovery?: "reference" | "coverage" | "mask" | "registration" | "locate" | "gain";
   annularChecked?: boolean;
   ringFitChecked?: boolean;
+  alternateChecked?: boolean;
   referenceRechecked?: boolean;
   orbitRecovery?: boolean;
   alignmentChecked?: boolean;
@@ -284,11 +285,11 @@ const stopPause = (stops: number) => PASSING_PAUSES[Math.min(stops, PASSING_PAUS
 export const autoStopPaused = (item: Pick<AutoQueueItem, "stops" | "retriedAt" | "openAfter" | "checkAt">, now = Date.now()) =>
   item.checkAt !== undefined || (item.openAfter ?? 0) > now || Boolean(item.stops && item.retriedAt && now - item.retriedAt < stopPause(item.stops));
 //where a stopped review leaves its entry
-export function autoReviewStop(status: { message: string; bad?: string; candidate?: string; temporary?: boolean }, item?: Pick<AutoQueueItem, "stops" | "recovery">, now = Date.now()): Pick<AutoQueueItem, "state" | "note" | "bad" | "rechecked" | "stops" | "retriedAt" | "catalogChecked" | "catalogMissing" | "candidate" | "checkAt" | "annularChecked"> {
+export function autoReviewStop(status: { message: string; bad?: string; candidate?: string; temporary?: boolean }, item?: Pick<AutoQueueItem, "stops" | "recovery">, now = Date.now()): Pick<AutoQueueItem, "state" | "note" | "bad" | "rechecked" | "stops" | "retriedAt" | "catalogChecked" | "catalogMissing" | "candidate" | "checkAt" | "annularChecked" | "alternateChecked"> {
   if (status.candidate) return { state: "waiting", note: status.message, rechecked: true, catalogChecked: true,
     candidate: status.candidate, catalogMissing: !status.temporary, checkAt: catalogRetryAt(status.temporary, now) };
   if (status.bad) return { state: "failed", bad: status.bad, ...(status.message ? { note: status.message } : {}),
-    ...(item?.recovery === "registration" ? { annularChecked: true } : {}) };
+    ...(item?.recovery === "registration" ? { annularChecked: true, alternateChecked: true } : {}) };
   const bad = dataStop(status.message);
   if (bad) return { state: "failed", bad, note: status.message };
   if (needsReview(status.message)) return { state: "review", note: status.message, rechecked: true,
@@ -481,6 +482,7 @@ export function parseAutoQueue(text: string | null): AutoQueueItem[] {
 //set while a browser holds the observation
 export type JobFacts = { state: string; progress?: number; updatedAt?: string; message?: string | null; error?: string | null; synced?: boolean; syncError?: string; accountResults?: boolean; sourceName?: string; telescope?: string | null; target?: string | null;
   submission?: unknown;
+  frameCount?: number | null;
   reviewedBy?: "auto" | "person";
   attempt?: string; adoptReceipt?: string; sourceUnavailable?: boolean;
   execution?: { runtime?: string; deviceId?: string; attempt?: string; lastSeenAt?: string } | null;
@@ -835,8 +837,8 @@ export function resolveAutoQueue(items: AutoQueueItem[], facts: (id: string) => 
   const current = reconcileAuto(items, facts, now, device);
   let changed = false;
   const resolved = current.map((item): AutoQueueItem => {
-    const splitTarget = item.state === "failed" && item.exhausted && item.recovery === "registration"
-      && !item.annularChecked && item.reviewReason === "Too few usable frames"
+    const noMatches = item.state === "failed" && item.exhausted && item.recovery === "registration"
+      && !item.alternateChecked && item.reviewReason === "Too few usable frames"
       && /^Verified alignment in 0 of \d+ frames\. Insufficient transit coverage\.$/.test(item.note ?? "");
     const narrowFit = item.state === "failed" && item.exhausted && item.recovery === "registration"
       && item.annularChecked && !item.ringFitChecked && item.reviewReason === "Target lost"
@@ -845,7 +847,7 @@ export function resolveAutoQueue(items: AutoQueueItem[], facts: (id: string) => 
       && ["Too few usable frames", "Too short for a transit", "Target star not found"].includes(item.reviewReason ?? "");
     const catalog = item.state === "waiting" && item.checkAt !== undefined
       || item.state === "review" && item.catalogChecked && (item.candidate || CANDIDATE_STOP.test(item.note ?? ""));
-    if (item.state !== "review" && !missed && !splitTarget && !narrowFit && !catalog) return item;
+    if (item.state !== "review" && !missed && !noMatches && !narrowFit && !catalog) return item;
     const known = facts(item.id);
     const account = known?.account;
     const job = known?.local ?? account;
@@ -857,6 +859,9 @@ export function resolveAutoQueue(items: AutoQueueItem[], facts: (id: string) => 
       return { ...item, state: "done", note: undefined, reviewReason: undefined };
     }
     if (narrowFit && item.note !== account?.error) return item;
+    //preserve exclusions from earlier registration attempts
+    if (noMatches && item.annularChecked && (!account?.frameCount || account.frameCount > 320
+        || item.note !== `Verified alignment in 0 of ${account.frameCount} frames. Insufficient transit coverage.`)) return item;
     if (catalog) {
       //older entries sometimes stored only hosts
       const name = [item.candidate, job.target, known.saved?.target, account?.target, item.name]
@@ -881,7 +886,7 @@ export function resolveAutoQueue(items: AutoQueueItem[], facts: (id: string) => 
     const gain = item.note === detectorGainReview;
     const locate = reason === "Target star not found" && !item.recovery;
     const eligible = item.execution === "browser" && archiveProviderOf(job.sourceName ?? account?.sourceName) === "lco"
-      && job.reviewedBy !== "person" && !job.submission && (splitTarget || narrowFit || !["registration", "gain", "locate"].includes(item.recovery ?? ""));
+      && job.reviewedBy !== "person" && !job.submission && (noMatches || narrowFit || !["registration", "gain", "locate"].includes(item.recovery ?? ""));
     if (eligible && (stoppedFrames || tracking || gain || locate)) {
       //wait for actual ownership and availability
       if (!account || !account.telescope && !known.stored && !account.inputs) return item;
@@ -906,13 +911,13 @@ export function resolveAutoQueue(items: AutoQueueItem[], facts: (id: string) => 
           changed = true;
           return { ...item, state: "waiting", note: undefined, bad: undefined, reviewReason: undefined, stops: undefined, exhausted: undefined,
             attempts: 0, retriedAt: undefined, recovery: gain ? "gain" : locate ? "locate" : "registration",
-            ...(splitTarget ? { annularChecked: true } : {}),
-            ...(!gain && !locate ? { ringFitChecked: true } : {}),
+            ...(noMatches ? { annularChecked: true } : {}),
+            ...(!gain && !locate ? { ringFitChecked: true, alternateChecked: true } : {}),
             lcoMaskRecovery: failed ? "pending" : undefined };
         }
       }
     }
-    if (missed || splitTarget || narrowFit) return item;
+    if (missed || noMatches || narrowFit) return item;
     changed = true;
     return { ...item, state: "failed", note: failureNote(item), exhausted: true, bad: undefined, checkAt: undefined };
   });

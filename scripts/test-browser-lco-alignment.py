@@ -80,7 +80,7 @@ class LcoAlignment(unittest.TestCase):
             data.mkdir()
 
             def image(name, dx, *, dy=-5, offset=0, masked=False, band="r", gain=1., exposure=60.,
-                      count=8, duplicate=False, empty=False, without=False):
+                      count=8, duplicate=False, empty=False, without=False, flagged=False):
                 points = np.vstack((stars[:count], target)) + [dx, dy]
                 points[-1, 0] += offset
                 if duplicate:
@@ -98,8 +98,11 @@ class LcoAlignment(unittest.TestCase):
                 science = fits.ImageHDU(values, name="SCI")
                 science.header.update(ORIGIN="LCOGT", RLEVEL=91, WCSERR=4, EXPTIME=exposure, REQTIME=60,
                                       GAIN=gain, FILTER=band, TELESCOP="1m0", INSTRUME="camera",
-                                      L1IDBIAS="b", L1IDFLAT="f")
-                columns = dict(xwin=points[:, 0]+1, ywin=points[:, 1]+1, flux=120, fluxerr=2, flag=0, a=2., b=1.7)
+                                      L1IDBIAS="b", L1IDFLAT="f", SATURATE=50000, MAXLIN=45000)
+                flags = np.zeros(len(points))
+                if flagged:
+                    flags[count:] = 17
+                columns = dict(xwin=points[:, 0]+1, ywin=points[:, 1]+1, flux=120, fluxerr=2, flag=flags, a=2., b=1.7)
                 catalog = fits.BinTableHDU.from_columns([
                     fits.Column(name=key, format="D", array=np.broadcast_to(value, len(points)))
                     for key, value in columns.items()], name="CAT")
@@ -119,6 +122,16 @@ class LcoAlignment(unittest.TestCase):
             self.assertEqual(catalog_motion(data, files, first, target), expected)
             self.assertEqual(catalog_motion(data, files, first, (505, 495)), {})
             self.assertEqual(catalog_motion(data, files * 25, first, target), {})
+            flagged = image("flagged.fits", 0, dy=0, flagged=True)
+            ambiguous = image("ambiguous.fits", 0, dy=0, flagged=True, duplicate=True)
+            replacement = catalog_motion(data, [flagged, *rejected, *good[1:]], flagged, target)
+            self.assertEqual(replacement, {})
+            self.assertEqual(replacement.alternate, good[1])
+            for group in [[flagged, *rejected], [ambiguous, first], [flagged, *rejected * 3, first], [first, flagged, good[1]]]:
+                ref = ambiguous if group[0] == ambiguous else flagged
+                invalid = catalog_motion(data, group, ref, target)
+                self.assertEqual(invalid, {})
+                self.assertIsNone(getattr(invalid, "alternate", None))
             review = {"settings_version": SETTINGS_VERSION, "target_metadata": {}, "frames": [
                 {"path": name, "width": 650, "height": 650, "error": None} for name in files]}
             (root / "observation-review.json").write_text(json.dumps(review))
@@ -146,6 +159,10 @@ class LcoAlignment(unittest.TestCase):
                 path.write_text(json.dumps({**solution, **changes}))
                 self.assertEqual(engine.checked_catalog_motion(root, files, first, revision, target, name)[0], {})
             path.write_text(json.dumps(solution))
+            with patch("app.lco_registration.catalog_motion", return_value=replacement):
+                choice = engine.dispatch(request)
+                self.assertEqual(choice["aligned"], [])
+                self.assertEqual(choice["alternate_reference"], good[1])
             result = engine.dispatch(request)
             self.assertEqual(result["state"], "clear")
             self.assertEqual(set(result["aligned"]), set(good))

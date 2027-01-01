@@ -13,6 +13,7 @@ class CatalogMotion(dict):
     def __init__(self):
         super().__init__()
         self.rings = {}
+        self.alternate = None
 
     def add(self, name, shift, ring):
         self[name] = tuple(map(float, shift))
@@ -51,6 +52,19 @@ def _target(hdus, points, predicted, radius):
     if np.max(patch[2:7, 2:7]) <= sky + 3 * np.median(np.abs(patch - sky)):
         return None
     return center
+
+
+def _flagged_detection(hdus, predicted):
+    #only locate a replacement reference
+    cat = hdus["CAT"].data
+    xy = np.column_stack((cat["xwin"], cat["ywin"])).astype(float) - 1
+    distance = np.linalg.norm(xy - predicted, axis=1)
+    if not np.isfinite(distance).all() or (distance <= 6).sum() != 1:
+        return None
+    i = distance.argmin()
+    if distance[i] > 4 or cat["flag"][i] == 0:
+        return None
+    return xy[i]
 
 
 def _annular_target(hdus, predicted, tolerance):
@@ -165,16 +179,20 @@ def catalog_motion(dataset, files, reference, target):
                 return {}
             origin = _target(hdus, points, target, 4)
             ring = None
+            replace = False
             if origin is None:
                 ring = _annular_target(hdus, target, 4)
-                if ring is None:
+                origin = ring[0] if ring is not None else _flagged_detection(hdus, target)
+                if origin is None:
                     return {}
-                origin = ring[0]
+                replace = ring is None
             field = points[np.linalg.norm(points - origin, axis=1) > 150]
     except invalid:
         return {}
     shifts = CatalogMotion()
-    for name in files:
+    if replace and reference != files[0]:
+        return shifts
+    for name in files[:25] if replace else files:
         if name == reference or Path(name).is_absolute() or ".." in Path(name).parts:
             continue
         try:
@@ -197,6 +215,10 @@ def catalog_motion(dataset, files, reference, target):
                         continue
                 elif _target(hdus, points, origin + shift, 1.5) is None:
                     continue
+                if replace:
+                    #require a fresh independent plate solve
+                    shifts.alternate = name
+                    return shifts
                 shifts.add(name, shift, measured)
         except invalid:
             continue

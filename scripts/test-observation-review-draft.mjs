@@ -2391,6 +2391,66 @@ test('all failed LCO headers require independent target and field matches throug
   }
 });
 
+test('a flagged first LCO detection can only propose a new solve before full registration and coverage checks', async () => {
+  for (const mode of ['matched', 'late', 'failed', 'incomplete']) {
+    const options = automaticNight('registration');
+    const frames = options.review.frames;
+    for (const frame of frames) frame.warning = "LCO's astrometry failed for this frame.";
+    options.frameResponse = index => Response.json({ index, file: frames[index].path, frame_review_revision: 'rev',
+      resolution: 'preview', width: 128, height: 128, source_width: 256, source_height: 256, calibration: {}, pixels: { data: 'pixels' } });
+    const ui = selectionHarness(new Map(), options);
+    const solve = async (file, point) => {
+      const aids = ui.node('ReferenceAids').props;
+      assert.equal(aids.reference.reference_file, file);
+      aids.onSolution({ ...aids.reference, state: 'succeeded', solver: 'astap', planet_name: 'K2-31 b',
+        catalog_state: 'ready', markers: [{ kind: 'catalog-target', pixel: point }] });
+      await ui.settle();
+      ui.node('ReferenceAids').props.onApplyTarget(point);
+      await ui.settle();
+      const probe = ui.node('ReferenceTargetCheck').props;
+      assert.equal(probe.registrationPlanet, 'K2-31 b');
+      assert.equal(probe.alignmentFiles[0], file);
+      return (aligned, alternateReference) => probe.onCheck({
+        identity: targetCheckIdentity(probe.jobId, file, probe.revision, probe.target),
+        state: 'clear', message: 'Checked', aligned, alternateReference,
+      });
+    };
+    try {
+      await ui.settle(); await ui.tick(1000);
+      await takeNightStep(ui, 'register');
+      await takeNightStep(ui, 'stars');
+      const first = await solve('a', [32, 33]);
+      first([], mode === 'late' ? 's25' : 's6');
+      await ui.settle();
+      assert.deepEqual(ui.starts, []);
+      const decision = () => ui.node('AutoReview').props.decision;
+      if (mode === 'late') {
+        assert.equal(decision().bad, 'Too few usable frames');
+        continue;
+      }
+      await takeNightStep(ui, 'register');
+      await takeNightStep(ui, 'stars');
+      assert.equal(decision().kind, 'wait');
+      const next = await solve('s6', [35, 34]);
+      const paths = frames.slice(6).map(frame => frame.path);
+      next(mode === 'failed' ? [] : mode === 'incomplete' ? paths.slice(0, 25) : paths, 's8');
+      await ui.settle();
+      if (mode !== 'matched') {
+        assert.equal(decision().bad, 'Too few usable frames');
+        assert.equal(ui.requests.filter(path => path.endsWith('/review')).length, 1);
+        continue;
+      }
+      await takeNightStep(ui, 'verified');
+      await takeNightStep(ui, 'stars');
+      const checked = ui.node('ReferenceTargetCheck').props;
+      assert.deepEqual(plain(checked.excluded), frames.slice(0, 6).map(frame => frame.path));
+      assert.equal(checked.reference, 's6');
+      assert.deepEqual(plain(checked.target), [35, 34]);
+      assert.deepEqual(ui.starts, []);
+    } finally { ui.cleanup(); }
+  }
+});
+
 test('mixed LCO gains only keep one independently adequate group and preserve manual selections', async () => {
   for (const mode of ['valid', 'ambiguous', 'unknown', 'short', 'saved', 'person', 'absent']) {
     const options = automaticNight('gain');

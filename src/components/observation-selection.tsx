@@ -158,6 +158,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const [selectedReference, setSelectedReference] = useState<string | null>(null);
   const [realigned, setRealigned] = useState(false);
   const [registering, setRegistering] = useState(false);
+  const [replacement, setReplacement] = useState<string | null>(null);
   const [maskApplied, setMaskApplied] = useState(false);
   const [alignment, setAlignment] = useState<{ identity: string; files: Set<string> } | null>(null);
   const exclusionSaver = useRef<ExclusionSaver | null>(null);
@@ -876,10 +877,13 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const register = recovering && recovery === "registration" && !alignment;
   const registrationFiles = useMemo(() => {
     if (!register || !reference || frameChecksIncomplete || pairedTransit || ownParameters || chosenMidTransit) return [];
-    return reviewedFrames.filter(item => !item.calibration_error && !item.screening?.unavailable && !item.screening?.sequence_warning
+    const files = reviewedFrames.filter(item => !item.calibration_error && !item.screening?.unavailable && !item.screening?.sequence_warning
       && !item.screening?.rise_warning && (failedLcoAstrometry(item, reference, transitWarnings[item.path])
         || !excludedSet.has(item.path) && !frameWarnings(item, reference, transitWarnings[item.path]).length)).map(item => item.path);
-  }, [register, reference, frameChecksIncomplete, pairedTransit, ownParameters, chosenMidTransit, reviewedFrames, transitWarnings, excludedSet]);
+    if (!replacement) return files;
+    const first = files.indexOf(replacement);
+    return first >= 0 ? files.slice(first) : [];
+  }, [register, reference, frameChecksIncomplete, pairedTransit, ownParameters, chosenMidTransit, reviewedFrames, transitWarnings, excludedSet, replacement]);
   const restoredClouds = useMemo(() => {
     if (!recovering || recovery !== "coverage" || !reference || frameChecksIncomplete || pairedTransit || !searchEphemeris?.duration)
       return new Set<string>();
@@ -1344,6 +1348,13 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
         return unusable("Target star not found", "The independent plate solution did not verify the selected target.");
       if (checkingTarget) return wait("Matching the target and field stars across the night", 10 * 60_000, "The target check did not finish.");
       const checked = new Set(registrationFiles.filter(path => currentTargetCheck?.aligned?.includes(path)));
+      const alternate = currentTargetCheck?.alternateReference;
+      if (!replacement && currentTargetCheck?.state === "clear" && currentTargetCheck.aligned?.length === 0
+          && alternate && registrationFiles.indexOf(alternate) > 0 && fullTransit?.inside && searchEphemeris?.duration
+          && sampledTransit(timedFrames, new Set(registrationFiles.slice(registrationFiles.indexOf(alternate))), fullTransit.nearest,
+            searchEphemeris.duration, review.minimum_fit_frames ?? 5))
+        return { kind: "act", step: "register", key: "replacement", message: "Solving a clearer reference frame",
+          note: "Rechecking the target on a clearer reference frame" };
       if (!fullTransit?.inside || !searchEphemeris?.duration || currentTargetCheck?.state !== "clear" || !checked.has(referencePath)
           || !sampledTransit(timedFrames, checked, fullTransit.nearest, searchEphemeris.duration, review.minimum_fit_frames ?? 5))
         return unusable("Too few usable frames", `Verified alignment in ${checked.size} of ${registrationFiles.length} frames. Insufficient transit coverage.`);
@@ -1406,10 +1417,15 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       if (gainGroup) changeExclusions(reviewedFrames.filter(item => !gainGroup.has(item.path)).map(item => item.path));
     }
     else if (name === "register") {
-      if (!registrationFiles.length) return;
-      selectReference(registrationFiles[0], referencePath === registrationFiles[0] ? referencePreview : null);
+      const first = registering ? currentTargetCheck?.alternateReference : registrationFiles[0];
+      if (!first || !registrationFiles.includes(first) || registering && replacement) return;
+      if (registering) {
+        setReplacement(first);
+        returnToFrames();
+      }
+      selectReference(first, referencePath === first ? referencePreview : null);
       setTargetCheck(null);
-      setIndex(reviewedFrames.findIndex(frame => frame.path === registrationFiles[0]));
+      setIndex(reviewedFrames.findIndex(frame => frame.path === first));
       setRegistering(true);
     }
     else if (name === "verified") {

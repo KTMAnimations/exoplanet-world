@@ -1134,6 +1134,8 @@ def dispatch(request):
             if planet:
                 shifts, digest = checked_catalog_motion(root, files, parsed.reference_file, parsed.revision, parsed.target, planet)
                 result["aligned"] = list(shifts)
+                if not shifts and getattr(shifts, "alternate", None):
+                    result["alternate_reference"] = shifts.alternate
             else:
                 digest = None
                 shifts = {}
