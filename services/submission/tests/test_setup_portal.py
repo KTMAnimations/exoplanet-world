@@ -291,6 +291,30 @@ class SetupPortalTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await ensure_observing_setup(self.page, self.setup))["equipmentId"], "85")
         self.assertEqual(len(self.posts), 1)
 
+    async def test_filter_control_disappears_after_selecting_exoplanet(self):
+        self.sites["42"] = self.saved_site()
+        original = self.form
+
+        def changing_form(kind, entry_id):
+            document = original(kind, entry_id)
+            if kind != "equipment":
+                return document
+            return document.replace("</body>", """<script>
+                const type = document.querySelector('#id_observing_type');
+                const filter = document.querySelector('#id_filter');
+                const update = () => { filter.hidden = type.value === 'EXO'; };
+                type.addEventListener('change', update);
+                update();
+            </script></body>""")
+
+        self.form = changing_form
+        result = await ensure_observing_setup(self.page, self.setup)
+        self.assertEqual(result["equipmentId"], "84")
+        self.assertNotIn("filter", self.equipment["84"])
+        self.assertIn("filters " + self.setup["filters"], self.equipment["84"]["comments"])
+        self.assertEqual(await ensure_observing_setup(self.page, self.setup), result)
+        self.assertEqual(len(self.posts), 1)
+
     async def test_confirmation_only_reopens_new_sites_and_still_verifies_coordinates(self):
         self.sites["30"] = {**self.saved_site(), "site_lat": "35.12"}
         self.sites["31"] = {**self.saved_site(), "site_name": "Other", "site_long": "-110.4"}

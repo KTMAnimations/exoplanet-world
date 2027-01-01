@@ -211,7 +211,8 @@ def equipment_fields(setup: dict, site_id: str) -> list[SetupField]:
 
 
 async def read_form_fields(page: Page) -> list[dict]:
-    return await page.locator("input:not([type=hidden]), select, textarea").evaluate_all("""controls => controls.filter(el => el.getClientRects().length && !el.disabled).map((el, index) => {
+    return await page.locator("input:not([type=hidden]), select, textarea").evaluate_all("""controls => controls.filter(el =>
+      el.getClientRects().length && !el.disabled && getComputedStyle(el).visibility === 'visible').map((el, index) => {
       const label = Array.from(el.labels || []).map(x => x.textContent.trim()).join(' ');
       const headings = Array.from(document.querySelectorAll('legend,h2,h3,h4,h5'));
       const prior = headings.filter(h => h.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING).at(-1);
@@ -265,6 +266,9 @@ async def fill_form(page: Page, specs: list[SetupField], on_field: Callable[[str
     used: set[str] = set()
     applied: dict[str, str] = {}
     for spec in specs:
+        #observing type can hide filters
+        if spec.key == "filters":
+            fields = await read_form_fields(page)
         field = match_field(fields, spec, used)
         if not field:
             if spec.required:
