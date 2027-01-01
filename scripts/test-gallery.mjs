@@ -19,7 +19,7 @@ import { readArchive } from "../src/lib/aavso-archive.ts";
 import { archivedFrameCount, reportHashes, stagedFrameCount } from "../src/lib/archived-frame-counts.ts";
 import { zipStream, ZIP_LIMITS } from "../src/lib/zip.ts";
 import { reductionFailure } from "../src/lib/reduction-failure.ts";
-import { autoSavePending, badDataReason, bulkBadData } from "../src/lib/auto-queue.ts";
+import { autoSavePending, badDataReason, observationStop } from "../src/lib/auto-queue.ts";
 
 const require = createRequire(import.meta.url), views = {}, noop = () => null;
 const source = ts.transpileModule(readFileSync(new URL("../src/components/transit-dashboard.tsx", import.meta.url), "utf8"), {
@@ -34,10 +34,10 @@ vm.runInNewContext(source + "\nexports.card = ContributionCard; exports.gallery 
     if (name === "@/lib/observation-inputs") return { inputExpiryLabel };
     if (name === "@/lib/gallery") return gallery;
     if (name === "@/lib/reduction-failure") return { reductionFailure };
-    if (name === "@/lib/auto-queue") return { autoSavePending, badDataReason, bulkBadData };
+    if (name === "@/lib/auto-queue") return { autoSavePending, badDataReason, observationStop };
     if (name === "@/components/auto-queue") return new Proxy({
       useAutoRetrying: () => new Set(globalThis.autoRetrying ?? []), useAutoOpening: () => new Set(),
-      useAutoBad: () => new Map(), useAutoPickCount: () => 0,
+      useAutoPickCount: () => 0,
     }, { get: (hooks, key) => hooks[key] ?? noop });
     if (name === "@/lib/auto-mode") return new Proxy({
       useAutoMode: () => ({ enabled: Boolean(globalThis.autoQueueItems) }),
@@ -190,7 +190,7 @@ test('Auto lists only saved reports as completed and only confirmed bad data in 
   const jobs = [{ id: 'complete', ...report }, { id: 'unsaved', ...report, synced: false }, { id: 'missing', state: 'succeeded' },
     { id: 'unusable', ...rejected }, { id: 'retry', ...rejected }, { id: 'busy', state: 'failed', error: 'Service unavailable' }]
     .map(job => ({ ...job, sourceName: job.id + '.zip', createdAt: '2026-10-23T00:00:00Z' }));
-  globalThis.autoQueueItems = [];
+  globalThis.autoQueueItems = [{ id: 'retry', state: 'waiting' }];
   globalThis.autoRetrying = ['retry'];
   try {
     const html = renderToStaticMarkup(React.createElement(views.observations, { loading: false, user: { id: 'owner' }, jobs }));

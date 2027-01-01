@@ -312,17 +312,17 @@ test("only a fit this tab runs holds the page back", () => {
 });
 
 test("the queue's summary line counts every state", () => {
-  const items = [{ state: "working" }, { state: "waiting" }, { state: "waiting" }, { state: "done" }, { state: "review" }, { state: "failed" }, { state: "failed", bad: "Too short for a transit" }];
-  assert.equal(autoStatusLine(items, [{ state: "waiting" }, { state: "failed" }]), "1 running, 2 waiting, 1 to import, 1 done, 2 failed, 1 bad data, 1 not imported");
+  const items = [{ state: "working" }, { state: "waiting" }, { state: "waiting" }, { state: "done" }, { state: "review" }, { state: "failed" }, { state: "failed", bad: "Target saturated throughout" }];
+  assert.equal(autoStatusLine(items, [{ state: "waiting" }, { state: "failed" }]), "1 running, 3 waiting, 1 to import, 1 done, 2 failed, 1 bad data");
 });
 
 test("a queue stopped on failures still reports, with why, so it can be seen remotely", () => {
   const items = [{ state: "done" }, { state: "failed", note: "Local computation failed. Try again." }, { state: "failed", note: "Local computation failed. Try again." },
-    { state: "failed", bad: "Too short for a transit" }, { state: "review", note: "Plate solving failed." }];
+    { state: "failed", bad: "Target saturated throughout" }, { state: "review", note: "Plate solving failed." }];
   const imports = [{ state: "failed", note: "This LCO sequence changed. Search again before importing it." }, { state: "waiting" }];
   //bad data never needs another try
   assert.equal(autoStopped(items, imports), 4);
-  assert.equal(autoStopped([{ state: "failed", bad: "Too short for a transit" }, { state: "done" }], [{ state: "waiting" }]), 0);
+  assert.equal(autoStopped([{ state: "failed", bad: "Target saturated throughout" }, { state: "done" }], [{ state: "waiting" }]), 0);
   assert.equal(autoStopNotes(items, imports), "2x Local computation failed. Try again. ; 1x Plate solving failed. ; 1x This LCO sequence changed. Search again before importing it.");
   assert.equal(autoStopNotes([{ state: "failed" }], []), "1x no reason recorded");
   //moving queue every ten minutes

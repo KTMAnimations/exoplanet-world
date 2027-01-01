@@ -11,7 +11,7 @@ import ts from 'typescript';
 import { inputExpiryLabel, needsInputStatus } from '../src/lib/observation-inputs.ts';
 import { reductionProgress } from '../src/lib/reduction-progress.ts';
 import { fitIssue } from '../src/lib/api-response.ts';
-import { AUTO_RUNNING_SILENT_MS, autoSavePending, autoStep, bulkBadData, resolveAutoQueue } from '../src/lib/auto-queue.ts';
+import { AUTO_RUNNING_SILENT_MS, autoSavePending, autoStep, observationStop, resolveAutoQueue } from '../src/lib/auto-queue.ts';
 
 const nativeRequire = createRequire(import.meta.url);
 const id = '11111111-1111-4111-8111-111111111111';
@@ -54,9 +54,9 @@ function observationsIndex(queueBad = new Map(), hooks = {}) {
   }).outputText, {
     exports, require: () => ({ jsx, jsxs: jsx }),
     useState: hooks.useState ?? (initial => [typeof initial === 'function' ? initial() : initial, () => {}]), useEffect() {},
-    Date, inputExpiryLabel, reductionProgress, jobStatusLabel: job => job.state, autoSavePending, bulkBadData,
+    Date, inputExpiryLabel, reductionProgress, jobStatusLabel: job => job.state, autoSavePending, observationStop,
     useAutoMode: () => ({ enabled: Boolean(hooks.auto) }),
-    Link: 'Link', NavigationProgress: 'NavigationProgress', ArrowRight: 'ArrowRight', AutoQueueStatus: 'AutoQueueStatus', AutoModeSwitch: 'AutoModeSwitch', AutoQueueClear: 'AutoQueueClear', AutoQueueRow: 'AutoQueueRow', AutoPickRows: 'AutoPickRows', useAutoPickCount: () => 0, useAutoRetrying: () => new Set(), useAutoOpening: () => new Set(), useAutoQueue: () => ({ items: [], change() {} }), useAutoBad: () => queueBad, Trash2: 'Trash2', badDataReason: () => null, fitIssue, observationPath: id => `/observations/${id}`,
+    Link: 'Link', NavigationProgress: 'NavigationProgress', ArrowRight: 'ArrowRight', AutoQueueStatus: 'AutoQueueStatus', AutoModeSwitch: 'AutoModeSwitch', AutoQueueClear: 'AutoQueueClear', AutoQueueRow: 'AutoQueueRow', AutoPickRows: 'AutoPickRows', useAutoPickCount: () => 0, useAutoRetrying: () => new Set(), useAutoOpening: () => new Set(), useAutoQueue: () => ({ items: Array.from(queueBad, ([id, bad]) => ({ id, state: "failed", bad })), change() {} }), Trash2: 'Trash2', badDataReason: () => null, fitIssue, observationPath: id => `/observations/${id}`,
   });
   return exports.index;
 }

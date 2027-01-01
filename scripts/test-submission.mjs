@@ -619,7 +619,9 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     '@/components/submit-all': { SubmitAll: 'SubmitAll' },
     '@/components/auto-queue': { AutoPickRows: 'AutoPickRows', AutoModeSwitch: 'AutoModeSwitch', useAutoPickCount: () => windowMocks.autoPickCount ?? 0, useAutoRetrying: () => windowMocks.autoRetrying ?? new Set(), useAutoOpening: () => windowMocks.autoOpening ?? new Set(), useAutoBad: () => windowMocks.autoBad ?? new Map(), AutoHost: 'AutoHost', AutoModeSettings: 'AutoModeSettings', AutoQueueRow: 'AutoQueueRow', AutoQueueRunner: 'AutoQueueRunner', AutoQueueStatus: 'AutoQueueStatus',
       useAutoDriving: id => windowMocks.autoDriving === id ? 'user' : null },
-    '@/lib/auto-queue': compile('../src/lib/auto-queue.ts', { './api-response.ts': compile('../src/lib/api-response.ts', {}) }, { Date }),
+    '@/lib/auto-queue': compile('../src/lib/auto-queue.ts', {
+      './auto-outcome.ts': compile('../src/lib/auto-outcome.ts', { './api-response.ts': api }), './api-response.ts': api,
+    }, { Date }),
     '@/lib/auto-mode': { useAutoMode: () => ({ enabled: Boolean(windowMocks.autoMode), setEnabled() {} }),
       useAutoQueue: () => ({ items: windowMocks.autoQueue ?? [], change: update => { windowMocks.autoQueue = update(windowMocks.autoQueue ?? []); } }),
       useAutoStage: () => windowMocks.autoStage ?? null, useAutoLane: id => windowMocks.autoStage?.lanes.find(lane => lane.id === id) ?? null, releaseAutoItem: (...released) => windowMocks.releaseAutoItem?.(...released),
@@ -2116,6 +2118,7 @@ test('a failed observation back in the auto queue is opened as waiting to run ag
   assert.equal(step().props.queued, false);
   assert.ok(row().includes('Open for details'));
   queue.autoRetrying = new Set(['night']);
+  queue.autoQueue = [{ id: 'night', state: 'waiting' }];
   //switch off means retry by hand
   assert.equal(step().props.queued, false);
   queue.autoMode = true;
@@ -2138,25 +2141,26 @@ test('failed measurements keep their diagnostics and invalid times stay separate
     return [pill.props.children, pill.props.title, tree.find(node => node.type === 'AutoQueueRow').props.bad];
   };
   const failed = error => ({ id: 'night', state: 'failed', progress: 60, sourceName: 'night.zip', target: 'TRAPPIST-1 e', createdAt: '2026-12-17T00:00:00Z', updatedAt: '2026-12-17T00:00:00Z', artifacts: [], message: 'EXOTIC stopped', error });
-  assert.deepEqual(row(failed('No usable target measurement was found in any retained frame.')), ['failed', 'Target not measurable', 'Target not measurable']);
-  assert.deepEqual(row(failed('EXOTIC lost the target star in 12 of 60 frames.')), ['failed', 'Target lost', 'Target lost']);
+  assert.deepEqual(row(failed('No usable target measurement was found in any retained frame.')), ['waiting', 'Target not measurable', 'Target not measurable']);
+  assert.deepEqual(row(failed('EXOTIC lost the target star in 12 of 60 frames.')), ['waiting', 'Target lost', 'Target lost']);
   for (const [error, progress, label] of [
     ['QhullError: QH6154 Qhull precision error: Initial simplex is flat', 24, 'Limb darkening unavailable'],
     ['Failed to find a solution in 10000 loops', 76, 'Orbit fit failed'],
     ['Retained science frames have different GAIN; reduce each detector/filter group separately.', 19, 'Mixed detector gains'],
-  ]) assert.deepEqual(row({ ...failed(error), progress }), ['failed', label, label]);
+  ]) assert.deepEqual(row({ ...failed(error), progress }), ['waiting', label, label]);
   assert.deepEqual(row(failed('Frame has invalid exposure timing metadata.')), ['bad data', 'Frame times unusable', 'Frame times unusable']);
   assert.deepEqual(row(failed('The browser science worker stopped. Retry to restore the observation.')), ['failed', undefined, null]);
   assert.deepEqual(row({ ...failed(null), state: 'ready' }), ['ready', undefined, null]);
   for (const stop of [{ state: 'review' }, { state: 'failed', exhausted: true }]) {
     queue.autoQueue = [{ id: 'night', ...stop }];
-    assert.deepEqual(row({ ...failed(null), state: 'ready' }), ['failed', undefined, null]);
+    assert.deepEqual(row({ ...failed(null), state: 'ready' }), ['waiting', undefined, null]);
     assert.deepEqual(row({ ...failed(null), state: 'succeeded' }), ['succeeded', undefined, null]);
   }
   queue.autoQueue = [];
   //back in queue so stops saying failed
   queue.autoRetrying = new Set(['night']);
-  assert.deepEqual(row(failed('This complete sequence needs about 1.5 GB free for import, review and reduction; 1.4 GB is available.')), ['ready', undefined, null]);
+  queue.autoQueue = [{ id: 'night', state: 'waiting' }];
+  assert.deepEqual(row(failed('This complete sequence needs about 1.5 GB free for import, review and reduction; 1.4 GB is available.')), ['waiting', undefined, null]);
   assert.deepEqual(row({ ...failed(null), state: 'succeeded' }), ['succeeded', undefined, null]);
   //auto opening it so pill shows running
   queue.autoOpening = new Set(['night']);

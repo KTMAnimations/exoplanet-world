@@ -950,7 +950,7 @@ test('Auto skips star selection only for verified archive timing misses', async 
     { options: { jobSourceName: 'LCO-night.zip' } }, { midpoint: first - .2 },
     { late: true, candidate: { status: 'overlap', windows: [[last + .2, last + .4]] } }]) {
     const result = await check(input);
-    assert.equal(result.bad, 'No transit in these frames', JSON.stringify([input, result]));
+    assert.equal(result.bad, input.late ? 'No transit in these frames' : 'Transit outside observing window', JSON.stringify([input, result]));
   }
   for (const input of [{ midpoint: edge - 1 / 86400 }, { midpoint: last + 30 / 1440 }, { midpoint: first - 30 / 1440 },
     { midpoint: last - 15 / 1440 }, { candidate: { status: 'uncertain', windows: null } }, { companion: true },
@@ -982,12 +982,13 @@ test('Auto skips confirmed empty transit windows for archive observations only',
     const review = { ...selectionReview, frames, excluded_frames: [] };
     const ui = selectionHarness(new Map(), { auto: true, execution: 'browser', headless: true, jobSourceName: source + '-night.zip', review,
       planetResponse: () => Response.json({ planets: [{ name }] }),
+      publishedResponse: () => Response.json({ events: [], paired: null, verifiedEphemeris: ['NOIRLab', 'uploaded'].includes(source) ? ephemeris : null }),
       timingResponse: () => Response.json({ planet: null, candidates: [{ name, status: 'outside', windows: [] }],
         ephemerides: { [name]: ephemeris } }) });
     await ui.settle();
     await ui.tick(1000);
     const { decision } = ui.node('AutoReview').props;
-    assert.equal(decision.bad, source === 'uploaded' ? undefined : 'Too little transit coverage', JSON.stringify(decision));
+    assert.equal(decision.bad, source === 'uploaded' ? undefined : source === 'NOIRLab' ? 'Transit between observing blocks' : 'Too little transit coverage', JSON.stringify(decision));
     ui.cleanup();
   }
 });
@@ -2611,5 +2612,51 @@ test('mixed LCO gains only keep one independently adequate group and preserve ma
       }
       assert.deepEqual(ui.starts, []);
     } finally { ui.cleanup(); }
+  }
+});
+
+test('Liverpool alignment recovery uses the first retained frame and clears only automatic star choices', async () => {
+  const draft = { ...selectionDraft, reference: 'c', index: 2, comparisonInputs: ['', ''] };
+  const frames = selectionReview.frames.map((f, i) => ({ ...f, observed_at: new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString() }));
+  const review = { ...selectionReview, telescope: 'Liverpool Telescope', frames };
+  const options = { auto: true, headless: true, execution: 'browser', jobSourceName: 'Liverpool-night.zip', reviewedBy: 'auto',
+    recovery: 'first', review, planetResponse: () => Response.json({ planets: [{ name: 'K2-31 b' }] }),
+    timingResponse: () => Response.json({ planet: 'K2-31 b', candidates: [] }) };
+  const open = async (change = {}, edits = {}) => {
+    const ui = selectionHarness(new Map([[reviewDraftKey('job', 'rev'), JSON.stringify({ ...draft, ...edits })]]), { ...options, ...change });
+    await ui.settle();
+    await ui.tick(1000);
+    const driver = () => ui.node('AutoReview').props;
+    for (const step of ['frames', 'siblings']) {
+      if (driver().decision.step === step) {
+        driver().onStep(step);
+        await ui.settle();
+      }
+    }
+    return { ui, driver };
+  };
+  const { ui, driver } = await open();
+  for (const step of ['realign', 'stars']) {
+    assert.equal(driver().decision.step, step, JSON.stringify(driver().decision));
+    driver().onStep(step);
+    await ui.settle();
+  }
+  assert.equal(ui.node('ReferenceAids').props.reference.reference_file, 'a');
+  ui.pagehide();
+  const saved = ui.draft();
+  assert.deepEqual(saved.targetInputs, ['', '']);
+  assert.deepEqual(saved.comparisons, []);
+  assert.deepEqual(ui.starts, []);
+  ui.cleanup();
+  for (const [change, edits] of [[{ reviewedBy: 'person' }], [{ jobSourceName: 'other.zip' }], [{}, { comparisonInputs: ['4', '8'] }],
+    [{ review: { ...review, frames: [frames[1], frames[0], frames[2]] } }], [{ review: selectionReview }],
+    [{}, { reference: 'a', index: 0 }]]) {
+    const kept = await open(change, edits);
+    assert.equal(kept.driver().decision.kind, 'blocked', JSON.stringify(kept.driver().decision));
+    assert.match(kept.driver().decision.message, /Check the saved selection/);
+    kept.ui.pagehide();
+    assert.deepEqual(kept.ui.draft().comparisons, draft.comparisons);
+    assert.deepEqual(kept.ui.starts, []);
+    kept.ui.cleanup();
   }
 });

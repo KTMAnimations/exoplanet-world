@@ -6,6 +6,9 @@ import type { JobRecord } from "./jobs.ts";
 import { isCandidate } from "./planet-parameters.ts";
 import { reductionProgress } from "./reduction-progress.ts";
 import { canPrefetchArchive } from "./reduction-execution.ts";
+import { autoOutcome, autoQueueCounts, confirmedBadData, needsReview, retryableFailure } from "./auto-outcome.ts";
+
+export { autoQueueCounts, retryableFailure };
 
 //queue entry states
 export type AutoQueueState = "waiting" | "working" | "done" | "review" | "failed";
@@ -34,7 +37,7 @@ export type AutoQueueItem = {
   reviewReason?: string;
   exhausted?: boolean;
   //one fresh automatic selection
-  recovery?: "reference" | "coverage" | "mask" | "registration" | "locate" | "gain";
+  recovery?: "reference" | "first" | "coverage" | "mask" | "registration" | "locate" | "gain";
   annularChecked?: boolean;
   ringFitChecked?: boolean;
   alternateChecked?: boolean;
@@ -241,12 +244,7 @@ export const withoutStallNote = (note: string | undefined) => {
 //add auto choice once
 export const appendAutoNote = (existing: string | undefined, note: string | undefined) => !note || existing?.includes(note) ? existing : existing ? `${existing} · ${note}` : note;
 
-//forget stops so they retry
-export const retryStoppedAuto = (items: AutoQueueItem[]) => items.some(item => !item.exhausted && (item.state === "review" || item.state === "failed"))
-  ? items.filter(item => item.exhausted || item.state !== "review" && item.state !== "failed") : items;
-
-//rerun failed items except bad data
-export const retryableFailure = (item: AutoQueueItem | AutoImport) => item.state === "failed" && !item.bad && !item.exhausted;
+//keep protected work when resuming
 export const retryFailedAuto = (items: AutoQueueItem[]): AutoQueueItem[] => items.some(retryableFailure)
   ? items.map(item => retryableFailure(item) ? { id: item.id, name: item.name, addedAt: item.addedAt, execution: item.execution, state: "waiting" } : item) : items;
 //same for datasets the server refused
@@ -262,9 +260,6 @@ export function retryFailedImports(items: AutoImport[]): AutoImport[] {
   });
 }
 
-//stops only a person can clear
-const PERSON_STOPS = /^(Connect your AAVSO observer code\.|Choose the observation filter\.|Planet not identified\.|Insufficient candidate information: |NASA classifies this object as a false positive|Open this report to refit it\.|Left for you to review\.|Stopped\.|Open on another browser or device\.|The copy in this browser was lost )/;
-const needsReview = (note: string) => note === detectorGainReview || note === limbReview || note === orbitReview || PERSON_STOPS.test(note);
 const CANDIDATE_STOP = /^Insufficient candidate information: /;
 //stops meaning frames give no light curve
 const DATA_STOPS: [RegExp, string][] = [
@@ -307,22 +302,10 @@ export function autoReviewStop(status: { message: string; bad?: string; candidat
   return stops >= runs ? { state: "failed", note: status.message } : { state: "waiting", note: status.message, stops: stops + 1, retriedAt: now };
 }
 
-export function autoQueueCounts(items: AutoQueueItem[]) {
-  const count = (state: AutoQueueState) => items.filter(item => item.state === state).length;
-  const bad = items.filter(item => item.state === "failed" && item.bad).length;
-  return { waiting: count("waiting"), working: count("working"), done: count("done"), failed: count("failed") - bad + count("review"), bad };
-}
-
 //queue summary counts for banner
 export function autoQueueSummary(items: AutoQueueItem[], imports: AutoImport[], submitted: ReadonlySet<string> = new Set()) {
-  const counts = autoQueueCounts(items.filter(item => item.state !== "done" || !submitted.has(item.id)));
-  //unimported dataset waits its turn
-  const toImport = imports.filter(item => item.state === "waiting").length;
-  const notImported = imports.filter(retryableFailure).length;
-  counts.failed += imports.filter(item => item.state === "review" || item.exhausted).length;
-  counts.bad += imports.filter(item => item.state === "failed" && item.bad).length;
-  const parts = ([[counts.waiting + toImport, "waiting"],
-    [counts.failed, "failed"], [counts.bad, "bad data"], [notImported, "not imported"]] as const).filter(([count]) => count);
+  const counts = autoQueueCounts(items.filter(item => item.state !== "done" || !submitted.has(item.id)), imports);
+  const parts = ([[counts.waiting, "waiting"], [counts.failed, "failed"], [counts.bad, "bad data"]] as const).filter(([count]) => count);
   return parts.map(([count, label]) => `${count} ${label}`).join(" · ");
 }
 
@@ -385,7 +368,8 @@ const DATA_FAILURES: [RegExp, string][] = [
   [/EXOTIC lost the target star in \d+ of \d+ frames/, "Target lost"],
   [/Fewer than \d+ usable measurements remain/, "Too few usable measurements"],
   [/Flux, uncertainty and airmass must be positive/, "Unusable measurements"],
-  [/EXOTIC needs at least \d+ retained science frames|At least five frames are needed/, "Too few frames"],
+  [/EXOTIC needs at least \d+ retained science frames/, "Too few usable frames"],
+  [/At least five frames are needed/, "Too few frames"],
   [/missing an observation timestamp|invalid exposure timing metadata/, "Frame times unusable"],
 ];
 const PERSON_FAILURES = /no transiting-planet parameter row|Insufficient candidate information: |Report lacks refit metadata|requires comma-separated BJD_TDB|Ambiguous NASA target|Connect your AAVSO observer code/;
@@ -394,11 +378,12 @@ export function autoFailure(job: Pick<JobFacts, "error" | "message" | "sourceNam
   const text = job.error ?? "";
   const issue = fitIssue(job);
   if (issue) return { kind: "person", note: issue.message };
-  if (archiveProviderOf(job.sourceName) === "lco" && text.includes("Could not align the star-selection frame with the earliest retained frame."))
+  if (text.includes("Could not align the star-selection frame with the earliest retained frame.")
+      && (archiveProviderOf(job.sourceName) === "lco" || archiveProviderOf(job.sourceName) === "liverpool"))
     return { kind: "data", reason: REFERENCE_ALIGNMENT };
   const data = DATA_FAILURES.find(([pattern]) => pattern.test(text));
   if (data) return { kind: "data", reason: data[1] === "Target not measurable" && /saturated/i.test(note ?? "") ? "Target saturated" : data[1] };
-  if (PERSON_FAILURES.test(text)) return { kind: "person" };
+  if (PERSON_FAILURES.test(text) || needsReview(text)) return { kind: "person" };
   if (scienceRuntimeNeedsReload(text)) return { kind: "reload" };
   if (job.message === "Browser run interrupted") return { kind: "interrupted" };
   return { kind: "retry" };
@@ -419,11 +404,26 @@ const reviewReasons = new Set([
 ]);
 
 export function bulkBadData(job: JobFacts, queued?: string) {
-  if (!["ready", "failed", "cancelled"].includes(job.state) || job.submission) return null;
-  if (job.state === "failed" && fitIssue(job)) return null;
+  if (!["ready", "failed"].includes(job.state) || job.submission || job.reviewedBy === "person") return null;
+  if (job.state === "failed" && (autoFailure(job).kind === "person" || job.error && !badDataReason(job))) return null;
   const reason = badDataReason(job);
-  if (reviewReasons.has(reason ?? "") || reviewReasons.has(queued ?? "")) return null;
-  return reason ?? queued ?? null;
+  if (reason && queued && reason !== queued) return null;
+  return confirmedBadData(reason ?? queued);
+}
+
+//never infer failure from a pause
+export function observationStop(job: JobFacts, item?: AutoQueueItem, auto = false) {
+  if (job.state !== "ready" && job.state !== "failed") return null;
+  const outcome = item && autoOutcome(item);
+  if (outcome === "working" || item?.state === "waiting")
+    return job.state === "failed" ? "waiting" : null;
+  if (outcome === "bad") return bulkBadData(job, item?.bad) ? "bad data" : "waiting";
+  if (outcome === "waiting" || outcome === "failed") return outcome;
+  if (job.state !== "failed") return null;
+  if (bulkBadData(job)) return "bad data";
+  //only the owning queue offers retry
+  if (auto || needsRoom(job) || deliveryDelayed(job) || autoFailure(job).kind === "person" || badDataReason(job)) return "waiting";
+  return "failed";
 }
 
 const OLDER_STOP = /^(Planet not identified\. Enter the full planet designation\.$|No predicted mid-transit of |These frames end about |NASA’s entry pairs .* use an observation that includes it\.$)/;
@@ -578,10 +578,22 @@ function legacyDwarf(account?: JobFacts | null, local?: JobFacts): account is Jo
       && (!local.sourceName || local.sourceName === account.sourceName));
 }
 
+//retry against the first retained image
+function liverpoolReference(account: JobFacts | null | undefined, local?: JobFacts) {
+  return account?.state === "failed" && account.reviewedBy === "auto" && !account.submission
+    && account.telescope === "Liverpool Telescope" && archiveProviderOf(account.sourceName) === "liverpool"
+    && account.execution?.runtime === "browser" && !!account.execution.attempt
+    && badDataReason(account) === REFERENCE_ALIGNMENT
+    && local?.state === "failed" && !local.sourceUnavailable && !local.submission && local.reviewedBy !== "person"
+    && local.error === account.error && local.sourceName === account.sourceName && local.attempt === account.execution.attempt;
+}
+
 //observation auto mode can take
 export function autoCandidate(job: JobFacts, stored: boolean, device?: string | null, now = Date.now(), account: JobFacts | null = job): boolean {
   if (stored && autoSavePending(job)) return true;
   if (job.sourceName?.toLowerCase().endsWith(".txt")) return false;
+  if (job.state === "failed" && archiveProviderOf(job.sourceName) === "liverpool" && badDataReason(job) === REFERENCE_ALIGNMENT)
+    return stored && liverpoolReference(account, job) && (!account?.execution?.deviceId || account.execution.deviceId === device);
   const issue = job.state === "failed" && fitIssue(job);
   if (issue && issue.kind === "limb") return !!account && legacyDwarf(account, job)
     && (stored && (!account.execution?.deviceId || account.execution.deviceId === device)
@@ -619,7 +631,7 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
     const job = known.local ?? known.account;
     if (!job) return [item];
     const settle = (state: AutoQueueState, note?: string): AutoQueueItem[] => { changed = true; return [{ ...item, state, note }]; };
-    if (job.state === "succeeded") {
+    if (job.state === "succeeded" || known.account?.state === "succeeded") {
       if (item.saving) {
         changed = true;
         return [{ ...item, state: "done", saving: undefined, note: undefined, openAfter: undefined }];
@@ -640,6 +652,16 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
       changed = true;
       return [{ ...item, state: "waiting", dwarfRecovery: true, attempts: 0, retriedAt: undefined,
         exhausted: undefined, note: undefined }];
+    }
+    //recover the original automatic selection once
+    if (item.execution === "browser" && !item.recovery && (known.local || known.stored)
+        && (item.state === "failed" || item.state === "review") && liverpoolReference(known.account, known.local ?? known.saved)
+        && (!known.account?.execution?.deviceId || known.account.execution.deviceId === device)
+        && (item.bad === REFERENCE_ALIGNMENT || item.reviewReason === REFERENCE_ALIGNMENT
+          || item.note === job.error || item.note === `${job.error} Tried ${AUTO_RETRIES + 1} times.`)) {
+      changed = true;
+      return [{ ...item, state: "waiting", recovery: "first", attempts: 0, bad: undefined, reviewReason: undefined,
+        exhausted: undefined, note: undefined, retriedAt: undefined, stops: undefined, checkAt: undefined }];
     }
     if (item.state === "failed" && item.exhausted) return [item];
     //keep silent automatic assignments until recovery
@@ -1036,10 +1058,14 @@ export function autoStep(item: AutoQueueItem, local: JobFacts | undefined, accou
   const issue = !local && account?.state === "failed" && fitIssue(account);
   if (issue && !dwarf && !legacyOrbit(account) && !(issue.kind === "gain" && item.recovery === "gain" && item.lcoMaskRecovery === "pending"))
     return { kind: "settle", state: "review", note: issue.message };
-  if (recovering && account?.state === "succeeded") return { kind: "settle", state: "done" };
+  if (account?.state === "succeeded" && (recovering || local?.state === "failed")) return { kind: "settle", state: "done" };
   if (recovering && (account?.state === "cancelled" || account?.submission || local?.submission
       || account?.reviewedBy === "person" || local?.reviewedBy === "person"))
     return { kind: "settle", state: "review", note: "Left for you to review." };
+  if (item.recovery === "first" && !item.attempts && local?.state === "failed")
+    return item.execution === "browser" && liverpoolReference(account, local) && (!account?.execution?.deviceId || account.execution.deviceId === device)
+      ? { kind: "restore", count: "attempts" }
+      : { kind: "settle", state: "review", note: "Left for you to review. Check the saved selection before retrying." };
   if (item.execution === "browser" && local?.state === "failed" && !local.submission && local.reviewedBy !== "person"
       && !local.sourceUnavailable && !item.attempts && (dwarf || fitIssue(local)?.kind === "orbit" && legacyOrbit(account)))
     return { kind: "restore", count: "attempts" };
@@ -1286,6 +1312,7 @@ export function autoImportOutcome<Job extends { id: string }>(status: number, bo
     return { kind: "later", message, outage: true, capacity: true };
   //wait while server downloads other nights
   if (status === 409 && fields?.busy) return { kind: "later", hold: true, message: message || "The server has no room for another import yet." };
+  if (status === 409 && needsReview(message)) return { kind: "failed", message };
   //keep place and retry later
   if (status === 409) return { kind: "later", message: message || "The server has no room for another import yet." };
   if (autoRetryLater(status, message)) return { kind: "later", message: message || "Service unavailable. Try again shortly.", outage: true };
@@ -1333,7 +1360,8 @@ export function autoActivity({ items, imports, lanes, serverImports, importing, 
   const waiting = items.filter(item => item.state === "waiting").length, working = open.length - waiting;
   const toImport = imports.filter(pick => pick.state === "waiting").length;
   const total = items.length + imports.length;
-  const settled = items.length - open.length + imports.length - toImport;
+  const counts = autoQueueCounts(items, imports);
+  const settled = counts.done + counts.bad;
   const partial = lanes.reduce((sum, lane) => sum + Math.min(Math.max(lane.percent ?? 0, 0), 100) / 100, 0);
   const percent = total ? Math.min(100, 100 * (settled + Math.min(partial, working)) / total) : null;
   if (elsewhere) return { line: "Running in another tab.", percent, active: false };
@@ -1351,6 +1379,8 @@ export function autoActivity({ items, imports, lanes, serverImports, importing, 
     : waiting ? "Starting the next observation"
     : toImport && !imports.some(autoImportReady) ? "Waiting to retry imports"
     : toImport && importNote ? `Next import waits: ${importNote}`
+    : !active && counts.failed ? "Retry available"
+    : !active && counts.waiting ? "Waiting for recovery"
     : !active ? "Queue finished" : toImport ? "Starting the next import" : "Working";
   return { line, percent, active };
 }

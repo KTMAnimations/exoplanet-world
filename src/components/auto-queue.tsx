@@ -15,8 +15,9 @@ import type { ReductionSelection } from "@/lib/reduction-selection";
 import { reductionProgress } from "@/lib/reduction-progress";
 import { saveExecutionChoice } from "@/lib/reduction-execution";
 import { navigateInPlace } from "@/lib/in-place-navigation";
-import { AUTO_IMPORT_ENDPOINT, NOIRLAB_RETRY_VERSION, autoOpenFailure, autoRetryLater, autoDiskBudget, autoDiskNeed, fitAutoDisk, autoDownloadAhead, appendAutoNote, autoOpeningMessage, withoutStallNote, autoQueueProgress, autoProgressTasks, autoCandidate, autoReclaims, autoImportOutcome, autoReady, autoStep, autoWeight, currentAutoItems, enqueueAuto, retryFailedAuto, retryFailedImports, retryableFailure, resolveAutoQueue, removeAutoImport, retryStoppedAuto,
+import { AUTO_IMPORT_ENDPOINT, NOIRLAB_RETRY_VERSION, autoOpenFailure, autoRetryLater, autoDiskBudget, autoDiskNeed, fitAutoDisk, autoDownloadAhead, appendAutoNote, autoOpeningMessage, withoutStallNote, autoQueueProgress, autoProgressTasks, autoCandidate, autoReclaims, autoImportOutcome, autoReady, autoStep, autoWeight, currentAutoItems, enqueueAuto, retryFailedAuto, retryFailedImports, retryableFailure, resolveAutoQueue, removeAutoImport,
   autoDownloadTurn, autoRetryPause, autoSavePending, autoImportBody, autoImportReady, autoImportPause, heldSourceCount, remainingImportPause, settleCatalogCheck, recheckImports, settleAutoImport, updateAutoItem, type AutoFacts, type AutoImportProvider, type AutoQueueItem } from "@/lib/auto-queue";
+import { autoOutcome } from "@/lib/auto-outcome";
 import { backgroundTimeout } from "@/lib/background-timer";
 import { noteAutoImported, reportAutoReview, useBrowserDevice, setAutoHost, setAutoImportStage, setAutoLaneStage, setAutoQueueStage, useAutoCapacity, useAutoHost, useAutoImports, useAutoLane, useAutoMode, useAutoQueue, useAutoMoving, useAutoReviewMessage, useAutoStage, useSiteUpdating } from "@/lib/auto-mode";
 import { setConcurrentObservations } from "@/lib/local-compute-budget";
@@ -557,7 +558,7 @@ export function AutoQueueStatus({ userId, jobs, away = false }: { userId?: strin
   const stage = useAutoStage();
   const updating = useSiteUpdating(), moving = useAutoMoving();
   if (!userId) return null;
-  //bad data is not offered again
+  //match the retry action exactly
   const failed = items.some(retryableFailure) || imports.some(retryableFailure);
   //heading switch already shows auto mode
   if (!items.some(item => item.state !== "done") && !imports.length) return null;
@@ -565,9 +566,10 @@ export function AutoQueueStatus({ userId, jobs, away = false }: { userId?: strin
   const open = items.some(item => item.state === "waiting" || item.state === "working") || imports.some(item => item.state === "waiting");
   //switch off pauses queue it keeps
   const active = enabled && activity.active;
+  const held = failed || items.some(item => autoOutcome(item) === "waiting") || imports.some(pick => autoOutcome(pick) === "waiting");
   return <section className={`auto-banner${active ? " auto-banner--active" : ""}`} role="status" aria-live="polite">
     <div className="auto-banner__head">
-      {!enabled ? <CirclePause aria-hidden="true" /> : active ? <LoaderCircle className="spin" aria-hidden="true" /> : <CheckCircle2 aria-hidden="true" />}
+      {active ? <LoaderCircle className="spin" aria-hidden="true" /> : !enabled || held ? <CirclePause aria-hidden="true" /> : <CheckCircle2 aria-hidden="true" />}
       <strong>Auto mode</strong><span>{summary}</span>
       <span className="auto-banner__actions">
         {away && <Link href="/observations" onClick={event => navigateInPlace(event, "/observations")}>Observations<NavigationProgress /></Link>}
@@ -595,30 +597,28 @@ export function useAutoOpening(): ReadonlySet<string> {
   return useMemo(() => stage?.lanes.length ? new Set(stage.lanes.map(lane => lane.id)) : NONE, [stage]);
 }
 
-//observations closed for unusable data
-export function useAutoBad(userId: string | undefined): ReadonlyMap<string, string> {
-  const { items } = useAutoQueue(userId);
-  return useMemo(() => new Map(items.flatMap(item => item.state === "failed" && item.bad ? [[item.id, item.bad] as const] : [])), [items]);
-}
-
 //queued datasets with no observation yet
 export function useAutoPickCount(userId: string | undefined, badOnly = false) {
   const { items } = useAutoImports(userId);
-  return badOnly ? items.filter(item => item.bad).length : items.length;
+  return badOnly ? items.filter(item => autoOutcome(item) === "bad").length : items.length;
 }
 
 //queued archive datasets shown as rows
 export function AutoPickRows({ userId, badOnly }: { userId: string; badOnly?: boolean }) {
   const { items, change } = useAutoImports(userId);
   //newest first like observations
-  return <>{items.filter(item => badOnly === undefined || Boolean(item.bad) === badOnly).reverse().map(item => <div key={item.key} className="observation-row observation-row--pick">
-    <span className={`job-state job-state--${item.state === "waiting" ? "queued" : "failed"}`}>{item.bad ? "bad data" : item.state === "review" || item.exhausted ? "failed" : item.state === "failed" ? "not imported" : "queued"}</span>
+  return <>{items.filter(item => badOnly === undefined || (autoOutcome(item) === "bad") === badOnly).reverse().map(item => {
+    const outcome = autoOutcome(item);
+    const label = item.state === "waiting" ? "queued" : outcome === "bad" ? "bad data" : outcome;
+    return <div key={item.key} className="observation-row observation-row--pick">
+    <span className={`job-state job-state--${outcome === "waiting" ? "queued" : "failed"}`}>{label}</span>
     <div><strong>{item.name}</strong><small>{ARCHIVE_NAME[item.provider]}{item.night ? ` · ${item.night}` : ""}</small>
-      {item.state !== "waiting" ? <small className="auto-queue-line auto-queue-line--stopped">{item.note}</small> : <small className="auto-queue-line">{item.checkAt ? "Waiting to retry import" : "In the auto queue"}</small>}</div>
+      {item.state !== "waiting" ? <small className="auto-queue-line auto-queue-line--stopped">{item.note || item.bad || "Import paused"}</small> : <small className="auto-queue-line">{item.checkAt ? "Waiting to retry import" : "In the auto queue"}</small>}</div>
     <span>{item.frames ? `${item.frames} frames` : ""}</span><time>{new Date(item.addedAt).toLocaleDateString()}</time>
     <button type="button" className="observation-row__remove" aria-label={`Remove ${item.name}${item.night ? `, ${item.night},` : ""} from the queue`} title="Remove from the queue"
       onClick={() => change(list => removeAutoImport(list, item.key))}><X /></button>
-  </div>)}</>;
+  </div>;
+  })}</>;
 }
 
 //observation's place in auto queue
@@ -635,10 +635,10 @@ export function AutoQueueRow({ item, enabled, bad }: { item?: AutoQueueItem; ena
     {live && live.percent !== null && <span className="run-meter auto-queue-meter" role="progressbar" aria-label={live.message} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(live.percent)}><i style={{ width: `${live.percent}%` }} /></span>}
   </>;
   //row label says bad data already
-  if (item.state === "failed" && item.bad) return <small className="auto-queue-line auto-queue-line--stopped">{item.bad}{item.note ? `: ${item.note}` : ""}</small>;
-  if (item.state === "review" || item.exhausted) {
-    const reason = item.note || item.reviewReason || bad;
-    return reason ? <small className="auto-queue-line auto-queue-line--stopped">{reason}</small> : null;
+  if (autoOutcome(item) === "bad") return <small className="auto-queue-line auto-queue-line--stopped">{item.bad}{item.note ? `: ${item.note}` : ""}</small>;
+  if (autoOutcome(item) === "waiting") {
+    const reason = item.note || item.reviewReason || item.bad || bad || "Waiting for recovery";
+    return <small className="auto-queue-line auto-queue-line--stopped">{reason}</small>;
   }
   return <small className="auto-queue-line auto-queue-line--stopped">Auto mode failed{item.note ? `: ${item.note}` : ""}</small>;
 }
@@ -667,5 +667,5 @@ export function AutoModeSwitch({ userId }: { userId: string }) {
   const { enabled, setEnabled } = useAutoMode();
   const { change } = useAutoQueue(userId);
   return <label className="auto-switch"><input type="checkbox" role="switch" checked={enabled}
-    onChange={event => { if (event.target.checked) change(retryStoppedAuto); setEnabled(event.target.checked); }} />Auto mode</label>;
+    onChange={event => { if (event.target.checked) change(retryFailedAuto); setEnabled(event.target.checked); }} />Auto mode</label>;
 }

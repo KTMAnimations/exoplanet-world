@@ -896,9 +896,12 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const samePlanet = planetChoice?.source !== "manual" || archiveName === planetCatalogKey(planetName)
     || planetCatalogKey(job.target ?? "") === planetCatalogKey(planetName)
       && (!archiveName || archiveName === planetCatalogKey(catalogHost(planetName) ?? ""));
-  const recovering = automaticLco && recovery && (recovery === "reference" || !manualParameters && (!chosenMidTransit || settings?.mid_transit_source)
-    && (samePlanet || recovery === "mask"));
-  const realign = recovering && (recovery === "reference" || recovery === "locate") && !realigned;
+  const firstRecovery = recovery === "first" && auto && headless && execution === "browser" && job.reviewedBy === "auto"
+    && job.sourceName?.startsWith("Liverpool-") && !manualParameters && samePlanet && !comparisonInputs.some(Boolean)
+    && (!chosenMidTransit || !!settings?.mid_transit_source);
+  const recovering = firstRecovery || automaticLco && recovery && recovery !== "first"
+    && (recovery === "reference" || !manualParameters && (!chosenMidTransit || settings?.mid_transit_source) && (samePlanet || recovery === "mask"));
+  const realign = recovering && (firstRecovery || recovery === "reference" || recovery === "locate") && !realigned;
   const verifyMasks = Boolean(recovering && (recovery === "mask" || recovery === "reference" && realigned));
   const register = recovering && recovery === "registration" && !alignment;
   //recompute the same publication's transit
@@ -1225,7 +1228,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     && solution.width === aidReference.width && solution.height === aidReference.height
     && solution.catalog_state === "ready" && !solution.catalog_retry_at
     && solution.markers && !solution.markers.some(marker => marker.kind === "catalog-target");
-  const alternateReference = reference && !frameChecksIncomplete && (realign && step === "frames" || missingLcoTarget && !realigned)
+  const alternateReference = firstRecovery ? retained[0]?.path
+    : reference && !frameChecksIncomplete && (realign && step === "frames" || missingLcoTarget && !realigned)
     ? preferredCentralReference(reviewedFrames, [...excluded, reference.path, ...retainedWarnings.map(item => item.path)]) : null;
   const masks = verifyMasks ? targetMaskSelection(retained.map(frame => frame.path), currentTargetCheck?.sequence) : null;
   const matchedFiles = new Set(alignmentFiles.filter(path => currentTargetCheck?.aligned?.includes(path)));
@@ -1277,6 +1281,11 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       return wait(framePreparation?.total ? `Checking frames ${framePreparation.completed} of ${framePreparation.total}` : "Checking frames", 20 * 60_000, "Frame checks stopped making progress.");
     };
     if (recovering && frameChecksIncomplete) return waitForFrames();
+    //solve directly on the first image
+    if (firstRecovery && !realigned && (!reference || alternateReference === reference.path || frameReviewError || retainedWarnings.length
+        || keptTimes.length !== retained.length || keptTimes.some((time, i) => !Number.isFinite(Date.parse(time))
+          || i > 0 && Date.parse(time) <= Date.parse(keptTimes[i - 1]))))
+      return stop("Left for you to review. Check the saved selection before retrying.");
     if (register || alignment?.timing) {
       if (publishedKey && publishedTransit?.key !== publishedKey)
         return wait("Checking published transit times", 2 * 60_000, "Could not check published transit times.");
@@ -1303,11 +1312,20 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     if (!register && tooShort && transitUnusable) return unusable(transitUnusable.bad, transitUnusable.note);
     const archiveTiming = headless && isArchiveSource(job.sourceName) && keptTimes.length === retained.length
       && !ownParameters && !chosenMidTransit && !pairedTransit && siblingTiming?.revision === review.revision ? siblingTiming : null;
+    const verified = publishedKey && publishedTransit?.key === publishedKey && publishedTransit.verifiedEphemeris;
+    const verifiedTiming = verified && catalogEphemeris && verified.published === undefined
+      && verified.period === catalogEphemeris.period && verified.tranmid === catalogEphemeris.tranmid
+      && verified.duration === catalogEphemeris.duration && verified.periodUncertainty === catalogEphemeris.periodUncertainty
+      && verified.tranmidUncertainty === catalogEphemeris.tranmidUncertainty;
+    //exclude partial or edited sequences
+    const fullSequence = verifiedTiming && !excluded.length && keptTimes.length === review.frames.length
+      && job.reviewedBy !== "person" && planetChoice?.source !== "manual" && !manualParameters;
     if (archiveTiming && !register) {
       const candidate = archiveTiming.match.candidates.find(candidate => planetCatalogKey(candidate.name) === planetCatalogKey(planetName));
       if (publishedKey && publishedTransit?.key === publishedKey && !forecastTransit
           && transitBetweenVisits(keptTimes, catalogEphemeris, candidate)) {
-        return unusable("Too little transit coverage", "The predicted transit falls entirely between observing blocks.");
+        return unusable(fullSequence && archiveTiming.match.candidates.length === 1 ? "Transit between observing blocks" : "Too little transit coverage",
+          "The predicted transit falls entirely between observing blocks.");
       }
       if (job.sourceName?.startsWith("MicroObservatory-") && excluded.length && transitLostToGap(keptTimes, catalogEphemeris, candidate)) {
         return unusable("Too little transit coverage", "A gap in the retained frames covers nearly the entire predicted transit.");
@@ -1343,10 +1361,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
           && transitUnusable && transitTiming && !transitTiming.inside && !transitTiming.partial
           && spanStart !== undefined && spanEnd !== undefined && catalogEphemeris
           && missesArchiveTransit(spanStart, spanEnd, catalogEphemeris, archiveTiming.match.candidates[0], excluded.length > 0)) {
-        const verified = publishedTransit?.key === publishedKey && publishedTransit.verifiedEphemeris;
-        if (verified && verified.published === undefined && verified.period === catalogEphemeris.period && verified.tranmid === catalogEphemeris.tranmid
-            && verified.duration === catalogEphemeris.duration && verified.periodUncertainty === catalogEphemeris.periodUncertainty
-            && verified.tranmidUncertainty === catalogEphemeris.tranmidUncertainty) return unusable(transitUnusable.bad, transitUnusable.note);
+        if (verifiedTiming) return unusable(fullSequence ? "Transit outside observing window" : transitUnusable.bad, transitUnusable.note);
         if (savedReference && publishedTransit?.key !== publishedKey)
           return wait("Checking published transit times", 2 * 60_000, "Could not check published transit times.");
       }
@@ -1366,7 +1381,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       if (mixedGain) return stop(detectorGainReview);
       if (!reference) return stop("No frame can serve as the reference image.");
       if (realign) return alternateReference
-        ? { kind: "act", step: "realign", key: "realign", message: "Trying a different reference frame", note: "Selected a new reference after losing the target" }
+        ? { kind: "act", step: "realign", key: "realign", message: "Trying a different reference frame",
+          note: firstRecovery ? "Using the first retained image for star selection" : "Selected a new reference after losing the target" }
         : unusable("Target lost", "No other clear reference frame is available.");
       return { kind: "act", step: "stars", key: `stars:${excluded.length}`, message: "Opening star selection" };
     }

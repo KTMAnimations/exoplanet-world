@@ -79,7 +79,7 @@ async def main():
                 posts['open'] -= 1
                 if posts['refuse']:
                     posts['refuse'] -= 1
-                    return await route.fulfill(status=409, body='The worker queue is full. Try importing in a moment.')
+                    return await reply({'busy': True, 'error': 'The worker queue is full. Try importing in a moment.'}, 409)
                 run = request.post_data_json['runId']
                 jobid = f'88888888-8888-4888-8888-{int(run.split("-")[1]):012d}'
                 jobs[jobid] = dict(id=jobid, sourceName=f'MicroObservatory-{run}.zip', sourceSize=0, state='queued', progress=3, message='Downloading frames', target=f'Night {run}',
@@ -207,10 +207,10 @@ async def main():
                 await page.screenshot(path=str(args.output / 'picks-after.png'), full_page=True)
                 #failed imports stay until retried
                 stuck = [list(jobs)[2], list(jobs)[4]]
-                space = 'This complete sequence needs about 1.5 GB free for import, review and reduction; 1.4 GB is available.'
-                for jobid in stuck: jobs[jobid].update(state='failed', message='Import failed', error=space)
+                interrupted = 'The download ended before all frames arrived.'
+                for jobid in stuck: jobs[jobid].update(state='failed', message='Import failed', error=interrupted)
                 await page.evaluate("""([key, ids, note]) => localStorage.setItem(key, JSON.stringify(JSON.parse(localStorage.getItem(key)).map(item => ids.includes(item.id) ? { ...item, state: 'failed', note, attempts: 2 } : item)))""",
-                                    [f"exoplanet-world:auto-queue:2:{user['id']}", stuck, space + ' Tried 3 times.'])
+                                    [f"exoplanet-world:auto-queue:2:{user['id']}", stuck, interrupted + ' Tried 3 times.'])
                 await page.reload()
                 line = page.locator('.auto-banner')
                 await page.wait_for_function("() => /2 failed · 2 bad data/.test(document.querySelector('.auto-banner')?.innerText ?? '')", timeout=120000)
@@ -223,13 +223,13 @@ async def main():
                 await page.screenshot(path=str(args.output / 'picks-failed.png'), full_page=True)
                 await page.locator('.auto-banner').first.screenshot(path=str(args.output / 'queue-line.png'))
                 await page.get_by_role('button', name='Try failed again', exact=True).click()
-                #failed labels turn ready at once
+                #retries show waiting until running
                 await page.wait_for_function("() => !/ failed/.test(document.querySelector('.auto-banner')?.innerText ?? '')", timeout=30000)
                 after = await page.evaluate(pills)
                 print('Pressed:', await line.inner_text(), '| pills:', after, flush=True)
                 #queue may have started one already
                 pressed = after.split(',')
-                assert (pressed.count('failed'), pressed.count('ready') + pressed.count('running'), pressed.count('bad data')) == (0, 2, 2), after
+                assert (pressed.count('failed'), pressed.count('waiting') + pressed.count('running'), pressed.count('bad data')) == (0, 2, 2), after
                 await page.screenshot(path=str(args.output / 'picks-retried.png'), full_page=True)
                 #opened row matches its list row
                 name = jobs[stuck[1]]['target']
