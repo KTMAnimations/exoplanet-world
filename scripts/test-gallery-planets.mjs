@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { galleryPlanets, matchesGallerySearch, planetBySlug, planetKey, planetListings, planetSummary } from "../src/lib/gallery.ts";
 import { planetCatalogKey, planetNameCondition } from "../src/lib/finder-chart.ts";
 import { readFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
 import vm from "node:vm";
 import ts from "typescript";
 import * as factText from "../src/lib/planet-fact-text.ts";
@@ -453,7 +454,7 @@ test("planet requests reuse verification and display saved listings while a refr
   const files = new Map(), writes = [];
   const card = { target: "WASP-12 b", observerCode: "TEST", secondaryObserverCode: null, dataSource: "LCO" };
   const load = () => {
-    const modules = { "server-only": {}, react: { cache: fn => fn }, "node:path": { join: (...names) => names.join("/") },
+    const modules = { "server-only": {}, react: { cache: fn => fn }, "node:crypto": { randomUUID }, "node:path": { join: (...names) => names.join("/") },
       "node:fs/promises": { readFile: async name => files.get(name), writeFile: async (name, text) => files.set(name, text),
         rename: async (from, to) => { files.set(to, files.get(from)); writes.push(to); } },
       "@/lib/gallery": { galleryCard: value => value, planetListings },
@@ -466,7 +467,7 @@ test("planet requests reuse verification and display saved listings while a refr
       "@/lib/planet-card": card$,
       "@/lib/planet-catalog": { planetCatalog: async () => ({ wasp12b: { type: "Gas Giant", facts: planetFactsFromRow(wasp12) } }) },
     };
-    for (const name of ["gallery-first", "planet-index"]) {
+    for (const name of ["gallery-first", "planet-snapshot", "planet-index"]) {
       const exports = {};
       vm.runInNewContext(ts.transpileModule(readFileSync(new URL(`../src/lib/${name}.ts`, import.meta.url), "utf8"), {
         compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -474,7 +475,7 @@ test("planet requests reuse verification and display saved listings while a refr
         process: { env: { EXOPLANET_WORLD_DATA_ROOT: "/data" }, pid: 7 } });
       modules[`@/lib/${name}`] = exports;
     }
-    return { ...modules["@/lib/gallery-first"], ...modules["@/lib/planet-index"] };
+    return { ...modules["@/lib/gallery-first"], ...modules["@/lib/planet-snapshot"], ...modules["@/lib/planet-index"] };
   };
   const cold = load();
   const index = cold.firstPlanetIndex();
@@ -502,6 +503,49 @@ test("planet requests reuse verification and display saved listings while a refr
   waiting.resolve({ cards: [card, card] });
   assert.equal((await retry).rows[0].count, 2);
   assert.equal(writes.length, 2);
+  at += 16 * 60_000;
+  const background = load();
+  await background.savePlanetSnapshot(planetListings([card, card, card]));
+  assert.equal((await restarted.firstPlanetIndex()).rows[0].count, 3);
+  assert.equal(calls, 3);
+  at += 16 * 60_000;
+  waiting = Promise.withResolvers();
+  const idle = load();
+  const ready = await idle.firstPlanetIndex();
+  assert.equal(ready.rows[0].count, 3);
+  assert.equal(ready.refreshing, true);
+  waiting.resolve({ cards: [card], partial: true });
+  await idle.refreshPlanetIndex();
+  assert.equal(writes.length, 3);
+  at += 20 * 60_000;
+  assert.equal(await idle.planetSnapshot(), undefined);
+});
+
+test("the existing gallery check updates planet listings even without new links", async () => {
+  const cards = [card("WASP-12 b")], saved = [], timers = [], errors = [];
+  const previous = { "wasp-12-b": createHash("sha256").update(JSON.stringify(cards)).digest("hex") };
+  let incomplete = false;
+  const modules = {
+    "node:crypto": { createHash }, "node:fs/promises": { readFile: async () => JSON.stringify(previous) },
+    "node:path": { join: (...names) => names.join("/") }, "@/lib/public-seo": { SITE_URL: "https://example.test" },
+    "@/lib/gallery": { galleryCard: item => item, galleryPlanets, planetListings },
+    "@/lib/gallery-server": { verifiedGallery: async unavailable => { if (incomplete) unavailable(); return cards; } },
+    "@/lib/planet-snapshot": { savePlanetSnapshot: async rows => saved.push(rows) },
+  };
+  const exports = {};
+  vm.runInNewContext(ts.transpileModule(readFileSync(new URL("../src/lib/gallery-indexnow.ts", import.meta.url), "utf8"), {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+  }).outputText, { exports, require: id => modules[id], console: { error: (...args) => errors.push(args) },
+    setTimeout: run => { timers.push(run); return { unref() {} }; },
+    process: { env: { EXOPLANET_WORLD_DATA_ROOT: "/data", NODE_ENV: "production", NEXT_PUBLIC_APP_URL: "https://example.test" } } });
+  exports.startGalleryIndexNow();
+  await timers.shift()();
+  assert.equal(errors.length, 0);
+  assert.deepEqual(saved, [planetListings(cards)]);
+  incomplete = true;
+  await timers.shift()();
+  assert.equal(errors.length, 1);
+  assert.equal(saved.length, 1);
 });
 
 test("the catalog answers at once from what is saved and fills the rest in the background, two at a time", async () => {

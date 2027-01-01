@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { galleryCard, galleryPlanets } from "@/lib/gallery";
+import { galleryCard, galleryPlanets, planetListings } from "@/lib/gallery";
 import { verifiedGallery } from "@/lib/gallery-server";
+import { savePlanetSnapshot } from "@/lib/planet-snapshot";
 import { SITE_URL } from "@/lib/public-seo";
 
 const key = "ce019fd26ad741069df44587ea652eef";
@@ -17,7 +18,10 @@ async function notifyGalleryChanges(stateFile: string) {
   }
 
   //verified records, abort before reporting deletions
-  const planets = galleryPlanets((await verifiedGallery()).map(galleryCard));
+  const verified = await verifiedGallery(() => { throw new Error("Incomplete gallery verification"); });
+  const listings = verified.map(galleryCard);
+  await savePlanetSnapshot(planetListings(listings));
+  const planets = galleryPlanets(listings);
   const current: Record<string, string> = {};
   for (const planet of planets) {
     const cards = planet.cards.slice().sort((a, b) => a.id.localeCompare(b.id));
