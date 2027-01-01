@@ -193,6 +193,52 @@ test("legacy orbit failures get one automatic retry with the new solver", () => 
   assert.equal(autoStep(item("other"), { ...failed, error: "NetworkError" }, failed, true).kind, "restore");
 });
 
+test("old WD 1856 grid failures restore once from browser storage or the archive", () => {
+  const now = Date.parse("2027-01-01T03:00:00Z");
+  const error = "QhullError: QH6154 Qhull precision error: Initial simplex is flat (facet 1 is coplanar with the interior point)";
+  const failed = { state: "failed", progress: 24, error, reviewedBy: "auto", sourceName: "LCO-WD 1856+534 b-2024-08-06.zip",
+    updatedAt: "2026-12-31T16:05:33Z", execution: { runtime: "browser", deviceId: "here", attempt: "old" },
+    inputs: { expired: true, restore: "archive" } };
+  const note = "Limb darkening could not be calculated with the available stellar parameters.";
+  const previous = item("night", { state: "failed", exhausted: true, attempts: 2, note });
+  const recover = (account, entry = previous, local) => resolveAutoQueue([entry], () => ({ account, local, stored: !!local }), now, "here")[0];
+  const retry = recover(failed);
+  assert.equal(retry.state, "waiting");
+  assert.equal(retry.dwarfRecovery, true);
+  assert.equal(retry.exhausted, undefined);
+  assert.equal(recover(failed, retry), retry);
+  assert.equal(autoReady(retry, { account: failed, stored: false }, "here", now), true);
+  assert.equal(autoCandidate(failed, false, "here", now), true);
+  assert.equal(autoStep(retry, undefined, failed, false, "here", now).kind, "reclaim");
+  assert.equal(autoStep(retry, undefined, { ...failed, execution: null, state: "ready" }).kind, "fetch");
+  const account = { ...failed, sourceName: "LCO-WD 1856+534-2023-11-18.zip", inputs: undefined };
+  const local = { ...account, attempt: "old", execution: undefined, updatedAt: undefined };
+  assert.equal(autoCandidate(local, true, "here", now, account), true);
+  assert.equal(autoCandidate(local, true, "elsewhere", now, account), false);
+  assert.equal(recover(account, previous, local).state, "waiting");
+  assert.equal(autoStep(retry, local, account, true, "here").kind, "restore");
+  assert.equal(autoStep(retry, { ...local, sourceUnavailable: true, adoptReceipt: "saved" }, account, true, "here").kind, "recover-archive");
+  assert.equal(autoStep(retry, local, { ...account, state: "succeeded" }, true).state, "done");
+  assert.equal(autoStep(retry, local, { ...account, reviewedBy: "person" }, true).state, "review");
+  const stopped = autoStep({ ...retry, attempts: 1 }, local, account, true);
+  assert.equal(stopped.state, "review");
+  assert.equal(recover(account, { ...previous, ...stopped }, local).state, "waiting");
+  const [again] = parseAutoQueue(JSON.stringify([{ ...retry, ...stopped }]));
+  assert.equal(recover(account, again, local).state, "failed");
+  assert.equal(recover(failed, { ...previous, dwarfRecovery: true }).state, "failed");
+  for (const change of [{ reviewedBy: "person" }, { submission: {} }, { state: "cancelled" }, { execution: null },
+    { sourceName: "LCO-WD 1856+535 b-2024-08-06.zip" }, { updatedAt: "2027-01-01T02:05:00Z" },
+    { inputs: undefined }, { error: "ValueError: WD 1856+534 limb darkening is unavailable for this passband." }]) {
+    const other = { ...failed, ...change };
+    assert.equal(recover(other), previous);
+    if (other.state === "failed") assert.equal(autoCandidate(other, false, "here", now), false);
+  }
+  assert.equal(recover({ ...failed, progress: 25 }), previous);
+  for (const change of [{ reviewedBy: "person" }, { submission: {} }, { attempt: "different" }, { sourceName: "other.zip" }])
+    assert.equal(recover(account, previous, { ...local, ...change }), previous);
+  assert.equal(autoFailure({ progress: 24, error: "WD 1856+534 limb darkening requires stellar parameters and uncertainties." }).kind, "person");
+});
+
 test("older exhausted gain and limb-darkening failures retain their specific cause", () => {
   for (const [progress, error] of [[24, "QhullError: QH6154 Qhull precision error: Initial simplex is flat"],
     [19, "Retained science frames have different GAIN; reduce each detector/filter group separately."]]) {

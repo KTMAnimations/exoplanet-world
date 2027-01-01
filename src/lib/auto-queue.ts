@@ -42,6 +42,7 @@ export type AutoQueueItem = {
   timingChecked?: boolean;
   referenceRechecked?: boolean;
   orbitRecovery?: boolean;
+  dwarfRecovery?: boolean;
   alignmentChecked?: boolean;
   motionChecked?: boolean;
   //times assignment was released and reopened here
@@ -563,11 +564,28 @@ function legacyOrbit(job: JobFacts | undefined) {
     && fitIssue(job)?.kind === "orbit" && Date.parse(job.updatedAt ?? "") < orbitRecoveryCutoff;
 }
 
+//old phoenix failures on wd 1856
+const dwarfCutoff = Date.parse("2027-01-01T02:04:00Z");
+const dwarfNote = "Limb darkening could not be calculated with the available stellar parameters.";
+function legacyDwarf(account?: JobFacts | null, local?: JobFacts): account is JobFacts {
+  return account?.state === "failed" && account.reviewedBy === "auto" && !account.submission
+    && account.execution?.runtime === "browser" && !!account.execution.attempt
+    && /^LCO-WD 1856\+534(?: b)?-\d{4}-\d{2}-\d{2}\.zip$/i.test(account.sourceName ?? "")
+    && !!account.error?.startsWith("QhullError: QH6154 ") && fitIssue(account)?.kind === "limb"
+    && Date.parse(account.updatedAt ?? "") < dwarfCutoff
+    && (!local || local.state === "failed" && local.reviewedBy !== "person" && !local.submission
+      && local.error === account.error && local.progress === 24 && (!local.attempt || local.attempt === account.execution.attempt)
+      && (!local.sourceName || local.sourceName === account.sourceName));
+}
+
 //observation auto mode can take
 export function autoCandidate(job: JobFacts, stored: boolean, device?: string | null, now = Date.now(), account: JobFacts | null = job): boolean {
   if (stored && autoSavePending(job)) return true;
   if (job.sourceName?.toLowerCase().endsWith(".txt")) return false;
   const issue = job.state === "failed" && fitIssue(job);
+  if (issue && issue.kind === "limb") return !!account && legacyDwarf(account, job)
+    && (stored && (!account.execution?.deviceId || account.execution.deviceId === device)
+      || !stored && account.inputs?.restore === "archive" && takeBack(account, device, now));
   if (issue && issue.kind === "gain") return !!account && account.state === "failed" && fitIssue(account)?.kind === "gain"
     && !account.submission && !job.submission && job.reviewedBy !== "person" && account.reviewedBy === "auto"
     && account.execution?.runtime === "browser" && archiveProviderOf(account.sourceName) === "lco"
@@ -607,6 +625,21 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
         return [{ ...item, state: "done", saving: undefined, note: undefined, openAfter: undefined }];
       }
       return settle("done", item.state === "waiting" ? undefined : item.note);
+    }
+    //retry only stopped automatic dwarf fits
+    if (item.execution === "browser" && (item.state === "failed" || item.state === "review")
+        && !item.dwarfRecovery && !item.bad && !item.reviewReason
+        && (item.note === dwarfNote || item.note === limbReview || item.note === job.error
+          || item.note === `${job.error} Tried ${AUTO_RETRIES + 1} times.`)
+        && legacyDwarf(known.account, known.local ?? known.saved)) {
+      const account = known.account;
+      if (known.local || known.stored) {
+        if (account.execution?.deviceId && account.execution.deviceId !== device) return [item];
+      } else if (account.inputs?.restore !== "archive" || autoReclaims(item) >= AUTO_RECLAIMS
+          || !takeBack(account, device, now)) return [item];
+      changed = true;
+      return [{ ...item, state: "waiting", dwarfRecovery: true, attempts: 0, retriedAt: undefined,
+        exhausted: undefined, note: undefined }];
     }
     if (item.state === "failed" && item.exhausted) return [item];
     //keep silent automatic assignments until recovery
@@ -818,7 +851,7 @@ export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => Aut
 
 function failureNote(item: AutoQueueItem) {
   if (item.note === detectorGainReview) return "No single detector gain could be verified for a complete transit.";
-  if (item.note === limbReview) return "Limb darkening could not be calculated with the available stellar parameters.";
+  if (item.note === limbReview) return dwarfNote;
   if (item.note === orbitReview) return "The orbit fit did not converge.";
   if (item.note?.startsWith("Left for you to review.")) return "Auto mode stopped to preserve the saved selection.";
   if (item.note?.startsWith("The target star was not located on the solved image.")) return "The target star could not be verified.";
@@ -998,16 +1031,17 @@ export function autoOpeningMessage(progress: string | undefined) {
 
 export function autoStep(item: AutoQueueItem, local: JobFacts | undefined, account: JobFacts | undefined, stored = false, device?: string | null, now = Date.now()): AutoStep {
   const job = item.execution === "browser" ? local : account;
-  const recovering = item.recovery || item.orbitRecovery;
+  const recovering = item.recovery || item.orbitRecovery || item.dwarfRecovery;
+  const dwarf = item.execution === "browser" && !item.attempts && legacyDwarf(account, local);
   const issue = !local && account?.state === "failed" && fitIssue(account);
-  if (issue && !legacyOrbit(account) && !(issue.kind === "gain" && item.recovery === "gain" && item.lcoMaskRecovery === "pending"))
+  if (issue && !dwarf && !legacyOrbit(account) && !(issue.kind === "gain" && item.recovery === "gain" && item.lcoMaskRecovery === "pending"))
     return { kind: "settle", state: "review", note: issue.message };
   if (recovering && account?.state === "succeeded") return { kind: "settle", state: "done" };
   if (recovering && (account?.state === "cancelled" || account?.submission || local?.submission
       || account?.reviewedBy === "person" || local?.reviewedBy === "person"))
     return { kind: "settle", state: "review", note: "Left for you to review." };
   if (item.execution === "browser" && local?.state === "failed" && !local.submission && local.reviewedBy !== "person"
-      && !local.sourceUnavailable && !item.attempts && fitIssue(local)?.kind === "orbit" && legacyOrbit(account))
+      && !local.sourceUnavailable && !item.attempts && (dwarf || fitIssue(local)?.kind === "orbit" && legacyOrbit(account)))
     return { kind: "restore", count: "attempts" };
   if (item.execution === "browser" && !local) {
     if (account?.state === "succeeded") return { kind: "settle", state: "done" };

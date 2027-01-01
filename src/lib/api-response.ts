@@ -8,7 +8,8 @@ export function fitIssue(job: { error?: string | null; progress?: number }) {
   const error = job.error ?? "";
   if (/Retained science frames have different (?:CCD)?GAIN; reduce each detector\/filter group separately\./.test(error))
     return { kind: "gain" as const, title: "Mixed detector gains", message: detectorGainReview, action: "Review frames" };
-  if (job.progress === 24 && /^QhullError: QH6154 Qhull precision error: Initial simplex is flat\b/.test(error))
+  if (job.progress === 24 && (/^QhullError: QH6154 Qhull precision error: Initial simplex is flat\b/.test(error)
+    || /^(?:ValueError: )?WD 1856\+534 limb darkening (?:requires |is unavailable )/.test(error)))
     return { kind: "limb" as const, title: "Limb darkening unavailable", message: limbReview, action: "Review fit parameters" };
   if ((job.progress === 75 || job.progress === 76) && error === "Failed to find a solution in 10000 loops")
     return { kind: "orbit" as const, title: "Orbit fit failed", message: orbitReview, action: "Review fit parameters" };

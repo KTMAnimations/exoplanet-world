@@ -1,10 +1,12 @@
-"""report startup work without changing results"""
+"""EXOTIC startup progress and stellar model selection."""
 from contextlib import contextmanager
 from functools import wraps
 
-try:
+if __package__:
+    from . import wd1856
     from .exotic_timing import cache_ephemeris
-except ImportError:
+else:
+    import wd1856
     from exotic_timing import cache_ephemeris
 
 
@@ -43,6 +45,10 @@ def startup_progress(namespace):
         @wraps(original)
         def run(*args, **kwargs):
             report(24, "Calculating limb darkening")
+            planet = args[0] if args else kwargs.get("planet_dict")
+            info = args[1] if len(args) > 1 else kwargs.get("info_dict")
+            if isinstance(planet, dict) and isinstance(info, dict) and wd1856.matches(planet):
+                return wd1856.get_ld_values(namespace, planet, info)
             return original(*args, **kwargs)
         return run
 
