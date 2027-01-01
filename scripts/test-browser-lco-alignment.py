@@ -80,7 +80,7 @@ class LcoAlignment(unittest.TestCase):
             data.mkdir()
 
             def image(name, dx, *, dy=-5, offset=0, masked=False, band="r", gain=1., exposure=60.,
-                      count=8, duplicate=False, empty=False, without=False, flagged=False):
+                      count=8, duplicate=False, empty=False, without=False, flagged=False, broad=False):
                 points = np.vstack((stars[:count], target)) + [dx, dy]
                 points[-1, 0] += offset
                 if duplicate:
@@ -89,7 +89,9 @@ class LcoAlignment(unittest.TestCase):
                 values = np.random.default_rng(1).normal(400, 2, (650, 650)).astype("f4")
                 mask = np.zeros_like(values, dtype="u1")
                 yy, xx = np.mgrid[-12:13, -12:13]
-                if not empty:
+                if broad:
+                    values[y-12:y+13, x-12:x+13] += 3000 * np.exp(-(xx**2 + yy**2) / 58)
+                elif not empty:
                     values[y-12:y+13, x-12:x+13] += 500 * np.exp(-(xx**2 + yy**2) / 7)
                 else:
                     values[y-6:y+7, x-6:x+7] = 400
@@ -127,6 +129,16 @@ class LcoAlignment(unittest.TestCase):
             replacement = catalog_motion(data, [flagged, *rejected, *good[1:]], flagged, target)
             self.assertEqual(replacement, {})
             self.assertEqual(replacement.alternate, good[1])
+            broad = image("broad.fits", 0, dy=0, broad=True)
+            alternate = catalog_motion(data, [broad, *good[1:]], broad, target)
+            self.assertEqual(alternate, {})
+            self.assertEqual(alternate.alternate, good[1])
+            self.assertNotIn(broad, catalog_motion(data, [first, broad, *good[1:]], first, target))
+            for bad in [image("masked-wide.fits", 0, dy=0, broad=True, masked=True),
+                        image("duplicate-wide.fits", 0, dy=0, broad=True, duplicate=True),
+                        image("blank.fits", 0, dy=0, empty=True)]:
+                rejected_anchor = catalog_motion(data, [bad, *good], bad, target)
+                self.assertIsNone(getattr(rejected_anchor, "alternate", None))
             for group in [[flagged, *rejected], [ambiguous, first], [flagged, *rejected * 3, first], [first, flagged, good[1]]]:
                 ref = ambiguous if group[0] == ambiguous else flagged
                 invalid = catalog_motion(data, group, ref, target)

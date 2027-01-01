@@ -2448,6 +2448,85 @@ test('all failed LCO headers require independent target and field matches throug
   }
 });
 
+test('LCO registration waits for published timing and checks the same period and epoch after exclusions', async () => {
+  const { publishedTransit } = await import('../src/lib/transit-window.ts');
+  const mid = Date.parse('2026-12-22T10:00:00Z') / 86400000 + 2440587.5;
+  const paper = { period: 1.0898, tranmid: mid - 108.98, periodError: .000002, tranmidError: .0002,
+    reference: 'One paper', url: 'https://example.org/paper' };
+  const timing = { period: 1.09, tranmid: paper.tranmid, periodUncertainty: .000002, tranmidUncertainty: .0002,
+    duration: 3, published: paper };
+  const event = publishedTransit(timing, mid - .1, mid + .1);
+  assert.equal(event.missed, true);
+  const paired = { midpoint: event.mid, uncertainty: event.uncertainty, period: paper.period, periodUncertainty: paper.periodError,
+    reference: paper.reference, url: paper.url, inside: true, searched: event.searched };
+  for (const mode of ['matched', 'changed', 'different', 'outside', 'partial', 'missing-error']) {
+    const options = automaticNight('registration');
+    const frames = options.review.frames;
+    for (const frame of frames) frame.warning = "LCO's astrometry failed for this frame.";
+    options.frameResponse = index => Response.json({ index, file: frames[index].path, frame_review_revision: 'rev',
+      width: 256, height: 256, calibration: {}, pixels: { data: 'pixels' } });
+    options.timingResponse = () => Response.json({ planet: 'K2-31 b', candidates: [{ name: 'K2-31 b', status: 'overlap',
+      windows: [[mid - .063, mid + .063]] }], ephemerides: { 'K2-31 b': timing } });
+    let reply;
+    const pending = new Promise(resolve => { reply = resolve; });
+    let checked = 0;
+    options.publishedResponse = async () => {
+      await pending;
+      checked++;
+      const changed = mode === 'different' || mode === 'changed' && checked > 1;
+      return Response.json({ events: [], paired: { ...paired, inside: mode !== 'outside',
+        periodUncertainty: mode === 'missing-error' ? null : paired.periodUncertainty,
+        period: changed ? 1.091 : paired.period } });
+    };
+    const ui = selectionHarness(new Map(), options);
+    try {
+      await ui.settle(); await ui.tick(1000);
+      const decision = () => ui.node('AutoReview').props.decision;
+      assert.equal(decision().message, 'Checking published transit times');
+      reply(); await ui.settle(); await ui.tick(500);
+      if (['different', 'outside', 'missing-error'].includes(mode)) {
+        assert.equal(decision().kind, 'blocked');
+        assert.equal(ui.starts.length, 0);
+        continue;
+      }
+      await takeNightStep(ui, 'register');
+      await takeNightStep(ui, 'stars');
+      const aids = ui.node('ReferenceAids').props;
+      const point = [32, 33];
+      aids.onSolution({ ...aids.reference, state: 'succeeded', solver: 'local-astrometry.net', planet_name: 'K2-31 b',
+        catalog_state: 'ready', markers: [{ kind: 'catalog-target', pixel: point }] });
+      await ui.settle();
+      ui.node('ReferenceAids').props.onApplyTarget(point); await ui.settle();
+      const check = ui.node('ReferenceTargetCheck').props;
+      const identity = targetCheckIdentity(check.jobId, check.reference, check.revision, check.target);
+      assert.equal(check.alignmentFiles.length, 61);
+      check.onCheck({ identity, state: 'clear', message: 'Checked', aligned: check.alignmentFiles.slice(0, mode === 'partial' ? 30 : -1) });
+      await ui.settle();
+      if (mode === 'partial') { assert.equal(decision().bad, 'Too few usable frames'); continue; }
+      await takeNightStep(ui, 'verified');
+      assert.equal(checked, 2);
+      if (mode === 'changed') {
+        assert.equal(decision().kind, 'blocked');
+        assert.equal(ui.starts.length, 0);
+        continue;
+      }
+      await takeNightStep(ui, 'stars');
+      ui.node('ReferenceTargetCheck').props.onCheck({ identity, state: 'clear', message: 'Checked' });
+      ui.node('ReferenceAids').props.onApplySuggestions([[82, 25], [80, 100]]);
+      await ui.settle(); await ui.tick(500);
+      await takeNightStep(ui, 'published');
+      await takeNightStep(ui, 'confirm');
+      await takeNightStep(ui, 'start');
+      assert.deepEqual(ui.modes, ['catalog']);
+      assert.equal(ui.starts[0].mid_transit, paired.midpoint);
+      assert.equal(ui.starts[0].mid_transit_period, paired.period);
+      assert.equal(ui.starts[0].mid_transit_uncertainty, paired.uncertainty);
+      assert.equal(ui.starts[0].mid_transit_period_uncertainty, paired.periodUncertainty);
+      assert.match(ui.starts[0].mid_transit_source, /One paper/);
+    } finally { ui.cleanup(); }
+  }
+});
+
 test('a flagged first LCO detection can only propose a new solve before full registration and coverage checks', async () => {
   for (const mode of ['matched', 'late', 'failed', 'incomplete']) {
     const options = automaticNight('registration');

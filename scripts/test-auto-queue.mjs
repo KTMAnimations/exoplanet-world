@@ -2122,6 +2122,23 @@ test("earlier partial registrations recheck broad stars once without reopening p
     { note: note.replace("60 of", "0 of") }, { recovery: "coverage" }]) assert.equal(run({ ...old, ...change }).state, "failed");
 });
 
+test("a late timing reply that cleared registration can reopen only once and never changes a manual selection", () => {
+  const job = { state: "ready", sourceName: "LCO-night.zip", frameCount: 135, telescope: "LCO COJ 1m0a",
+    execution: { runtime: "browser", deviceId: "here", attempt: "same" }, inputs: { expired: true, restore: "archive" } };
+  const note = "The independent plate solution did not verify the selected target.";
+  const old = item("timing", { state: "failed", exhausted: true, recovery: "registration", reviewReason: "Target star not found", note });
+  const run = (entry, account = job) => resolveAutoQueue([entry], () => ({ account, stored: false }), 500, "here")[0];
+  const next = run(old);
+  assert.deepEqual([next.state, next.recovery, next.timingChecked], ["waiting", "registration", true]);
+  const repeated = run({ ...next, ...autoReviewStop({ message: note, bad: old.reviewReason }, next) });
+  assert.equal(repeated.exhausted, true);
+  assert.equal(run(repeated), repeated);
+  for (const change of [{ reviewedBy: "person" }, { submission: {} }, { state: "cancelled" },
+    { sourceName: "NOIRLab-night.zip" }, { inputs: undefined }]) assert.equal(run(old, { ...job, ...change }), old);
+  for (const change of [{ timingChecked: true }, { note: "Another reason." }, { recovery: "coverage" }])
+    assert.equal(run({ ...old, ...change }).state, "failed");
+});
+
 test("a lost target after the old defocus check receives one width-aware fit", () => {
   const error = "EXOTIC lost the target star in 16 of 60 frames. Check the target position and image alignment.";
   const job = { sourceName: "LCO-night.zip", state: "failed", telescope: "LCO TFN 0m4b", reviewedBy: "auto", error,

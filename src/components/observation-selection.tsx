@@ -15,7 +15,7 @@ import { ArrowLeft, ArrowRight, FlaskConical, LoaderCircle, Radio, Trash2 } from
 import type { JobRecord } from "@/lib/jobs";
 import type { FramePreparation, ObservationReview, ObservationSettings, Pixel, ReductionSelection } from "@/lib/reduction-selection";
 import type { FramePreview } from "@/lib/frames";
-import { CLOCK_ALLOWANCE_DAYS, exoticMidpoint, predictionOffsetMinutes, sequenceTooShort, siblingSummary, siblingTransits, siblingWarning,
+import { CLOCK_ALLOWANCE_DAYS, exoticMidpoint, predictionOffsetMinutes, publishedTransit as predictPublishedTransit, sequenceTooShort, siblingSummary, siblingTransits, siblingWarning,
   transitBetweenVisits, transitLostToGap, type ExoticEphemeris, type TransitCandidate, type TransitWindowMatch } from "@/lib/transit-window";
 import { isArchiveSource } from "@/lib/archive-providers";
 import { mayPrefillPlanet, recommendPlanet, restoredPlanetChoice, type PlanetChoice, type PlanetRecommendation } from "@/lib/planet-recommendation";
@@ -160,7 +160,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const [registering, setRegistering] = useState(false);
   const [replacement, setReplacement] = useState<string | null>(null);
   const [maskApplied, setMaskApplied] = useState(false);
-  const [alignment, setAlignment] = useState<{ identity: string; files: Set<string> } | null>(null);
+  const [alignment, setAlignment] = useState<{ identity: string; files: Set<string>; timing?: PublishedChoice } | null>(null);
   const exclusionSaver = useRef<ExclusionSaver | null>(null);
   const [exclusionSaving, setExclusionSaving] = useState(false);
   const [exclusionError, setExclusionError] = useState<string | null>(null);
@@ -901,15 +901,27 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const realign = recovering && (recovery === "reference" || recovery === "locate") && !realigned;
   const verifyMasks = Boolean(recovering && (recovery === "mask" || recovery === "reference" && realigned));
   const register = recovering && recovery === "registration" && !alignment;
+  //recompute the same publication's transit
+  const prediction = (register || alignment?.timing) && spanStart !== undefined && spanEnd !== undefined
+    ? predictPublishedTransit(catalogEphemeris, spanStart, spanEnd) : null;
+  const verifiedPair = prediction?.inside && prediction.missed && pairedTransit?.inside && forecastTransit?.period
+    && prediction.mid === forecastTransit.midpoint && prediction.uncertainty === forecastTransit.uncertainty
+    && prediction.published.period === forecastTransit.period && prediction.published.periodError === forecastTransit.periodUncertainty
+    && prediction.published.reference && prediction.published.reference === pairedTransit.reference
+    && (prediction.published.url ?? null) === pairedTransit.url && forecastTransit.uncertainty > 0
+    && forecastTransit.periodUncertainty && forecastTransit.periodUncertainty > 0 ? forecastTransit : null;
+  const timingChanged = alignment?.timing && (!verifiedPair || verifiedPair.midpoint !== alignment.timing.midpoint
+    || verifiedPair.period !== alignment.timing.period || verifiedPair.uncertainty !== alignment.timing.uncertainty
+    || verifiedPair.periodUncertainty !== alignment.timing.periodUncertainty || verifiedPair.label !== alignment.timing.label);
   const registrationFiles = useMemo(() => {
-    if (!register || !reference || frameChecksIncomplete || pairedTransit || ownParameters || chosenMidTransit) return [];
+    if (!register || !reference || frameChecksIncomplete || ownParameters || chosenMidTransit) return [];
     const files = reviewedFrames.filter(item => !item.calibration_error && !item.screening?.unavailable && !item.screening?.sequence_warning
       && !item.screening?.rise_warning && (failedLcoAstrometry(item, reference, transitWarnings[item.path])
         || !excludedSet.has(item.path) && !frameWarnings(item, reference, transitWarnings[item.path]).length)).map(item => item.path);
     if (!replacement) return files;
     const first = files.indexOf(replacement);
     return first >= 0 ? files.slice(first) : [];
-  }, [register, reference, frameChecksIncomplete, pairedTransit, ownParameters, chosenMidTransit, reviewedFrames, transitWarnings, excludedSet, replacement]);
+  }, [register, reference, frameChecksIncomplete, ownParameters, chosenMidTransit, reviewedFrames, transitWarnings, excludedSet, replacement]);
   const restoredClouds = useMemo(() => {
     if (!recovering || recovery !== "coverage" || !reference || frameChecksIncomplete || pairedTransit || !searchEphemeris?.duration)
       return new Set<string>();
@@ -964,7 +976,8 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     }) ? [i + 1] : []) : [];
   const mixedGain = auto && (gainConflicts.length > 0 || automaticLco && !!review.gain_groups?.some(group =>
     new Set(retained.map(frame => group[frame.path]).filter(Number.isInteger)).size > 1));
-  const fullTransit = (register || mixedGain) && searchEphemeris?.duration ? exoticMidpoint(planetTimingTimes, searchEphemeris) : null;
+  const fullTransit = register && verifiedPair ? { inside: true, nearest: verifiedPair.midpoint }
+    : (register || mixedGain) && searchEphemeris?.duration ? exoticMidpoint(planetTimingTimes, searchEphemeris) : null;
   const savedStars = targetInputs.some(Boolean) || comparisonInputs.some(Boolean) || comparisons.length > 0;
   const gainGroup = mixedGain && automaticLco && samePlanet && !ownParameters && !pairedTransit && !chosenMidTransit
     && (job.reviewedBy === "auto" || !savedStars)
@@ -1095,6 +1108,11 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     if (recovery === "registration" && (!recovering || alignment?.identity !== checkIdentity || currentTargetCheck?.state !== "clear"
         || alignment.files.size !== retained.length || retained.some(item => !alignment.files.has(item.path)))) {
       blocked("The selected frames no longer match the verified alignment."); return;
+    }
+    if (alignment?.timing && (timingChanged || settings.mid_transit !== alignment.timing.midpoint
+        || settings.mid_transit_period !== alignment.timing.period || settings.mid_transit_source !== alignment.timing.label
+        || settings.mid_transit_uncertainty !== alignment.timing.uncertainty || settings.mid_transit_period_uncertainty !== alignment.timing.periodUncertainty)) {
+      blocked("The transit timing no longer matches the verified frames."); return;
     }
     if (targetWarningUnaccepted) { blocked("Review the target warning before starting EXOTIC."); return; }
     if (comparisons.some((point) => same(point, target))) { blocked("The target cannot also be a comparison star."); return; }
@@ -1259,6 +1277,13 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       return wait(framePreparation?.total ? `Checking frames ${framePreparation.completed} of ${framePreparation.total}` : "Checking frames", 20 * 60_000, "Frame checks stopped making progress.");
     };
     if (recovering && frameChecksIncomplete) return waitForFrames();
+    if (register || alignment?.timing) {
+      if (publishedKey && publishedTransit?.key !== publishedKey)
+        return wait("Checking published transit times", 2 * 60_000, "Could not check published transit times.");
+      if (prediction?.missed && !pairedTransit && !forecastTransit) return stop("Could not check published transit times.");
+      if (timingChanged || pairedTransit && !verifiedPair)
+        return unusable("Too little transit coverage", "A consistent published period and transit time could not be verified in these frames.");
+    }
     if (realign && recovery === "locate" && (savedStars || referencePath !== retained[0]?.path))
       return stop("Left for you to review. Check the saved selection before retrying.");
     if (recovery === "gain" && (!review.gain_groups?.length
@@ -1457,7 +1482,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     }
     else if (name === "verified") {
       const files = new Set(registrationFiles.filter(path => currentTargetCheck?.aligned?.includes(path)));
-      setAlignment({ identity: checkIdentity, files });
+      setAlignment({ identity: checkIdentity, files, timing: verifiedPair ?? undefined });
       setTargetCheck(null);
       changeExclusions(reviewedFrames.filter(item => !files.has(item.path)).map(item => item.path));
       returnToFrames();

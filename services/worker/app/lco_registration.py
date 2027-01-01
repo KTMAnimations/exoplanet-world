@@ -54,7 +54,7 @@ def _target(hdus, points, predicted, radius):
     return center
 
 
-def _broad_target(hdus, center):
+def _broad_target(hdus, center, *, locate_only=False):
     #wide stars fill the central patch
     image = hdus["SCI"]
     x, y = np.rint(center).astype(int)
@@ -73,7 +73,7 @@ def _broad_target(hdus, center):
     distance = np.hypot(u, v)
     core = distance < 10
     limits = [float(image.header.get(key, 0)) for key in ("SATURATE", "MAXLIN")]
-    if (mask[core].any() or not np.isfinite(pixels).all() or not np.isfinite(limits).all()
+    if (mask[distance < (14 if locate_only else 10)].any() or not np.isfinite(pixels).all() or not np.isfinite(limits).all()
             or min(limits) <= 0 or pixels[core].max() >= min(limits)):
         return False
     sky = pixels[(distance >= 16) & (distance < 24) & (mask == 0)]
@@ -83,9 +83,11 @@ def _broad_target(hdus, center):
     noise = max(1., 1.4826 * np.median(np.abs(sky - level)))
     signal = pixels - level
     peak = np.median(signal[distance < 2.5])
+    #outer wings only guide another solve
+    wings = (distance >= 12) & (distance < 14) if locate_only else core & (distance >= 8)
     if (peak < max(15 * noise, .7 * signal[core].max())
             or np.median(signal[distance < 1.5]) < .85 * peak
-            or np.median(signal[core & (distance >= 8)]) > .2 * peak):
+            or np.median(signal[wings]) > .2 * peak):
         return False
     #confirm a single extended peak
     weights = np.maximum(signal - 4 * noise, 0.) * core
@@ -98,7 +100,7 @@ def _broad_target(hdus, center):
     return bool(small >= 1.5**2 and large <= min(5**2, 4 * small))
 
 
-def _flagged_detection(hdus, predicted):
+def _reference_detection(hdus, points, predicted):
     #only locate a replacement reference
     cat = hdus["CAT"].data
     xy = np.column_stack((cat["xwin"], cat["ywin"])).astype(float) - 1
@@ -106,7 +108,10 @@ def _flagged_detection(hdus, predicted):
     if not np.isfinite(distance).all() or (distance <= 6).sum() != 1:
         return None
     i = distance.argmin()
-    if distance[i] > 4 or cat["flag"][i] == 0:
+    if distance[i] > 4:
+        return None
+    if cat["flag"][i] == 0 and (not (points == xy[i]).all(axis=1).any()
+                                or not _broad_target(hdus, xy[i], locate_only=True)):
         return None
     return xy[i]
 
@@ -226,7 +231,7 @@ def catalog_motion(dataset, files, reference, target):
             replace = False
             if origin is None:
                 ring = _annular_target(hdus, target, 4)
-                origin = ring[0] if ring is not None else _flagged_detection(hdus, target)
+                origin = ring[0] if ring is not None else _reference_detection(hdus, points, target)
                 if origin is None:
                     return {}
                 replace = ring is None
