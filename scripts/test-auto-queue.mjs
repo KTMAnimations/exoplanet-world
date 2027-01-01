@@ -231,6 +231,28 @@ test("a review that skipped the candidate lookup gets exactly one new attempt", 
   assert.equal(parseAutoQueue(JSON.stringify([{ ...previous, ...autoReviewStop({ message }) }]))[0].state, "review");
 });
 
+test("legacy catalog checks use a complete designation or reopen once instead of waiting forever", () => {
+  const message = "Insufficient candidate information: Stellar or orbital parameters are missing. Review fit parameters.";
+  const old = item("unnamed", autoReviewStop({ message }));
+  const ready = { state: "ready", target: "TOI-123", sourceName: "LCO-night.zip" };
+  const resolve = (entry, account = ready) => resolveAutoQueue([entry], () => ({ stored: false, account }), 120)[0];
+  for (const entry of [old, { ...old, state: "waiting", checkAt: 0 }]) {
+    const identified = resolve(entry, { ...ready, target: "TOI-123.01" });
+    assert.deepEqual([identified.state, identified.candidate, identified.checkAt], ["waiting", "TOI-123.01", 0]);
+    assert.equal(resolve(identified), identified);
+    const retry = resolve(entry);
+    assert.equal(autoReady(retry, { account: ready, stored: false }), true);
+    const [saved] = parseAutoQueue(JSON.stringify([{ ...retry, ...autoReviewStop({ message }) }]));
+    const closed = resolve(saved);
+    assert.deepEqual([closed.state, closed.exhausted, closed.checkAt, closed.bad], ["failed", true, undefined, undefined]);
+    assert.equal(resolve(closed), closed);
+    for (const protectedJob of [{ reviewedBy: "person" }, { submission: {} }, { state: "cancelled" }]) {
+      assert.equal(resolve(entry, { ...ready, ...protectedJob }).state, "failed");
+    }
+    assert.equal(resolve(entry, { ...ready, state: "succeeded" }).state, "done");
+  }
+});
+
 test("outages retry at increasing intervals without occupying the worker or marking the data bad", () => {
   for (const message of ["Comparison-star check failed. Gaia lookup failed; Gaia color and quality checks are unavailable.",
     "Comparison-star check failed. AAVSO comparison-star lookup is unavailable.",
@@ -301,6 +323,20 @@ test("the queue refuses more than its limit of unfinished observations", () => {
   assert.equal(enqueueAuto(items, { id: "one-more", name: "x.zip", execution: "browser" }), items);
   items = updateAutoItem(items, "job-0", { state: "done" });
   assert.equal(enqueueAuto(items, { id: "one-more", name: "x.zip", execution: "browser" }).length, AUTO_QUEUE_LIMIT + 1);
+});
+
+test("finished history cannot push new work or recovery attempts out of a saved queue", () => {
+  const completed = Array.from({ length: 601 }, (_, i) => item(`past-${i}`, { state: "done" }));
+  const failed = item("failed", { state: "failed", exhausted: true, note: "No transit in these frames." });
+  const first = enqueueAuto([...completed, failed], { id: "new", name: "first", execution: "browser" }, 600);
+  const saved = [...first, item("retry", { recovery: "registration", attempts: 1 })];
+  const read = parseAutoQueue(JSON.stringify(saved));
+  assert.equal(read.length, saved.length);
+  assert.deepEqual(read.slice(-3), saved.slice(-3));
+  assert.equal(currentAutoItem(read)?.id, "new");
+  const advanced = parseAutoQueue(JSON.stringify(updateAutoItem(read, "new", { state: "done" })));
+  assert.equal(currentAutoItem(advanced)?.id, "retry");
+  assert.deepEqual(autoQueueCounts(advanced), { waiting: 1, working: 0, done: 602, failed: 1, bad: 0 });
 });
 
 test("switching auto mode on again retries the observations it stopped on", () => {
@@ -1573,7 +1609,7 @@ test("turning auto mode off keeps every queued dataset and observation listed, o
   });
   const words = node => !node ? null : typeof node === "string" ? node : typeof node === "object" ? [].concat(node.props?.children ?? []).flat(Infinity).map(words).filter(Boolean).join("") : "";
   const view = () => ({ rows: exports.rows({ userId: "owner" }).props.children.length, count: exports.count("owner"), retrying: [...exports.retrying("owner")],
-    waits: words(exports.row({ userId: "owner", id: "waits" })), runs: words(exports.row({ userId: "owner", id: "runs" })) });
+    waits: words(exports.row({ item: queue[0], enabled })), runs: words(exports.row({ item: queue[1], enabled })) });
   assert.deepEqual(view(), { rows: 100, count: 100, retrying: ["waits", "runs"], waits: "In the auto queue", runs: "Auto mode: running" });
   enabled = false;
   assert.deepEqual(view(), { rows: 100, count: 100, retrying: ["waits", "runs"], waits: "In the auto queue", runs: "Auto mode paused" });

@@ -3,6 +3,7 @@ import { detectorGainReview, fitIssue, limbReview, orbitReview, scienceRuntimeNe
 import { archiveProviderOf, isArchiveSource, type ArchiveProvider } from "./archive-providers.ts";
 import type { AutoStage } from "./auto-mode";
 import type { JobRecord } from "./jobs.ts";
+import { isCandidate } from "./planet-parameters.ts";
 import { reductionProgress } from "./reduction-progress.ts";
 import { canPrefetchArchive } from "./reduction-execution.ts";
 
@@ -50,6 +51,7 @@ export type AutoQueueItem = {
   //checked candidate parameters during auto review
   catalogChecked?: boolean;
   catalogMissing?: boolean;
+  catalogReopened?: boolean;
   candidate?: string;
   checkAt?: number;
   //resynced entry sent round again
@@ -432,7 +434,7 @@ export function parseAutoQueue(text: string | null): AutoQueueItem[] {
     return value.filter((item): item is AutoQueueItem => Boolean(item) && typeof item.id === "string" && typeof item.name === "string"
       && typeof item.addedAt === "number" && ["waiting", "working", "done", "review", "failed"].includes(item.state)
       && (item.candidate === undefined || typeof item.candidate === "string") && (item.checkAt === undefined || Number.isFinite(item.checkAt))
-      && (item.execution === "browser" || item.execution === "server")).slice(0, 600)
+      && (item.execution === "browser" || item.execution === "server"))
       //older tabs rewrite reviews as failures
       .map(item => item.state === "failed" && item.exhausted ? item
         : item.state === "failed" && !item.bad && reviewReasons.has(item.reviewReason ?? "")
@@ -476,7 +478,7 @@ export function parseAutoQueue(text: string | null): AutoQueueItem[] {
 }
 
 //set while a browser holds the observation
-export type JobFacts = { state: string; progress?: number; updatedAt?: string; message?: string | null; error?: string | null; synced?: boolean; syncError?: string; accountResults?: boolean; sourceName?: string; telescope?: string | null;
+export type JobFacts = { state: string; progress?: number; updatedAt?: string; message?: string | null; error?: string | null; synced?: boolean; syncError?: string; accountResults?: boolean; sourceName?: string; telescope?: string | null; target?: string | null;
   submission?: unknown;
   reviewedBy?: "auto" | "person";
   attempt?: string; adoptReceipt?: string; sourceUnavailable?: boolean;
@@ -837,11 +839,9 @@ export function resolveAutoQueue(items: AutoQueueItem[], facts: (id: string) => 
       && /^Verified alignment in 0 of \d+ frames\. Insufficient transit coverage\.$/.test(item.note ?? "");
     const missed = item.state === "failed" && item.exhausted && !item.recovery
       && ["Too few usable frames", "Too short for a transit", "Target star not found"].includes(item.reviewReason ?? "");
-    if (item.state !== "review" && !missed && !splitTarget) return item;
-    if (item.catalogChecked && (item.candidate || CANDIDATE_STOP.test(item.note ?? ""))) {
-      changed = true;
-      return { ...item, state: "waiting", checkAt: item.checkAt ?? 0 };
-    }
+    const catalog = item.state === "waiting" && item.checkAt !== undefined
+      || item.state === "review" && item.catalogChecked && (item.candidate || CANDIDATE_STOP.test(item.note ?? ""));
+    if (item.state !== "review" && !missed && !splitTarget && !catalog) return item;
     const known = facts(item.id);
     const account = known?.account;
     const job = known?.local ?? account;
@@ -851,6 +851,23 @@ export function resolveAutoQueue(items: AutoQueueItem[], facts: (id: string) => 
     if (account?.state === "succeeded") {
       changed = true;
       return { ...item, state: "done", note: undefined, reviewReason: undefined };
+    }
+    if (catalog) {
+      //older entries sometimes stored only hosts
+      const name = [item.candidate, job.target, known.saved?.target, account?.target, item.name]
+        .find((value): value is string => Boolean(value && isCandidate(value)));
+      const safe = !account?.submission && !job.submission && account?.reviewedBy !== "person" && job.reviewedBy !== "person"
+        && account?.state !== "cancelled" && job.state !== "cancelled";
+      if (safe && name) {
+        if (item.state === "waiting" && item.catalogChecked && item.candidate === name) return item;
+        changed = true;
+        return { ...item, state: "waiting", candidate: name, catalogChecked: true, checkAt: item.checkAt ?? 0 };
+      }
+      changed = true;
+      if (safe && !item.catalogReopened && (job.state === "ready" || inspected))
+        return { ...item, state: "waiting", catalogReopened: true, candidate: undefined, checkAt: undefined, note: undefined };
+      return { ...item, state: "failed", exhausted: true, checkAt: undefined, candidate: undefined,
+        note: safe ? "A complete candidate designation could not be verified." : "Automatic catalog lookup stopped." };
     }
     const reason = item.reviewReason;
     const tracking = reason === "Target lost" || reason === REFERENCE_ALIGNMENT;

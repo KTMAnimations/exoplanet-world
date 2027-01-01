@@ -106,19 +106,31 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   }, [userId, pending]);
   const owner = hold === "here";
 
-  const facts = (jobId: string): AutoFacts | undefined => {
-    const saved = browserJobs.filter(job => job.id === jobId && !job.serverMode);
-    const account = jobs.find(job => job.id === jobId);
-    return saved.length || account ? { local: saved.find(job => job.controlledHere), account, stored: saved.length > 0,
-      saved: saved.find(job => job.attempt === account?.execution?.attempt), unsaved: saved.some(autoSavePending) } : undefined;
-  };
+  //index each observation once per update
+  const accounts = useMemo(() => new Map(jobs.map(job => [job.id, job])), [jobs]);
+  const { byId, stored } = useMemo(() => {
+    const byId = new Map<string, AutoFacts>(), stored = new Set<string>();
+    for (const [id, account] of accounts) byId.set(id, { account, stored: false });
+    for (const job of browserJobs) {
+      if (job.serverMode) continue;
+      stored.add(job.id);
+      const known: AutoFacts = byId.get(job.id) ?? { stored: true };
+      known.stored = true;
+      if (job.controlledHere) known.local ??= job;
+      if (job.attempt === known.account?.execution?.attempt) known.saved ??= job;
+      if (autoSavePending(job)) known.unsaved = true;
+      byId.set(job.id, known);
+    }
+    return { byId, stored };
+  }, [browserJobs, accounts]);
+  const facts = (jobId: string) => byId.get(jobId);
   //retry pauses use this ticking clock
   const [now, setNow] = useState(() => Date.now());
   //observations with data join queue oldest first
-  const stored = new Set(browserJobs.filter(job => !job.serverMode).map(job => job.id));
-  const candidates = enabled && loaded ? visible.filter(job => !items.some(item => item.id === job.id) && job.submission?.state !== "submitted"
-    && (stored.has(job.id) || jobs.some(account => account.id === job.id))
-    && autoCandidate(job, stored.has(job.id), device, now, job.state === "failed" ? jobs.find(account => account.id === job.id) ?? null : job))
+  const queued = useMemo(() => new Set(items.map(item => item.id)), [items]);
+  const candidates = enabled && loaded ? visible.filter(job => !queued.has(job.id) && job.submission?.state !== "submitted"
+    && byId.has(job.id)
+    && autoCandidate(job, stored.has(job.id), device, now, job.state === "failed" ? accounts.get(job.id) ?? null : job))
     .sort((left, right) => Date.parse(left.createdAt) - Date.parse(right.createdAt) || left.id.localeCompare(right.id)) : [];
   const candidateKey = candidates.map(job => job.id).join();
   useEffect(() => {
@@ -610,13 +622,10 @@ export function AutoPickRows({ userId, badOnly }: { userId: string; badOnly?: bo
 }
 
 //observation's place in auto queue
-export function AutoQueueRow({ userId, id, bad }: { userId: string; id: string; /*why the data is unusable*/ bad?: string | null }) {
-  const { enabled } = useAutoMode();
-  const { items } = useAutoQueue(userId);
+export function AutoQueueRow({ item, enabled, bad }: { item?: AutoQueueItem; enabled: boolean; /*why the data is unusable*/ bad?: string | null }) {
   const stage = useAutoStage();
-  const item = items.find(entry => entry.id === id);
   if (!item || item.state === "done") return bad ? <small className="auto-queue-line auto-queue-line--stopped">{bad}</small> : null;
-  const live = item.state === "working" ? stage?.lanes.find(lane => lane.id === id) ?? null : null;
+  const live = item.state === "working" ? stage?.lanes.find(lane => lane.id === item.id) ?? null : null;
   if (item.state === "waiting") return <small className="auto-queue-line">{item.saving ? `Saving results to your account${item.note ? `. Last try: ${item.note}` : ""}` : item.checkAt ? "Waiting for catalog data" : "In the auto queue"}</small>;
   if (item.state === "working" && !enabled) return <small className="auto-queue-line">Auto mode paused</small>;
   //started run waits for runs beside it
