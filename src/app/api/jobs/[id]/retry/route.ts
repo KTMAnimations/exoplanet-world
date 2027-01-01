@@ -4,6 +4,7 @@ import { type JobRow, serializeJob } from "@/lib/jobs";
 import { assertSameOrigin, requireUser } from "@/lib/session";
 import { browseMicroObservatory, createWorkerJob } from "@/lib/worker";
 import { archiveDatasetKey, unstartedArchiveImport } from "@/lib/archive-flags";
+import { reclaimForAutoRetry } from "@/lib/source-allowance";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -36,6 +37,7 @@ export async function POST(request: Request, context: Context) {
       microObservatoryRun = listing.runs.find(run => archiveDatasetKey(run) === archiveDatasetKey(unstarted))?.id;
       if (!microObservatoryRun) return NextResponse.json({ error: "This night is no longer in the MicroObservatory archive. Remove this observation." }, { status: 409 });
     }
+    if (request.headers.get("x-auto-queue") === "1") await reclaimForAutoRetry(user.id, job).catch(() => {});
     const status = await createWorkerJob({
       jobId: id,
       archivePath: `${id}/${job.source_name.toLowerCase().endsWith(".txt") ? "input.txt" : "input.zip"}`,

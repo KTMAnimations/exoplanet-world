@@ -50,13 +50,13 @@ test("archive retry authorizes the owner and resumes inspection under the existi
   const source=ts.transpileModule(readFileSync(new URL('../src/app/api/jobs/[id]/retry/route.ts',import.meta.url),'utf8'),
     {compilerOptions:{module:ts.ModuleKind.CommonJS}}).outputText;
   const night={target:'WASP-10',night:'2026-11-11',telescope:'Cecilia',site:'AZ',camera:'Main',exposure:60,filter:'Clear'};
-  for (const options of [{},{signedIn:false},{sameOrigin:false},{owned:false},{state:'running'},{local:true},{workerFailure:true},
+  for (const options of [{},{auto:true},{signedIn:false},{sameOrigin:false},{owned:false},{state:'running'},{local:true},{workerFailure:true},
     {unstarted:night,run:'a'.repeat(64)},{unstarted:night,gone:true},{unstarted:night,down:true},{unstarted:{...night,provider:'lco',dataset_scope:'night'},gone:true}]) {
     const exports={},calls=[],job={id:'saved-observation',user_id:'owner',source_name:'MicroObservatory-WASP-10-2026-11-11.zip',
       state:options.state??'failed',progress:9,...(options.local?{execution:{kind:'local'}}:{})};
     const mocks={
       'next/server':{NextResponse:{json:(body,init)=>Response.json(body,init)}},
-      "@/lib/source-allowance": { sourceAllowanceRefusal: async () => null },
+      "@/lib/source-allowance": { sourceAllowanceRefusal: async () => null, reclaimForAutoRetry: async (owner, job) => { calls.push({reclaim:[owner,job.id]}); } },
       '@/lib/session':{assertSameOrigin(){if(options.sameOrigin===false)throw new Response('Wrong origin',{status:403});},
         async requireUser(){if(options.signedIn===false)throw new Response('Sign in',{status:401});return {id:'owner',observerCode:'TEST'};}},
       '@/lib/jobs':{serializeJob:row=>row},
@@ -69,8 +69,9 @@ test("archive retry authorizes the owner and resumes inspection under the existi
         if(options.workerFailure)throw new Response('Worker queue is full',{status:409});return {state:'queued',progress:0,message:'Queued for inspection'};}},
     };
     vm.runInNewContext(source,{exports,require:name=>mocks[name],Response,console:{error(){}}});
-    const response=await exports.POST(new Request('https://example.test/api/jobs/saved-observation/retry',{method:'POST'}),
+    const response=await exports.POST(new Request('https://example.test/api/jobs/saved-observation/retry',{method:'POST',headers:options.auto?{'X-Auto-Queue':'1'}:{}}),
       {params:Promise.resolve({id:job.id})});
+    assert.deepEqual(calls.filter(call=>call.reclaim),options.auto?[{reclaim:['owner',job.id]}]:[]);
     const expected=options.signedIn===false?401:options.sameOrigin===false?403:options.owned===false?404:options.down?503:options.state||options.local||options.workerFailure||options.gone?409:202;
     assert.equal(response.status,expected);
     if(expected===202){

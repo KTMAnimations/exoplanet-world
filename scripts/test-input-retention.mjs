@@ -322,7 +322,7 @@ function compile(path, mocks, globals = {}) {
   const code = ts.transpileModule(readFileSync(new URL(path, import.meta.url), 'utf8'), {
     compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX },
   }).outputText;
-  vm.runInNewContext(code, { exports, require: name => name.startsWith('node:') ? nativeRequire(name) : mocks[name], Response, Error, Date, ...globals });
+  vm.runInNewContext(code, { exports, require: name => mocks[name] ?? (name.startsWith('node:') ? nativeRequire(name) : undefined), Response, Error, Date, ...globals });
   return exports;
 }
 
@@ -342,7 +342,8 @@ async function inputsRoute({ owned = true, signedIn = true, state = 'ready', kin
     '@/lib/archive-providers': { isArchiveSource: name => name.startsWith('LCO-') },
     '@/lib/db': { query, transaction: async operation => { calls.push({ transaction: true }); return operation({ query }); } },
     "@/lib/site-update": { SITE_UPDATING: "The site is updating. Try again in a few minutes.", siteUpdating: async () => false },
-    "@/lib/source-allowance": { sourceAllowanceRefusal: async owner => { calls.push({ allowance: owner }); return over; } },
+    "@/lib/source-allowance": { sourceAllowanceRefusal: async owner => { calls.push({ allowance: owner }); return over; },
+      reclaimForAutoRetry: async (owner, job) => { calls.push({ reclaim: [owner, job.id] }); } },
     '@/lib/session': { assertSameOrigin() {}, requireUser: async () => { if (!signedIn) throw new Response('Sign in', { status: 401 }); return { id: 'owner', observerCode: 'TEST' }; } },
     '@/lib/jobs': { serializeJob: job => job },
     '@/lib/storage': { requireStorageSpace: async () => {} },
@@ -359,7 +360,7 @@ async function inputsRoute({ owned = true, signedIn = true, state = 'ready', kin
   const context = { params: Promise.resolve({ id }) };
   return { root, calls, job,
     get: () => route.GET(new Request('https://example.test/inputs'), context),
-    post: (action = 'restore') => route.POST(new Request('https://example.test/inputs', { method: 'POST', body: JSON.stringify({ action }) }), context),
+    post: (action = 'restore', auto = false) => route.POST(new Request('https://example.test/inputs', { method: 'POST', body: JSON.stringify({ action, auto }) }), context),
     put: () => route.PUT(new Request('https://example.test/inputs', { method: 'PUT', body: input }), context),
     close: () => rm(root, { recursive: true, force: true }),
   };
@@ -405,6 +406,91 @@ test('the allowance counts only unreduced server observations and never blocks o
   env.EXOPLANET_WORLD_SOURCE_LIMIT_BYTES = String(5 * 1024 ** 3);
   rows = [{ id: 'a' }];
   assert.equal(await sourceAllowanceRefusal('owner'), null);
+});
+
+test('auto restore alone can request disk recovery on an owned archive job', async () => {
+  for (const auto of [true, false]) {
+    const h = await inputsRoute({ state: 'failed', kind: 'archive' });
+    try {
+      h.job.source_name = 'LCO-night.zip';
+      assert.equal((await h.post('restore', auto)).status, 202);
+      assert.deepEqual(h.calls.filter(call => call.reclaim), auto ? [{ reclaim: ['owner', id] }] : []);
+    } finally { await h.close(); }
+  }
+});
+
+test('server disk pressure only releases idle browser archive copies until the interrupted import fits', async () => {
+  const rows = ['expired', 'upload', 'locked', 'busy', 'idle', 'older', 'later'].map(id => ({
+    id, state: id === 'idle' ? 'failed' : 'ready', source_name: 'LCO-night.zip', attempt: 'attempt-' + id,
+  }));
+  rows.push({ id: 'personal', source_name: 'personal.zip', state: 'ready' });
+  const demand = { id: 'short', state: 'failed', progress: 3, source_name: 'LCO-night.zip',
+    error: 'This complete sequence needs about 4.6 GB free for import, review and reduction; 3.1 GB is available.' };
+  const checked = [], reclaimed = [], lookedUp = [];
+  let free = 16;
+  const env = { EXOPLANET_WORLD_WORK_ROOT: '/work' };
+  const checkSql = sql => {
+    assert.match(sql, /user_id=\$1/);
+    assert.match(sql, /state IN \('failed','ready'\)/);
+    assert.match(sql, /submission IS NULL AND reviewed_by IS DISTINCT FROM 'person'/);
+    assert.match(sql, /execution->>'runtime'='browser'/);
+    assert.match(sql, /execution->>'phase'='computing'/);
+    assert.match(sql, /artifacts/);
+    assert.match(sql, /updated_at < now\(\) - interval '10 minutes'/);
+    assert.doesNotMatch(sql, /UPDATE jobs|DELETE FROM/);
+  };
+  const { reclaimForAutoRetry } = compile('../src/lib/source-allowance.ts', {
+    'node:fs/promises': { statfs: async root => {
+      assert.equal(root, '/work');
+      return { bavail: free * 1024, bsize: 1024 ** 2, blocks: 150 * 1024 };
+    } },
+    '@/lib/archive-providers': { isArchiveSource: name => name.startsWith('LCO-') },
+    '@/lib/db': {
+      query: async (sql, values) => {
+        checkSql(sql);
+        assert.deepEqual([...values], ['owner', demand.id]);
+        assert.match(sql, /ORDER BY \(state='failed'\) DESC/);
+        lookedUp.push('owner');
+        return { rows };
+      },
+      transaction: fn => fn({ query: async (sql, [owner, id, state, attempt]) => {
+        checkSql(sql);
+        assert.equal(owner, 'owner');
+        assert.match(sql, /FOR UPDATE SKIP LOCKED/);
+        assert.match(sql, /execution->>'attempt'=\$4/);
+        assert.equal(state, rows.find(row => row.id === id).state);
+        assert.equal(attempt, 'attempt-' + id);
+        checked.push(id);
+        return { rows: id === 'locked' ? [] : [{ id }] };
+      } }),
+    },
+    '@/lib/worker': {
+      observationInputStatuses: async ids => {
+        assert.ok(!ids.includes('personal'));
+        return Object.fromEntries(ids.map(id => [id, { expired: id === 'expired', restore: id === 'upload' ? 'upload' : 'archive' }]));
+      },
+      observationInputs: async (id, action) => {
+        assert.equal(action, 'reclaim');
+        if (id === 'busy') throw Error('Busy');
+        reclaimed.push(id);
+        free++;
+        return { expired: true, restore: 'archive' };
+      },
+    },
+  }, { process: { env } });
+  await reclaimForAutoRetry('owner', demand);
+  free = 3.1;
+  for (const change of [{ progress: 19 }, { state: 'ready' }, { submission: {} }, { execution: {} },
+    { source_name: 'upload.zip' }, { error: 'Too few selected frames' }, { error: demand.error.replace('4.6', '200.0') }]) {
+    await reclaimForAutoRetry('owner', { ...demand, ...change });
+  }
+  assert.deepEqual(lookedUp, []);
+  await reclaimForAutoRetry('owner', demand);
+  assert.deepEqual(lookedUp, ['owner']);
+  assert.deepEqual(checked, ['locked', 'busy', 'idle', 'older']);
+  assert.deepEqual(reclaimed, ['idle', 'older']);
+  await reclaimForAutoRetry('owner', demand);
+  assert.equal(lookedUp.length, 1);
 });
 
 test('auto imports reclaim failed archives then idle nights only until the next pick fits', async () => {

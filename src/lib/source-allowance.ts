@@ -1,5 +1,7 @@
+import { statfs } from "node:fs/promises";
 import { isArchiveSource } from "@/lib/archive-providers";
 import { query, transaction } from "@/lib/db";
+import type { JobRow } from "@/lib/jobs";
 import { observationInputs, observationInputStatuses, sourceUsage } from "@/lib/worker";
 
 const GIB = 1024 ** 3;
@@ -13,6 +15,44 @@ export function sourceLimitBytes() {
 type Source = { id: string; state: string; source_name: string; idle: boolean };
 const idleSource = `state IN ('failed','ready') AND execution IS NULL AND submission IS NULL
   AND updated_at < now() - CASE WHEN state='failed' THEN interval '1 minute' ELSE interval '5 minutes' END`;
+
+//only redundant copies of idle archives
+const idleBrowser = `state IN ('failed','ready') AND submission IS NULL AND reviewed_by IS DISTINCT FROM 'person'
+  AND execution->>'kind'='local' AND execution->>'runtime'='browser' AND execution->>'phase'='computing'
+  AND COALESCE(execution->>'attempt','') <> '' AND COALESCE(artifacts,'[]'::jsonb)='[]'::jsonb
+  AND updated_at < now() - interval '10 minutes'`;
+
+//preserve browser ownership and saved results
+export async function reclaimForAutoRetry(userId: string, job: JobRow) {
+  const root = process.env.EXOPLANET_WORLD_WORK_ROOT;
+  if (!root || job.state !== "failed" || job.progress >= 19 || job.execution || job.submission
+      || !isArchiveSource(job.source_name)) return;
+  const match = /^This complete sequence needs about (\d+\.\d) GB free for import, review and reduction; \d+\.\d GB is available\.$/.exec(job.error ?? "");
+  if (!match) return;
+  //include rounding in reported disk estimates
+  const required = (Number(match[1]) + .05) * GIB;
+  const short = async () => {
+    const disk = await statfs(root);
+    return disk.bavail * disk.bsize < required && required <= disk.blocks * disk.bsize;
+  };
+  if (!await short()) return;
+  const result = await query<Pick<JobRow, "id" | "state" | "source_name"> & { attempt: string }>(
+    `SELECT id, state, source_name, execution->>'attempt' AS attempt FROM jobs
+      WHERE user_id=$1 AND id<>$2 AND ${idleBrowser}
+      ORDER BY (state='failed') DESC, updated_at LIMIT 100`, [userId, job.id]);
+  const copies = result.rows.filter(copy => isArchiveSource(copy.source_name));
+  if (!copies.length) return;
+  const status = await observationInputStatuses(copies.map(copy => copy.id));
+  for (const { id, state, attempt } of copies) {
+    if (status[id]?.restore !== "archive" || status[id].expired) continue;
+    if (!await short()) break;
+    await transaction(async client => {
+      const current = await client.query(`SELECT id FROM jobs WHERE user_id=$1 AND id=$2 AND state=$3
+        AND execution->>'attempt'=$4 AND ${idleBrowser} FOR UPDATE SKIP LOCKED`, [userId, id, state, attempt]);
+      if (current.rows.length) await observationInputs(id, "reclaim");
+    }).catch(() => {});
+  }
+}
 
 //release only restorable inactive server copies
 async function makeRoom(userId: string, sources: Source[], held: number) {

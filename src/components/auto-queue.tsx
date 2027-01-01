@@ -356,7 +356,9 @@ function AutoLane({ item: current, userId, connected, device, change, controlled
       retrying.current = true;
       void (async () => {
         try {
-          const { job } = await readApiResponse<{ job?: JobRecord }>(await fetch(`/api/jobs/${id}/retry`, { method: "POST" }), "Could not retry this observation");
+          const { job } = await readApiResponse<{ job?: JobRecord }>(await fetch(`/api/jobs/${id}/retry`, {
+            method: "POST", headers: { "X-Auto-Queue": "1" },
+          }), "Could not retry this observation");
           if (job) onChanged(job);
           const count = step.delivery ? "deliveryAttempts" : "attempts";
           change(list => updateAutoItem(list, id, { state: "waiting", [count]: (list.find(item => item.id === id)?.[count] ?? 0) + 1, retriedAt: Date.now(),

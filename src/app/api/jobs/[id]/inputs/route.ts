@@ -1,5 +1,5 @@
 import { isArchiveSource } from "@/lib/archive-providers";
-import { sourceAllowanceRefusal } from "@/lib/source-allowance";
+import { reclaimForAutoRetry, sourceAllowanceRefusal } from "@/lib/source-allowance";
 import { createHash, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { lstat, mkdir, open, rename, rm } from "node:fs/promises";
@@ -72,6 +72,7 @@ export async function POST(request: Request, context: Context) {
     if (busy(job)) throw new Response("Wait for the active operation to finish.", { status: 409 });
     const over = await sourceAllowanceRefusal(user.id, body.auto === true);
     if (over) return Response.json({ error: over, storageLimit: true }, { status: 409, headers });
+    if (body.auto === true) await reclaimForAutoRetry(user.id, job).catch(() => {});
     previous = await transaction(async client => {
       const current = (await client.query<JobRow>("SELECT * FROM jobs WHERE id=$1 AND user_id=$2 FOR UPDATE", [id, user.id])).rows[0];
       if (!current || busy(current)) throw new Response("The observation changed. Reload it before restoring inputs.", { status: 409 });
