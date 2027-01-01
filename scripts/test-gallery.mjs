@@ -2,6 +2,8 @@ import test from "node:test";
 import { inputExpiryLabel } from "../src/lib/observation-inputs.ts";
 import { fitSnr, fitSnrFromParams } from "../src/lib/fit-snr.ts";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { PGlite } from "@electric-sql/pglite";
 import { deflateRawSync } from "node:zlib";
 import { aavsoRecordId, isPublicOutput, primaryReport, publicGraphs, publicOutputs, publicReport, reportMetadata } from "../src/lib/gallery.ts";
 import { readFileSync } from "node:fs";
@@ -14,7 +16,7 @@ import { jobStatusLabel } from "../src/lib/jobs.ts";
 import * as gallery from "../src/lib/gallery.ts";
 import { leaderboard, rankObservers } from "../src/lib/leaderboard.ts";
 import { readArchive } from "../src/lib/aavso-archive.ts";
-import { archivedFrameCount } from "../src/lib/archived-frame-counts.ts";
+import { archivedFrameCount, reportHashes, stagedFrameCount } from "../src/lib/archived-frame-counts.ts";
 import { zipStream, ZIP_LIMITS } from "../src/lib/zip.ts";
 import { reductionFailure } from "../src/lib/reduction-failure.ts";
 import { autoSavePending, badDataReason, bulkBadData } from "../src/lib/auto-queue.ts";
@@ -282,8 +284,8 @@ test("leaderboard requests share verification and keep complete standings during
     "@/lib/leaderboard": { leaderboard },
     "@/lib/gallery-server": { verifiedGallery: async unavailable => {
       calls++;
-      if (calls > 1) { unavailable(); return []; }
-      return [{ observerCode: "ABC", target: "TrES-1 b", submittedAt: null, frameCount: 100, receiptUrl: "https://apps.aavso.org/exosite/g/1/" }];
+      if (calls === 2 || calls === 4) { unavailable(); return []; }
+      return [{ observerCode: "ABC", target: "TrES-1 b", submittedAt: null, frameCount: calls === 3 ? null : 100, receiptUrl: "https://apps.aavso.org/exosite/g/1/" }];
     } },
   };
   const exports = {};
@@ -299,6 +301,12 @@ test("leaderboard requests share verification and keep complete standings during
   assert.equal(calls, 2);
   assert.equal(fallback.stale, true);
   assert.equal(fallback.periods.all[0].observer, "ABC");
+  assert.equal((await exports.observerLeaderboard()).periods.all[0].missingFrames, 1);
+  const lastComplete = await exports.observerLeaderboard();
+  assert.equal(lastComplete.stale, true);
+  assert.equal(lastComplete.periods.all[0].frames, 100);
+  assert.equal((await exports.observerLeaderboard()).periods.all[0].missingFrames, 0);
+  assert.equal(calls, 5);
 });
 
 test("gallery cards offer one ZIP download without an expanding file list", () => {
@@ -498,7 +506,7 @@ test("gallery fit metrics use saved values and backfill only missing metrics fro
   const targetParams = artifact("output/temp/FinalParams_target.json");
   const compParams = artifact("output/Diagnostics/comp1/FinalParams_target.json");
   const rows = [
-    { id:"saved", quality:{radius_ratio:.12,radius_ratio_uncertainty:.04,residual_scatter_percent:1.09}, artifacts:[report,targetParams], submission:{receiptUrl:"https://apps.aavso.org/exosite/g/123/"} },
+    { id:"saved", frame_count:100, quality:{radius_ratio:.12,radius_ratio_uncertainty:.04,residual_scatter_percent:1.09}, artifacts:[report,targetParams], submission:{receiptUrl:"https://apps.aavso.org/exosite/g/123/"} },
     { id:"legacy", quality:null, artifacts:[compParams,targetParams,report], submission:{receiptUrl:"https://apps.aavso.org/exosite/g/124/"} },
     { id:"partial-snr", quality:{radius_ratio:.12,radius_ratio_uncertainty:.04}, artifacts:[report,targetParams], submission:{receiptUrl:"https://apps.aavso.org/exosite/g/125/"} },
     { id:"partial-scatter", quality:{residual_scatter_percent:0}, artifacts:[report,targetParams], submission:{receiptUrl:"https://apps.aavso.org/exosite/g/126/"} },
@@ -517,7 +525,7 @@ test("gallery fit metrics use saved values and backfill only missing metrics fro
     } },
     "@/lib/db": {query:async()=>({rows})}, "@/lib/gallery":gallery, "@/lib/fit-snr":{fitSnr,fitSnrFromParams},
     "@/lib/aavso-submission-presence":{aavsoSubmissionPresent:async()=>true},
-    "@/lib/archived-frame-counts":{archivedFrameCount},
+    "@/lib/archived-frame-counts":{archivedFrameCount, reportHashes, stagedFrameCount},
     "@/lib/aavso-archive":{recordExists:async()=>true,archivedOutputs:async()=>archived,archiveUrl:id=>`https://apps.aavso.org/exosite/d/${id}/`},
   };
   mocks['@/lib/result-files'] = resultSourceMock(mocks);
@@ -639,7 +647,7 @@ test('public geometry reads only verified target scientific files, including his
     'node:path':{join:(...parts)=>parts.join('/'),resolve:(...parts)=>parts.join('/'),sep:'/'},
     'node:fs/promises':{realpath:async path=>path,stat:async()=>({isFile:()=>true,size:100}),readFile:async path=>{read.push(path);return path.endsWith('.txt')?report:Buffer.from(path.endsWith('.json')?'{}':'curve');}},
     '@/lib/db':{query:async statement=>{sql.push(statement);return{rows};}},'@/lib/gallery':gallery,'@/lib/fit-snr':{fitSnr,fitSnrFromParams},
-    '@/lib/archived-frame-counts':{archivedFrameCount},
+    '@/lib/archived-frame-counts':{archivedFrameCount, reportHashes, stagedFrameCount},
     '@/lib/aavso-archive':{recordExists:async()=>published,archivedOutputs:async()=>published?entries:null,archiveUrl:id=>id},
   };
   const exports={};
@@ -764,7 +772,7 @@ function downloadServer(overrides = {}) {
       readFile: async path => { reads.push(path); if (!files.has(path)) throw Error('Missing original'); return files.get(path); },
     },
     '@/lib/db': { query: async sql => { queries.push(sql); return { rows: state.rows }; } },
-    '@/lib/archived-frame-counts': { archivedFrameCount },
+    '@/lib/archived-frame-counts': { archivedFrameCount, reportHashes, stagedFrameCount },
     '@/lib/aavso-archive': { recordExists: async record => { checks.push(record); return state.exists; }, archivedOutputs: async () => state.entries },
     '@/lib/gallery': gallery, '@/lib/fit-snr': { fitSnr, fitSnrFromParams }, '@/lib/zip': { ZIP_LIMITS },
     ...overrides,
@@ -783,11 +791,93 @@ test('archive counts never transfer to a replacement report or unknown receipt',
   }
 });
 
+test("a late AAVSO receipt recovers only the matching observer's processed frames", async t => {
+  const db = new PGlite();
+  t.after(() => db.close());
+  await db.exec(`CREATE TABLE users (id text PRIMARY KEY, observer_code text);
+    CREATE TABLE aavso_accounts (observer_code text);
+    CREATE TABLE jobs (id text PRIMARY KEY, user_id text, source_name text, state text, target text, telescope text,
+      observed_at text, frame_count integer, artifacts jsonb, submission jsonb, quality jsonb, updated_at timestamptz DEFAULT now());
+    INSERT INTO users VALUES ('one','test'),('two','OTHER');
+    INSERT INTO aavso_accounts VALUES ('TEST');`);
+  const listing = { id: '70001', observerCode: 'TEST', target: 'HATS-18 b', observedAt: '2023-01-24' };
+  const report = '#OBSCODE=TEST\n#EXOPLANET_NAME=HATS-18 b\n#NOTES=Reduced with Exoplanet World.\n2459968.7,1,.02,1,1\n';
+  const archive = Buffer.from('\uFEFF' + report.replaceAll('\n', '\r\n'));
+  const hash = text => createHash('sha256').update(text).digest('hex');
+  const h = downloadServer({
+    '@/lib/db': { query: db.query.bind(db) },
+    '@/lib/aavso-observations': { aavsoObservations: async () => [listing] },
+    '@/lib/aavso-submission-presence': { aavsoSubmissionPresent: async () => true },
+    '@/lib/aavso-archive': {
+      archiveUrl: id => `https://apps.aavso.org/exosite/d/${id}/`,
+      archivedOutputs: async id => id === listing.id ? new Map([['archive/0070001_AAVSO_target.txt', archive]]) : null,
+    },
+  });
+  const primary = { ...artifact('output/AAVSO_target.txt', 'report'), sha256: hash(report) };
+  const add = (id, frames, { owner = 'one', source = 'images.zip', state = 'succeeded', files = [primary] } = {}) =>
+    db.query(`INSERT INTO jobs (id, user_id, source_name, state, target, observed_at, frame_count, artifacts, submission)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'{"state":"uncertain","uploadAcknowledged":true}')`,
+    [id, owner, source, state, listing.target, listing.observedAt, frames, JSON.stringify(files)]);
+  await add('other', 20, { owner: 'two' });
+  await add('refit', 21, { source: 'refit.TXT' });
+  await add('unfinished', 22, { state: 'running' });
+  await add('different', 23, { files: [{ ...primary, sha256: hash(report.replace('.02', '.03')) }] });
+  await add('comparison', 24, { files: [{ ...primary, path: 'output/comp1/AAVSO_target.txt' }] });
+  await add('legacy', 25, { files: [{ ...primary, sha256: null }] });
+  const original = '/work/legacy/output/AAVSO_target.txt';
+  h.files.set(original, Buffer.from(report.replace('.02', '.04')));
+  assert.equal((await h.verifiedGallery())[0].frameCount, null);
+  h.files.set(original, Buffer.from(report));
+  await add('pending', 156);
+  assert.equal((await h.verifiedGallery())[0].frameCount, null);
+  assert.deepEqual(h.reads, [original, original]);
+  await db.exec("DELETE FROM jobs WHERE id = 'legacy'");
+  const items = await h.verifiedGallery();
+  assert.equal(items.length, 1);
+  assert.equal(items[0].frameCount, 156);
+  assert.equal(items[0].pointCount, 1);
+  assert.equal(items[0].id, 'aavso-70001');
+  assert.equal(items[0].submittedAt, null);
+  assert.doesNotMatch(JSON.stringify(items), /pending|images\.zip|sha256/);
+  assert.equal(h.reads.length, 2);
+  assert.equal(leaderboard(items, new Date()).periods.all[0].missingFrames, 0);
+  h.files.set('/work/pending/output/AAVSO_target.txt', Buffer.from(report));
+  await db.query("UPDATE jobs SET submission = $1 WHERE id = 'pending'",
+    [JSON.stringify({ state: 'submitted', receiptUrl: 'https://apps.aavso.org/exosite/g/70001/', submittedAt: '2026-12-31T23:30:00Z' })]);
+  const confirmed = await h.verifiedGallery();
+  assert.equal(confirmed.length, 1);
+  assert.equal(confirmed[0].id, 'pending');
+  assert.equal(confirmed[0].frameCount, 156);
+  assert.equal(leaderboard(confirmed, new Date('2027-01-01')).periods.week[0].frames, 156);
+});
+
+test('missing metadata recovers staged images without counting light curve rows', async () => {
+  const h = downloadServer({
+    '@/lib/aavso-archive': { recordExists: async () => true, archiveUrl: id => id },
+  });
+  const row = h.state.rows[0];
+  row.artifacts[0].kind = 'report';
+  row.version = '1';
+  row.frame_count = 0;
+  const selection = `/work/${h.id}/reduction-selection.json`;
+  const write = frames => h.files.set(selection, Buffer.from(JSON.stringify({ staged_frames: frames })));
+  const a = { source: 'science/a.fits', input: '00001.fits' }, b = { source: 'science/b.fits', input: '00002.fits' };
+  for (const invalid of [[], [a, a], [a, { ...b, input: a.input }], [null], [{ source: 'a.fits' }]]) {
+    write(invalid);
+    assert.equal((await h.galleryPreview())[0].frameCount, null);
+  }
+  write([a, b]);
+  const [result] = await h.galleryPreview();
+  assert.equal(result.frameCount, 2);
+  assert.equal(result.pointCount, 1);
+  assert.doesNotMatch(JSON.stringify(result), /staged_frames|science\/a\.fits/);
+});
+
 test('gallery reconciles distinct receipts across observers and verifies recovered reports', async () => {
   const history = { RVBA: ['123', '124'], TEST: ['125', '126', '127'], EMPTY: [] };
   const archiveReads = [];
   const h = downloadServer({
-    '@/lib/archived-frame-counts': { archivedFrameCount: (id, report) => {
+    '@/lib/archived-frame-counts': { reportHashes, stagedFrameCount, archivedFrameCount: (id, report) => {
       if (id === '123' && report.equals(h.report)) return 10;
       if (id === '125' && report.includes('#OBSCODE=TEST')) return 20;
       return null;

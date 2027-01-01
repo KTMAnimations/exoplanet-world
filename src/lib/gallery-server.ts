@@ -3,7 +3,7 @@ import { query } from "@/lib/db";
 import { aavsoObservations, type AavsoObservation } from "@/lib/aavso-observations";
 import { aavsoSubmissionPresent } from "@/lib/aavso-submission-presence";
 import { archivedOutputs, archiveUrl, recordExists } from "@/lib/aavso-archive";
-import { archivedFrameCount } from "@/lib/archived-frame-counts";
+import { archivedFrameCount, reportHashes, stagedFrameCount } from "@/lib/archived-frame-counts";
 import { aavsoRecordId, isPublicOutput, observationSource, primaryReport, publicGraphs, publicOutputs, publicReport, reportMetadata, residualScatterFromParams, sortGalleryContributions } from "@/lib/gallery";
 import type { PublicContribution, PublicOutput } from "@/lib/gallery";
 import type { AavsoSubmission, Artifact } from "@/lib/jobs";
@@ -41,15 +41,66 @@ async function submittedJobs(id?: string, limit?: number) {
   return result.rows;
 }
 
+const resultDirectory = (id: string) => resolve(process.env.EXOPLANET_WORLD_WORK_ROOT
+  ?? join(process.cwd(), "runtime", "work"), id);
+
 async function scientificSource(id: string, artifact: Artifact) {
   if (!isPublicOutput(artifact)) return null;
-  return resultFileSource(resolve(process.env.EXOPLANET_WORLD_WORK_ROOT
-    ?? join(process.cwd(), "runtime", "work"), id), artifact.path);
+  return resultFileSource(resultDirectory(id), artifact.path);
 }
 
 async function scientificFile(id: string, artifact: Artifact) {
   const source = await scientificSource(id, artifact);
   return source ? source.read() : null;
+}
+
+type FrameRow = Pick<GalleryRow, "id" | "frame_count" | "source_name" | "artifacts">;
+
+async function reductionFrames(row: FrameRow, record: string, report: Buffer) {
+  //report refits process no images
+  if (/\.txt$/i.test(row.source_name ?? "")) return null;
+  if (row.frame_count !== null && Number.isSafeInteger(row.frame_count) && row.frame_count > 0) return row.frame_count;
+  const archived = archivedFrameCount(record, report);
+  if (archived !== null) return archived;
+  try {
+    const file = await resultFileSource(resultDirectory(row.id), "reduction-selection.json");
+    return file ? stagedFrameCount(await file.read()) : null;
+  } catch {
+    return null;
+  }
+}
+
+//receipts can arrive after upload timeouts
+async function linkedFrames(listing: AavsoObservation, report: Buffer) {
+  if (report.length > 8 * 1024 * 1024) return null;
+  const hashes = reportHashes(report);
+  const { rows } = await query<FrameRow>(
+    `SELECT j.id, j.frame_count, j.source_name, j.artifacts
+       FROM jobs j JOIN users u ON u.id = j.user_id
+      WHERE j.state = 'succeeded' AND upper(u.observer_code) = $1
+        AND j.source_name !~* '[.]txt$'
+        AND EXISTS (
+          SELECT 1 FROM jsonb_array_elements(j.artifacts) AS artifact
+           WHERE artifact->>'kind' = 'report'
+             AND (artifact->>'sha256' = ANY($2::text[])
+               OR (artifact->>'sha256' IS NULL AND j.observed_at = $3)))`,
+    [listing.observerCode, [...hashes], listing.observedAt],
+  );
+  const counts = new Set<number>();
+  for (const row of rows) {
+    const primary = primaryReport(row.artifacts ?? []);
+    if (!primary) continue;
+    if (primary.sha256) {
+      if (!hashes.has(primary.sha256)) continue;
+    } else {
+      //older reports lack stored hashes
+      const saved = await scientificFile(row.id, primary).catch(() => null);
+      if (!saved || saved.length > 8 * 1024 * 1024 || ![...reportHashes(saved)].some(hash => hashes.has(hash))) continue;
+    }
+    const frames = await reductionFrames(row, listing.id, report);
+    if (frames !== null) counts.add(frames);
+  }
+  return counts.size === 1 ? [...counts][0] : null;
 }
 
 const publicFileData = (name: string, data: Buffer) => /^(?:\d+_)?(?:AID_)?AAVSO_.*\.txt$/i.test(name)
@@ -80,7 +131,7 @@ async function jobContribution(row: GalleryRow, directCheck = false) {
   let summary;
   try { summary = await saved.value; }
   finally { /*retry failed file read next visit*/
-    if (!summary && summaries.get(row.id) === saved) summaries.delete(row.id);
+    if (summary?.frameCount == null && summaries.get(row.id) === saved) summaries.delete(row.id);
   }
   if (!summary) return null;
   //aavso outage never removes recorded receipts
@@ -118,7 +169,7 @@ async function readContribution(row: GalleryRow, record: string): Promise<Public
   return {
     id: row.id, target: metadata.target, telescope: visibleTelescope(row.telescope),
     observedAt: row.observed_at,
-    frameCount: /\.txt$/i.test(row.source_name ?? "") ? null : row.frame_count ?? archivedFrameCount(record, data),
+    frameCount: await reductionFrames(row, record, data),
     pointCount: metadata.pointCount, fitSnr: snr, residualScatterPercent: scatter,
     observerCode: metadata.observerCode, secondaryObserverCode: metadata.secondaryObserverCode,
     dataSource: observationSource(row.source_name, row.telescope, metadata.secondaryObserverCode),
@@ -205,7 +256,8 @@ async function importedContribution(listing?: AavsoObservation): Promise<PublicC
   return {
     id: `aavso-${record}`, target: metadata.target, telescope: listing ? null : "Cecilia",
     observedAt: listing?.observedAt ?? (date ? `${date[1]}-${date[2]}-${date[3]}` : null),
-    frameCount: archivedFrameCount(record, report[1]), pointCount: metadata.pointCount, fitSnr: original ? fitSnrFromParams(original) : null,
+    frameCount: archivedFrameCount(record, report[1]) ?? (listing ? await linkedFrames(listing, report[1]).catch(() => null) : null),
+    pointCount: metadata.pointCount, fitSnr: original ? fitSnrFromParams(original) : null,
     residualScatterPercent: original ? residualScatterFromParams(original) : null,
     observerCode: metadata.observerCode, secondaryObserverCode: metadata.secondaryObserverCode,
     dataSource,
@@ -222,7 +274,8 @@ function recoverContribution(item: AavsoObservation) {
   if (cached) return cached;
   const request = importedContribution(item);
   recovered.set(item, request);
-  void request.catch(() => recovered.delete(item));
+  //retry unresolved counts on next read
+  void request.then(value => { if (value?.frameCount === null) recovered.delete(item); }, () => recovered.delete(item));
   return request;
 }
 

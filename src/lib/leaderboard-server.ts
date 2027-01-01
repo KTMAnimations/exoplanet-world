@@ -9,7 +9,8 @@ async function refresh() {
   const items = await verifiedGallery(() => { partial = true; });
   const result = leaderboard(items, new Date());
   if (partial) return saved ? { ...saved, stale: true } : { ...result, partial: true };
-  saved = result;
+  //retry missing counts next refresh
+  if (!result.periods.all.some(row => row.missingFrames)) saved = result;
   return result;
 }
 

@@ -14,8 +14,37 @@ const counts = new Map<string, { frames: number; sha256: string }>([
   ["21689", { frames: 1596, sha256: "059df73f4f03d41c9db5d4cab476a5c9e9ee735e733fc35bc2c59c749755b99e" }],
 ]);
 
+const digest = (report: Buffer) => createHash("sha256").update(report).digest("hex");
+
+//match receipt service encoding rules
+export function reportHashes(report: Buffer) {
+  const bom = Buffer.from([0xef, 0xbb, 0xbf]);
+  const content = report.subarray(0, 3).equals(bom) ? report.subarray(3) : report;
+  const lf = content.toString("latin1").replaceAll("\r\n", "\n");
+  const hashes = new Set([digest(report)]);
+  for (const text of [lf, lf.replaceAll("\n", "\r\n")]) {
+    const bytes = Buffer.from(text, "latin1");
+    hashes.add(digest(bytes));
+    hashes.add(digest(Buffer.concat([bom, bytes])));
+  }
+  return hashes;
+}
+
 export function archivedFrameCount(record: string, report: Buffer) {
   const entry = counts.get(record);
-  if (!entry || createHash("sha256").update(report).digest("hex") !== entry.sha256) return null;
+  if (!entry || digest(report) !== entry.sha256) return null;
   return entry.frames;
+}
+
+export function stagedFrameCount(selection: Buffer) {
+  const frames = JSON.parse(selection.toString("utf8"))?.staged_frames;
+  if (!Array.isArray(frames) || !frames.length) return null;
+  const sources = new Set<string>(), inputs = new Set<string>();
+  for (const frame of frames) {
+    if (typeof frame?.source !== "string" || !frame.source.trim() || sources.has(frame.source)
+      || typeof frame.input !== "string" || !frame.input.trim() || inputs.has(frame.input)) return null;
+    sources.add(frame.source);
+    inputs.add(frame.input);
+  }
+  return frames.length;
 }

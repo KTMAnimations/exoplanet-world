@@ -216,7 +216,8 @@ export function publicReport(report: string) {
 }
 
 export function reportMetadata(report: string) {
-  const header = (key: string) => report.match(new RegExp(`^#${key}=(.*)$`, "m"))?.[1].trim() ?? null;
+  const text = report.replace(/^\uFEFF/, "");
+  const header = (key: string) => text.match(new RegExp(`^#${key}=(.*)$`, "m"))?.[1].trim() ?? null;
   const rawCode = header("OBSCODE");
   const rawSecondary = header("SECONDARY_OBSCODES");
   return {
