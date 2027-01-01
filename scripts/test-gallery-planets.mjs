@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { galleryPlanets, matchesGallerySearch, planetBySlug, planetKey, planetSummary } from "../src/lib/gallery.ts";
+import { galleryPlanets, matchesGallerySearch, planetBySlug, planetKey, planetListings, planetSummary } from "../src/lib/gallery.ts";
 import { planetCatalogKey, planetNameCondition } from "../src/lib/finder-chart.ts";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
@@ -421,6 +421,88 @@ function loadCatalog({ facts, reply, disk = {} }) {
 const settle = () => new Promise(resolve => setImmediate(resolve));
 //compare sandbox values as plain json
 const plain = value => JSON.parse(JSON.stringify(value));
+
+test("planet listings preserve counts and search without sending light curve files", () => {
+  const first = { ...card("WASP-12 b"), secondaryObserverCode: "ABC", dataSource: "LCO", graphs: [{ url: "unused.png" }] };
+  const second = { ...card("WASP-12 b", null, 8, "BBB"), secondaryObserverCode: null, dataSource: "ESO" };
+  const [row] = planetListings([first, first, second, card("WASP-7 b")]);
+  assert.equal(row.slug, "wasp-12-b");
+  assert.equal(row.count, 3);
+  assert.equal(row.terms.length, 2);
+  assert.doesNotMatch(JSON.stringify(row), /graphs|fitSnr|unused.png/);
+  const matches = query => row.terms.some(term => matchesGallerySearch(term, query));
+  assert.ok(matches("WASP-12 ABC LCO") && matches("BBB ESO"));
+  assert.equal(matches("BBB LCO"), false);
+});
+
+test("the grid retains specific artwork and replaces shared NASA category pictures", () => {
+  const facts = planetFactsFromRow(wasp12);
+  const entry = { type: "Gas Giant", facts, description: "Details", image: { generic: true } };
+  const grid = card$.gridEntry(entry);
+  assert.equal(grid.image, undefined);
+  assert.equal(grid.description, undefined);
+  assert.deepEqual(planetStats(grid.facts, 2), planetStats(facts, 2));
+  assert.deepEqual(planetLook("WASP-12 b", grid), planetLook("WASP-12 b", entry));
+  const specific = { generic: false, credit: "NASA" };
+  assert.equal(card$.gridEntry({ ...entry, image: specific }).image, specific);
+  assert.notEqual(planetLook("WASP-12 b", grid).seed, planetLook("WASP-43 b", grid).seed);
+});
+
+test("planet requests reuse verification and display saved listings while a refresh runs", async () => {
+  let calls = 0, at = 1_000_000, waiting = Promise.withResolvers();
+  const files = new Map(), writes = [];
+  const card = { target: "WASP-12 b", observerCode: "TEST", secondaryObserverCode: null, dataSource: "LCO" };
+  const load = () => {
+    const modules = { "server-only": {}, react: { cache: fn => fn }, "node:path": { join: (...names) => names.join("/") },
+      "node:fs/promises": { readFile: async name => files.get(name), writeFile: async (name, text) => files.set(name, text),
+        rename: async (from, to) => { files.set(to, files.get(from)); writes.push(to); } },
+      "@/lib/gallery": { galleryCard: value => value, planetListings },
+      "@/lib/gallery-server": { verifiedGallery: async unavailable => {
+        calls++;
+        const result = await waiting.promise;
+        if (result.partial) unavailable();
+        return result.cards;
+      } },
+      "@/lib/planet-card": card$,
+      "@/lib/planet-catalog": { planetCatalog: async () => ({ wasp12b: { type: "Gas Giant", facts: planetFactsFromRow(wasp12) } }) },
+    };
+    for (const name of ["gallery-first", "planet-index"]) {
+      const exports = {};
+      vm.runInNewContext(ts.transpileModule(readFileSync(new URL(`../src/lib/${name}.ts`, import.meta.url), "utf8"), {
+        compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+      }).outputText, { exports, require: id => modules[id], setTimeout, clearTimeout, Date: { now: () => at },
+        process: { env: { EXOPLANET_WORLD_DATA_ROOT: "/data" }, pid: 7 } });
+      modules[`@/lib/${name}`] = exports;
+    }
+    return { ...modules["@/lib/gallery-first"], ...modules["@/lib/planet-index"] };
+  };
+  const cold = load();
+  const index = cold.firstPlanetIndex();
+  const gallery = cold.galleryCards();
+  waiting.resolve({ cards: [card] });
+  assert.equal((await index).rows.length, 1);
+  assert.equal((await gallery).complete, true);
+  assert.equal(calls, 1);
+  assert.equal(writes.length, 1);
+  const restarted = load();
+  assert.equal((await restarted.firstPlanetIndex()).rows[0].count, 1);
+  assert.equal(calls, 1);
+  at += 31_000;
+  waiting = Promise.withResolvers();
+  const shown = await restarted.firstPlanetIndex();
+  assert.equal(shown.refreshing, true);
+  assert.equal(shown.catalog.wasp12b.type, "Gas Giant");
+  const refresh = restarted.refreshPlanetIndex();
+  waiting.resolve({ cards: [card, card], partial: true });
+  assert.equal((await refresh).partial, true);
+  assert.equal(calls, 2);
+  assert.equal(writes.length, 1);
+  waiting = Promise.withResolvers();
+  const retry = restarted.refreshPlanetIndex();
+  waiting.resolve({ cards: [card, card] });
+  assert.equal((await retry).rows[0].count, 2);
+  assert.equal(writes.length, 2);
+});
 
 test("the catalog answers at once from what is saved and fills the rest in the background, two at a time", async () => {
   let running = 0, most = 0;

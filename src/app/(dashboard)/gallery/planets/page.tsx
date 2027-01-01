@@ -1,17 +1,16 @@
 import type { Metadata } from "next";
 import { DashboardPage } from "@/components/transit-dashboard";
-import { galleryPlanets } from "@/lib/gallery";
-import { firstGallery, PLANET_PAGE_WAIT } from "@/lib/gallery-first";
-import { planetCatalog } from "@/lib/planet-catalog";
+import { firstPlanetIndex } from "@/lib/planet-index";
 import { publicMetadata, SITE_URL, structuredJson } from "@/lib/public-seo";
 
 //render planets page per request
 export const dynamic = "force-dynamic";
 
 export async function generateMetadata(): Promise<Metadata> {
-  const { cards } = await firstGallery(PLANET_PAGE_WAIT), planets = galleryPlanets(cards);
+  const { rows: planets } = await firstPlanetIndex();
+  const total = planets.reduce((sum, planet) => sum + planet.count, 0);
   return publicMetadata("Exoplanets with transit light curves", planets.length
-    ? `${planets.length} exoplanet${planets.length === 1 ? "" : "s"} with ${cards.length} verified transit light curve${cards.length === 1 ? "" : "s"} submitted to AAVSO through Exoplanet World, listed by planet.`
+    ? `${planets.length} exoplanet${planets.length === 1 ? "" : "s"} with ${total} verified transit light curve${total === 1 ? "" : "s"} submitted to AAVSO through Exoplanet World, listed by planet.`
     : "Exoplanets with verified transit light curves submitted to AAVSO through Exoplanet World, listed by planet.", "/gallery/planets");
 }
 
@@ -21,11 +20,9 @@ export default async function GalleryPlanetsPage() {
     { "@type": "ListItem", position: 2, name: "Gallery", item: `${SITE_URL}/gallery` },
     { "@type": "ListItem", position: 3, name: "Planets", item: `${SITE_URL}/gallery/planets` },
   ] };
-  const { cards, complete } = await firstGallery(PLANET_PAGE_WAIT);
-  //saved catalog data only for planets
-  const catalog = await planetCatalog(galleryPlanets(cards).map(planet => planet.name));
+  const planets = await firstPlanetIndex();
   return <>
     <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: structuredJson(schema) }} />
-    <DashboardPage view="gallery" gallery={cards} complete={complete} planets catalog={catalog} />
+    <DashboardPage view="gallery" planets={planets} />
   </>;
 }

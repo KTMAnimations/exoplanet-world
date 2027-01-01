@@ -53,6 +53,20 @@ export type PublicContribution = {
 export type GalleryCard = Pick<PublicContribution, "id" | "target" | "observedAt" | "submittedAt" | "fitSnr"
   | "residualScatterPercent" | "observerCode" | "secondaryObserverCode" | "dataSource" | "receiptUrl" | "graphs"> & { hasDownload: boolean };
 
+export type PlanetSearch = Pick<GalleryCard, "target" | "observerCode" | "secondaryObserverCode" | "dataSource">;
+
+//keep search matches within one submission
+export function planetListings(cards: GalleryCard[]) {
+  return galleryPlanets(cards).map(({ key, name, slug, cards }) => {
+    const terms = new Map<string, PlanetSearch>();
+    for (const { target, observerCode, secondaryObserverCode, dataSource } of cards) {
+      const entry = { target, observerCode, secondaryObserverCode, dataSource };
+      terms.set(JSON.stringify(entry), entry);
+    }
+    return { key, name, slug, count: cards.length, terms: [...terms.values()] };
+  });
+}
+
 export function galleryCard(item: PublicContribution): GalleryCard {
   const {id, target, observedAt, submittedAt, fitSnr, residualScatterPercent, observerCode,
     secondaryObserverCode, dataSource, receiptUrl, graphs} = item;

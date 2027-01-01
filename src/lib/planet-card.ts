@@ -6,6 +6,18 @@ export type PlanetImageSize = { url: string; width: number; height: number };
 export type PlanetImage = { hero: PlanetImageSize; grid: PlanetImageSize; credit: string; generic: boolean };
 //card extras as plain json
 export type PlanetCatalogEntry = { facts: PlanetFacts | null; type?: string; subtitle?: string; description?: string; image?: PlanetImage };
+
+//only send fields used on cards
+export function gridEntry({ facts, type, image }: PlanetCatalogEntry): PlanetCatalogEntry {
+  return {
+    type, image: image?.generic ? undefined : image,
+    facts: facts && {
+      name: facts.name, radiusEarth: facts.radiusEarth, radiusJupiter: facts.radiusJupiter,
+      temperatureK: facts.temperatureK, starTemperatureK: facts.starTemperatureK,
+      periodDays: facts.periodDays, distanceParsecs: facts.distanceParsecs,
+    },
+  };
+}
 //saved entry, incomplete ones retry sooner
 export type StoredPlanet = { saved: number; complete: boolean; entry: PlanetCatalogEntry };
 

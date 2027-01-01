@@ -1,5 +1,5 @@
 /* eslint-disable @next/next/no-img-element */
-import { Fragment } from "react";
+import { Fragment, memo, type CSSProperties } from "react";
 import Link from "next/link";
 import { NavigationProgress } from "@/components/navigation-progress";
 import { planetFactLinks, unitParts } from "@/lib/planet-fact-text";
@@ -7,6 +7,24 @@ import { contributionLine, counted, mixColor, planetImageAlt, planetLook, planet
 import styles from "./planet-card.module.css";
 
 type Look = ReturnType<typeof planetLook>;
+
+//share one texture across the grid
+function Thumbnail({ look }: { look: Look }) {
+  const { seed, star, color, banded, glow } = look;
+  const tint = ["#86bad9", "#e5ae85", "#b3bfda", "#f6dcac", "#89c8c3", "#c493a3", "#d3dbdf"][seed % 7];
+  const surface = mixColor(color, tint, .19 + (seed % 13) / 33);
+  const style = {
+    "--surface": surface, "--star": star, "--lit": mixColor(surface, star, .52),
+    "--tilt": `${seed * 37 % 97 - 48}deg`, "--phase": `${35 + seed % 37}%`,
+    "--sun": `${-38 - seed % 26}% ${10 + seed * 31 % 75}%`,
+    "--scale": `${.83 + (seed % 23) / 100}`, "--haze": `${8 + Math.round(glow * 16)}px`,
+    "--texture": `${100 + seed % 67}% ${banded ? 18 + seed % 32 : 105 + seed % 71}%`,
+    "--offset": `${seed % 97}% ${seed % 79}%`, "--band": `${8 + seed % 17}px`,
+  } as CSSProperties;
+  return <div aria-hidden="true" className={styles.thumbnail} style={style}>
+    <div className={styles.disc} data-banded={banded || undefined} />
+  </div>;
+}
 
 //unit symbols drawn, words for crawlers
 function Units({ text }: { text: string }) {
@@ -75,15 +93,18 @@ type CardProps = {
 };
 
 function Artwork({ name, entry, look, id, hero }: { name: string; entry?: PlanetCatalogEntry | null; look: Look; id: string; hero: boolean }) {
-  const image = entry?.image, shown = image && (hero ? image.hero : image.grid);
+  const image = entry?.image?.generic ? undefined : entry?.image;
+  const shown = image && (hero ? image.hero : image.grid);
   //grid keeps still pictures, viewer is heavy
   const viewer = hero ? entry?.facts?.eyesUrl : undefined;
   return <div className={styles.art}>
+    {!hero && <Thumbnail look={look} />}
     {viewer ? <iframe src={viewer} title={`${name} in NASA Eyes on Exoplanets`} loading="lazy" allow="fullscreen" referrerPolicy="no-referrer"
         sandbox="allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox" />
       : image && shown
-      ? <img src={shown.url} width={shown.width} height={shown.height} alt={planetImageAlt(name, image, entry?.type)} loading={hero ? "eager" : "lazy"} decoding="async" referrerPolicy="no-referrer" />
-      : <PlanetIllustration id={id} look={look} />}
+      ? <img src={shown.url} width={shown.width} height={shown.height} alt={planetImageAlt(name, image, entry?.type)} loading={hero ? "eager" : "lazy"} decoding="async" referrerPolicy="no-referrer"
+          onError={hero ? undefined : event => { event.currentTarget.style.visibility = "hidden"; }} />
+      : hero && <PlanetIllustration id={id} look={look} />}
   </div>;
 }
 
@@ -98,7 +119,7 @@ export function PlanetSectionHeading({ children }: { children: React.ReactNode }
 }
 
 //small card linking to planet page
-export function PlanetCardLink({ name, entry, lightCurves, href }: Pick<CardProps, "name" | "entry" | "lightCurves"> & { href: string }) {
+export const PlanetCardLink = memo(function PlanetCardLink({ name, entry, lightCurves, href }: Pick<CardProps, "name" | "entry" | "lightCurves"> & { href: string }) {
   const look = planetLook(name, entry), stats = planetStats(entry?.facts, 2);
   return <Link prefetch={false} href={href} className={`${styles.card} ${styles.small}`}>
     <Artwork name={name} entry={entry} look={look} id={`pi-${pictureId(name)}`} hero={false} />
@@ -109,7 +130,7 @@ export function PlanetCardLink({ name, entry, lightCurves, href }: Pick<CardProp
       <p className={styles.ours}>{counted(lightCurves, "light curve")}</p>
     </div>
   <NavigationProgress /></Link>;
-}
+});
 
 //large card opening planet page
 export function PlanetCard({ name, entry, lightCurves, observers, firstObserved, lastObserved }: CardProps) {

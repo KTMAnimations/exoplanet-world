@@ -62,7 +62,8 @@ import { ChangeEvent, DragEvent, cloneElement, createContext, useCallback, useCo
 import { fitSnr } from "@/lib/fit-snr";
 import { PlanetCard, PlanetCardLink, PlanetGrid, PlanetSectionHeading } from "@/components/planet-card";
 import type { PlanetCatalogEntry } from "@/lib/planet-card";
-import { galleryPlanets, matchesGallerySearch, observerAttribution, planetBySlug, planetKey, publicGraphs, type GalleryCard } from "@/lib/gallery";
+import type { PlanetIndex } from "@/lib/planet-index";
+import { galleryPlanets, matchesGallerySearch, observerAttribution, planetBySlug, planetKey, publicGraphs, type GalleryCard, type PlanetSearch } from "@/lib/gallery";
 import { artifactUrl, awaitingAavsoReceipt, jobStatusLabel, type Artifact, type JobRecord } from "@/lib/jobs";
 import type { SubmissionServiceProgress as SubmissionProgress } from "@/lib/submission";
 import { reductionProgress } from "@/lib/reduction-progress";
@@ -110,9 +111,9 @@ export function useDashboardAccount() {
 export type GalleryPlanetRef = { slug: string; key?: string; name?: string };
 //catalog data keyed by planet key
 export type GalleryCatalog = Record<string, PlanetCatalogEntry>;
-type GalleryServerProps = { observer?: string; initial?: GalleryCard[]; complete?: boolean; planets?: boolean; planet?: GalleryPlanetRef; catalog?: GalleryCatalog };
+type GalleryServerProps = { observer?: string; initial?: GalleryCard[]; complete?: boolean; planets?: PlanetIndex; planet?: GalleryPlanetRef; catalog?: GalleryCatalog };
 
-export function DashboardPage({ view, gallery, observer, complete, planets, planet, catalog }: { view: View; gallery?: GalleryCard[]; observer?: string; complete?: boolean; planets?: boolean; planet?: GalleryPlanetRef; catalog?: GalleryCatalog }) {
+export function DashboardPage({ view, gallery, observer, complete, planets, planet, catalog }: { view: View; gallery?: GalleryCard[]; observer?: string; complete?: boolean; planets?: PlanetIndex; planet?: GalleryPlanetRef; catalog?: GalleryCatalog }) {
   const dashboard = useContext(DashboardPages);
   if (!dashboard) throw new Error("DashboardPage requires the dashboard layout.");
   //view follows address
@@ -1778,12 +1779,13 @@ function GalleryTabs({ section }: { section: "curves" | "planets" | "leaderboard
 }
 
 function Gallery({ open, complete, observer, contributions: loaded, initial, planets: planetIndex, planet, catalog, loading, error, onRetry, ownCode, autoStatus }: { open: (navigation: boolean, serverCards?: GalleryCard[]) => void; ownCode?: string | null;
-  /*auto queue banner stays in view*/ autoStatus?: React.ReactNode; observer?: string; contributions: GalleryCard[]; initial?: GalleryCard[]; complete?: boolean; planets?: boolean; planet?: GalleryPlanetRef; catalog?: GalleryCatalog; loading: boolean; error: string; onRetry: () => void }) {
+  /*auto queue banner stays in view*/ autoStatus?: React.ReactNode; observer?: string; contributions: GalleryCard[]; initial?: GalleryCard[]; complete?: boolean; planets?: PlanetIndex; planet?: GalleryPlanetRef; catalog?: GalleryCatalog; loading: boolean; error: string; onRetry: () => void }) {
   useEffect(() => {
+    if (planetIndex) return;
     //only index routes supply complete set
     const timer = window.setTimeout(() => open(true, complete && !planet ? initial : undefined), 0);
     return () => window.clearTimeout(timer);
-  }, [open, initial, complete, planet]);
+  }, [open, initial, complete, planet, planetIndex]);
   //keep server cards until full list loads
   const contributions = initial?.length && (!loaded.length || (planet ? loading || Boolean(error) : loading && loaded.length < initial.length)) ? initial : loaded;
   const [search,setSearch]=useState(observer ?? "");
@@ -1801,17 +1803,14 @@ function Gallery({ open, complete, observer, contributions: loaded, initial, pla
     }, 400);
     return () => { controller.abort(); window.clearTimeout(timer); };
   }, [search]);
-  const matches = useCallback((item: GalleryCard) =>
+  const matches = useCallback((item: PlanetSearch) =>
     observer && search === observer ? item.observerCode === observer
       : matchesGallerySearch(item, search, resolvedSearch?.search === search ? resolvedSearch.aliases : []), [observer, search, resolvedSearch]);
-  const groups = useMemo(() => galleryPlanets(contributions), [contributions]);
+  const groups = useMemo(() => planetIndex ? [] : galleryPlanets(contributions), [contributions, planetIndex]);
   const slugs = useMemo(() => new Map(groups.map(group => [group.key, group.slug])), [groups]);
   const shown = planet && (planet.key ? groups.find(group => group.key === planet.key) : planetBySlug(groups, planet.slug));
-  const filtered = useMemo(() => planet ? shown?.cards ?? [] : search ? contributions.filter(matches) : contributions,
-    [planet, shown, search, contributions, matches]);
-  //observer search lists planets with all curves
-  const listed = useMemo(() => planetIndex ? search ? groups.filter(group => group.cards.some(matches)) : groups : [],
-    [planetIndex, search, groups, matches]);
+  const filtered = useMemo(() => planetIndex ? [] : planet ? shown?.cards ?? [] : search ? contributions.filter(matches) : contributions,
+    [planetIndex, planet, shown, search, contributions, matches]);
   //new search restarts at newest 12
   const pageKey = `${planet?.slug ?? planet?.key ?? ""}\n${search}`;
   const [paging, setPaging] = useState({ key: pageKey, count: GALLERY_PAGE });
@@ -1827,20 +1826,47 @@ function Gallery({ open, complete, observer, contributions: loaded, initial, pla
     {planet ? shown && <><PlanetCard name={planet.name ?? shown.name} entry={catalog?.[shown.key]} lightCurves={shown.cards.length} observers={shown.observers}
         firstObserved={shown.firstObserved} lastObserved={shown.lastObserved} /><PlanetOrbit name={planet.name ?? shown.name} facts={catalog?.[shown.key]?.facts} /><PlanetSectionHeading>Light curves</PlanetSectionHeading></>
       : <label className="archive-search gallery-search"><Search size={16} /><span className="sr-only">Search by observer or planet</span><input type="search" placeholder="Search by observer or planet" value={search} onChange={event=>setSearch(event.target.value)} /></label>}
+    {planetIndex ? <PlanetResults initial={planetIndex} matches={search ? matches : undefined} /> : <>
     {error && <p className="field-note field-note--error" role="alert">{error} <button className="text-button" onClick={onRetry}>Retry</button></p>}
-    {loading && (planetIndex ? !listed.length : !filtered.length) ? planetIndex ? <section className="records-empty records-empty--message" aria-busy="true"><strong role="status">Loading planets</strong></section>
-      : <section className="gallery-grid" aria-busy="true"><p className="sr-only" role="status">Loading light curves</p>
+    {loading && !filtered.length ? <section className="gallery-grid" aria-busy="true"><p className="sr-only" role="status">Loading light curves</p>
       {Array.from({length:6}, (_, index) => <div key={index} className="gallery-card gallery-card--loading" aria-hidden="true">
         <div className="gallery-card__head"><i /><i /></div><div className="gallery-card__plots" data-loading="" /><div className="gallery-card__body"><i /><i /></div>
       </div>)}</section>
       : planet && !shown ? !error && <section className="records-empty records-empty--message"><strong>No light curves for this planet</strong><Link className="secondary-button" href="/gallery/planets">All planets<NavigationProgress /></Link></section>
       : !error && !contributions.length ? <section className="records-empty records-empty--message"><strong>No submitted observations yet</strong></section>
-      : !(planetIndex ? listed : filtered).length && !error ? <section className="records-empty records-empty--message"><strong>{planetIndex ? "No planets match your search" : "No observations match your search"}</strong></section>
-      : planetIndex ? <PlanetGrid>{listed.map(group => <PlanetCardLink key={group.key} name={group.name} entry={catalog?.[group.key]}
-        lightCurves={group.cards.length} href={`/gallery/planets/${group.slug}`} />)}</PlanetGrid>
+      : !filtered.length && !error ? <section className="records-empty records-empty--message"><strong>No observations match your search</strong></section>
       : <><section className="gallery-grid">{cards}</section>
         {filtered.length > count && <button type="button" className="secondary-button archive-more" onClick={() => setPaging({ key: pageKey, count: count + GALLERY_PAGE })}>Show more</button>}</>}
+    </>}
   </div>;
+}
+
+function PlanetResults({ initial, matches }: { initial: PlanetIndex; matches?: (entry: PlanetSearch) => boolean }) {
+  const [attempt, setAttempt] = useState(0);
+  const [received, setReceived] = useState<{ source: PlanetIndex; index: PlanetIndex; error?: string }>();
+  const current = received?.source === initial ? received : null;
+  const index = current?.index ?? initial;
+  const problem = current?.error ?? (index.partial ? "Some light curves could not be verified." : "");
+  useEffect(() => {
+    if (!initial.refreshing && !attempt) return;
+    const controller = new AbortController();
+    void fetch("/api/gallery?view=planets", { cache: "no-store", signal: controller.signal })
+      .then(response => readApiResponse<PlanetIndex>(response, "Could not load the planets"))
+      .then(data => {
+        if (!controller.signal.aborted) setReceived({ source: initial, index: data });
+      }).catch(() => {
+        if (!controller.signal.aborted) setReceived({ source: initial, index: initial, error: "Gallery unavailable. Try again shortly." });
+      });
+    return () => controller.abort();
+  }, [initial, attempt]);
+  const listed = matches ? index.rows.filter(row => row.terms.some(matches)) : index.rows;
+  return <>
+    {problem && <p className="field-note field-note--error" role="alert">{problem} <button className="text-button" onClick={() => setAttempt(value => value + 1)}>Retry</button></p>}
+    {listed.length ? <PlanetGrid>{listed.map(row => <PlanetCardLink key={row.key} name={row.name} entry={index.catalog[row.key]}
+      lightCurves={row.count} href={`/gallery/planets/${row.slug}`} />)}</PlanetGrid>
+      : !problem && (index.refreshing ? <section className="records-empty records-empty--message" aria-busy="true"><strong role="status">Loading planets</strong></section>
+        : <section className="records-empty records-empty--message"><strong>{index.rows.length ? "No planets match your search" : "No submitted observations yet"}</strong></section>)}
+  </>;
 }
 
 function ContributionCard({ contribution, planetHref, own = false }: { contribution: GalleryCard; planetHref?: string; own?: boolean }) {
