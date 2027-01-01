@@ -466,6 +466,34 @@ test('concurrent preflight overlaps the fresh snapshot with authoritative identi
   assert.deepEqual(api.queries.toSorted(), ['System b', 'System c', 'alias']);
 });
 
+test('numeric candidate preflight identifies the exact published fit and still rejects incomplete or flagged rows', async () => {
+  const name = 'TOI-1410.01';
+  const row = { pl_name: name, hostname: 'TOI-1410', tran_flag: 1, pl_orbper: 1.21687, pl_tranmid: 2458739.72931,
+    pl_ratror: .03761441, st_mass: .7941, st_rad: .7558, st_teff: 4635, st_logg: 4.579 };
+  const params = await import('../src/lib/planet-parameters.ts');
+  const run = async (changes = {}, warnings = []) => {
+    const catalog = { candidateCatalogParameters: async () => ({ planet: name, values: {}, warnings }) };
+    const checker = load('../src/lib/auto-import-check.ts', {
+      '@/lib/candidate-catalog': catalog, '@/lib/planet-parameters': params,
+      '@/lib/transit-window': { exoticEphemeris, archiveTransitCoverage },
+      '@/lib/planet-identity': { UnresolvedPlanet: class extends Error {}, planetIdentities: async () => [{ name }] },
+      '@/lib/transit-ephemerides': { transitEphemerides: async () => [{ ...row, ...changes }] },
+    }, { Response });
+    const route = load('../src/app/api/candidate-parameters/route.ts', {
+      '@/lib/auto-import-check': checker, '@/lib/candidate-catalog': catalog, '@/lib/planet-parameters': params,
+      'next/server': { NextResponse: Response },
+    }, { Response, URL });
+    return route.GET(new Request('https://test/api/candidate-parameters?name=' + name + '&auto=true'));
+  };
+  assert.deepEqual(await (await run()).json(), { ready: true, published: name });
+  for (const changed of [{ pl_name: 'TOI-1410.02' }, { tran_flag: 0 }, { pl_tranmid: null }, { st_mass: null }, { pl_ratror: null }]) {
+    const result = await run(changed);
+    assert.equal(result.status, 409);
+    assert.equal((await result.json()).published, undefined);
+  }
+  assert.equal((await run({}, ['NASA classifies this object as a false positive or false alarm.'])).status, 409);
+});
+
 test('Auto accepts only measured stellar supplements for the same confirmed planet and host', async () => {
   const name = 'EPIC 206317286 b', host = 'EPIC 206317286';
   const orbit = { pl_name: name, hostname: host, tran_flag: 1, pl_orbper: 1.58316, pl_tranmid: 2456978.0822,

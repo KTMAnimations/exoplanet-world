@@ -83,7 +83,9 @@ def resolve_planet_coordinates(planet_name, *, timeout_seconds=8):
 
     def coordinates(name):
         quoted = planet_catalog_key(name).replace("−", "").replace("'", "''")
-        query = "select pl_name,hostname,ra,dec from pscomppars where lower(replace(replace(replace(pl_name,'-',''),' ',''),'_','')) = '" + quoted + "'"
+        numeric = re.fullmatch(r"(toi|koi|epic)\d+\.\d{2}", quoted)
+        columns = "pl_name,hostname,ra,dec" + (",tran_flag" if numeric else "")
+        query = f"select {columns} from pscomppars where lower(replace(replace(replace(pl_name,'-',''),' ',''),'_','')) = '" + quoted + "'"
         rows = request("/TAP/sync", {"query": query, "format": "json"})
         if not isinstance(rows, list):
             raise ValueError("Invalid NASA target table")
@@ -95,7 +97,11 @@ def resolve_planet_coordinates(planet_name, *, timeout_seconds=8):
         if (not isinstance(row, dict) or not isinstance(row.get("pl_name"), str)
                 or planet_catalog_key(row["pl_name"]) != planet_catalog_key(name)):
             raise ValueError("NASA returned a different planet")
-        return _position(row, row["pl_name"], row.get("hostname"))
+        identity = _position(row, row["pl_name"], row.get("hostname"))
+        #candidate coordinates alone never qualify
+        if numeric and type(row.get("tran_flag")) is int and row["tran_flag"] == 1:
+            identity["confirmed_transit"] = True
+        return identity
 
     direct = coordinates(planet_name)
     if direct is not None:

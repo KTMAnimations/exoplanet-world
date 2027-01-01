@@ -5,6 +5,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlparse
 
 from app.catalog_targets import planet_catalog_key, planet_host, resolve_planet_coordinates
+from app.planet_parameters import require_parameters
 from pathlib import Path
 
 
@@ -121,6 +122,25 @@ class CatalogTargetTests(unittest.TestCase):
             self.assertEqual(resolve_planet_coordinates("KOI-64.01"), {
                 "ra": 31., "dec": 46., "planet_name": "Kepler-64 b", "host_name": "Kepler-64"})
             self.assertEqual(request.call_count, 3)
+
+    def test_numeric_transits_need_confirmed_catalog_evidence_to_use_archive_priors(self):
+        name = "TOI-1410.01"
+        planet_row = {"pl_name": name, "hostname": "TOI-1410", "ra": 31., "dec": 46.}
+        with patch("app.catalog_targets.urllib.request.urlopen", return_value=response([{**planet_row, "tran_flag": 1}])) as lookup:
+            self.assertIsNone(require_parameters(name))
+            query = parse_qs(urlparse(lookup.call_args.args[0]).query)["query"][0]
+            self.assertIn("tran_flag from pscomppars", query)
+            self.assertIn("'toi1410.01'", query)
+        for extra in [{}, {"tran_flag": 0}, {"tran_flag": True}, {"tran_flag": "1"}, {"tran_flag": 1, "pl_name": "TOI-1410.02"}]:
+            with self.subTest(extra=extra), patch("app.catalog_targets.urllib.request.urlopen", return_value=response([{**planet_row, **extra}])):
+                with self.assertRaises(ValueError):
+                    require_parameters(name)
+        with patch("app.catalog_targets.urllib.request.urlopen", side_effect=[
+            response([]), response({"manifest": {"lookup_status": "System Not Found"}}),
+            response([{"toi": "1410.01", "ra": 31., "dec": 46., "tran_flag": 1}]),
+        ]):
+            with self.assertRaisesRegex(ValueError, "Insufficient candidate information"):
+                require_parameters(name)
 
     def test_candidate_coordinates_never_substitute_a_suffix_or_accept_invalid_rows(self):
         row = {"toi": "7094.01", "ra": 338.635274, "dec": 53.61087}

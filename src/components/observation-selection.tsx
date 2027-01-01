@@ -224,6 +224,32 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   }), [review?.frames]);
   const planetTimingTimes = useMemo(() => timedFrames.map(frame => frame.time), [timedFrames]);
   const manualParameters = Boolean(settings?.planetary_parameters && !Object.keys(settings.planetary_parameter_sources ?? {}).length);
+  //some confirmed planets retain numeric names
+  const draftFit = settings?.candidate_parameter_draft;
+  const publishedCheck = auto && job.reviewedBy !== "person" && isCandidate(planetName) && !settings?.planetary_parameters
+    && draftFit?.loaded && planetCatalogKey(draftFit.planet) === planetCatalogKey(planetName)
+    && !draftFit.warnings.some(text => text.includes("false positive"))
+    && Object.entries(draftFit.values).every(([key, value]) => value == null || key === "Planet Name" || key === "Host Star Name" || draftFit.sources[key])
+    ? `${job.id}\n${review?.revision}\n${planetName}` : "";
+  const [numericFit, setNumericFit] = useState<{ key: string; verified: boolean; temporary: boolean } | null>(null);
+  useEffect(() => {
+    if (!publishedCheck) return;
+    const abort = new AbortController();
+    void globalThis.fetch(`/api/candidate-parameters?${new URLSearchParams({ name: planetName, auto: "true" })}`,
+      { cache: "no-store", signal: AbortSignal.any([abort.signal, AbortSignal.timeout(50_000)]) })
+      .then(async response => {
+        const data = await response.json();
+        if (abort.signal.aborted) return;
+        const verified = response.ok && data.ready === true && typeof data.published === "string"
+          && planetCatalogKey(data.published) === planetCatalogKey(planetName);
+        setNumericFit({ key: publishedCheck, verified, temporary: !response.ok && (response.status !== 409 || data.temporary !== false) });
+      }).catch(() => {
+        if (!abort.signal.aborted) setNumericFit({ key: publishedCheck, verified: false, temporary: true });
+      });
+    return () => abort.abort();
+  }, [publishedCheck, planetName]);
+  const checkedFit = publishedCheck && numericFit?.key === publishedCheck ? numericFit : null;
+  const needsCandidateFit = isCandidate(planetName) && !checkedFit?.verified;
   //published time never applied without choice
   const retainedSpan = useMemo(() => {
     const times = timedFrames.filter(frame => !excluded.includes(frame.path)).map(frame => Date.parse(frame.time) / 86400000 + 2440587.5).filter(Number.isFinite);
@@ -235,7 +261,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     reference: string | null; url: string | null; periodReference: string | null; tranmidReference: string | null };
   type PublishedChoice = { midpoint: number; uncertainty: number; source: string; label: string; period?: number; periodUncertainty?: number };
   const [publishedTransit, setPublishedTransit] = useState<{ key: string; event: PublishedChoice | null; paired: PairedTransit | null; verifiedEphemeris?: ExoticEphemeris | null } | null>(null);
-  const publishedKey = planetName && !isCandidate(planetName) && spanStart !== undefined && spanEnd !== undefined ? `${planetName}\n${spanStart}\n${spanEnd}` : "";
+  const publishedKey = planetName && !needsCandidateFit && spanStart !== undefined && spanEnd !== undefined ? `${planetName}\n${spanStart}\n${spanEnd}` : "";
   useEffect(() => {
     if (!publishedKey || spanStart === undefined || spanEnd === undefined) return;
     const abort = new AbortController();
@@ -327,7 +353,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const reviewRevision = review?.revision;
   useEffect(() => {
     const host = catalogHost(planetName);
-    if (disabled || !reviewRevision || !host || isCandidate(planetName) || !planetTimingTimes.length) return;
+    if (disabled || !reviewRevision || !host || needsCandidateFit || !planetTimingTimes.length) return;
     const key = `${planetCatalogKey(host)}\n${planetTimingTimes.join()}`;
     const controller = new AbortController();
     const cancel = backgroundTimeout(() => void (async () => {
@@ -344,7 +370,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       } catch { if (!controller.signal.aborted) setSiblingsChecked(`${reviewRevision}\n${planetName}`); /*other planets windows are advisory*/ }
     })(), 500);
     return () => { controller.abort(); cancel(); };
-  }, [fetch, disabled, reviewRevision, planetName, planetTimingTimes]);
+  }, [fetch, disabled, reviewRevision, planetName, planetTimingTimes, needsCandidateFit]);
   const siblings = useMemo(() => siblingTiming && siblingTiming.revision === reviewRevision && planetCatalogKey(siblingTiming.planet) === planetCatalogKey(planetName)
     ? siblingTransits(siblingTiming.match, siblingTiming.planet, timedFrames) : null, [siblingTiming, reviewRevision, planetName, timedFrames]);
   const transitWarnings = useMemo(() => Object.fromEntries(Object.entries(siblings?.frames ?? {}).map(([path, name]) => [path, siblingWarning(name)])), [siblings]);
@@ -1053,7 +1079,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const start = async () => {
     const blocked = (message: string) => { track("review_blocked"); setError(message); };
     if (planetCheckPending) { blocked("Checking the observed planet…"); return; }
-    if (isCandidate(settings.planet_name)) {
+    if (needsCandidateFit) {
       if (!settings.planetary_parameters) { blocked(candidateParametersRequired); return; }
       try { validatePlanetParameters(settings.planetary_parameters, settings.planet_name); }
       catch (reason) { blocked(apiErrorMessage(reason, candidateParametersRequired)); return; }
@@ -1206,18 +1232,19 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
       const none = currentPlanetLookup?.recommendation;
       return none?.noTransit ? unusable("No transit in these frames", none.reason.split(" falls in these frames. ")[1] ?? "") : stop("Planet not identified. Enter the full planet designation.");
     }
-    if (isCandidate(planetName)) {
+    if (needsCandidateFit) {
       const draft = settings.candidate_parameter_draft;
       if (!settings.planetary_parameters && !draft?.loaded) {
         return wait("Checking candidate fit parameters", 35_000, "Candidate catalog request timed out. Try again shortly.");
       }
       const warning = draft?.warnings.find(text => text.includes("false positive"));
       if (warning) return stop(warning);
+      if (publishedCheck && !checkedFit) return wait("Checking published fit parameters", 55_000, "Candidate catalog request timed out. Try again shortly.");
       if (!settings.planetary_parameters) return stop(candidateParametersRequired);
     }
     //wait for transit lookup before continuing
     const siblingKey = `${review.revision}\n${planetName}`;
-    if (!isCandidate(planetName) && planetTimingTimes.length && siblingsChecked !== siblingKey) {
+    if (!needsCandidateFit && planetTimingTimes.length && siblingsChecked !== siblingKey) {
       return wait("Checking for other planets’ transits", 3 * 60_000, "Could not check for other planets’ transits in these frames.");
     }
     if (headless && recovery && !recovering && !realigned && !autoStarts)
@@ -1271,7 +1298,7 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
     }
     if (step === "frames") {
       if (frameChecksIncomplete) return waitForFrames();
-      if (!isCandidate(planetName) && planetTimingTimes.length) {
+      if (!needsCandidateFit && planetTimingTimes.length) {
         const timing = siblingTiming;
         if (timing && timing.revision === review.revision && timing.planet === planetName && autoSiblings !== siblingKey) {
           return { kind: "act", step: "siblings", key: `siblings:${siblingKey}`, message: "Checking for other planets’ transits" };
@@ -1473,10 +1500,10 @@ export function ObservationSelection({ job, connected, disabled, onConnect, onSt
   const autoDriver = autoDecision && <AutoReview decision={autoDecision} onStep={takeAutoStep} onStatus={status => {
     const missing = status.message === candidateParametersRequired || status.message.startsWith("Candidate catalog request timed out");
     onAuto?.(status.state === "blocked" && missing && isCandidate(planetName)
-      ? { ...status, candidate: planetName, temporary: !settings.candidate_parameter_draft?.loaded
+      ? { ...status, candidate: planetName, temporary: Boolean(publishedCheck && (!checkedFit || checkedFit.temporary)) || !settings.candidate_parameter_draft?.loaded
         || settings.candidate_parameter_draft.warnings.some(text => text.includes("could not be checked")) } : status);
   }} />;
-  const candidateParameters = isCandidate(planetName) && <CandidateParameters key={planetName} planet={planetName}
+  const candidateParameters = needsCandidateFit && <CandidateParameters key={planetName} planet={planetName}
     value={settings.planetary_parameters} draft={settings.candidate_parameter_draft} disabled={disabled}
     onChange={(parameters, draft) => {
       setSettings(current => current?.planet_name.trim() === planetName ? { ...current, planetary_parameters: parameters,

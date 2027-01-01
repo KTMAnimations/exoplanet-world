@@ -135,7 +135,7 @@ class ReviewControl {
 }
 
 //real review effects with image tools stubbed
-function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(selectionDraft)]]), { review = selectionReview, frameResponse, planetResponse, timingResponse, publishedResponse, jobTarget, jobSourceName, reviewedBy, execution = "server", autoTargetCheck = true, auto = false, headless = false, recoverLiverpool = false, recheckFrames = false, recovery, parallelSolve = false } = {}) {
+function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify(selectionDraft)]]), { review = selectionReview, frameResponse, planetResponse, timingResponse, publishedResponse, candidateResponse, jobTarget, jobSourceName, reviewedBy, execution = "server", autoTargetCheck = true, auto = false, headless = false, recoverLiverpool = false, recheckFrames = false, recovery, parallelSolve = false } = {}) {
   const slots = [], effects = [], requests = [], starts = [], modes = [], confirmations = [], timers = new Map();
   let now = 0, nextTimer = 0;
   let cursor = 0, dirty = true, tree, acceptReferenceChange = false;
@@ -211,6 +211,7 @@ function selectionHarness(values = new Map([[reviewDraftKey('job', 'rev'), JSON.
         : Response.json({ planets: [] });
       if (url === '/api/planet-transit-window') return timingResponse ? timingResponse(JSON.parse(options.body),options) : Response.json({planet:null,reason:'Timing is incomplete.',candidates:[]});
       if (url.startsWith('/api/published-transit?')) return publishedResponse ? publishedResponse() : Response.json({ events: [] });
+      if (url.startsWith('/api/candidate-parameters?')) return candidateResponse(new URL(url, 'https://example.test').searchParams);
       if (url.endsWith('/review') || url.endsWith('/review?check_gains=1')) return Response.json(review);
       if (url.includes('/review/preparation')) return Response.json(review.frame_preparation);
       const index = Number(url.match(/frames\/(\d+)/)[1]);
@@ -1871,6 +1872,62 @@ test('auto review waits for candidate values on a fresh import and after reopeni
     assert.equal(ui.node('CandidateParameters').props.value['Orbital Period (days)'], 13.175682);
     assert.doesNotMatch(ui.node('AutoReview').props.decision.message, /candidate/i);
     ui.cleanup();
+  }
+});
+
+test('auto switches an incomplete numeric draft to the matching confirmed fit without making up priors', async () => {
+  const planet = 'TOI-1410.01';
+  const settings = { ...selectionReview.settings, planet_name: planet };
+  const review = { ...selectionReview, settings, frames: selectionReview.frames.map((frame, i) => ({
+    ...frame, observed_at: new Date(Date.UTC(2026, 8, 6, 4, i)).toISOString(),
+  })) };
+  const data = { planet, loaded: true, values: { 'Orbital Period (days)': 1.21687 }, warnings: [],
+    sources: { 'Orbital Period (days)': { label: 'NASA', column: 'pl_orbper', url: 'https://exoplanetarchive.ipac.caltech.edu/', retrieved_at: '2026-12-31T00:00:00Z' } } };
+  const run = async (response, draft = data, options = {}) => {
+    const saved = new Map([[reviewDraftKey('job', 'rev'), JSON.stringify({ ...selectionDraft, settings })]]);
+    const ui = selectionHarness(saved, { review, execution: 'browser', auto: true, jobTarget: planet,
+      planetResponse: () => Response.json({ planets: [{ name: planet, aliases: [planet] }] }),
+      candidateResponse: params => {
+        assert.equal(params.get('name'), planet);
+        assert.equal(params.get('auto'), 'true');
+        return response();
+      }, ...options });
+    await ui.settle();
+    await ui.tick(500);
+    ui.node('CandidateParameters').props.onChange(null, draft);
+    await ui.settle();
+    await ui.tick(600);
+    return ui;
+  };
+  const success = () => Response.json({ ready: true, published: planet });
+  const ui = await run(success);
+  assert.equal(ui.node('CandidateParameters'), undefined);
+  assert.ok(ui.requests.some(path => path.startsWith('/api/published-transit?')));
+  assert.doesNotMatch(ui.node('AutoReview').props.decision.message, /candidate/i);
+  ui.nodes().find(node => node.type === 'input' && node.props.type === 'checkbox').props.onChange({ target: { checked: true } });
+  await ui.settle();
+  await ui.button('Start EXOTIC').props.onClick();
+  assert.equal(ui.starts.length, 1);
+  assert.equal(ui.starts[0].planet_name, planet);
+  assert.equal(ui.starts[0].planetary_parameters, null);
+  assert.equal(ui.starts[0].candidate_parameter_draft, undefined);
+  ui.cleanup();
+  for (const [response, draft, options] of [
+    [() => Response.json({ ready: true, published: 'TOI-1410.02' })],
+    [() => Response.json({ ready: true })],
+    [() => Response.json({ ready: false, published: planet })],
+    [() => Response.json({ temporary: true }, { status: 409 })],
+    [success, { ...data, warnings: ['NASA classifies this object as a false positive or false alarm.'] }],
+    [success, { ...data, sources: {} }],
+    [success, data, { reviewedBy: 'person' }],
+    [success, data, { auto: false }],
+  ]) {
+    const stopped = await run(response, draft, options);
+    assert.ok(stopped.node('CandidateParameters'));
+    assert.equal(stopped.requests.some(path => path.startsWith('/api/published-transit?')), false);
+    await stopped.button('Start EXOTIC').props.onClick();
+    assert.equal(stopped.starts.length, 0);
+    stopped.cleanup();
   }
 });
 

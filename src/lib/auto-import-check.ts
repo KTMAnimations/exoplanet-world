@@ -62,7 +62,7 @@ export async function warmAutoTarget(name: unknown) {
 }
 
 //check listing before reserving source storage
-export async function autoImportCheck(run: Run) {
+export async function autoImportCheck(run: Run, onPublished?: (planet: string) => void) {
   const target = run.target.replace(/(?:[_ ]field[_ ]cent(?:er|re)|[_ ]fld\d+)$/i, "").trim();
   let incomplete: Response | undefined;
   if (isCandidate(target)) {
@@ -93,11 +93,13 @@ export async function autoImportCheck(run: Run) {
     //prefer matches without rejecting uncertain forecasts
     const matching = timed.filter(({ coverage }) => coverage && !["none", "duration-unknown"].includes(coverage.kind));
     const fits = (matching.length ? matching : timed).map(({ name }) => fitRequirements(rows, name)).filter(fit => fit !== undefined);
-    if (fits.some(fit => !fit.missing.length)) return;
+    const complete = fits.find(fit => !fit.missing.length);
+    if (complete) { onPublished?.(complete.name); return; }
     if (fits.length) {
       const stars = await compositeAtmospheres(fits.map(fit => fit.name));
-      if (fits.some(fit => stars.some(row => row.tran_flag === 1 && row.pl_name === fit.name
-        && row.hostname === fit.host && fit.missing.every(key => measured(row, key))))) return;
+      const filled = fits.find(fit => stars.some(row => row.tran_flag === 1 && row.pl_name === fit.name
+        && row.hostname === fit.host && fit.missing.every(key => measured(row, key))));
+      if (filled) { onPublished?.(filled.name); return; }
     }
     return incomplete ?? review("Published transit timing or fit parameters are missing.");
   } catch (error) {

@@ -11,7 +11,9 @@ export async function GET(request: Request) {
     const name = new URL(request.url).searchParams.get("name")?.trim() ?? "";
     if (name.length > 80 || !isCandidate(name)) return NextResponse.json({ error: "Enter a complete TOI, KOI or EPIC candidate designation." }, { status: 422 });
     if (new URL(request.url).searchParams.get("auto") === "true") {
-      return await autoImportCheck({ target: name }) ?? NextResponse.json({ ready: true }, { headers: { "Cache-Control": "no-store" } });
+      let published: string | undefined;
+      const stopped = await autoImportCheck({ target: name }, planet => { published = planet; });
+      return stopped ?? NextResponse.json({ ready: true, published }, { headers: { "Cache-Control": "no-store" } });
     }
     const catalog = await candidateCatalogParameters(name);
     //public catalog metadata for review forms

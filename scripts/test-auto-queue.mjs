@@ -2160,6 +2160,27 @@ test("unrecoverable science failures keep the reason and delayed catalog checks 
   assert.deepEqual(saved.map(x => x.state), ["failed", "failed", "waiting", "waiting"]);
 });
 
+test("old numeric candidates recheck immediately and a ready response cannot loop on the same missing fit", async () => {
+  const { settleCatalogCheck } = await import("../src/lib/auto-queue.ts");
+  const candidate = "TOI-1410.01", message = "Insufficient candidate information: Stellar or orbital parameters are missing.";
+  const old = item("night", { state: "review", catalogChecked: true, checkAt: 500000, candidate, note: message });
+  const known = { account: { state: "ready", target: "TOI-1410" }, stored: true };
+  const next = resolveAutoQueue(parseAutoQueue(JSON.stringify([old])), () => known, 200);
+  assert.equal(next[0].checkAt, 0);
+  assert.equal(resolveAutoQueue(next, () => known, 201), next);
+  const outage = settleCatalogCheck(next, old.id, candidate, 0, false, true, 202);
+  assert.equal(resolveAutoQueue(outage, () => known, 203)[0].checkAt, 300202);
+  const reopened = settleCatalogCheck(outage, old.id, candidate, 300202, true, false);
+  const [restored] = parseAutoQueue(JSON.stringify(reopened));
+  assert.equal(autoReady(restored, known), true);
+  const same = autoReviewStop({ candidate, message, temporary: false }, restored);
+  assert.equal(same.state, "failed");
+  assert.equal(same.exhausted, true);
+  assert.equal(same.bad, undefined);
+  assert.equal(autoReviewStop({ candidate, message, temporary: true }, restored).state, "waiting");
+  assert.equal(autoReviewStop({ candidate: "TOI-1410.02", message, temporary: false }, restored).state, "waiting");
+});
+
 test("confirmed missing parameters fail after a fresh lookup while temporary outages can recover", async () => {
   const { settleCatalogCheck } = await import("../src/lib/auto-queue.ts");
   const name = "TOI-10001.01", message = "Insufficient candidate information: stellar radius.";

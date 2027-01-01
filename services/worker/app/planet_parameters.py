@@ -63,7 +63,7 @@ def require_parameters(planet, parameters=None):
             identity = resolve_planet_coordinates(planet)
         except (OSError, ValueError, TypeError, KeyError) as error:
             raise ValueError("Could not verify this candidate's confirmed-planet alias. Retry, enter its confirmed designation, or import its fit parameters.") from error
-        if not identity or is_candidate(identity["planet_name"]):
+        if not identity or (is_candidate(identity["planet_name"]) and not identity.get("confirmed_transit")):
             raise ValueError(REQUIRED_MESSAGE)
     return None
 

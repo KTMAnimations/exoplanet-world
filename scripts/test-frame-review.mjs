@@ -188,7 +188,7 @@ test('the waits before the planet lookup and the other-planet check keep their l
   const match = { candidates: [] };
   vm.runInNewContext(slice('  useEffect(() => {\n    const host = catalogHost(planetName);', '\n  const siblings = useMemo('), {
     ...sibling, useEffect: callback => { cleanup = callback(); }, disabled: false, reviewRevision: 'rev', planetName: 'WASP-12 b',
-    planetTimingTimes: [2460000.5, 2460000.6], catalogHost, isCandidate: () => false, planetCatalogKey: name => name, AbortController,
+    planetTimingTimes: [2460000.5, 2460000.6], catalogHost, needsCandidateFit: false, planetCatalogKey: name => name, AbortController,
     timingMatches: { current: new Map([['WASP-12\n2460000.5,2460000.6', match]]) },
     setSiblingTiming: value => found.push(value), setSiblingsChecked: value => checked.push(value),
     fetch: async () => assert.fail('The lookup already answered this') });

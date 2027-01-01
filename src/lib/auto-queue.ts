@@ -55,6 +55,7 @@ export type AutoQueueItem = {
   catalogChecked?: boolean;
   catalogMissing?: boolean;
   catalogReopened?: boolean;
+  catalogRetried?: string;
   candidate?: string;
   checkAt?: number;
   //resynced entry sent round again
@@ -286,7 +287,9 @@ const stopPause = (stops: number) => PASSING_PAUSES[Math.min(stops, PASSING_PAUS
 export const autoStopPaused = (item: Pick<AutoQueueItem, "stops" | "retriedAt" | "openAfter" | "checkAt">, now = Date.now()) =>
   item.checkAt !== undefined || (item.openAfter ?? 0) > now || Boolean(item.stops && item.retriedAt && now - item.retriedAt < stopPause(item.stops));
 //where a stopped review leaves its entry
-export function autoReviewStop(status: { message: string; bad?: string; candidate?: string; temporary?: boolean }, item?: Pick<AutoQueueItem, "stops" | "recovery">, now = Date.now()): Pick<AutoQueueItem, "state" | "note" | "bad" | "rechecked" | "stops" | "retriedAt" | "catalogChecked" | "catalogMissing" | "candidate" | "checkAt" | "annularChecked" | "alternateChecked" | "profileChecked"> {
+export function autoReviewStop(status: { message: string; bad?: string; candidate?: string; temporary?: boolean }, item?: Pick<AutoQueueItem, "stops" | "recovery" | "catalogRetried">, now = Date.now()): Pick<AutoQueueItem, "state" | "note" | "bad" | "rechecked" | "stops" | "retriedAt" | "catalogChecked" | "catalogMissing" | "candidate" | "checkAt" | "annularChecked" | "alternateChecked" | "profileChecked" | "exhausted"> {
+  if (status.candidate && !status.temporary && item?.catalogRetried === status.candidate)
+    return { state: "failed", exhausted: true, note: "Required catalog parameters are still missing.", candidate: undefined, checkAt: undefined };
   if (status.candidate) return { state: "waiting", note: status.message, rechecked: true, catalogChecked: true,
     candidate: status.candidate, catalogMissing: !status.temporary, checkAt: catalogRetryAt(status.temporary, now) };
   if (status.bad) return { state: "failed", bad: status.bad, ...(status.message ? { note: status.message } : {}),
@@ -878,6 +881,11 @@ export function resolveAutoQueue(items: AutoQueueItem[], facts: (id: string) => 
       const safe = !account?.submission && !job.submission && account?.reviewedBy !== "person" && job.reviewedBy !== "person"
         && account?.state !== "cancelled" && job.state !== "cancelled";
       if (safe && name) {
+        //recheck older unresolved numeric designations
+        if (item.catalogMissing === undefined && CANDIDATE_STOP.test(item.note ?? "") && item.checkAt) {
+          changed = true;
+          return { ...item, state: "waiting", candidate: name, catalogChecked: true, checkAt: 0 };
+        }
         if (item.state === "waiting" && item.catalogChecked && item.candidate === name) return item;
         changed = true;
         return { ...item, state: "waiting", candidate: name, catalogChecked: true, checkAt: item.checkAt ?? 0 };
@@ -1196,7 +1204,7 @@ export function settleCatalogCheck(items: AutoQueueItem[], id: string, candidate
   const item = items.find(entry => entry.id === id);
   if (!item?.catalogChecked || (item.checkAt ?? 0) !== due || item.state !== "review" && !(item.state === "waiting" && item.checkAt !== undefined)) return items;
   if (ready) {
-    if (item.state === "waiting") return updateAutoItem(items, id, { candidate: undefined, checkAt: undefined, note: undefined, catalogMissing: undefined, stops: undefined, retriedAt: undefined });
+    if (item.state === "waiting") return updateAutoItem(items, id, { candidate: undefined, checkAt: undefined, note: undefined, catalogMissing: undefined, catalogRetried: candidate, stops: undefined, retriedAt: undefined });
     const queued = enqueueAuto(items, { id, name: item.name, execution: item.execution }, now);
     if (queued !== items) return queued;
   }
