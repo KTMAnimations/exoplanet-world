@@ -223,9 +223,53 @@ class LcoAlignment(unittest.TestCase):
             reject = [make(name) for name in ("masked", "saturated", "no-limit", "blend", "neighbor", "separate",
                                                "incomplete", "flat", "point", "faint")]
             files = [reference, other, *reject, make("moved", offset=4), make("sparse", anchors=5), make("different", radius=9)]
-            self.assertEqual(catalog_motion(data, files, reference, target), {reference: (0., 0.), other: (-7., 5.)})
+            shifts = catalog_motion(data, files, reference, target)
+            self.assertEqual(shifts, {reference: (0., 0.), other: (-7., 5.)})
+            self.assertEqual(set(shifts.rings), {reference, other})
+            np.testing.assert_allclose(shifts.rings[other][:2], target + (-7, 5), atol=.1)
+            self.assertIn(shifts.rings[other][2], [5, 6])
             self.assertEqual(catalog_motion(data, files, reference, target + 5), {})
             self.assertEqual(catalog_motion(data, files, "masked", target + (3, 5)), {})
+
+    def test_verified_ring_fit(self):
+        from app import exotic_process
+        from app.exotic_centroids import reference_target_fitter
+        from app.lco_registration import CatalogMotion
+        from exotic.plate_status import PlateStatus
+
+        files = ["000000.fits", "000001.fits"]
+        status = PlateStatus(lambda *args, **kwargs: None)
+        status.initializeFilenames(files)
+        status.setCurrentFilename(files[0])
+        original = reference_target_fitter(files[0]).__wrapped__
+        make_fit = exotic_process.guarded_centroid
+        mesh = original.__globals__["mesh_box"]
+        normal = make_fit(original, mesh, status)
+        y, x = np.mgrid[-40:41, -40:41]
+        image = 40. + 5000. * np.exp(-(np.hypot(x, y) - 6)**2 / 4.)
+        before = image.copy()
+        pos = [40, 40]
+        baseline = normal(image, pos, 0)
+        self.assertLess(baseline[2], 20)
+        motion = CatalogMotion()
+        motion[files[0]] = (0., 0.)
+        motion.rings[files[0]] = (40., 40., 6)
+        with use_lco_motion(motion):
+            fit = exotic_process.guarded_centroid(original, mesh, status)
+            result = fit(image, pos, 0)
+            self.assertGreater(result[2], 2500)
+            np.testing.assert_allclose(result[3:5], [6.2, 6.2], atol=.1)
+            np.testing.assert_array_equal(result[:2], baseline[:2])
+            np.testing.assert_array_equal(fit(image, pos, 1), baseline)
+            for invalid in (image * 0 + 40, image + 5000 * np.exp(-(x*x+y*y)/8), np.roll(image, 6, axis=1),
+                            np.where(x*x+y*y < 4, np.nan, image)):
+                self.assertTrue(np.isnan(fit(invalid, pos, 0)).all())
+            self.assertTrue(np.isnan(fit(image, [46, 40], 0)).all())
+            status.setCurrentFilename(files[1])
+            np.testing.assert_array_equal(fit(image, pos, 0), baseline)
+            np.testing.assert_array_equal(image, before)
+        self.assertIs(exotic_process.guarded_centroid, make_fit)
+        self.assertIsNotNone(exotic_process.lost_target([True] * 44 + [False] * 16, 239))
 
     def test_reduction_adapter(self):
         from app import exotic_fitting, exotic_process

@@ -960,6 +960,7 @@ def checked_catalog_motion(root, files, reference, revision, target, planet):
 
 def staged_lco_motion(root, selection, *, catalog=False):
     #match the reviewed selection exactly
+    from app.lco_registration import CatalogMotion
     from app.reference_context import review_revision
     if not selection:
         return {}
@@ -993,11 +994,13 @@ def staged_lco_motion(root, selection, *, catalog=False):
             shifts = catalog_motion(root / "dataset", sources, reference, selection.target)
         else:
             aligned_lco_frames(root / "dataset", sources, reference, selection.target, shifts)
-    matches = {}
+    matches = CatalogMotion()
     for name, item in files.items():
         source = item.get("source", "").removeprefix("dataset/")
         if source in shifts and source not in selection.excluded_frames:
             matches[name] = shifts[source]
+            if catalog and isinstance(shifts, CatalogMotion) and source in shifts.rings:
+                matches.rings[name] = shifts.rings[source]
     if not matches or catalog and len(matches) != len(files):
         raise ValueError("The recovered images no longer match the reference. Review the selected frames.")
     print(f"Using independently verified field motion for {len(matches)} LCO images.")
@@ -1009,7 +1012,9 @@ def use_lco_motion(motion):
     if not motion:
         yield
         return
+    from functools import partial
     from app import exotic_process, exotic_fitting
+    from app.lco_registration import CatalogMotion
     from app.lco_pixels import is_banzai
     from skimage.transform import SimilarityTransform
     alignment, register = exotic_process.accelerated_alignment, exotic_fitting.register
@@ -1040,9 +1045,13 @@ def use_lco_motion(motion):
 
     exotic_process.accelerated_alignment = verified_alignment
     exotic_fitting.register = verified_registration
+    centroid = exotic_process.guarded_centroid
+    if isinstance(motion, CatalogMotion) and motion.rings:
+        exotic_process.guarded_centroid = partial(centroid, rings=motion.rings)
     try:
         yield
     finally:
+        exotic_process.guarded_centroid = centroid
         exotic_process.accelerated_alignment = alignment
         exotic_fitting.register = register
 

@@ -7,6 +7,20 @@ from astropy.io import fits
 from .lco_pixels import banzai_structure
 
 
+class CatalogMotion(dict):
+    """Keep measured ring centers with verified shifts."""
+
+    def __init__(self):
+        super().__init__()
+        self.rings = {}
+
+    def add(self, name, shift, ring):
+        self[name] = tuple(map(float, shift))
+        if ring is not None:
+            center, profile = ring
+            self.rings[name] = (*map(float, center), int(profile.argmax()))
+
+
 def _sources(hdus, shape):
     cat = hdus["CAT"]
     if (not isinstance(cat, fits.BinTableHDU) or not 7 <= cat.header["NAXIS2"] <= 100000
@@ -159,7 +173,7 @@ def catalog_motion(dataset, files, reference, target):
             field = points[np.linalg.norm(points - origin, axis=1) > 150]
     except invalid:
         return {}
-    shifts = {}
+    shifts = CatalogMotion()
     for name in files:
         if name == reference or Path(name).is_absolute() or ".." in Path(name).parts:
             continue
@@ -176,15 +190,16 @@ def catalog_motion(dataset, files, reference, target):
                 shift = _field_shift(field, points[np.linalg.norm(points - origin, axis=1) > 125])
                 if shift is None:
                     continue
+                measured = None
                 if ring is not None:
                     measured = _annular_target(hdus, origin + shift, 1.5)
                     if measured is None or measured[1] @ ring[1] < .9:
                         continue
                 elif _target(hdus, points, origin + shift, 1.5) is None:
                     continue
-                shifts[name] = tuple(map(float, shift))
+                shifts.add(name, shift, measured)
         except invalid:
             continue
     if shifts:
-        shifts[reference] = (0., 0.)
+        shifts.add(reference, (0., 0.), ring)
     return shifts

@@ -184,7 +184,43 @@ def accelerated_centroid(original):
     return accelerated
 
 
-def guarded_centroid(original, mesh_box, status):
+def _fit_ring(measure, data, pos, ring, patch, xv, yv):
+    from .exotic_claret import with_globals
+
+    center, radius = np.asarray(ring[:2]), ring[2]
+    missing = np.full(7, np.nan)
+    if not 4 <= radius <= 9 or np.linalg.norm(center - pos) > 5.5:
+        return missing
+    #check the staged pixels too
+    distance = np.hypot(xv - center[0], yv - center[1])
+    sky = patch[distance >= 13]
+    level = np.median(sky)
+    peak = np.mean(patch[(distance >= radius) & (distance < radius + 1)]) - level
+    if peak <= 10 * np.median(np.abs(sky - level)) or np.mean(patch[distance < 2]) - level > .5 * peak:
+        return missing
+    solver = measure.__globals__["least_squares"]
+    accepted = False
+
+    def seeded(fn, *args, **kwargs):
+        nonlocal accepted
+        #start across the measured ring
+        x0 = kwargs["x0"]
+        kwargs["x0"] = [*center, x0[2], radius, radius, *x0[5:]]
+        result = solver(fn, *args, **kwargs)
+        width = result.x[3:5]
+        accepted = (kwargs.get("method") == "trf" and result.success and np.isfinite(result.x).all() and result.x[2] > 0
+                    and np.linalg.norm(result.x[:2] - center) <= 1.5
+                    and (width >= .5 * radius).all() and (width <= 2 * radius).all())
+        return result
+
+    #retain exotic weights and fit bounds
+    fitted = with_globals(measure, least_squares=seeded)(data, pos, 0)
+    if not accepted or not np.isfinite(fitted).all() or np.linalg.norm(fitted[:2] - center) > 1.5:
+        return missing
+    return fitted
+
+
+def guarded_centroid(original, mesh_box, status, *, rings=None):
     measure = accelerated_centroid(original)
     fit_wings = fit_masked_wings if measure is original else measure._masked_wings
 
@@ -194,6 +230,12 @@ def guarded_centroid(original, mesh_box, status):
         box = kwargs.get("box", args[1] if len(args) > 1 else 15)
         xv, yv = mesh_box(pos, box, maxx=data.shape[1], maxy=data.shape[0])
         patch = data[yv, xv]
+        if rings and starIndex == 0 and not args and not kwargs:
+            ring = rings.get(Path(str(status.filename)).name)
+            if ring is not None:
+                if patch.shape != (31, 31) or not np.isfinite(patch).all():
+                    return np.full(7, np.nan)
+                return _fit_ring(measure, data, pos, ring, patch, xv, yv)
         if patch.size and not np.isfinite(patch).all():
             psf = kwargs.get("psf_function", args[0] if args else original.__defaults__[0])
             parameters = fit_wings(data, pos, xv, yv, box, psf)

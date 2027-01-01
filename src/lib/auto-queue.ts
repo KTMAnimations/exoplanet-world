@@ -36,6 +36,7 @@ export type AutoQueueItem = {
   //one fresh automatic selection
   recovery?: "reference" | "coverage" | "mask" | "registration" | "locate" | "gain";
   annularChecked?: boolean;
+  ringFitChecked?: boolean;
   referenceRechecked?: boolean;
   orbitRecovery?: boolean;
   alignmentChecked?: boolean;
@@ -837,11 +838,14 @@ export function resolveAutoQueue(items: AutoQueueItem[], facts: (id: string) => 
     const splitTarget = item.state === "failed" && item.exhausted && item.recovery === "registration"
       && !item.annularChecked && item.reviewReason === "Too few usable frames"
       && /^Verified alignment in 0 of \d+ frames\. Insufficient transit coverage\.$/.test(item.note ?? "");
+    const narrowFit = item.state === "failed" && item.exhausted && item.recovery === "registration"
+      && item.annularChecked && !item.ringFitChecked && item.reviewReason === "Target lost"
+      && /^EXOTIC lost the target star in \d+ of \d+ frames\./.test(item.note ?? "");
     const missed = item.state === "failed" && item.exhausted && !item.recovery
       && ["Too few usable frames", "Too short for a transit", "Target star not found"].includes(item.reviewReason ?? "");
     const catalog = item.state === "waiting" && item.checkAt !== undefined
       || item.state === "review" && item.catalogChecked && (item.candidate || CANDIDATE_STOP.test(item.note ?? ""));
-    if (item.state !== "review" && !missed && !splitTarget && !catalog) return item;
+    if (item.state !== "review" && !missed && !splitTarget && !narrowFit && !catalog) return item;
     const known = facts(item.id);
     const account = known?.account;
     const job = known?.local ?? account;
@@ -852,6 +856,7 @@ export function resolveAutoQueue(items: AutoQueueItem[], facts: (id: string) => 
       changed = true;
       return { ...item, state: "done", note: undefined, reviewReason: undefined };
     }
+    if (narrowFit && item.note !== account?.error) return item;
     if (catalog) {
       //older entries sometimes stored only hosts
       const name = [item.candidate, job.target, known.saved?.target, account?.target, item.name]
@@ -876,7 +881,7 @@ export function resolveAutoQueue(items: AutoQueueItem[], facts: (id: string) => 
     const gain = item.note === detectorGainReview;
     const locate = reason === "Target star not found" && !item.recovery;
     const eligible = item.execution === "browser" && archiveProviderOf(job.sourceName ?? account?.sourceName) === "lco"
-      && job.reviewedBy !== "person" && !job.submission && (splitTarget || !["registration", "gain", "locate"].includes(item.recovery ?? ""));
+      && job.reviewedBy !== "person" && !job.submission && (splitTarget || narrowFit || !["registration", "gain", "locate"].includes(item.recovery ?? ""));
     if (eligible && (stoppedFrames || tracking || gain || locate)) {
       //wait for actual ownership and availability
       if (!account || !account.telescope && !known.stored && !account.inputs) return item;
@@ -902,11 +907,12 @@ export function resolveAutoQueue(items: AutoQueueItem[], facts: (id: string) => 
           return { ...item, state: "waiting", note: undefined, bad: undefined, reviewReason: undefined, stops: undefined, exhausted: undefined,
             attempts: 0, retriedAt: undefined, recovery: gain ? "gain" : locate ? "locate" : "registration",
             ...(splitTarget ? { annularChecked: true } : {}),
+            ...(!gain && !locate ? { ringFitChecked: true } : {}),
             lcoMaskRecovery: failed ? "pending" : undefined };
         }
       }
     }
-    if (missed || splitTarget) return item;
+    if (missed || splitTarget || narrowFit) return item;
     changed = true;
     return { ...item, state: "failed", note: failureNote(item), exhausted: true, bad: undefined, checkAt: undefined };
   });

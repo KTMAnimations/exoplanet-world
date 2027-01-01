@@ -2086,6 +2086,28 @@ test("only a previous zero-match alignment can retry with defocused target measu
     { inputs: { expired: true, restore: "upload" } }]) assert.equal(run(old, { ...job, ...change }).state, "failed");
 });
 
+test("a lost target after the old defocus check receives one width-aware fit", () => {
+  const error = "EXOTIC lost the target star in 16 of 60 frames. Check the target position and image alignment.";
+  const job = { sourceName: "LCO-night.zip", state: "failed", telescope: "LCO TFN 0m4b", reviewedBy: "auto", error,
+    execution: { runtime: "browser", deviceId: "here", attempt: "same" }, inputs: { expired: true, restore: "archive" } };
+  const old = item("old", { state: "failed", exhausted: true, recovery: "registration", annularChecked: true,
+    reviewReason: "Target lost", note: error });
+  const run = (entry, account = job, local) => resolveAutoQueue([entry], () => ({ account, stored: !!local, local }), 500, "here")[0];
+  const next = run(old);
+  assert.deepEqual([next.state, next.ringFitChecked, next.lcoMaskRecovery, next.exhausted], ["waiting", true, "pending", undefined]);
+  const local = { ...job, attempt: "same" };
+  assert.equal(autoStep(next, undefined, job, false, "here").kind, "reclaim");
+  assert.equal(autoStep(run(old, job, local), local, job, true, "here").kind, "restore");
+  const spent = run({ ...next, state: "failed", lcoMaskRecovery: "tried", note: error, bad: "Target lost" });
+  assert.equal(spent.exhausted, true);
+  assert.equal(run(spent), spent);
+  assert.equal(run(old, job, { ...local, attempt: "different" }), old);
+  for (const change of [{ annularChecked: false }, { note: "Other issue" }, { recovery: "reference" }, { ringFitChecked: true }])
+    assert.equal(run({ ...old, ...change }).state, "failed");
+  for (const change of [{ submission: {} }, { reviewedBy: "person" }, { state: "cancelled" }, { error: "Other issue" },
+    { execution: null }, { inputs: { expired: true, restore: "upload" } }]) assert.equal(run(old, { ...job, ...change }), old);
+});
+
 test("unrecoverable science failures keep the reason and delayed catalog checks stay queued", () => {
   const known = () => ({ account: { state: "ready", sourceName: "ESO-night.zip" }, stored: false });
   const list = [item("limb", { state: "review", note: "Limb darkening could not be calculated. Review the stellar parameters." }),
