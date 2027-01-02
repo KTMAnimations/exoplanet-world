@@ -457,8 +457,11 @@ test('recent LCO rows stay importable while loading personal labels, then link t
 });
 
 
-test('Show more while a history check runs keeps that check and asks only about the new rows', async () => {
-  const rows=Array.from({length:14},(_,i)=>({...run,id:String(i).padStart(64,'0'),query:search,night:`2020-11-${String(28-i).padStart(2,'0')}`,start:`2020-11-${String(28-i).padStart(2,'0')}`,end:'2020-11-29'}));
+function sessionRows(length) {
+  return Array.from({length},(_,i)=>({...run,id:String(i).padStart(64,'0'),query:search,night:`2020-11-${String(28-i).padStart(2,'0')}`,start:`2020-11-${String(28-i).padStart(2,'0')}`,end:'2020-11-29'}));
+}
+
+function sessionBrowser(rows, options = {}, listing = limit => ({ targets: [], runs: rows.slice(0, limit), matching_sessions: rows.length })) {
   const states=[],effects=[],dependencies=[],cleanups=[],checks=[];
   let cursor=0,effectCursor=0,dirty=true;
   const jsx = archiveJsx,exports={};
@@ -470,11 +473,19 @@ test('Show more while a history check runs keeps that check and asks only about 
   vm.runInNewContext(ts.transpileModule(readFileSync(new URL('../src/components/lco-recent-targets.tsx',import.meta.url),'utf8'),{
     compilerOptions:{module:ts.ModuleKind.CommonJS,jsx:ts.JsxEmit.ReactJSX},
   }).outputText,{exports,require:name=>mocks[name] ?? lcoSessionMocks[name],AbortController,URLSearchParams,window:{dispatchEvent(){}},
-    setTimeout:()=>0,clearTimeout(){},fetch:async (url,options)=>{if(!url.includes('checks=1'))return Response.json({targets:[],runs:rows});
+    setTimeout:(callback,delay)=>{if(!delay)effects.push(callback);return 0;},clearTimeout(){},
+    fetch:async (url,options)=>{if(!url.includes('checks=1'))return Response.json(await listing(Number(new URL(url,'https://x').searchParams.get('limit'))));
       let answer;const reply=new Promise(resolve=>{answer=resolve;});checks.push({ids:new URL(url,'https://x').searchParams.get('ids').split(','),answer,signal:options?.signal});return reply;}});
-  const props={range:lcoSessionMocks["./archive-frame-filter"].defaultFrameRange,onRangeChange(){},onChoose(){},onImport(){},onFlag(){},disabled:false};
+  const props={range:lcoSessionMocks["./archive-frame-filter"].defaultFrameRange,onRangeChange(){},onChoose(){},onImport(){},onFlag(){},disabled:false,...options};
   const nodes=tree=>Array.isArray(tree)?tree.flatMap(nodes):tree&&typeof tree==='object'?[tree,...nodes(tree.props?.children)]:[];
   async function settle(){let tree;for(let i=0;i<20;i++){dirty=false;cursor=effectCursor=0;tree=exports.LcoRecentTargets(props);while(effects.length)effects.shift()();await new Promise(setImmediate);if(!dirty&&!effects.length)return tree;}throw Error('UI did not settle');}
+  const bulk = tree => nodes(tree).find(node => node.type === lcoSessionMocks["./auto-picks"].AutoPickAll)?.props;
+  return { settle, checks, nodes, cleanups, bulk };
+}
+
+test('Show more while a history check runs keeps that check and asks only about the new rows', async () => {
+  const rows = sessionRows(14);
+  const { settle, checks, nodes, cleanups } = sessionBrowser(rows);
   const first=await settle();
   assert.equal(checks.length,1);assert.equal(checks[0].ids.length,12);
   nodes(first).find(n=>n.type==='button'&&JSON.stringify(n.props.children).includes('Show more sessions')).props.onClick();
@@ -489,6 +500,39 @@ test('Show more while a history check runs keeps that check and asks only about 
   assert.doesNotMatch(JSON.stringify(done),/Checking your previous observations/);
   assert.equal(checks.length,2,'A dataset the server left out counts as checked, not asked again');
   cleanups.forEach(cleanup=>cleanup?.());
+});
+
+test('one eligible LCO session is topped up before offering the next batch', async () => {
+  const rows = sessionRows(24);
+  const queued = new Set(rows.slice(0, 8).map(row => row.id));
+  rows[8].badData = true;
+  rows[9].submissions = [{id: 'receipt'}];
+  rows[10].history = [{id: 'existing'}];
+  const picks = { find: (_, id) => queued.has(id) ? { state: 'waiting' } : undefined, job() {}, queued: () => false };
+  const limits = [], added = [];
+  let finish;
+  const { settle, bulk } = sessionBrowser(rows, {
+    queueing: true, picks, onQueue: batch => batch.forEach(row => { added.push(row.id); queued.add(row.id); }),
+  }, limit => {
+    limits.push(limit);
+    if (limit === 12) return { targets: [], runs: rows.slice(0, 12), matching_sessions: 24, more_queueable: true };
+    return new Promise(resolve => { finish = resolve; });
+  });
+  const waiting = await settle();
+  assert.deepEqual(limits, [12, 24]);
+  assert.equal(bulk(waiting), undefined);
+  assert.deepEqual(added, []);
+  finish({ targets: [], runs: rows, matching_sessions: 24, more_queueable: false });
+  const batch = bulk(await settle());
+  assert.equal(batch.count, 12);
+  batch.onAdd();
+  assert.deepEqual(added, rows.slice(11, 23).reverse().map(row => row.id));
+  const last = bulk(await settle());
+  assert.equal(last.count, 1);
+  last.onAdd();
+  assert.equal(added.at(-1), rows[23].id);
+  assert.equal(bulk(await settle()).count, 0);
+  assert.deepEqual(limits, [12, 24]);
 });
 
 test('LCO workspace history remains available when AAVSO cannot confirm submissions', async () => {
@@ -658,11 +702,14 @@ test("LCO sessions preserve separate imports and rank each configuration on its 
 
 test("a one-session index page returns every filter for that session and the full session count", async () => {
   const inputs = ['ip','H-Alpha','rp'].map((filter,i) => ({ ...run, id: String(i), filter, query: search, start:'2020-11-13T04:00:00Z',end:'2020-11-13T06:00:00Z' }));
-  inputs.push({ ...inputs[0], id:'older', night:'2020-11-12', start:'2020-11-12T04:00:00Z', end:'2020-11-12T06:00:00Z' });
+  inputs.push({ ...inputs[0], id:'older', target:'Fixture star', night:'2020-11-12', start:'2020-11-12T04:00:00Z', end:'2020-11-12T06:00:00Z' });
   const response = await routes({runs:inputs}).recent(false,undefined,{view:'sessions',sort:'newest',limit:'1'});
   assert.equal(response.status,200);
   assert.equal(response.body.matching_sessions,2);
+  assert.equal(response.body.more_queueable,true);
   assert.deepEqual(Array.from(response.body.runs,run=>run.filter).sort(), ['H-Alpha','ip','rp']);
+  const owned = await routes({runs:inputs, history:[{id:'existing',dataset:inputs[3]}]}).recent(false,undefined,{view:'sessions',sort:'newest',limit:'1'});
+  assert.equal(owned.body.more_queueable, false);
 });
 
 test("dashboard listings hand off in-flight or ready reads once and retry failed or expired preloads", async () => {

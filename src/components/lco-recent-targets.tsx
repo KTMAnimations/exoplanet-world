@@ -157,14 +157,13 @@ export function LcoRecentTargets({ query = "", controls, queueing = false, picks
     return job && !known?.some(item => item.id === job) ? [...(known ?? []), { id: job, submitted: false, overlap: 1, sameFrames: true }] : known;
   };
   const onScreen = view === "sessions" && onQueue ? sessions.slice(0, count).flatMap(group => expanded.has(group.key) ? group.runs : [group.runs[0]]) : [];
-  const queueable = onScreen.filter(run => autoPickAddable(picks, "lco", run, past(run), Boolean(history[run.id]?.submissions?.length)));
-  const addable = queueable.slice(0, ARCHIVE_PAGE);
+  const addable = onScreen.filter(run => autoPickAddable(picks, "lco", run, past(run), Boolean(run.submissions?.length))).slice(0, ARCHIVE_PAGE);
   //rows queue only in auto mode
   const rowPicks = queueing ? picks : undefined;
-  //show next page when nothing to add
-  const spent = onScreen.slice(-ARCHIVE_PAGE).some(run => !run.badData && !run.import_error && (run.timing?.rank ?? 0) < 4
-    && autoPickAction(picks, "lco", run.id, past(run), Boolean(history[run.id]?.submissions?.length)) !== "add");
-  const advance = queueing && spent && !queueable.length && !loading && loadedQuery === requestQuery && sessionTotal > count;
+  //fill the batch across session pages
+  const filling = active && view === "sessions" && !!picks && !!onQueue && !error && (queueing || addable.length > 0)
+    && addable.length < ARCHIVE_PAGE && !!listing && (loadedQuery !== requestQuery || (sessionTotal > count && listing.more_queueable !== false));
+  const advance = filling && !loading && loadedQuery === requestQuery;
   useEffect(() => {
     if (!advance) return;
     const timer = setTimeout(() => setPaging({ filter, count: count + ARCHIVE_PAGE }), 0);
@@ -173,7 +172,10 @@ export function LcoRecentTargets({ query = "", controls, queueing = false, picks
   const shown = (row: ReactNode) => controls ? createPortal(row, controls) : <div className="lco-host-controls">{row}</div>;
   const reload = () => { generation.current += 1; checking.current.clear(); setHistory({}); setHistoryFailure(null); setSubmissionError(""); setLoading(true); setError(""); setAttempt(value => value + 1); };
   return <div aria-label="LCO exoplanet hosts" aria-busy={loading}>
-    <div className="archive-browser__caption"><span>Importable LCO observations</span><AutoPickAll count={addable.length} disabled={disabled} onAdd={() => onQueue?.(oldestFirst(addable))} /><button type="button" className="archive-refresh" aria-label="Refresh LCO host index" disabled={loading || disabled} onClick={reload}><RefreshCw size={16} className={loading ? "spin" : undefined} /></button></div>
+    <div className="archive-browser__caption"><span>Importable LCO observations</span>
+      {filling ? <span role="status">Finding more sessions…</span>
+        : <AutoPickAll count={addable.length} disabled={disabled} onAdd={() => onQueue?.(oldestFirst(addable))} />}
+      <button type="button" className="archive-refresh" aria-label="Refresh LCO host index" disabled={loading || disabled} onClick={reload}><RefreshCw size={16} className={loading ? "spin" : undefined} /></button></div>
     {loading && !listing && <div className="archive-browser__empty" role="status"><LoaderCircle className="spin" /><p>Loading the LCO host index…</p></div>}
     {error && <p className="archive-browser__error" role="alert">{error} Search is still available above.</p>}
     {view === "sessions" && checkingHistory && <p className="lco-host-index-status" role="status">Checking your previous observations…</p>}

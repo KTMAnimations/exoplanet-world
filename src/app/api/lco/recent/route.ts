@@ -66,7 +66,10 @@ export async function GET(request: Request) {
         history: owned.map(item => ({ ...item, submitted: Boolean(item.receiptId && item.datasetKey === datasetKey) })) };
     });
     const groups = sessions ? lcoSessions(runs, params.get("sort") ?? "coverage") : null;
-    return NextResponse.json({ ...listing, ...(groups && { matching_sessions: groups.length }),
+    //skip pages with no eligible sessions
+    const moreQueueable = groups?.some(({ runs: [run] }, index) => index >= limit
+      && run.query && !run.incomplete && !run.history?.length && archivePriority(run) < 4);
+    return NextResponse.json({ ...listing, ...(groups && { matching_sessions: groups.length, more_queueable: moreQueueable }),
       runs: groups ? groups.slice(0, limit).flatMap(group => group.runs) : best ? runs.sort((a,b) => archivePriority(a) - archivePriority(b)).slice(0,limit) : runs,
       selectable_datasets: runs.filter(run => !run.badData).length,
       selectable_hosts: new Set(runs.filter(run => !run.badData).map(run => run.host ?? run.target)).size,
