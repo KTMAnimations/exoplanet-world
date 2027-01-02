@@ -617,12 +617,13 @@ function dashboard(initial, fetcher, windowMocks = {}) {
     '@/lib/observation-inputs': { inputExpiryLabel },
     '@/components/execution-choice': { ExecutionChoice: 'ExecutionChoice' },
     '@/components/submit-all': { SubmitAll: 'SubmitAll' },
-    '@/components/auto-queue': { AutoPickRows: 'AutoPickRows', AutoModeSwitch: 'AutoModeSwitch', useAutoPickCount: () => windowMocks.autoPickCount ?? 0, useAutoRetrying: () => windowMocks.autoRetrying ?? new Set(), useAutoOpening: () => windowMocks.autoOpening ?? new Set(), useAutoBad: () => windowMocks.autoBad ?? new Map(), AutoHost: 'AutoHost', AutoModeSettings: 'AutoModeSettings', AutoQueueRow: 'AutoQueueRow', AutoQueueRunner: 'AutoQueueRunner', AutoQueueStatus: 'AutoQueueStatus',
+    '@/components/auto-queue': { AutoPickRows: 'AutoPickRows', AutoModeSwitch: 'AutoModeSwitch', useAutoRetrying: () => windowMocks.autoRetrying ?? new Set(), useAutoOpening: () => windowMocks.autoOpening ?? new Set(), useAutoBad: () => windowMocks.autoBad ?? new Map(), AutoHost: 'AutoHost', AutoModeSettings: 'AutoModeSettings', AutoQueueRow: 'AutoQueueRow', AutoQueueRunner: 'AutoQueueRunner', AutoQueueStatus: 'AutoQueueStatus',
       useAutoDriving: id => windowMocks.autoDriving === id ? 'user' : null },
     '@/lib/auto-queue': compile('../src/lib/auto-queue.ts', {
       './auto-outcome.ts': compile('../src/lib/auto-outcome.ts', { './api-response.ts': api }), './api-response.ts': api,
     }, { Date }),
-    '@/lib/auto-mode': { useAutoMode: () => ({ enabled: Boolean(windowMocks.autoMode), setEnabled() {} }),
+    '@/lib/auto-outcome': compile('../src/lib/auto-outcome.ts', { './api-response.ts': api }),
+    '@/lib/auto-mode': { useAutoImports: () => ({ items: [], change() {} }), useAutoMode: () => ({ enabled: Boolean(windowMocks.autoMode), setEnabled() {} }),
       useAutoQueue: () => ({ items: windowMocks.autoQueue ?? [], change: update => { windowMocks.autoQueue = update(windowMocks.autoQueue ?? []); } }),
       useAutoStage: () => windowMocks.autoStage ?? null, useAutoLane: id => windowMocks.autoStage?.lanes.find(lane => lane.id === id) ?? null, releaseAutoItem: (...released) => windowMocks.releaseAutoItem?.(...released),
       useAutoPicks: () => windowMocks.autoPicks ?? { find() {}, job() {}, queued: () => false, add() {}, remove() {} }, reportAutoReview: (...reported) => windowMocks.reportAutoReview?.(...reported),
@@ -2108,6 +2109,28 @@ test('deleting many observations at once hides them all immediately and asks the
   assert.deepEqual(d.states.jobs.map(job => job.id), ['10', 'keep']);
 });
 
+test('clearing exhausted runs skips archive flags and preserves a refused deletion in the queue', async () => {
+  const requests = [];
+  const jobs = ['offloaded', 'fit', 'saturated', 'refused'].map(id => ({ id, target: id, progress: 18,
+    sourceName: 'LCO-night.zip', createdAt: '2026-12-17T00:00:00Z', state: id === 'fit' ? 'failed' : 'ready',
+    ...(id === 'offloaded' ? { execution: { kind: 'local', runtime: 'browser' } } : {}) }));
+  const mocks = { autoQueue: jobs.map(({ id }) => ({ id, state: 'failed',
+    ...(id === 'saturated' ? { bad: 'Target saturated throughout' } : { exhausted: true, reviewReason: 'Too few usable frames' }) })),
+    stopBrowser: async () => assert.fail('offloaded observations have no active browser workspace') };
+  const d = dashboard({ jobs, user: { id: 'user', observerCode: 'DOEJ' }, loading: false }, async (url, options = {}) => {
+    if (options.method !== 'DELETE') return Response.json({ jobs: [] });
+    requests.push(String(url));
+    return String(url).includes('refused') ? Response.json({ error: 'Busy' }, { status: 409 }) : Response.json({ removed: true });
+  }, mocks);
+  const index = d.render().find(node => node.props?.value?.pages?.observations).props.value.pages.observations;
+  index.props.onDelete(jobs[0]);
+  index.props.onDeleteAll(jobs.slice(1));
+  for (let n = 0; n < 6; n++) await new Promise(setImmediate);
+  assert.deepEqual(requests.sort(), ['/api/jobs/fit', '/api/jobs/offloaded', '/api/jobs/refused', '/api/jobs/saturated?badData=true']);
+  assert.deepEqual(mocks.autoQueue.map(item => item.id), ['refused']);
+  assert.deepEqual(d.states.jobs.map(job => job.id), ['refused']);
+});
+
 test('a failed observation back in the auto queue is opened as waiting to run again, and its row says so', () => {
   const queue = {};
   const d = dashboard({}, async () => Response.json({}), queue);
@@ -2153,7 +2176,7 @@ test('failed measurements keep their diagnostics and invalid times stay separate
   assert.deepEqual(row({ ...failed(null), state: 'ready' }), ['ready', undefined, null]);
   for (const stop of [{ state: 'review' }, { state: 'failed', exhausted: true }]) {
     queue.autoQueue = [{ id: 'night', ...stop }];
-    assert.deepEqual(row({ ...failed(null), state: 'ready' }), ['failed', undefined, null]);
+    assert.deepEqual(row({ ...failed(null), state: 'ready' }), ['bad data', undefined, null]);
     assert.deepEqual(row({ ...failed(null), state: 'succeeded' }), ['succeeded', undefined, null]);
   }
   queue.autoQueue = [];

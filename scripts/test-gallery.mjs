@@ -37,10 +37,10 @@ vm.runInNewContext(source + "\nexports.card = ContributionCard; exports.gallery 
     if (name === "@/lib/auto-queue") return { autoSavePending, badDataReason, observationStop };
     if (name === "@/components/auto-queue") return new Proxy({
       useAutoRetrying: () => new Set(globalThis.autoRetrying ?? []), useAutoOpening: () => new Set(),
-      useAutoPickCount: () => 0,
     }, { get: (hooks, key) => hooks[key] ?? noop });
     if (name === "@/lib/auto-mode") return new Proxy({
       useAutoMode: () => ({ enabled: Boolean(globalThis.autoQueueItems) }),
+      useAutoImports: () => ({ items: [], change() {} }),
       useAutoQueue: () => ({ items: globalThis.autoQueueItems ?? [], change() {} }),
     }, { get: (hooks, key) => hooks[key] ?? noop });
     return new Proxy({}, { get: () => noop });

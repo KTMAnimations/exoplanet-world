@@ -406,8 +406,12 @@ const reviewReasons = new Set([
   "No transit in these frames", "Mid-transit not in these frames", "Too little transit coverage", "Too short for a transit",
 ]);
 
+const clearable = (job: JobFacts) => (job.state === "ready" || job.state === "failed")
+  && !job.submission && job.reviewedBy !== "person";
+
+//keep archive flags evidence based
 export function bulkBadData(job: JobFacts, queued?: string) {
-  if (!["ready", "failed"].includes(job.state) || job.submission || job.reviewedBy === "person") return null;
+  if (!clearable(job)) return null;
   if (job.state === "failed" && (autoFailure(job).kind === "person" || job.error && !badDataReason(job))) return null;
   const reason = badDataReason(job);
   if (reason && queued && reason !== queued) return null;
@@ -420,7 +424,7 @@ export function observationStop(job: JobFacts, item?: AutoQueueItem) {
   const outcome = item && autoOutcome(item);
   if (outcome === "working" || outcome === "waiting")
     return job.state === "failed" ? "waiting" : null;
-  if (outcome === "bad") return bulkBadData(job, item?.bad) ? "bad data" : "failed";
+  if (outcome === "bad") return clearable(job) ? "bad data" : "failed";
   if (outcome === "failed") return "failed";
   if (job.state !== "failed") return null;
   return bulkBadData(job) ? "bad data" : "failed";
@@ -1223,6 +1227,13 @@ export function addAutoImport(items: AutoImport[], added: Pick<AutoImport, "prov
 }
 export const removeAutoImport = (items: AutoImport[], key: string) => items.some(item => item.key === key) ? items.filter(item => item.key !== key) : items;
 
+//preserve new and restarted imports
+export function removeBadImports(items: AutoImport[], confirmed: AutoImport[]) {
+  const selected = new Map(confirmed.map(item => [item.key, item.addedAt]));
+  const kept = items.filter(item => selected.get(item.key) !== item.addedAt || autoOutcome(item) !== "bad");
+  return kept.length === items.length ? items : kept;
+}
+
 const importReason = (note: string) => badDataReason({ state: "failed", error: note }) ?? dataStop(note);
 function classifyImport(item: AutoImport): AutoImport {
   if (!item.note || item.state === "waiting" && !item.stellarChecked) return item;
@@ -1404,8 +1415,7 @@ export function autoQueueProgress({ items, imports, jobs, stage, updating, movin
   const activity = autoActivity({ items: listed, imports, updating, moving, elsewhere: Boolean(stage?.elsewhere), lanes, serverImports,
     importing: stage?.imports.importing ?? null, importNote: stage?.imports.note ?? null });
   const counts = autoQueueCounts(listed, imports);
-  const retryCount = listed.filter(retryableFailure).length + imports.filter(retryableFailure).length;
-  return { summary: queueSummary(counts), activity, serverImports, failed: counts.failed, retryCount };
+  return { summary: queueSummary(counts), activity, serverImports, failed: counts.failed };
 }
 
 export function autoProgressTasks(progress: QueueProgress) {

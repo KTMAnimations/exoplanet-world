@@ -11,7 +11,8 @@ import ts from 'typescript';
 import { inputExpiryLabel, needsInputStatus } from '../src/lib/observation-inputs.ts';
 import { reductionProgress } from '../src/lib/reduction-progress.ts';
 import { fitIssue } from '../src/lib/api-response.ts';
-import { AUTO_RUNNING_SILENT_MS, autoSavePending, autoStep, observationStop, resolveAutoQueue } from '../src/lib/auto-queue.ts';
+import { AUTO_RUNNING_SILENT_MS, autoSavePending, autoStep, observationStop, removeBadImports, resolveAutoQueue } from '../src/lib/auto-queue.ts';
+import { autoOutcome } from '../src/lib/auto-outcome.ts';
 
 const nativeRequire = createRequire(import.meta.url);
 const id = '11111111-1111-4111-8111-111111111111';
@@ -54,9 +55,10 @@ function observationsIndex(queueBad = new Map(), hooks = {}) {
   }).outputText, {
     exports, require: () => ({ jsx, jsxs: jsx }),
     useState: hooks.useState ?? (initial => [typeof initial === 'function' ? initial() : initial, () => {}]), useEffect() {},
-    Date, inputExpiryLabel, reductionProgress, jobStatusLabel: job => job.state, autoSavePending, observationStop,
+    Date, inputExpiryLabel, reductionProgress, jobStatusLabel: job => job.state, autoSavePending, observationStop, autoOutcome, removeBadImports,
+    useAutoImports: () => ({ items: hooks.imports ?? [], change: update => { hooks.imports = update(hooks.imports); } }),
     useAutoMode: () => ({ enabled: Boolean(hooks.auto) }),
-    Link: 'Link', NavigationProgress: 'NavigationProgress', ArrowRight: 'ArrowRight', AutoQueueStatus: 'AutoQueueStatus', AutoModeSwitch: 'AutoModeSwitch', AutoQueueClear: 'AutoQueueClear', AutoQueueRow: 'AutoQueueRow', AutoPickRows: 'AutoPickRows', useAutoPickCount: () => 0, useAutoRetrying: () => new Set(), useAutoOpening: () => new Set(), useAutoQueue: () => ({ items: Array.from(queueBad, ([id, bad]) => ({ id, state: "failed", bad })), change() {} }), Trash2: 'Trash2', badDataReason: () => null, fitIssue, observationPath: id => `/observations/${id}`,
+    Link: 'Link', NavigationProgress: 'NavigationProgress', ArrowRight: 'ArrowRight', AutoQueueStatus: 'AutoQueueStatus', AutoModeSwitch: 'AutoModeSwitch', AutoQueueClear: 'AutoQueueClear', AutoQueueRow: 'AutoQueueRow', AutoPickRows: 'AutoPickRows', useAutoRetrying: () => new Set(), useAutoOpening: () => hooks.opening ?? new Set(), useAutoQueue: () => ({ items: hooks.queue ?? Array.from(queueBad, ([id, bad]) => ({ id, state: "failed", bad })), change() {} }), Trash2: 'Trash2', badDataReason: () => null, fitIssue, observationPath: id => `/observations/${id}`,
   });
   return exports.index;
 }
@@ -78,7 +80,7 @@ test('auto mode groups only saved reports as completed and keeps bad data separa
   assert.equal(nodes(observationsIndex()({ user: { id: 'owner' }, jobs })).some(node => node.props?.['aria-labelledby'] === 'completed-runs'), false);
 });
 
-test('bulk and per-row delete exclude ambiguous old queue labels and direct tracking failures', () => {
+test('bulk and per-row delete include stopped queue entries and leave unqueued tracking failures alone', () => {
   const labels = ['Too short for a transit', 'Mid-transit not in these frames', 'No transit in these frames',
     'Too little transit coverage', 'Too few usable frames', 'Too few usable measurements', 'Star field not recognised',
     'No comparison stars', 'Target star not found', 'Target saturated', 'Target not measurable', 'No usable reference frame', 'Target lost'];
@@ -88,8 +90,9 @@ test('bulk and per-row delete exclude ambiguous old queue labels and direct trac
     error: id === 'direct' ? 'EXOTIC lost the target star in 8 of 60 frames.' : null, sourceName: 'frames.zip', createdAt: '2026-12-17' }));
   const view = nodes(observationsIndex(bad)({ user: { id: 'owner' }, jobs, onDelete() {}, onDeleteAll() {} }));
   const control = view.find(node => node.type?.name === 'DeleteBadData');
-  assert.deepEqual(control.props.jobs.map(job => job.id), ['saturated']);
-  assert.deepEqual(view.filter(node => node.type === 'button' && node.props.title === 'Delete').map(node => node.props['aria-label']), ['Delete saturated']);
+  const targets = [...bad.keys()].sort();
+  assert.deepEqual(control.props.jobs.map(job => job.id).sort(), targets);
+  assert.deepEqual(view.filter(node => node.type === 'button' && node.props.title === 'Delete').map(node => node.props['aria-label']).sort(), targets.map(id => 'Delete ' + id));
 });
 
 test('one button above the list deletes every bad-data row after a second press', () => {
@@ -126,6 +129,45 @@ test('one button above the list deletes every bad-data row after a second press'
   const none = nodes(observationsIndex(new Map(), hooks)({ loading: false, user: { id: 'owner' }, jobs, onDelete() {}, onDeleteAll() {} })).find(item => item.type?.name === 'DeleteBadData');
   assert.equal(none.type(none.props), null);
   assert.equal(nodes(observationsIndex(bad, hooks)({ loading: false, user: { id: 'owner' }, jobs })).some(item => item.type?.name === 'DeleteBadData'), false);
+});
+
+test('clearing bad data includes exhausted observations and imports but preserves live and protected work', () => {
+  const jobs = ['stopped', 'retry', 'opening', 'queued', 'running', 'saved', 'manual', 'submitted'].map(id => ({
+    id, target: id, sourceName: 'LCO-night.zip', createdAt: '2026-12-15', state: id === 'saved' ? 'succeeded' : 'ready',
+    ...(id === 'manual' ? { reviewedBy: 'person' } : id === 'submitted' ? { submission: { state: 'pending' } } : {}),
+  }));
+  let confirming = false;
+  const pick = (key, extra = {}) => ({ key, addedAt: 1, state: 'failed', exhausted: true, ...extra });
+  const hooks = {
+    auto: true, opening: new Set(['opening']),
+    queue: jobs.map(({ id }) => ({ id, state: id === 'queued' ? 'waiting' : id === 'running' ? 'working' : 'failed', exhausted: id !== 'retry' })),
+    imports: [pick('bad'), pick('waiting', { state: 'waiting' }), pick('interrupted', { exhausted: false }), pick('restarted')],
+    useState: initial => initial === false ? [confirming, value => { confirming = value; }] : [initial, () => {}],
+  };
+  const deleted = [];
+  const control = (listed = jobs) => {
+    const tree = observationsIndex(new Map(), hooks)({ loading: false, user: { id: 'owner' }, jobs: listed,
+      onDelete() {}, onDeleteAll: targets => deleted.push(...targets.map(job => job.id)) });
+    const button = nodes(tree).find(item => item.type?.name === 'DeleteBadData');
+    const remove = nodes(button.type(button.props)).find(node => node.type === 'button');
+    return { ...button.props, press: remove?.props.onClick };
+  };
+  assert.deepEqual(control().jobs.map(job => job.id), ['stopped']);
+  assert.equal(control().count, 3);
+  control().press();
+  assert.equal(hooks.imports.length, 4);
+  assert.deepEqual(deleted, []);
+  const confirmed = control();
+  hooks.imports = hooks.imports.map(entry => entry.key === 'restarted' ? { ...entry, state: 'waiting' } : entry);
+  hooks.imports.push(pick('later'));
+  confirmed.press();
+  assert.deepEqual(deleted, ['stopped']);
+  assert.deepEqual(hooks.imports.map(entry => entry.key), ['waiting', 'interrupted', 'restarted', 'later']);
+  assert.equal(control([]).count, 1);
+  control([]).press();
+  control([]).press();
+  assert.deepEqual(deleted, ['stopped']);
+  assert.deepEqual(hooks.imports.map(entry => entry.key), ['waiting', 'interrupted', 'restarted']);
 });
 
 test('data the auto queue found unusable is labelled bad data and deleted from its row in one click', () => {

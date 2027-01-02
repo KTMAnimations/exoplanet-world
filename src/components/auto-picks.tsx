@@ -11,8 +11,8 @@ export function AutoPickNote({ picks, provider, runId, known }: { picks?: AutoPi
   if (pick?.state === "waiting") return <small className="archive-run__history">Queued to import</small>;
   if (pick) {
     const outcome = autoOutcome(pick);
-    if (outcome === "bad") return <small className="archive-run__history">Bad data · {pick.bad}</small>;
-    const reason = pick.note || pick.bad;
+    const reason = pick.bad || pick.note;
+    if (outcome === "bad") return <small className="archive-run__history">Bad data{reason && ` · ${reason}`}</small>;
     return <small className="archive-no-darks" role="alert">Failed{reason && ` · ${reason}`}</small>;
   }
   return job && !known?.some(item => item.id === job) ? <Link className="archive-run__history" href={`/observations/${job}`}>In your workspace</Link> : null;

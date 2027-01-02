@@ -560,7 +560,7 @@ export function AutoQueueStatus({ userId, jobs, away = false }: { userId?: strin
   if (!userId) return null;
   //heading switch already shows auto mode
   if (!items.some(item => item.state !== "done") && !imports.length) return null;
-  const { summary, activity, failed, retryCount } = autoQueueProgress({ items, imports, jobs, stage, updating, moving });
+  const { summary, activity, failed } = autoQueueProgress({ items, imports, jobs, stage, updating, moving });
   const open = items.some(item => item.state === "waiting" || item.state === "working") || imports.some(item => item.state === "waiting");
   //switch off pauses queue it keeps
   const active = enabled && activity.active;
@@ -572,7 +572,7 @@ export function AutoQueueStatus({ userId, jobs, away = false }: { userId?: strin
       <span className="auto-banner__actions">
         {away && <Link href="/observations" onClick={event => navigateInPlace(event, "/observations")}>Observations<NavigationProgress /></Link>}
         {enabled && open && !stage?.elsewhere && <ProgressWindowButton />}
-        {retryCount > 0 && !away && <button type="button" className="secondary-button" onClick={() => { change(retryFailedAuto); changeImports(retryFailedImports); }}><RotateCcw aria-hidden="true" />{retryCount === failed ? "Try failed again" : `Retry ${retryCount} of ${failed}`}</button>}
+        {failed > 0 && !away && <button type="button" className="secondary-button" onClick={() => { change(retryFailedAuto); changeImports(retryFailedImports); }}><RotateCcw aria-hidden="true" />Try failed again</button>}
       </span>
     </div>
     {enabled && activity.percent !== null && <span className="run-meter" role="progressbar" aria-label="Auto queue progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(activity.percent)}><i style={{ width: `${activity.percent}%` }} /></span>}
@@ -593,12 +593,6 @@ export function useAutoRetrying(userId: string | undefined): ReadonlySet<string>
 export function useAutoOpening(): ReadonlySet<string> {
   const stage = useAutoStage();
   return useMemo(() => stage?.lanes.length ? new Set(stage.lanes.map(lane => lane.id)) : NONE, [stage]);
-}
-
-//queued datasets with no observation yet
-export function useAutoPickCount(userId: string | undefined, badOnly = false) {
-  const { items } = useAutoImports(userId);
-  return badOnly ? items.filter(item => autoOutcome(item) === "bad").length : items.length;
 }
 
 //queued archive datasets shown as rows
@@ -632,11 +626,9 @@ export function AutoQueueRow({ item, enabled, bad }: { item?: AutoQueueItem; ena
     <small className="auto-queue-line" role="status">Auto mode: {live?.message || (held ? "waiting for the runs ahead of it" : "running")}</small>
     {live && live.percent !== null && <span className="run-meter auto-queue-meter" role="progressbar" aria-label={live.message} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(live.percent)}><i style={{ width: `${live.percent}%` }} /></span>}
   </>;
-  //row label says bad data already
-  if (autoOutcome(item) === "bad") return <small className="auto-queue-line auto-queue-line--stopped">{item.bad}{item.note ? `: ${item.note}` : ""}</small>;
   if (retryableFailure(item)) return <small className="auto-queue-line auto-queue-line--stopped">Auto mode failed{item.note ? `: ${item.note}` : ""}</small>;
-  const reason = item.note || item.reviewReason || item.bad || bad;
-  return <small className="auto-queue-line auto-queue-line--stopped">{reason || "Auto mode failed"}</small>;
+  const reason = item.bad && item.note && item.bad !== item.note ? `${item.bad} · ${item.note}` : item.note || item.reviewReason || item.bad || bad;
+  return <small className="auto-queue-line auto-queue-line--stopped">{reason || "No retries left"}</small>;
 }
 
 //same pause as submit all trash

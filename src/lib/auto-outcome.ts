@@ -9,7 +9,7 @@ export type AutoEntry = {
   exhausted?: boolean;
 };
 
-//only verified causes allow bulk deletion
+//only verified causes flag archive datasets
 const unusable = new Set([
   "Target saturated throughout", "Too few frames", "Frame times unusable",
   "Unusable flat frames", "Unusable bias frames", "Catalog false positive",
@@ -25,17 +25,15 @@ const alignmentStops = /(?:The report includes \d+ measurements? from images tha
 export const needsReview = (note: string) => note === detectorGainReview || note === limbReview || note === orbitReview
   || personStops.test(note) || inputStops.test(note) || alignmentStops.test(note);
 
-//protect saved work and exhausted attempts
-const protectedStop = (entry: AutoEntry) => entry.state !== "failed" || entry.exhausted || entry.reviewReason
-  || (entry.note && entry.bad !== "Catalog false positive" && needsReview(entry.note));
+//never retry an exhausted selection
+export const retryableFailure = (entry: AutoEntry) => entry.state === "failed" && !entry.exhausted
+  && !entry.reviewReason && !entry.bad && (!entry.note || !needsReview(entry.note));
 
 //only scheduled work is waiting
 export function autoOutcome(entry: AutoEntry) {
   if (entry.state === "done" || entry.state === "working" || entry.state === "waiting") return entry.state;
-  return !protectedStop(entry) && confirmedBadData(entry.bad) ? "bad" : "failed";
+  return retryableFailure(entry) ? "failed" : "bad";
 }
-
-export const retryableFailure = (entry: AutoEntry) => !protectedStop(entry) && !entry.bad;
 
 export function autoQueueCounts(items: readonly AutoEntry[], imports: readonly AutoEntry[] = []) {
   const counts = { waiting: 0, working: 0, done: 0, failed: 0, bad: 0 };

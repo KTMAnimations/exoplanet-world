@@ -1739,8 +1739,8 @@ test('Deleting a finished browser run stops only an outstanding server sync befo
   const run = async ({ localPresent, otherTab = false, serverRecord = true, serverState = 'succeeded', stopError = false }) => {
     const job = { id: 'job', state: 'succeeded', progress: 100, execution: { kind: 'local', runtime: 'browser', phase: 'complete' } };
     const calls = [], notices = [];
-    let remaining = [job];
-    const context = { jobActionBusy: false, browserView: false, mutatingJob: { current: null }, removingJobs: { current: new Set() }, setHiddenJobs() {}, jobs: serverRecord ? [{ ...job, state: serverState }] : [],
+    let remaining = [job], queue = [job, { id: "other" }];
+    const context = { changeQueue: update => { queue = update(queue); }, jobActionBusy: false, browserView: false, mutatingJob: { current: null }, removingJobs: { current: new Set() }, setHiddenJobs() {}, jobs: serverRecord ? [{ ...job, state: serverState }] : [],
       browser: { cancelPrefetch: async () => {}, jobs: localPresent ? [job] : [], workspace: null,
         stop: async id => {
           calls.push(['stop', id]);
@@ -1760,6 +1760,7 @@ test('Deleting a finished browser run stops only an outstanding server sync befo
     let hidden = new Set();
     context.setHiddenJobs = update => { const next = update(hidden); if (next.has('job') !== hidden.has('job')) shown.push(next.has('job')); hidden = next; };
     await context.remove(job, true, true);
+    assert.deepEqual(queue.map(item => item.id), remaining.length ? ['job', 'other'] : ['other']);
     return { calls, notice: notices.at(-1), remaining, shown: shown.slice(1), hidden: hidden.has('job') };
   };
   //other browser has no local copy
@@ -3069,7 +3070,7 @@ test('removing a failed upload returns to the source picker unless the user has 
       jobActionBusy: false, browserView: local, mutatingJob: { current: null }, removingJobs: { current: new Set() }, setHiddenJobs() {}, jobs: [job], AbortSignal,
       browser: { cancelPrefetch: async () => {}, jobs: [], workspace: null },
       fetch: async () => Response.json({ removed: true }), readApiResponse: response => response.json(),
-      clearObservationDrafts() {}, setJobs() {}, setJobAction() {}, setDeleteError() {}, setDeleteCandidate() {}, setToast() {},
+      clearObservationDrafts() {}, setJobs() {}, changeQueue() {}, setJobAction() {}, setDeleteError() {}, setDeleteCandidate() {}, setToast() {},
       observationPath: id => `/observations/${id}`, window: { location: { pathname: stillHere ? '/observations/job' : '/observations/other' } },
       setCheckoutOpened: open => calls.push(['checkout', open]), router: { replace: path => calls.push(['route', path]) }, replaceInPlace: path => calls.push(['route', path]),
     };
@@ -3092,7 +3093,7 @@ test('deletion finishes local cleanup when its account copy is already gone',asy
     fetch:async(url,init)=>{calls.push(['server',init.method]);assert.ok(init.signal);return new Response(null,{status:404});},
     readApiResponse:response=>response.json(),setJobAction(){},setDeleteError:value=>errors.push(value),setToast(){},setJobs(){},
     observationPath:id=>`/observations/${id}`,window:{location:{pathname:'/observations/job'}},
-    clearObservationDrafts(){},setDeleteCandidate(){},setCheckoutOpened:open=>calls.push(['checkout',open]),router:{replace:path=>calls.push(['route',path])},replaceInPlace:path=>calls.push(['route',path]),
+    clearObservationDrafts(){},changeQueue(){},setDeleteCandidate(){},setCheckoutOpened:open=>calls.push(['checkout',open]),router:{replace:path=>calls.push(['route',path])},replaceInPlace:path=>calls.push(['route',path]),
     apiErrorMessage:error=>error.message,encodeURIComponent};
   vm.createContext(context);vm.runInContext(body+'\nglobalThis.stop=stopObservation;',context);
   await context.stop(job,true);
