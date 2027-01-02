@@ -382,7 +382,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .submit-all-list small { display: block; margin-top: 2px; color: #59636f; font-size: 11px; }
 .submit-all-state { display: inline-flex; align-items: center; gap: 5px; max-width: 220px; color: #59636f; font-size: 11px; text-align: right; }
 .submit-all-state svg { flex: none; }
-.submit-all-list .observation-row__remove--delete { margin: 0; }
+.submit-all-list .observation-row__remove--delete { margin: 0; margin-inline-end: 20px; }
 /*red only after press confirms*/
 .submit-all-list .observation-row__remove:hover { color: var(--ink); }
 .submit-all-list .observation-row__remove--armed, .submit-all-list .observation-row__remove--armed:hover { color: var(--red); }
