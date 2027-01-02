@@ -317,7 +317,7 @@ export async function handleBrowserRequest(request: Request, action: string[]) {
       if (request.method === "POST" && (job.state === "deleting" || job.submission && !["failed", "removed"].includes(job.submission.state))) {
         fail("Plate solving is available before starting EXOTIC.", 409);
       }
-      let image: Uint8Array | undefined;
+      let image: Uint8Array<ArrayBuffer> | undefined;
       if (request.method === "POST") {
         if (request.headers.get("content-type") !== "application/fits") fail("Send one reference FITS image.", 415);
         const reader = request.body?.getReader(); if (!reader) fail("Reference image is missing.");

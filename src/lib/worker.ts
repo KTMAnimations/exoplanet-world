@@ -167,10 +167,11 @@ export async function getWorkerBrowserPrefetch(jobId: string, params: URLSearchP
 }
 
 //single frame help, never starts reduction
-export async function browserPlateSolve(jobId: string, context: Record<string, unknown>, method: string, image?: Uint8Array) {
+export async function browserPlateSolve(jobId: string, context: Record<string, unknown>, method: string, image?: Uint8Array<ArrayBuffer>) {
   const response = await workerFetch(`/browser/jobs/${encodeURIComponent(jobId)}/solve?${new URLSearchParams({ context: JSON.stringify(context) })}`, {
     method, headers: { ...headers(), "Content-Type": "application/fits" }, cache: "no-store",
-    ...(image ? { body: new Blob([image as Uint8Array<ArrayBuffer>], { type: "application/fits" }) } : {}),
+    //avoid retaining another full frame
+    body: image,
   }, 1, 90_000);
   const payload = await workerPayload(response, "Could not load the worker response");
   if (!response.ok) throw new Response(typeof payload.detail === "string" ? payload.detail : "Could not plate solve this reference frame.", { status: response.status < 500 ? response.status : 502 });

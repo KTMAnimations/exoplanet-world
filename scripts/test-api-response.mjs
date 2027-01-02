@@ -119,6 +119,30 @@ function worker(fetch) {
   return exports;
 }
 
+test('plate solving forwards only the reference bytes without retaining a Blob copy', async () => {
+  const image = Buffer.from([1, 0, 255, 128, 2]).subarray(1, 4);
+  const context = { reference_file: 'science/sample.fits', revision: 'a'.repeat(64) };
+  const methods = [];
+  const api = worker(async (url, init) => {
+    methods.push(init.method);
+    const target = new URL(url);
+    assert.equal(target.pathname, '/browser/jobs/night/solve');
+    assert.deepEqual(JSON.parse(target.searchParams.get('context')), context);
+    assert.equal(init.headers['Content-Type'], 'application/fits');
+    assert.equal(init.cache, 'no-store');
+    if (init.method === 'POST') {
+      assert.equal(init.body, image);
+      assert.deepEqual([...new Uint8Array(await new Request(url, init).arrayBuffer())], [0, 255, 128]);
+    } else assert.equal(init.body, undefined);
+    return Response.json({ state: 'queued' });
+  });
+  for (const method of ['POST', 'GET', 'DELETE']) {
+    const response = await api.browserPlateSolve('night', context, method, method === 'POST' ? image : undefined);
+    assert.equal(response.state, 'queued');
+  }
+  assert.deepEqual(methods, ['POST', 'GET', 'DELETE']);
+});
+
 test('review handoff requires ownership and explicit non-preparing requests', async () => {
   const calls = [], exports = {}, older = { frames: [], calibrations: {}, filters: [] };
   const api = worker(async url => { calls.push(url.slice(url.indexOf('/jobs/'))); return Response.json(older); });
