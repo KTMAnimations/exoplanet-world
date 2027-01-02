@@ -2141,22 +2141,24 @@ test('failed measurements keep their diagnostics and invalid times stay separate
     return [pill.props.children, pill.props.title, tree.find(node => node.type === 'AutoQueueRow').props.bad];
   };
   const failed = error => ({ id: 'night', state: 'failed', progress: 60, sourceName: 'night.zip', target: 'TRAPPIST-1 e', createdAt: '2026-12-17T00:00:00Z', updatedAt: '2026-12-17T00:00:00Z', artifacts: [], message: 'EXOTIC stopped', error });
-  assert.deepEqual(row(failed('No usable target measurement was found in any retained frame.')), ['waiting', 'Target not measurable', 'Target not measurable']);
-  assert.deepEqual(row(failed('EXOTIC lost the target star in 12 of 60 frames.')), ['waiting', 'Target lost', 'Target lost']);
+  assert.deepEqual(row(failed('No usable target measurement was found in any retained frame.')), ['failed', 'Target not measurable', 'Target not measurable']);
+  assert.deepEqual(row(failed('EXOTIC lost the target star in 12 of 60 frames.')), ['failed', 'Target lost', 'Target lost']);
   for (const [error, progress, label] of [
     ['QhullError: QH6154 Qhull precision error: Initial simplex is flat', 24, 'Limb darkening unavailable'],
     ['Failed to find a solution in 10000 loops', 76, 'Orbit fit failed'],
     ['Retained science frames have different GAIN; reduce each detector/filter group separately.', 19, 'Mixed detector gains'],
-  ]) assert.deepEqual(row({ ...failed(error), progress }), ['waiting', label, label]);
+  ]) assert.deepEqual(row({ ...failed(error), progress }), ['failed', label, label]);
   assert.deepEqual(row(failed('Frame has invalid exposure timing metadata.')), ['bad data', 'Frame times unusable', 'Frame times unusable']);
   assert.deepEqual(row(failed('The browser science worker stopped. Retry to restore the observation.')), ['failed', undefined, null]);
   assert.deepEqual(row({ ...failed(null), state: 'ready' }), ['ready', undefined, null]);
   for (const stop of [{ state: 'review' }, { state: 'failed', exhausted: true }]) {
     queue.autoQueue = [{ id: 'night', ...stop }];
-    assert.deepEqual(row({ ...failed(null), state: 'ready' }), ['waiting', undefined, null]);
+    assert.deepEqual(row({ ...failed(null), state: 'ready' }), ['failed', undefined, null]);
     assert.deepEqual(row({ ...failed(null), state: 'succeeded' }), ['succeeded', undefined, null]);
   }
   queue.autoQueue = [];
+  queue.autoMode = true;
+  assert.deepEqual(row(failed('Service unavailable')), ['failed', undefined, null]);
   //back in queue so stops saying failed
   queue.autoRetrying = new Set(['night']);
   queue.autoQueue = [{ id: 'night', state: 'waiting' }];

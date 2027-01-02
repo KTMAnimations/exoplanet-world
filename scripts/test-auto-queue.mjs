@@ -351,8 +351,8 @@ test("the queue works on one observation at a time, oldest first", () => {
   assert.equal(currentAutoItem(items).id, "b");
   items = updateAutoItem(updateAutoItem(items, "b", { state: "review", note: "Plate solving failed." }), "c", { state: "failed" });
   assert.equal(currentAutoItem(items), null);
-  assert.deepEqual(autoQueueCounts(items), { waiting: 1, working: 0, done: 1, failed: 1, bad: 0 });
-  assert.deepEqual(autoQueueCounts([...items, { ...items[2], id: "d", bad: "Target saturated throughout" }]), { waiting: 1, working: 0, done: 1, failed: 1, bad: 1 });
+  assert.deepEqual(autoQueueCounts(items), { waiting: 0, working: 0, done: 1, failed: 2, bad: 0 });
+  assert.deepEqual(autoQueueCounts([...items, { ...items[2], id: "d", bad: "Target saturated throughout" }]), { waiting: 0, working: 0, done: 1, failed: 2, bad: 1 });
 });
 
 test("an observation is queued once, and a finished one can be queued again", () => {
@@ -382,7 +382,7 @@ test("finished history cannot push new work or recovery attempts out of a saved 
   assert.equal(currentAutoItem(read)?.id, "new");
   const advanced = parseAutoQueue(JSON.stringify(updateAutoItem(read, "new", { state: "done" })));
   assert.equal(currentAutoItem(advanced)?.id, "retry");
-  assert.deepEqual(autoQueueCounts(advanced), { waiting: 2, working: 0, done: 602, failed: 0, bad: 0 });
+  assert.deepEqual(autoQueueCounts(advanced), { waiting: 1, working: 0, done: 602, failed: 1, bad: 0 });
 });
 
 test("resuming keeps pending checks and restarts only retryable observations", () => {
@@ -622,7 +622,7 @@ test("a predicted transit miss remains protected until verified", () => {
   assert.deepEqual(autoReviewStop({ message: "", bad: "No transit in these frames" }), { state: "failed", bad: "No transit in these frames" });
   assert.deepEqual(autoReviewStop({ message: "Choose the observation filter." }), { state: "review", note: "Choose the observation filter.", rechecked: true });
   const items = [{ id: "a", name: "TRAPPIST-1", addedAt: 1, execution: "browser", ...none }, { id: "b", name: "B", addedAt: 2, state: "review", execution: "browser", note: "Choose the observation filter." }];
-  assert.deepEqual(autoQueueCounts(items), { waiting: 2, working: 0, done: 0, failed: 0, bad: 0 });
+  assert.deepEqual(autoQueueCounts(items), { waiting: 0, working: 0, done: 0, failed: 2, bad: 0 });
   assert.equal(retryFailedAuto(items), items, "Try failed again does not run a night with no transit a second time");
 });
 
@@ -1011,6 +1011,12 @@ test("add all takes only shown datasets the queue can add and the list does not 
   ];
   const taken = rows.filter(run => exports.autoPickAddable(picks, "liverpool", run, run.history, run.submitted)).map(run => run.id);
   assert.deepEqual(taken, ["full", "partial", "unknown", "untimed"]);
+  for (const failure of [{ exhausted: true }, { bad: "Target saturated throughout" }, { note: "Choose the observation filter." }]) {
+    const stopped = { ...picks, find: () => ({ state: "failed", ...failure }) };
+    assert.equal(exports.autoPickAction(stopped, "liverpool", "held"), "remove");
+    assert.equal(exports.autoPickAddable(stopped, "liverpool", { id: "held" }), false);
+  }
+  assert.equal(exports.autoPickAction({ ...picks, find: () => ({ state: "failed" }) }, "liverpool", "retry"), "add");
   assert.equal(rows.some(run => exports.autoPickAddable(undefined, "liverpool", run)), false, "Auto mode off: nothing to add");
   let added = 0;
   const button = exports.AutoPickAll({ count: 1234, onAdd: () => { added += 1; } });
@@ -1230,7 +1236,7 @@ test("LCO timing reviews run once with available originals and keep all other st
   }
 });
 
-test("imports waiting for a fix survive reload and remain protected from bulk deletion", () => {
+test("exhausted imports survive reload and remain protected from bulk deletion", () => {
   const pick = { key: "lco:one", runId: "one", provider: "lco", name: "WASP-1", addedAt: 3, state: "waiting" };
   const [stop] = settleAutoImport([pick], pick.key, { kind: "failed", message: "No comparison stars were suggested." });
   assert.equal(stop.state, "failed");
@@ -1239,7 +1245,7 @@ test("imports waiting for a fix survive reload and remain protected from bulk de
   const saved = parseAutoImports(JSON.stringify([stop]));
   assert.equal(saved[0].state, "failed");
   assert.equal(retryFailedImports(saved), saved);
-  assert.equal(autoQueueSummary([], saved), "1 waiting");
+  assert.equal(autoQueueSummary([], saved), "1 failed");
 });
 
 test("restored MicroObservatory target losses recheck cloud flags only once in Auto", () => {
@@ -1652,7 +1658,7 @@ test("turning auto mode off keeps every queued dataset and observation listed, o
   vm.runInNewContext(ts.transpileModule(source.slice(start, end) + "\nexports.rows = AutoPickRows; exports.count = useAutoPickCount; exports.row = AutoQueueRow; exports.retrying = useAutoRetrying;",
     { compilerOptions: { module: ts.ModuleKind.CommonJS, jsx: ts.JsxEmit.ReactJSX } }).outputText, {
     exports, require: () => ({ jsx, jsxs: jsx }), X: "X", ARCHIVE_NAME: { lco: "LCO" }, removeAutoImport: list => list, Date,
-    autoOutcome: (await import("../src/lib/auto-outcome.ts")).autoOutcome,
+    ...(await import("../src/lib/auto-outcome.ts")),
     useMemo: fn => fn(), useAutoMode: () => ({ enabled }), useAutoStage: () => null,
     useAutoImports: () => ({ items: picks, change() {} }), useAutoQueue: () => ({ items: queue, change() {} }),
   });
@@ -1665,8 +1671,11 @@ test("turning auto mode off keeps every queued dataset and observation listed, o
   for (const stop of [{ state: "review" }, { state: "failed", exhausted: true }]) {
     picks.push({ ...picks[0], ...stop, key: "lco:old" });
     const pill = exports.rows({ userId: "owner" }).props.children[0].props.children[0];
-    assert.equal(pill.props.className, "job-state job-state--queued");
-    assert.equal(words(pill), "waiting");
+    assert.equal(pill.props.className, "job-state job-state--failed");
+    assert.equal(words(pill), "failed");
+    const message = exports.row({ item: { ...stop, note: "Target lost" }, enabled });
+    assert.match(message.props.className, /--stopped/);
+    assert.equal(words(message), "Target lost");
     picks.pop();
   }
 });
@@ -2037,7 +2046,7 @@ test("saved LCO stops try a distinct recovery once, including offloaded archive 
     assert.equal(resolveAutoQueue(saved, known, at, "here"), saved);
     assert.equal(retryFailedAuto(saved), saved);
     assert.equal(currentAutoItem(saved).id, "next");
-    assert.equal(autoQueueSummary(saved, []), "2 waiting");
+    assert.equal(autoQueueSummary(saved, []), "1 waiting · 1 failed");
     assert.equal(resolveAutoQueue(saved, () => ({ account: { ...account, state: "succeeded" }, stored: false }), at)[0].state, "done");
     for (const change of [{ reviewedBy: "person" }, { submission: { state: "submitted" } }, { state: "cancelled" },
       { sourceName: "ESO-night.zip" }, { inputs: { expired: true, restore: "upload" } }]) {
@@ -2221,7 +2230,7 @@ test("unrecoverable science failures keep the reason and delayed catalog checks 
   assert.equal(saved[1].reviewReason, "Too short for a transit");
   assert.equal(saved[2].checkAt, 7000);
   assert.equal(autoReady(saved[2], known(), "here", 8000), false);
-  assert.equal(autoQueueSummary(saved, []), "4 waiting");
+  assert.equal(autoQueueSummary(saved, []), "2 waiting · 2 failed");
   assert.deepEqual(saved.map(x => x.state), ["failed", "failed", "waiting", "waiting"]);
 });
 
@@ -2258,14 +2267,14 @@ test("confirmed missing parameters fail after a fresh lookup while temporary out
   const failed = settleCatalogCheck(outage, initial.id, name, outage[0].checkAt, false, false);
   assert.equal(failed[0].exhausted, true);
   assert.equal(failed[0].checkAt, undefined);
-  assert.equal(autoQueueSummary(failed, []), "1 waiting");
+  assert.equal(autoQueueSummary(failed, []), "1 failed");
   const picks = addAutoImport([], { name, provider: "lco", runId: "night" });
   const decision = { kind: "review", message, temporary: false };
   const pending = settleAutoImport(picks, picks[0].key, decision, 100);
   const due = recheckImports(pending, pending[0].checkAt);
   const spent = parseAutoImports(JSON.stringify(settleAutoImport(due, picks[0].key, decision, 200)));
   assert.equal(spent[0].exhausted, true);
-  assert.equal(autoQueueSummary([], spent), "1 waiting");
+  assert.equal(autoQueueSummary([], spent), "1 failed");
   assert.equal(recheckImports(spent, Number.MAX_SAFE_INTEGER), spent);
   assert.equal(retryFailedImports(spent), spent);
 });
@@ -2322,7 +2331,7 @@ test("Liverpool reference alignment retries once on the owning browser with matc
   const held = resolve({ ...queued, ...step, attempts: 1 });
   assert.equal(held.exhausted, true);
   assert.equal(resolve(held), held);
-  assert.equal(autoQueueSummary([held], []), "1 waiting");
+  assert.equal(autoQueueSummary([held], []), "1 failed");
   assert.equal(bulkBadData(account, step.bad), null);
   for (const invalid of [{ reviewedBy: "person" }, { submission: { state: "submitted" } }, { attempt: "b" },
     { sourceName: "Liverpool-other.zip" }, { sourceUnavailable: true }]) {
@@ -2356,7 +2365,7 @@ test("a saved result wins over a stale failure in this tab", () => {
   }
 });
 
-test("failed counts match exactly what Retry can change across observations and imports", async () => {
+test("stops count as failures while retry changes only eligible observations and imports", async () => {
   const { autoActivity, observationStop, retryableFailure } = await import("../src/lib/auto-queue.ts");
   const failed = (id, changes = {}) => item(id, { state: "failed", ...changes });
   const items = parseAutoQueue(JSON.stringify([
@@ -2369,21 +2378,47 @@ test("failed counts match exactly what Retry can change across observations and 
   const imports = parseAutoImports(JSON.stringify([pick("download", { note: "Interrupted download" }),
     pick("parameters", { exhausted: true }), pick("data", { note: "At least five frames are needed for a reduction." })]));
   const counts = autoQueueCounts(items, imports);
-  assert.deepEqual(counts, { waiting: 6, working: 0, done: 1, failed: 2, bad: 2 });
-  assert.equal(autoQueueSummary(items, imports), "6 waiting · 2 failed · 2 bad data");
+  assert.deepEqual(counts, { waiting: 1, working: 0, done: 1, failed: 7, bad: 2 });
+  assert.equal(autoQueueSummary(items, imports), "1 waiting · 7 failed · 2 bad data");
   const retried = [...retryFailedAuto(items), ...retryFailedImports(imports)];
   const all = [...items, ...imports];
   assert.deepEqual(all.filter(retryableFailure).map(entry => entry.name), ["recover.zip", "download"]);
-  assert.equal(all.filter((entry, i) => entry !== retried[i]).length, counts.failed);
-  assert.equal(autoQueueSummary(retried, []), "8 waiting · 2 bad data");
+  assert.deepEqual(all.filter((entry, i) => entry !== retried[i]), all.filter(retryableFailure));
+  assert.equal(autoQueueSummary(retried, []), "3 waiting · 5 failed · 2 bad data");
   const job = { state: "failed", reviewedBy: "auto" };
-  assert.deepEqual(items.slice(0, 5).map(entry => observationStop(job, entry, true)), ["failed", "waiting", "waiting", "waiting", "bad data"]);
+  assert.deepEqual(items.slice(0, 5).map(entry => observationStop(job, entry)), ["failed", "failed", "failed", "failed", "bad data"]);
   for (const change of [{ submission: { state: "submitted" } }, { reviewedBy: "person" }, { state: "succeeded" },
     { state: "cancelled" }, { error: "EXOTIC lost the target star in 9 of 10 frames." }])
     assert.equal(bulkBadData({ ...job, ...change }, "Target saturated throughout"), null);
   const activity = { items: [], imports: [], lanes: [], serverImports: [], importing: null, importNote: null, updating: false, moving: false, elsewhere: false };
-  assert.deepEqual(autoActivity({ ...activity, items: [items[1], items[4]] }), { line: "Waiting for recovery", percent: 50, active: false });
-  assert.deepEqual(autoActivity({ ...activity, imports: [imports[0]] }), { line: "Retry available", percent: 0, active: false });
+  assert.deepEqual(autoActivity({ ...activity, items: [items[1], items[4]] }), { line: "Queue finished", percent: 100, active: false });
+  assert.deepEqual(autoActivity({ ...activity, imports: [imports[0]] }), { line: "Retry available", percent: 100, active: false });
+});
+
+test("a restored stopped queue finishes and restarting it leaves exhausted observations alone", async () => {
+  const { autoQueueProgress, currentAutoItems, observationStop } = await import("../src/lib/auto-queue.ts");
+  const { autoStatusLine, autoStopped } = await import("../src/lib/auto-watchdog.ts");
+  const entries = (prefix, count, stop) => Array.from({ length: count }, (_, i) => item(prefix + i, { state: "failed", ...stop }));
+  const stopped = entries("alignment", 35, { exhausted: true, reviewReason: "Too few usable frames", recovery: "registration",
+    note: "The usable frames do not establish transit coverage for independent alignment." });
+  const retry = entries("interrupted", 3, { note: "The browser science worker stopped." });
+  const bad = entries("saturated", 3, { bad: "Target saturated throughout" });
+  const job = { state: "ready", sourceName: "LCO-night.zip" };
+  const restore = items => resolveAutoQueue(parseAutoQueue(JSON.stringify(items)), () => ({ account: job, stored: true }), 500);
+  const items = restore([...stopped, ...retry, ...bad]);
+  const progress = items => autoQueueProgress({ items, imports: [], jobs: [], stage: null, updating: false, moving: false });
+  assert.equal(autoStatusLine(items, []), "0 running, 0 waiting, 0 to import, 0 done, 38 failed, 3 bad data");
+  assert.equal(autoStopped(items, []), 38);
+  assert.deepEqual(currentAutoItems(items), []);
+  assert.equal(items.filter(entry => observationStop(job, entry) === "failed").length, 38);
+  assert.deepEqual(progress(items), { summary: "38 failed · 3 bad data", failed: 38, retryCount: 3,
+    activity: { line: "Retry available", percent: 100, active: false }, serverImports: [] });
+  const resumed = restore(retryFailedAuto(items));
+  assert.equal(progress(resumed).summary, "3 waiting · 35 failed · 3 bad data");
+  assert.equal(progress(resumed).retryCount, 0);
+  assert.deepEqual(resumed.slice(0, stopped.length), stopped);
+  assert.deepEqual(resumed.slice(-bad.length), bad);
+  assert.equal(currentAutoItem(resumed).id, retry[0].id);
 });
 
 test("reselecting a dataset or correcting a report cannot be replaced by Retry", async () => {
@@ -2395,16 +2430,16 @@ test("reselecting a dataset or correcting a report cannot be replaced by Retry",
     "Source data expired. Upload the file again.", "Sign in again, then add it to the queue.", "Choose the observation filter.",
     "The saved reference frame is flagged. Review it before changing the selected stars."]) {
     const entries = parseAutoQueue(JSON.stringify([item("old", { state: "failed", note })]));
-    assert.equal(autoOutcome(entries[0]), "waiting", note);
+    assert.equal(autoOutcome(entries[0]), "failed", note);
     assert.equal(retryFailedAuto(entries), entries);
     const account = { state: "failed", error: note, progress: 40 };
     assert.notEqual(autoStep(item("old"), account, undefined).kind, "restore");
     assert.equal(bulkBadData(account), null);
   }
-  assert.equal(autoOutcome({ state: "failed", note: retained, bad: "Too few frames" }), "waiting");
+  assert.equal(autoOutcome({ state: "failed", note: retained, bad: "Too few frames" }), "failed");
   const picks = addAutoImport([], { provider: "lco", runId: "old", name: "A" });
   const resolved = settleAutoImport(picks, picks[0].key, autoImportOutcome(409, { error: changed }));
-  assert.equal(autoQueueSummary([], resolved), "1 waiting");
+  assert.equal(autoQueueSummary([], resolved), "1 failed");
   assert.equal(retryFailedImports(resolved), resolved);
   assert.equal(resolved[0].checkAt, undefined);
   assert.equal(resolved[0].note, changed);

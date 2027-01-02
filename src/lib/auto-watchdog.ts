@@ -48,7 +48,7 @@ export function autoStatusLine(items: AutoEntry[], imports: AutoEntry[]): string
 }
 
 //include pending fixes in diagnostics
-const needsAttention = (item: AutoEntry) => (item.state === "failed" || item.state === "review") && autoOutcome(item) !== "bad";
+const needsAttention = (item: AutoEntry) => autoOutcome(item) === "failed";
 export const autoStopped = (items: AutoEntry[], imports: AutoEntry[]) =>
   items.filter(needsAttention).length + imports.filter(needsAttention).length;
 //report often while moving, stopped less

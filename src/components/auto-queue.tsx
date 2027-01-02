@@ -558,15 +558,13 @@ export function AutoQueueStatus({ userId, jobs, away = false }: { userId?: strin
   const stage = useAutoStage();
   const updating = useSiteUpdating(), moving = useAutoMoving();
   if (!userId) return null;
-  //match the retry action exactly
-  const failed = items.some(retryableFailure) || imports.some(retryableFailure);
   //heading switch already shows auto mode
   if (!items.some(item => item.state !== "done") && !imports.length) return null;
-  const { summary, activity } = autoQueueProgress({ items, imports, jobs, stage, updating, moving });
+  const { summary, activity, failed, retryCount } = autoQueueProgress({ items, imports, jobs, stage, updating, moving });
   const open = items.some(item => item.state === "waiting" || item.state === "working") || imports.some(item => item.state === "waiting");
   //switch off pauses queue it keeps
   const active = enabled && activity.active;
-  const held = failed || items.some(item => autoOutcome(item) === "waiting") || imports.some(pick => autoOutcome(pick) === "waiting");
+  const held = failed > 0 || open;
   return <section className={`auto-banner${active ? " auto-banner--active" : ""}`} role="status" aria-live="polite">
     <div className="auto-banner__head">
       {active ? <LoaderCircle className="spin" aria-hidden="true" /> : !enabled || held ? <CirclePause aria-hidden="true" /> : <CheckCircle2 aria-hidden="true" />}
@@ -574,7 +572,7 @@ export function AutoQueueStatus({ userId, jobs, away = false }: { userId?: strin
       <span className="auto-banner__actions">
         {away && <Link href="/observations" onClick={event => navigateInPlace(event, "/observations")}>Observations<NavigationProgress /></Link>}
         {enabled && open && !stage?.elsewhere && <ProgressWindowButton />}
-        {failed && !away && <button type="button" className="secondary-button" onClick={() => { change(retryFailedAuto); changeImports(retryFailedImports); }}><RotateCcw aria-hidden="true" />Try failed again</button>}
+        {retryCount > 0 && !away && <button type="button" className="secondary-button" onClick={() => { change(retryFailedAuto); changeImports(retryFailedImports); }}><RotateCcw aria-hidden="true" />{retryCount === failed ? "Try failed again" : `Retry ${retryCount} of ${failed}`}</button>}
       </span>
     </div>
     {enabled && activity.percent !== null && <span className="run-meter" role="progressbar" aria-label="Auto queue progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.floor(activity.percent)}><i style={{ width: `${activity.percent}%` }} /></span>}
@@ -613,7 +611,7 @@ export function AutoPickRows({ userId, badOnly }: { userId: string; badOnly?: bo
     return <div key={item.key} className="observation-row observation-row--pick">
     <span className={`job-state job-state--${outcome === "waiting" ? "queued" : "failed"}`}>{label}</span>
     <div><strong>{item.name}</strong><small>{ARCHIVE_NAME[item.provider]}{item.night ? ` · ${item.night}` : ""}</small>
-      {item.state !== "waiting" ? <small className="auto-queue-line auto-queue-line--stopped">{item.note || item.bad || "Import paused"}</small> : <small className="auto-queue-line">{item.checkAt ? "Waiting to retry import" : "In the auto queue"}</small>}</div>
+      {item.state !== "waiting" ? <small className="auto-queue-line auto-queue-line--stopped">{item.note || item.bad || "Import failed"}</small> : <small className="auto-queue-line">{item.checkAt ? "Waiting to retry import" : "In the auto queue"}</small>}</div>
     <span>{item.frames ? `${item.frames} frames` : ""}</span><time>{new Date(item.addedAt).toLocaleDateString()}</time>
     <button type="button" className="observation-row__remove" aria-label={`Remove ${item.name}${item.night ? `, ${item.night},` : ""} from the queue`} title="Remove from the queue"
       onClick={() => change(list => removeAutoImport(list, item.key))}><X /></button>
@@ -636,11 +634,9 @@ export function AutoQueueRow({ item, enabled, bad }: { item?: AutoQueueItem; ena
   </>;
   //row label says bad data already
   if (autoOutcome(item) === "bad") return <small className="auto-queue-line auto-queue-line--stopped">{item.bad}{item.note ? `: ${item.note}` : ""}</small>;
-  if (autoOutcome(item) === "waiting") {
-    const reason = item.note || item.reviewReason || item.bad || bad || "Waiting for recovery";
-    return <small className="auto-queue-line auto-queue-line--stopped">{reason}</small>;
-  }
-  return <small className="auto-queue-line auto-queue-line--stopped">Auto mode failed{item.note ? `: ${item.note}` : ""}</small>;
+  if (retryableFailure(item)) return <small className="auto-queue-line auto-queue-line--stopped">Auto mode failed{item.note ? `: ${item.note}` : ""}</small>;
+  const reason = item.note || item.reviewReason || item.bad || bad;
+  return <small className="auto-queue-line auto-queue-line--stopped">{reason || "Auto mode failed"}</small>;
 }
 
 //same pause as submit all trash

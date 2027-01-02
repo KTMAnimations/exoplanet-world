@@ -304,7 +304,10 @@ export function autoReviewStop(status: { message: string; bad?: string; candidat
 
 //queue summary counts for banner
 export function autoQueueSummary(items: AutoQueueItem[], imports: AutoImport[], submitted: ReadonlySet<string> = new Set()) {
-  const counts = autoQueueCounts(items.filter(item => item.state !== "done" || !submitted.has(item.id)), imports);
+  return queueSummary(autoQueueCounts(items.filter(item => item.state !== "done" || !submitted.has(item.id)), imports));
+}
+
+function queueSummary(counts: ReturnType<typeof autoQueueCounts>) {
   const parts = ([[counts.waiting, "waiting"], [counts.failed, "failed"], [counts.bad, "bad data"]] as const).filter(([count]) => count);
   return parts.map(([count, label]) => `${count} ${label}`).join(" · ");
 }
@@ -412,18 +415,15 @@ export function bulkBadData(job: JobFacts, queued?: string) {
 }
 
 //never infer failure from a pause
-export function observationStop(job: JobFacts, item?: AutoQueueItem, auto = false) {
+export function observationStop(job: JobFacts, item?: AutoQueueItem) {
   if (job.state !== "ready" && job.state !== "failed") return null;
   const outcome = item && autoOutcome(item);
-  if (outcome === "working" || item?.state === "waiting")
+  if (outcome === "working" || outcome === "waiting")
     return job.state === "failed" ? "waiting" : null;
-  if (outcome === "bad") return bulkBadData(job, item?.bad) ? "bad data" : "waiting";
-  if (outcome === "waiting" || outcome === "failed") return outcome;
+  if (outcome === "bad") return bulkBadData(job, item?.bad) ? "bad data" : "failed";
+  if (outcome === "failed") return "failed";
   if (job.state !== "failed") return null;
-  if (bulkBadData(job)) return "bad data";
-  //only the owning queue offers retry
-  if (auto || needsRoom(job) || deliveryDelayed(job) || autoFailure(job).kind === "person" || badDataReason(job)) return "waiting";
-  return "failed";
+  return bulkBadData(job) ? "bad data" : "failed";
 }
 
 const OLDER_STOP = /^(Planet not identified\. Enter the full planet designation\.$|No predicted mid-transit of |These frames end about |NASA’s entry pairs .* use an observation that includes it\.$)/;
@@ -1360,8 +1360,7 @@ export function autoActivity({ items, imports, lanes, serverImports, importing, 
   const waiting = items.filter(item => item.state === "waiting").length, working = open.length - waiting;
   const toImport = imports.filter(pick => pick.state === "waiting").length;
   const total = items.length + imports.length;
-  const counts = autoQueueCounts(items, imports);
-  const settled = counts.done + counts.bad;
+  const settled = total - open.length - toImport;
   const partial = lanes.reduce((sum, lane) => sum + Math.min(Math.max(lane.percent ?? 0, 0), 100) / 100, 0);
   const percent = total ? Math.min(100, 100 * (settled + Math.min(partial, working)) / total) : null;
   if (elsewhere) return { line: "Running in another tab.", percent, active: false };
@@ -1379,8 +1378,7 @@ export function autoActivity({ items, imports, lanes, serverImports, importing, 
     : waiting ? "Starting the next observation"
     : toImport && !imports.some(autoImportReady) ? "Waiting to retry imports"
     : toImport && importNote ? `Next import waits: ${importNote}`
-    : !active && counts.failed ? "Retry available"
-    : !active && counts.waiting ? "Waiting for recovery"
+    : !active && (items.some(retryableFailure) || imports.some(retryableFailure)) ? "Retry available"
     : !active ? "Queue finished" : toImport ? "Starting the next import" : "Working";
   return { line, percent, active };
 }
@@ -1405,7 +1403,9 @@ export function autoQueueProgress({ items, imports, jobs, stage, updating, movin
     .map(job => ({ id: job.id, name: label(job, "Dataset"), message: job.message }));
   const activity = autoActivity({ items: listed, imports, updating, moving, elsewhere: Boolean(stage?.elsewhere), lanes, serverImports,
     importing: stage?.imports.importing ?? null, importNote: stage?.imports.note ?? null });
-  return { summary: autoQueueSummary(listed, imports), activity, serverImports };
+  const counts = autoQueueCounts(listed, imports);
+  const retryCount = listed.filter(retryableFailure).length + imports.filter(retryableFailure).length;
+  return { summary: queueSummary(counts), activity, serverImports, failed: counts.failed, retryCount };
 }
 
 export function autoProgressTasks(progress: QueueProgress) {

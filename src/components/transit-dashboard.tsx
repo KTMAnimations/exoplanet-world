@@ -1507,7 +1507,7 @@ function ObservationsIndex({ loading, user, jobs, browserJobIds = [], onDelete, 
     .sort((left, right) => rank(left) - rank(right)
       || (rank(left) < 2 ? (queuePlace.get(left.id) ?? Infinity) - (queuePlace.get(right.id) ?? Infinity) : 0)
       || Date.parse(left.createdAt) - Date.parse(right.createdAt) || left.id.localeCompare(right.id));
-  const stops = new Map(visible.map(job => [job.id, observationStop(job, queueById.get(job.id), auto)]));
+  const stops = new Map(visible.map(job => [job.id, observationStop(job, queueById.get(job.id))]));
   const badRows = visible.filter(job => stops.get(job.id) === "bad data");
   const grouped = auto || queueItems.length > 0 || picked > 0;
   const completed = grouped ? visible.filter(job => job.state === "succeeded" && !autoSavePending(job)

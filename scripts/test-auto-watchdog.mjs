@@ -313,7 +313,7 @@ test("only a fit this tab runs holds the page back", () => {
 
 test("the queue's summary line counts every state", () => {
   const items = [{ state: "working" }, { state: "waiting" }, { state: "waiting" }, { state: "done" }, { state: "review" }, { state: "failed" }, { state: "failed", bad: "Target saturated throughout" }];
-  assert.equal(autoStatusLine(items, [{ state: "waiting" }, { state: "failed" }]), "1 running, 3 waiting, 1 to import, 1 done, 2 failed, 1 bad data");
+  assert.equal(autoStatusLine(items, [{ state: "waiting" }, { state: "failed" }]), "1 running, 2 waiting, 1 to import, 1 done, 3 failed, 1 bad data");
 });
 
 test("a queue stopped on failures still reports, with why, so it can be seen remotely", () => {
