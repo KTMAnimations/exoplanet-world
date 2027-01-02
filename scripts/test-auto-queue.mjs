@@ -428,6 +428,19 @@ test("observations with their data and no run are taken; reports, runs and other
   assert.equal(autoCandidate({ state: "running", progress: 40 }, true), false);
 });
 
+test("a delayed refusal keeps the exhausted run clearable while other deletions finish", () => {
+  const now = 1_000_000;
+  const stop = item("refused", { state: "failed", exhausted: true, reviewReason: "Too few usable frames", recovery: "registration" });
+  const other = item("confirmed", { state: "failed", bad: "Target saturated throughout" });
+  const pending = resolveAutoQueue([stop, other, item("gone")], () => undefined, now, null, new Set(["refused", "confirmed"]));
+  assert.deepEqual(pending, [stop, other]);
+  const listed = resolveAutoQueue(pending, id => id === "refused" ? { account: { state: "ready" }, stored: false } : undefined, now + 5000);
+  assert.deepEqual(listed, [stop]);
+  assert.equal(autoQueueSummary(listed, []), "1 bad data");
+  assert.equal(retryFailedAuto(listed), listed);
+  assert.deepEqual(resolveAutoQueue(listed, () => undefined, now + 6000), []);
+});
+
 test("the queue follows the observations: deleted, started by hand, finished or failed elsewhere", () => {
   const now = 1_000_000;
   const items = [item("deleted", { addedAt: now - 120_000 }), item("just-added", { addedAt: now - 1_000 }), item("by-hand"), item("finished", { state: "review", note: "Choose the observation filter." }),

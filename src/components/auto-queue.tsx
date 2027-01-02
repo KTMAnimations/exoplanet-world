@@ -51,7 +51,7 @@ function useBrowserStorageUse(): { used: number; quota: number } | null {
   return use;
 }
 
-export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, executionFor, onImported, onChanged, acquire, release, offload, viewing, startServer, prepare, openingProgress = {} }: {
+export function AutoQueueRunner({ user, jobs, browserJobs, visible, removing, loaded, executionFor, onImported, onChanged, acquire, release, offload, viewing, startServer, prepare, openingProgress = {} }: {
   user: { id: string; observerCode: string | null } | null;
   //the account records
   jobs: JobRecord[];
@@ -59,6 +59,7 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
   browserJobs: (BrowserJob & { controlledHere?: true })[];
   //observations as listed on page
   visible: JobRecord[];
+  removing: ReadonlySet<string>;
   //both lists read so missing means gone
   loaded: boolean;
   //where listed observation would run
@@ -141,11 +142,11 @@ export function AutoQueueRunner({ user, jobs, browserJobs, visible, loaded, exec
     cancel = backgroundTimeout(tick, 0);
     return () => cancel();
   }, [pending]);
-  const settled = loaded ? resolveAutoQueue(items, facts, now, device) : items;
+  const settled = loaded ? resolveAutoQueue(items, facts, now, device, removing) : items;
   const stale = settled !== items;
   useEffect(() => {
     if (!loaded || !enabled || !(stale || candidateKey)) return;
-    change(list => candidates.reduce((queue, job) => enqueueAuto(queue, { id: job.id, name: job.target ?? job.sourceName, execution: executionFor(job) }), resolveAutoQueue(list, facts, Date.now(), device)));
+    change(list => candidates.reduce((queue, job) => enqueueAuto(queue, { id: job.id, name: job.target ?? job.sourceName, execution: executionFor(job) }), resolveAutoQueue(list, facts, Date.now(), device, removing)));
     //lists compared through stale and candidateKey
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loaded, enabled, stale, candidateKey, change]);

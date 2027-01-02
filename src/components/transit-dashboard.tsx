@@ -1388,7 +1388,7 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
       <JobActivity jobs={visibleJobs} signedIn={Boolean(user)} choosing={Boolean(user && isNewObservationPath(pathname))} />
       <AutoWatchdog user={user} jobs={listedJobs} browserJobs={listedBrowserJobs} />
       {user?.observerCode && <SubmitAll jobs={submitAllJobs(visibleJobs, jobs)} observerCode={user.observerCode} onUpdated={submitted} pipeline={submissionPipeline} onDelete={deleteOne} slot={submitSlot} />}
-      <AutoQueueRunner user={user} jobs={listedJobs} browserJobs={listedBrowserJobs} visible={visibleJobs} loaded={!loading && browser.savedLoaded} executionFor={queueExecution} onImported={adoptQueuedImport} onChanged={job => setJobs(current => current.map(item => item.id === job.id ? job : item))}
+      <AutoQueueRunner user={user} removing={hiddenJobs} jobs={listedJobs} browserJobs={listedBrowserJobs} visible={visibleJobs} loaded={!loading && browser.savedLoaded} executionFor={queueExecution} onImported={adoptQueuedImport} onChanged={job => setJobs(current => current.map(item => item.id === job.id ? job : item))}
         acquire={browser.acquire} release={browser.release} offload={browser.offload} viewing={routeJobId} startServer={startReadyJob} prepare={browser.prepare} openingProgress={browser.openingProgress} />
       <header className="site-header">
         <div className="workspace-brand">

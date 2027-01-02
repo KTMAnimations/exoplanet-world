@@ -617,12 +617,16 @@ export function autoCandidate(job: JobFacts, stored: boolean, device?: string | 
 }
 
 //sync queue with the observations
-export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => AutoFacts | undefined, now = Date.now(), device?: string | null): AutoQueueItem[] {
+export function reconcileAuto(items: AutoQueueItem[], facts: (id: string) => AutoFacts | undefined, now = Date.now(), device?: string | null, removing?: ReadonlySet<string>): AutoQueueItem[] {
   let changed = false;
   const next = items.flatMap((item): AutoQueueItem[] => {
     const known = facts(item.id);
-    //new entry may not be listed yet
-    if (!known) { if (now - item.addedAt < 60_000) return [item]; changed = true; return []; }
+    if (!known) {
+      //keep hidden stops until deletion succeeds
+      if (now - item.addedAt < 60_000 || (removing?.has(item.id) && autoOutcome(item) === "bad")) return [item];
+      changed = true;
+      return [];
+    }
     if (item.state === "working") return [item];
     //resume interrupted uploads without refitting
     if (item.execution === "browser" && (known.unsaved || known.local && autoSavePending(known.local))
@@ -908,8 +912,8 @@ function earlierRegistration(item: AutoQueueItem) {
 }
 
 //resolve stops after normal queue recovery
-export function resolveAutoQueue(items: AutoQueueItem[], facts: (id: string) => AutoFacts | undefined, now: number, device?: string | null) {
-  const current = reconcileAuto(items, facts, now, device);
+export function resolveAutoQueue(items: AutoQueueItem[], facts: (id: string) => AutoFacts | undefined, now: number, device?: string | null, removing?: ReadonlySet<string>) {
+  const current = reconcileAuto(items, facts, now, device, removing);
   let changed = false;
   const resolved = current.map((item): AutoQueueItem => {
     const previous = earlierRegistration(item);
