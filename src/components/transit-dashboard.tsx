@@ -407,6 +407,8 @@ export function TransitDashboard({ children }: { children: React.ReactNode }) {
     }
     let complete = false;
     if (navigation) {
+      setGalleryLoading(true);
+      setGalleryError("");
       void publicPreloads.read(galleryPreviewURL)
         .then(response => readApiResponse<{contributions: GalleryCard[]}>(response, "Could not load the newest light curves"))
         .then(data => {
@@ -1815,6 +1817,9 @@ function Gallery({ open, complete, observer, contributions: loaded, initial, pla
   const pageKey = `${planet?.slug ?? planet?.key ?? ""}\n${search}`;
   const [paging, setPaging] = useState({ key: pageKey, count: GALLERY_PAGE });
   const count = paging.key === pageKey ? paging.count : GALLERY_PAGE;
+  //fill remaining slots during preview
+  const previewSlots = planet || search ? (filtered.length ? 0 : 6) : GALLERY_PAGE;
+  const skeletonCount = loading && !complete && !error ? Math.max(0, previewSlots - filtered.length) : 0;
   const cards = useMemo(() => planetIndex ? null : filtered.slice(0, count).map((contribution) => <ContributionCard key={contribution.id} contribution={contribution} own={Boolean(ownCode) && contribution.observerCode === ownCode}
         planetHref={planet || !slugs.has(planetKey(contribution.target)) ? undefined : `/gallery/planets/${slugs.get(planetKey(contribution.target))}`} />),
     [planetIndex, filtered, count, ownCode, planet, slugs]);
@@ -1828,15 +1833,18 @@ function Gallery({ open, complete, observer, contributions: loaded, initial, pla
       : <label className="archive-search gallery-search"><Search size={16} /><span className="sr-only">Search by observer or planet</span><input type="search" placeholder="Search by observer or planet" value={search} onChange={event=>setSearch(event.target.value)} /></label>}
     {planetIndex ? <PlanetResults initial={planetIndex} matches={search ? matches : undefined} /> : <>
     {error && <p className="field-note field-note--error" role="alert">{error} <button className="text-button" onClick={onRetry}>Retry</button></p>}
-    {loading && !filtered.length ? <section className="gallery-grid" aria-busy="true"><p className="sr-only" role="status">Loading light curves</p>
-      {Array.from({length:6}, (_, index) => <div key={index} className="gallery-card gallery-card--loading" aria-hidden="true">
-        <div className="gallery-card__head"><i /><i /></div><div className="gallery-card__plots" data-loading="" /><div className="gallery-card__body"><i /><i /></div>
-      </div>)}</section>
-      : planet && !shown ? !error && <section className="records-empty records-empty--message"><strong>No light curves for this planet</strong><Link className="secondary-button" href="/gallery/planets">All planets<NavigationProgress /></Link></section>
-      : !error && !contributions.length ? <section className="records-empty records-empty--message"><strong>No submitted observations yet</strong></section>
-      : !filtered.length && !error ? <section className="records-empty records-empty--message"><strong>No observations match your search</strong></section>
-      : <><section className="gallery-grid">{cards}</section>
-        {filtered.length > count && <button type="button" className="secondary-button archive-more" onClick={() => setPaging({ key: pageKey, count: count + GALLERY_PAGE })}>Show more</button>}</>}
+    {filtered.length || skeletonCount ? <>
+      {skeletonCount > 0 && <p className="sr-only" role="status">Loading light curves</p>}
+      <section className="gallery-grid" aria-busy={skeletonCount > 0}>
+        {cards}
+        {Array.from({length: skeletonCount}, (_, index) => <div key={index} className="gallery-card gallery-card--loading" aria-hidden="true">
+          <div className="gallery-card__head"><i /><i /></div><div className="gallery-card__plots" data-loading="" /><div className="gallery-card__body"><i /><i /></div>
+        </div>)}
+      </section>
+      {filtered.length > count && <button type="button" className="secondary-button archive-more" onClick={() => setPaging({ key: pageKey, count: count + GALLERY_PAGE })}>Show more</button>}
+    </> : !error && (planet && !shown ? <section className="records-empty records-empty--message"><strong>No light curves for this planet</strong><Link className="secondary-button" href="/gallery/planets">All planets<NavigationProgress /></Link></section>
+      : !contributions.length ? <section className="records-empty records-empty--message"><strong>No submitted observations yet</strong></section>
+      : <section className="records-empty records-empty--message"><strong>No observations match your search</strong></section>)}
     </>}
   </div>;
 }

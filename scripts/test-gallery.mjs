@@ -223,6 +223,29 @@ test('ready and failed server rows show expiry beneath the telescope while succe
   assert.match(html, /job-state--succeeded[^>]*>succeeded<\/span>/);
 });
 
+test("the gallery keeps preview cards above skeletons until the full list arrives", () => {
+  const preview = Array.from({ length: 4 }, (_, index) => gallery.galleryCard({
+    id: `preview-${index}`, target: `WASP-${index} b`, observerCode: "DOEJ", graphs: [], outputs: [],
+    receiptUrl: `https://apps.aavso.org/exosite/g/${index + 1}/`,
+  }));
+  const render = props => renderToStaticMarkup(React.createElement(views.gallery, {
+    open() {}, contributions: preview, loading: true, error: "", onRetry() {}, ...props,
+  }));
+  const skeletons = html => [...html.matchAll(/gallery-card--loading/g)].length;
+  assert.equal(skeletons(render({ contributions: [] })), 12);
+  const html = render({});
+  assert.equal([...html.matchAll(/<article class="gallery-card"/g)].length, 4);
+  assert.equal(skeletons(html), 8);
+  assert.ok(html.lastIndexOf("</article>") < html.indexOf("gallery-card--loading"));
+  assert.match(html, /aria-busy="true"/);
+  assert.match(html, /role="status">Loading light curves/);
+  assert.doesNotMatch(html, /Show more/);
+  assert.equal(skeletons(render({ contributions: preview.slice(0, 2) })), 10);
+  for (const props of [{ loading: false }, { error: "Gallery unavailable" }, { complete: true, initial: preview }, { observer: "DOEJ" }]) {
+    assert.doesNotMatch(render(props), /gallery-card--loading|Loading light curves|aria-busy="true"/);
+  }
+});
+
 test("the gallery shows the newest 12 light curves and keeps the rest behind Show more", () => {
   const card = index => gallery.galleryCard({ id: `job-${index}`, target: `WASP-${index} b`, observerCode: "DOEJ", graphs: [], outputs: [],
     receiptUrl: `https://apps.aavso.org/exosite/g/${index}/`, fitSnr: 9, residualScatterPercent: 1, observedAt: "2026-10-11",
@@ -575,13 +598,15 @@ test('the newest verified cards can render while the full index loads and cannot
   const defer = () => { let resolve; const promise = new Promise(done => { resolve = done; }); return {promise,resolve}; };
   for (const first of ['preview','index']) {
     const preview = defer(), index = defer();
-    let cards = [], error = '', loading = true;
+    let cards = [], error = 'Earlier failure', loading = false;
     const scope = {useCallback:callback=>callback, galleryRequest:{current:0}, galleryPreviewURL:'/preview',
       publicPreloads:{read:()=>preview.promise}, fetch:()=>index.promise, readApiResponse:response=>response.json(),
       setContributions:next=>{cards=typeof next==='function'?next(cards):next;}, setGalleryError:value=>{error=value;},
       setGalleryLoading:value=>{loading=value;}};
     vm.runInNewContext(body+'\nglobalThis.load=loadGallery;', scope);
     const loadingIndex = scope.load(true);
+    assert.equal(loading, true);
+    assert.equal(error, '');
     if (first==='preview') {
       preview.resolve(Response.json({contributions:['first']}));
       await new Promise(setImmediate);
