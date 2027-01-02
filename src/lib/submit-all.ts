@@ -5,7 +5,7 @@ import { publicGraphs } from "./gallery.ts";
 export function submittable(jobs: readonly JobRecord[]): JobRecord[] {
   return jobs.filter(job => job.state === "succeeded" && job.artifacts.some(artifact => artifact.kind === "report")
     && (!job.submission || ["failed", "removed"].includes(job.submission.state)))
-    .sort((left, right) => (left.observedAt ?? "").localeCompare(right.observedAt ?? "") || left.id.localeCompare(right.id));
+    .sort((left, right) => (right.observedAt ?? "").localeCompare(left.observedAt ?? "") || left.id.localeCompare(right.id));
 }
 
 //run finished locally, results not saved

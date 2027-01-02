@@ -16,12 +16,13 @@ const { plotsShown, resultsUnsaved, reviewPlots, submittable } = submitAll;
 const job = (id, changes = {}) => ({ id, state: "succeeded", observedAt: "2026-11-01", artifacts: [{ kind: "report", sha256: "a" }],
   quality: { radiusRatio: 0.1, radiusRatioUncertainty: 0.01, transitOutsideFrames: false }, submission: null, ...changes });
 
-test("only finished reductions with a report that AAVSO does not hold are offered, oldest night first", () => {
+test("only finished reductions with a report that AAVSO does not hold are offered, newest night first", () => {
   const jobs = [job("later", { observedAt: "2026-11-20" }), job("earlier", { observedAt: "2026-10-02" }),
+    job("undated", { observedAt: null }),
     job("retry", { observedAt: "2026-11-05", submission: { state: "failed" } }), job("withdrawn", { observedAt: "2026-11-06", submission: { state: "removed" } }),
     job("sent", { submission: { state: "submitted" } }), job("sending", { submission: { state: "submitting" } }),
     job("unconfirmed", { submission: { state: "uncertain" } }), job("running", { state: "running" }), job("no-report", { artifacts: [{ kind: "plot" }] })];
-  assert.deepEqual(submittable(jobs).map(item => item.id), ["earlier", "retry", "withdrawn", "later"]);
+  assert.deepEqual(submittable(jobs).map(item => item.id), ["later", "withdrawn", "retry", "earlier", "undated"]);
 });
 
 test("a browser run whose results have not reached the account is not ready to send", () => {
@@ -139,7 +140,7 @@ test("Submit all opens the review list every time and sends nothing by itself", 
     assert.equal(dialog.props["aria-modal"], "true");
     assert.equal(text(p.view().find(node => node.type === "h2")), "Review before submitting");
     const rows = p.rows();
-    assert.deepEqual(Object.keys(rows), ["a", "b"]);
+    assert.deepEqual(Object.keys(rows), ["b", "a"]);
     assert.match(rows.b.words, /WASP-b b.*2026-11-04/);
     assert.deepEqual(rows.a.plots.map(plot => [plot.label, plot.target, plot.thumbnail, plot.url]), [
       ["Light curve", "WASP-a b", true, "/api/jobs/a/artifacts/output/FinalLightCurve_a.png?v=2026-11-02T03%3A04%3A05Z"],
@@ -202,6 +203,15 @@ test("every run in the review list can be deleted with a second press on its tra
   assert.deepEqual(p.requests, []);
   //no deleting while sending is done
   assert.deepEqual(Object.values(trash()), [undefined, undefined]);
+});
+
+test("Submit all sends the reviewed observations in descending time order", async () => {
+  const p = page([run("a", { observedAt: "2026-11-03T02:00:00Z" }), run("b", { observedAt: null }),
+    run("c", { observedAt: "2026-11-03T05:00:00Z" })]);
+  p.open(); p.plots({});
+  assert.deepEqual(Object.keys(p.rows()), ["c", "a", "b"]);
+  p.button("Submit 3 to AAVSO").props.onClick(); await settle();
+  assert.deepEqual(p.sent, ["c", "a", "b"]);
 });
 
 test("deleting the last run in the review list closes it", async () => {
